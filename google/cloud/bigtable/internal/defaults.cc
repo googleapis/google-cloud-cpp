@@ -122,11 +122,13 @@ Options DefaultConnectionRefreshOptions(Options opts) {
     opts.set<MinConnectionRefreshOption>(kDefaultMinRefreshPeriod);
     opts.set<MaxConnectionRefreshOption>(kDefaultMaxRefreshPeriod);
   } else if (has_min && !has_max) {
-    opts.set<MaxConnectionRefreshOption>((std::max)(
-        opts.get<MinConnectionRefreshOption>(), kDefaultMaxRefreshPeriod));
+    opts.set<MaxConnectionRefreshOption>(
+        (std::max)(opts.get<MinConnectionRefreshOption>(),
+                   kDefaultMaxRefreshPeriod));
   } else if (!has_min && has_max) {
-    opts.set<MinConnectionRefreshOption>((std::min)(
-        opts.get<MaxConnectionRefreshOption>(), kDefaultMinRefreshPeriod));
+    opts.set<MinConnectionRefreshOption>(
+        (std::min)(opts.get<MaxConnectionRefreshOption>(),
+                   kDefaultMinRefreshPeriod));
   } else {
     // If the range is invalid, use the greater value as both the min and max
     auto const p = opts.get<MinConnectionRefreshOption>();
@@ -192,6 +194,10 @@ bool IsDirectPathAllowed(Options const& options) {
 }
 
 bool IsDirectPath(Options const& options) {
+  if (options.get<::google::cloud::bigtable_internal::
+                      DirectPathFallbackToCloudPathOption>()) {
+    return false;
+  }
   if (!IsDirectPathAllowed(options)) return false;
   std::optional<std::string> const direct_path =
       google::cloud::internal::GetEnv("GOOGLE_CLOUD_ENABLE_DIRECT_PATH");
@@ -211,6 +217,8 @@ bool IsDirectPath(Options const& options) {
 }
 
 Options MakeDirectPathOptions(Options opts) {
+  opts.unset<::google::cloud::bigtable_internal::
+                 DirectPathFallbackToCloudPathOption>();
   opts = ApplyUniverseDomainEnv(std::move(opts));
   std::string authority = DefaultDirectPathAuthority(opts);
   std::string endpoint = absl::StrCat(kDirectPathScheme, authority);
@@ -251,6 +259,9 @@ Options MakeCloudPathOptions(Options opts) {
   }
   opts.set<bigtable::experimental::DirectPathModeOption>(
       bigtable::experimental::DirectPathMode::kDisabled);
+  opts.set<
+      ::google::cloud::bigtable_internal::DirectPathFallbackToCloudPathOption>(
+      true);
   return opts;
 }
 

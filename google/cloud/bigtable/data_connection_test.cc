@@ -16,6 +16,7 @@
 #include "google/cloud/bigtable/data_connection.h"
 #include "google/cloud/bigtable/internal/bigtable_stub_factory.h"
 #include "google/cloud/bigtable/internal/data_connection_impl.h"
+#include "google/cloud/bigtable/internal/defaults.h"
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -26,6 +27,7 @@
 #include "rpc_retry_policy.h"
 #include <gmock/gmock.h>
 #include <chrono>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -379,6 +381,66 @@ TEST(MakeDataConnection, DirectPathDisabledWithEmulator) {
       MakeDataConnection({instance_a}, std::move(options));
   ASSERT_THAT(conn, testing::NotNull());
   EXPECT_THAT(conn->options().get<EndpointOption>(), Eq("localhost:1"));
+}
+
+TEST(MakeDataConnection,
+     SpeculativeDirectPathFallbackDoesNotStarveSingleThreadCq) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  InstanceResource const instance_a{Project("my-project"), "instance-a"};
+  Options options =
+      TestOptions()
+          .set<EnableMetricsOption>(false)
+          .set<GrpcBackgroundThreadPoolSizeOption>(1)
+          .set<GrpcNumChannelsOption>(4)
+          .set<experimental::DirectPathModeOption>(
+              experimental::DirectPathMode::kEnabled)
+          .set<experimental::DirectPathProbeTimeoutOption>(ms(100))
+          .set<experimental::DirectPathDiagnosticsTimeoutOption>(ms(50))
+          .set<experimental::DirectPathInitializationModeOption>(
+              experimental::DirectPathInitializationMode::
+                  kAsynchronousSpeculative);
+  options.unset<EndpointOption>();
+  auto conn = MakeDataConnection({instance_a}, std::move(options));
+  ASSERT_NE(conn, nullptr);
+  EXPECT_FALSE(bigtable::internal::IsDirectPath(conn->options()));
+  EXPECT_EQ(conn->options().get<EndpointOption>(), "bigtable.googleapis.com");
+}
+
+TEST(MakeDataConnection, DirectPathEnvVarFallbackDisablesDirectPath) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment cbt_dp("CBT_ENABLE_DIRECTPATH", "true");
+  testing_util::ScopedEnvironment gcp_dp("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                         "bigtable");
+  InstanceResource const instance_a{Project("my-project"), "instance-a"};
+
+  for (auto const mode :
+       {experimental::DirectPathInitializationMode::kBlocking,
+        experimental::DirectPathInitializationMode::kAsynchronousSpeculative}) {
+    Options options =
+        TestOptions()
+            .set<EnableMetricsOption>(false)
+            .set<GrpcNumChannelsOption>(1)
+            .set<experimental::DirectPathProbeTimeoutOption>(ms(100))
+            .set<experimental::DirectPathDiagnosticsTimeoutOption>(ms(50))
+            .set<experimental::DirectPathInitializationModeOption>(mode);
+    options.unset<EndpointOption>();
+    auto conn = MakeDataConnection({instance_a}, std::move(options));
+    ASSERT_NE(conn, nullptr);
+    auto const opts = conn->options();
+    EXPECT_FALSE(bigtable::internal::IsDirectPath(opts));
+    EXPECT_EQ(opts.get<experimental::DirectPathModeOption>(),
+              experimental::DirectPathMode::kDisabled);
+    EXPECT_EQ(opts.get<EndpointOption>(), "bigtable.googleapis.com");
+    EXPECT_EQ(opts.get<bigtable_internal::DataEndpointOption>(),
+              "bigtable.googleapis.com");
+    EXPECT_EQ(opts.get<AuthorityOption>(), "bigtable.googleapis.com");
+  }
 }
 
 }  // namespace
