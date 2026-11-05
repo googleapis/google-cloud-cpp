@@ -278,6 +278,24 @@ class AsyncWriterConnectionImpl::State
         std::string(op) + "() " + std::string(reason), GCP_ERROR_INFO());
   }
 
+  bool UpdateFromResponseLocked(
+      google::storage::v2::BidiWriteObjectResponse response)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    if (response.has_write_handle()) {
+      latest_write_handle_ = std::move(*response.mutable_write_handle());
+    }
+    bool has_state = false;
+    if (response.has_persisted_size()) {
+      persisted_state_ = response.persisted_size();
+      has_state = true;
+    }
+    if (response.has_resource()) {
+      persisted_state_ = std::move(*response.mutable_resource());
+      has_state = true;
+    }
+    return has_state;
+  }
+
   google::storage::v2::BidiWriteObjectRequest MakeRequestLocked()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
     google::storage::v2::BidiWriteObjectRequest request = request_;
@@ -350,15 +368,7 @@ class AsyncWriterConnectionImpl::State
               "Expected error in Finish() after non-ok Read()"));
         }
         UniqueLock lk(self->mu_);
-        if (response->has_write_handle()) {
-          self->latest_write_handle_ = response->write_handle();
-        }
-        if (response->has_persisted_size() || response->has_resource()) {
-          if (response->has_persisted_size()) {
-            self->persisted_state_ = response->persisted_size();
-          } else {
-            self->persisted_state_ = response->resource();
-          }
+        if (self->UpdateFromResponseLocked(std::move(*response))) {
           bool const call_finish = self->CompleteOpLocked();
           lk.unlock();
           if (call_finish) (void)self->Finish();
@@ -392,7 +402,7 @@ class AsyncWriterConnectionImpl::State
     }
 
     struct ConsumeLoop {
-      std::shared_ptr<StreamingRpc> impl;
+      std::shared_ptr<State> self;
 
       future<void> operator()(
           future<std::optional<google::storage::v2::BidiWriteObjectResponse>>
@@ -400,12 +410,17 @@ class AsyncWriterConnectionImpl::State
         std::optional<google::storage::v2::BidiWriteObjectResponse> response =
             std::move(f).get();
         if (!response.has_value()) return make_ready_future();
-        return impl->Read().then(*this);
+        {
+          MutexLock lk(self->mu_);
+          (void)self->UpdateFromResponseLocked(std::move(*response));
+        }
+        std::shared_ptr<StreamingRpc> impl = self->impl_;
+        return impl->Read().then(std::move(*this));
       }
     };
 
     return impl_->Read()
-        .then(ConsumeLoop{impl_})
+        .then(ConsumeLoop{shared_from_this()})
         .then([self = shared_from_this()](future<void> f) {
           f.get();
           return self->FinishAndCompleteOp();
@@ -444,15 +459,7 @@ class AsyncWriterConnectionImpl::State
         if (!response.has_value()) return make_ready_future();
         {
           MutexLock lk(self->mu_);
-          if (response->has_write_handle()) {
-            self->latest_write_handle_ = response->write_handle();
-          }
-          if (response->has_persisted_size()) {
-            self->persisted_state_ = response->persisted_size();
-          }
-          if (response->has_resource()) {
-            self->persisted_state_ = response->resource();
-          }
+          (void)self->UpdateFromResponseLocked(std::move(*response));
         }
         std::shared_ptr<StreamingRpc> impl = self->impl_;
         return impl->Read().then(std::move(*this));
