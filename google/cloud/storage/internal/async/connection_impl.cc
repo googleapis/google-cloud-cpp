@@ -83,6 +83,9 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+constexpr char const kWarmUpSentinelObject[] =
+    "__gcs_sdk_warmup_nonexistent_object__";
+
 inline std::unique_ptr<storage::AsyncRetryPolicy> retry_policy(
     Options const& options) {
   return options.get<storage::AsyncRetryPolicyOption>()->clone();
@@ -268,8 +271,8 @@ future<StatusOr<OpenStreamResult>> RunOpenStreamAttempt(
   // the final give-up attempt stays silent.
   std::unique_ptr<google::cloud::RetryPolicy> policy = retry->clone();
   if (logging == OpenLogging::kEnabled) {
-    policy = std::make_unique<LoggingRetryPolicy>(std::move(policy), "Open",
-                                                  std::move(resource));
+    policy = std::make_unique<LoggingRetryPolicy>(
+        std::move(policy), function_name, std::move(resource));
   }
   std::string token;
   if (otel_metrics_enabled) {
@@ -624,6 +627,36 @@ AsyncConnectionImpl::Open(OpenParams p) {
     impl->Start(std::move(result->first_response));
     return ReturnType(impl);
   });
+}
+
+future<Status> AsyncConnectionImpl::WarmUp(WarmUpParams p) {
+  google::storage::v2::BidiReadObjectRequest initial_request;
+  google::storage::v2::BidiReadObjectSpec& spec =
+      *initial_request.mutable_read_object_spec();
+  spec.set_bucket(p.bucket_name.FullName());
+  p.object_prefix.append(kWarmUpSentinelObject);
+  spec.set_object(std::move(p.object_prefix));
+  spec.set_generation(1);
+
+  internal::ImmutableOptions current =
+      internal::MakeImmutableOptions(std::move(p.options));
+  std::shared_ptr<storage::AsyncRetryPolicy> retry = retry_policy(*current);
+  std::shared_ptr<storage::BackoffPolicy> backoff = backoff_policy(*current);
+  OpenStreamFactory factory = MakeOpenStreamFactory(
+      stub_, cq_, std::move(retry), std::move(backoff), std::move(current),
+      otel_metrics_enabled_, invocation_id_generator_, __func__,
+      OpenLogging::kEnabled, /*features=*/0);
+
+  return factory(std::move(initial_request))
+      .then([](future<StatusOr<OpenStreamResult>> f) {
+        StatusOr<OpenStreamResult> res = f.get();
+        if (res.ok()) {
+          res->stream->Cancel();
+          return Status{};
+        }
+        if (res.status().code() == StatusCode::kNotFound) return Status{};
+        return std::move(res).status();
+      });
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>
