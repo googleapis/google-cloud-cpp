@@ -34,10 +34,14 @@ inline constexpr char const* kStorageMeterName = "gl-cpp";
 
 /// Shared OpenTelemetry instrument names referenced by both recorders and
 /// exporter/view registration so they cannot drift apart.
+inline constexpr std::string_view kAttemptsMetric =
+    "gcp.storage.client.attempts";
+inline constexpr std::string_view kErrorsMetric = "gcp.storage.client.errors";
 inline constexpr std::string_view kOperationsMetric =
     "gcp.storage.client.operations";
 inline constexpr std::string_view kRequestDurationMetric =
     "gcp.client.request.duration";
+inline constexpr std::string_view kRetriesMetric = "gcp.storage.client.retries";
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

@@ -57,13 +57,16 @@ AttemptMetrics::AttemptMetrics(
       provider->GetMeter(kStorageMeterName, google::cloud::version_string());
   if (!meter_) return;
   attempts_ = meter_->CreateUInt64Counter(
-      "gcp.storage.client.attempts",
+      ToNostd(kAttemptsMetric),
       "Total number of individual backend attempts made during operations.",
       "{attempt}");
   errors_ = meter_->CreateUInt64Counter(
-      "gcp.storage.client.errors",
+      ToNostd(kErrorsMetric),
       "Number of failed backend attempts encountered by the client.",
       "{error}");
+  retries_ = meter_->CreateUInt64Counter(
+      ToNostd(kRetriesMetric),
+      "Number of retry attempts initiated by the client.", "{retry}");
 }
 
 void AttemptMetrics::RecordGrpcAttempt(
@@ -113,6 +116,25 @@ void AttemptMetrics::RecordAttemptImpl(
                  opentelemetry::common::MakeKeyValueIterableView(err_attrs),
                  ctx);
   }
+}
+
+void AttemptMetrics::RecordRetry(
+    RetryLabels const& labels,
+    opentelemetry::context::Context const& ctx) const {
+  if (!retries_) return;
+  std::array<Attr, 8> const attrs{{
+      {"gcp.client.version", ToNostd(client_version_)},
+      {"gcp.client.artifact",
+       opentelemetry::nostd::string_view("google-cloud-cpp")},
+      {"gcp.client.service", opentelemetry::nostd::string_view("storage")},
+      {"server.address", ToNostd(server_address_)},
+      {"rpc.system.name", ToNostd(labels.rpc_system)},
+      {"gcp.storage.operation", ToNostd(labels.operation)},
+      {"error.type", ToNostd(labels.error_type)},
+      {"network.path", ToNostd(labels.network_path)},
+  }};
+  retries_->Add(std::uint64_t{1},
+                opentelemetry::common::MakeKeyValueIterableView(attrs), ctx);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
