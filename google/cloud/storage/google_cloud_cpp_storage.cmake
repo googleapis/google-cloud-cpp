@@ -69,6 +69,8 @@ add_library(
     include_folders_as_prefixes.h
     internal/attempt_metrics.cc
     internal/attempt_metrics.h
+    internal/attempt_timing_metrics.cc
+    internal/attempt_timing_metrics.h
     internal/base64.cc
     internal/base64.h
     internal/binary_data_as_debug_string.h
@@ -442,6 +444,7 @@ if (BUILD_TESTING)
         hmac_key_metadata_test.cc
         idempotency_policy_test.cc
         internal/attempt_metrics_test.cc
+        internal/attempt_timing_metrics_test.cc
         internal/base64_test.cc
         internal/bucket_acl_requests_test.cc
         internal/bucket_metadata_cache_test.cc
