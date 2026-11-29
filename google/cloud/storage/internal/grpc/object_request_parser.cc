@@ -240,8 +240,9 @@ Status PatchRetention(Object& o, nlohmann::json const& p) {
   StatusOr<std::chrono::system_clock::time_point> ts =
       storage::internal::ParseTimestampField(p, "retainUntilTime");
   if (!ts) return std::move(ts).status();
-  return SetRetention(
-      o, storage::ObjectRetention{p.value("mode", std::string{}), *ts});
+  StatusOr<std::string> mode = storage::internal::ParseStringField(p, "mode");
+  if (!mode) return std::move(mode).status();
+  return SetRetention(o, storage::ObjectRetention{*std::move(mode), *ts});
 }
 
 template <typename Request>

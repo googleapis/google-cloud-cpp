@@ -312,7 +312,7 @@ TEST(GrpcClientFromProto, ObjectRetentionRoundtrip) {
        )pb",
        storage::ObjectRetention{}},
   };
-  for (auto const& test : cases) {
+  for (TestCase const& test : cases) {
     SCOPED_TRACE(absl::StrCat("Testing with text_proto=", test.text_proto));
     google::storage::v2::Object::Retention start;
     ASSERT_TRUE(
