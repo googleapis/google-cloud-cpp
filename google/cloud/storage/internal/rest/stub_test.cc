@@ -1043,31 +1043,45 @@ TEST(RestStubTest, QueryResumableUploadRejectsMismatchedSessionUrlOrigin) {
   auto tested = std::make_unique<RestStub>(stub_options, mock, mock);
   static constexpr char kNulUrl[] =
       "https://storage.googleapis.com/upload\0extra";
-  std::string const invalid_urls[] = {
-      "https://other.example/upload/storage/v1/b/bucket/o?upload_id=abc",
-      "http://storage.googleapis.com/upload/storage/v1/b/bucket/o?upload_id=1",
-      "HTTP://storage.googleapis.com/upload/storage/v1/b/bucket/o?upload_id=1",
-      "https://storage.googleapis.com:8443/upload/storage/v1/b/bucket/o",
-      "https://storage.googleapis.com:0/upload",
-      "https://storage.googleapis.com:65536/upload",
-      "https://storage.googleapis.com:abc/upload",
-      "https://:443/upload",
-      "https://storage.googleapis.com@other.example/upload",
-      "https://storage.googleapis.com.other.example/upload",
-      R"(https://storage.googleapis.com\@other.example/upload)",
-      "//other.example/upload",
-      "ftp://other.example/upload",
-      "https://storage.googleapis.com/upload\r\n",
-      std::string(kNulUrl, sizeof(kNulUrl) - 1),
-      "https://storage.googleapis.com:/upload",
-      "https://[::1:8080/upload",
+  struct RejectCase {
+    std::string url;
+    std::string message;
   };
-  for (std::string const& url : invalid_urls) {
-    SCOPED_TRACE("Testing URL: " + url);
+  RejectCase const cases[] = {
+      {"https://other.example/upload/storage/v1/b/bucket/o?upload_id=abc",
+       "does not match"},
+      {"http://storage.googleapis.com/upload/storage/v1/b/bucket/o?upload_id=1",
+       "does not match"},
+      {"HTTP://storage.googleapis.com/upload/storage/v1/b/bucket/o?upload_id=1",
+       "does not match"},
+      {"https://storage.googleapis.com:8443/upload/storage/v1/b/bucket/o",
+       "does not match"},
+      {"https://storage.googleapis.com.other.example/upload", "does not match"},
+      {"https://storage.googleapis.com:0/upload", "malformed"},
+      {"https://storage.googleapis.com:65979/upload", "malformed"},
+      {"https://storage.googleapis.com:abc/upload", "malformed"},
+      {"https://storage.googleapis.com:/upload", "malformed"},
+      {"https://:443/upload", "malformed"},
+      {"https:///upload", "malformed"},
+      {"https://storage.googleapis.com@other.example/upload", "malformed"},
+      {R"(https://storage.googleapis.com\@other.example/upload)", "malformed"},
+      {"https://[::1:8080/upload", "malformed"},
+      {"https://[[::1]/upload", "malformed"},
+      {"https://[::1]extra/upload", "malformed"},
+      {"https://[::1]:abc/upload", "malformed"},
+      {"https://storage.googleapis.com]/upload", "malformed"},
+      {"//other.example/upload", "protocol-relative"},
+      {"ftp://other.example/upload", "unsupported scheme"},
+      {"https://storage.googleapis.com/upload\r\n", "line break"},
+      {std::string(kNulUrl, sizeof(kNulUrl) - 1), "line break"},
+  };
+  for (RejectCase const& test_case : cases) {
+    SCOPED_TRACE("Testing URL: " + test_case.url);
     RestContext context = TestContext();
-    EXPECT_THAT(tested->QueryResumableUpload(context, TestOptions(),
-                                             QueryResumableUploadRequest(url)),
-                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_THAT(
+        tested->QueryResumableUpload(
+            context, TestOptions(), QueryResumableUploadRequest(test_case.url)),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(test_case.message)));
   }
 
   // Absolute URLs are rejected when no REST endpoint is configured.
@@ -1186,6 +1200,8 @@ TEST(RestStubTest, ResumableUploadAcceptsMatchingSessionUrlOrigins) {
        "http://localhost:8080/upload/storage/v1/b/bucket/o"},
       {Options{}.set<RestEndpointOption>("http://[::1]:8080"),
        "http://[::1]:8080", "http://[::1]:8080/upload/storage/v1/b/bucket/o"},
+      {Options{}.set<RestEndpointOption>("http://[::1]"), "http://[::1]",
+       "http://[::1]/upload/storage/v1/b/bucket/o"},
       {Options{}.set<RestEndpointOption>("https://storage.my-ud.net"),
        "https://storage.my-ud.net",
        "https://storage.my-ud.net/upload/storage/v1/b/bucket/o"},

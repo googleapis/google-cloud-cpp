@@ -38,6 +38,8 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <sstream>
@@ -164,78 +166,102 @@ std::optional<std::uint16_t> ParsePort(std::string_view port_str) {
   return static_cast<std::uint16_t>(value);
 }
 
-// Parses an http:// or https:// URL into its normalized (scheme, host, port).
-std::optional<ParsedOrigin> ParseOrigin(std::string_view url) {
+struct ParsedScheme {
   std::string_view scheme;
-  std::uint16_t port = 0;
+  std::uint16_t default_port = 0;
   std::string_view rest;
+};
+
+struct ParsedHostPort {
+  std::string_view host;
+  std::uint16_t port = 0;
+};
+
+std::optional<ParsedScheme> ParseSchemeAndRest(std::string_view url) {
   if (absl::StartsWithIgnoreCase(url, "https://")) {
-    scheme = "https";
-    port = 443;
-    rest = url.substr(8);
-  } else if (absl::StartsWithIgnoreCase(url, "http://")) {
-    scheme = "http";
-    port = 80;
-    rest = url.substr(7);
-  } else {
+    return ParsedScheme{"https", 443, url.substr(8)};
+  }
+  if (absl::StartsWithIgnoreCase(url, "http://")) {
+    return ParsedScheme{"http", 80, url.substr(7)};
+  }
+  return std::nullopt;
+}
+
+bool HasInvalidAuthorityChars(std::string_view authority) {
+  return std::any_of(authority.begin(), authority.end(), [](unsigned char ch) {
+    return ch <= 0x20 || ch == 0x7f || ch == '@' || ch == '\\';
+  });
+}
+
+std::optional<ParsedHostPort> ParseBracketedAuthority(
+    std::string_view authority, std::uint16_t default_port) {
+  std::size_t const close_bracket = authority.find(']');
+  if (close_bracket == std::string_view::npos || close_bracket <= 1) {
     return std::nullopt;
   }
-
-  std::size_t const authority_end = rest.find_first_of("/?#");
-  std::string_view const authority = rest.substr(0, authority_end);
-  if (authority.empty()) return std::nullopt;
-
-  for (unsigned char const ch : authority) {
-    if (ch <= 0x20 || ch == 0x7f || ch == '@' || ch == '\\') {
-      return std::nullopt;
-    }
+  std::string_view const host = authority.substr(0, close_bracket + 1);
+  if (absl::StrContains(host.substr(1, host.size() - 2), '[')) {
+    return std::nullopt;
   }
+  std::string_view const suffix = authority.substr(close_bracket + 1);
+  if (suffix.empty()) return ParsedHostPort{host, default_port};
+  if (suffix.front() != ':') return std::nullopt;
+  std::optional<std::uint16_t> port = ParsePort(suffix.substr(1));
+  if (!port) return std::nullopt;
+  return ParsedHostPort{host, *port};
+}
 
-  if (authority.front() == '[') {
-    std::size_t const close_bracket = authority.find(']');
-    if (close_bracket == std::string_view::npos || close_bracket <= 1) {
-      return std::nullopt;
-    }
-    std::string_view const host_view = authority.substr(0, close_bracket + 1);
-    if (host_view.substr(1, host_view.size() - 2).find('[') !=
-        std::string_view::npos) {
-      return std::nullopt;
-    }
-    std::string_view const suffix = authority.substr(close_bracket + 1);
-    if (!suffix.empty()) {
-      if (suffix.front() != ':') return std::nullopt;
-      std::optional<std::uint16_t> parsed_port = ParsePort(suffix.substr(1));
-      if (!parsed_port) return std::nullopt;
-      port = *parsed_port;
-    }
-    return ParsedOrigin{scheme, absl::AsciiStrToLower(host_view), port};
-  }
-
-  if (authority.find('[') != std::string_view::npos ||
-      authority.find(']') != std::string_view::npos) {
+std::optional<ParsedHostPort> ParseUnbracketedAuthority(
+    std::string_view authority, std::uint16_t default_port) {
+  if (absl::StrContains(authority, '[') || absl::StrContains(authority, ']')) {
     return std::nullopt;
   }
   std::size_t const colon = authority.find(':');
-  std::string_view host_view = authority;
-  if (colon != std::string_view::npos) {
-    if (authority.find(':', colon + 1) != std::string_view::npos) {
-      return std::nullopt;
-    }
-    host_view = authority.substr(0, colon);
-    std::optional<std::uint16_t> parsed_port =
-        ParsePort(authority.substr(colon + 1));
-    if (!parsed_port) return std::nullopt;
-    port = *parsed_port;
+  std::string_view const host =
+      colon == std::string_view::npos ? authority : authority.substr(0, colon);
+  if (host.empty()) return std::nullopt;
+  if (colon == std::string_view::npos) {
+    return ParsedHostPort{host, default_port};
   }
-  if (host_view.empty()) return std::nullopt;
-  return ParsedOrigin{scheme, absl::AsciiStrToLower(host_view), port};
+  std::optional<std::uint16_t> port = ParsePort(authority.substr(colon + 1));
+  if (!port) return std::nullopt;
+  return ParsedHostPort{host, *port};
+}
+
+// Parses an http:// or https:// URL into its normalized (scheme, host, port).
+std::optional<ParsedOrigin> ParseOrigin(std::string_view url) {
+  std::optional<ParsedScheme> parsed_scheme = ParseSchemeAndRest(url);
+  if (!parsed_scheme) return std::nullopt;
+
+  std::size_t const authority_end = parsed_scheme->rest.find_first_of("/?#");
+  std::string_view const authority =
+      parsed_scheme->rest.substr(0, authority_end);
+  if (authority.empty() || HasInvalidAuthorityChars(authority)) {
+    return std::nullopt;
+  }
+
+  std::optional<ParsedHostPort> host_port =
+      authority.front() == '['
+          ? ParseBracketedAuthority(authority, parsed_scheme->default_port)
+          : ParseUnbracketedAuthority(authority, parsed_scheme->default_port);
+  if (!host_port) return std::nullopt;
+
+  return ParsedOrigin{parsed_scheme->scheme,
+                      absl::AsciiStrToLower(host_port->host), host_port->port};
 }
 
 bool HasLineBreakOrNul(std::string_view url) {
-  for (unsigned char const ch : url) {
-    if (ch == '\r' || ch == '\n' || ch == '\0') return true;
+  return std::any_of(url.begin(), url.end(), [](unsigned char ch) {
+    return ch == '\r' || ch == '\n' || ch == '\0';
+  });
+}
+
+std::string EffectiveStorageAuthority(Options const& options) {
+  Options const resolved_options = RestStub::ResolveStorageAuthority(options);
+  if (resolved_options.has<AuthorityOption>()) {
+    return resolved_options.get<AuthorityOption>();
   }
-  return false;
+  return {};
 }
 
 // Validates that an absolute resumable upload session URL matches the
@@ -253,12 +279,10 @@ Status ValidateUploadSessionUrl(std::string_view upload_session_url,
         "upload session URL must not use a protocol-relative authority",
         GCP_ERROR_INFO());
   }
-  if (!absl::StartsWithIgnoreCase(upload_session_url, "http://") &&
-      !absl::StartsWithIgnoreCase(upload_session_url, "https://")) {
+  if (!ParseSchemeAndRest(upload_session_url)) {
     std::size_t const scheme_sep = upload_session_url.find("://");
     std::size_t const delim = upload_session_url.find_first_of("/?#");
-    if (scheme_sep != std::string_view::npos &&
-        (delim == std::string_view::npos || scheme_sep < delim)) {
+    if (scheme_sep != std::string_view::npos && scheme_sep < delim) {
       return google::cloud::internal::InvalidArgumentError(
           "upload session URL uses an unsupported scheme", GCP_ERROR_INFO());
     }
@@ -271,8 +295,8 @@ Status ValidateUploadSessionUrl(std::string_view upload_session_url,
         "malformed upload session URL", GCP_ERROR_INFO());
   }
 
-  std::string const endpoint = RestEndpoint(options);
-  std::optional<ParsedOrigin> endpoint_origin = ParseOrigin(endpoint);
+  std::optional<ParsedOrigin> endpoint_origin =
+      ParseOrigin(RestEndpoint(options));
   if (!endpoint_origin) {
     return google::cloud::internal::InvalidArgumentError(
         "upload session URL cannot be validated without a valid REST endpoint",
@@ -280,16 +304,7 @@ Status ValidateUploadSessionUrl(std::string_view upload_session_url,
   }
   if (*session_origin == *endpoint_origin) return Status{};
 
-  std::string authority;
-  if (options.has<AuthorityOption>()) {
-    authority = options.get<AuthorityOption>();
-  } else {
-    Options const resolved_options = RestStub::ResolveStorageAuthority(
-        Options{}.set<RestEndpointOption>(endpoint));
-    if (resolved_options.has<AuthorityOption>()) {
-      authority = resolved_options.get<AuthorityOption>();
-    }
-  }
+  std::string const authority = EffectiveStorageAuthority(options);
   if (!authority.empty()) {
     std::optional<ParsedOrigin> authority_origin =
         ParseOrigin(absl::StrCat(endpoint_origin->scheme, "://", authority));
