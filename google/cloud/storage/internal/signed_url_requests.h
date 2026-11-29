@@ -94,6 +94,8 @@ class SignUrlRequestCommon {
    */
   std::vector<std::string> ObjectNameParts() const;
 
+  Status Validate() const;
+
  private:
   std::string verb_;
   std::string bucket_name_;
@@ -147,6 +149,8 @@ class V2SignUrlRequest {
 
   /// Creates the string to be signed.
   std::string StringToSign() const;
+
+  Status Validate() const;
 
   template <typename H, typename... T>
   V2SignUrlRequest& set_multiple_options(H&& h, T&&... tail) {

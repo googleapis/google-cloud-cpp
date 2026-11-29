@@ -17,6 +17,7 @@
 #include "google/cloud/internal/format_time_point.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/sha256_hash.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include <algorithm>
@@ -53,6 +54,14 @@ void SignUrlRequestCommon::SetOption(AddExtensionHeaderOption const& o) {
 
 std::vector<std::string> SignUrlRequestCommon::ObjectNameParts() const {
   return absl::StrSplit(object_name(), '/');
+}
+
+Status SignUrlRequestCommon::Validate() const {
+  if (absl::StrContains(bucket_name_, '/')) {
+    return google::cloud::internal::InvalidArgumentError(
+        "bucket name cannot contain '/'", GCP_ERROR_INFO());
+  }
+  return Status();
 }
 
 std::vector<std::string> V4SignUrlRequest::ObjectNameParts() const {
@@ -102,6 +111,8 @@ std::string V2SignUrlRequest::StringToSign() const {
 
   return std::move(os).str();
 }
+
+Status V2SignUrlRequest::Validate() const { return common_request_.Validate(); }
 
 std::ostream& operator<<(std::ostream& os, V2SignUrlRequest const& r) {
   return os << "SingUrlRequest={" << r.endpoint_authority() << ","
@@ -210,6 +221,8 @@ std::string V4SignUrlRequest::StringToSign(std::string const& client_id) const {
 }
 
 Status V4SignUrlRequest::Validate() {
+  Status status = common_request_.Validate();
+  if (!status.ok()) return status;
   if (virtual_host_name_ && domain_named_bucket_) {
     return google::cloud::internal::InvalidArgumentError(
         "VirtualHostname and BucketBoundHostname cannot be specified "

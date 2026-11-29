@@ -399,6 +399,26 @@ TEST_F(CreateSignedUrlTest, V4SignRemoteNoSigningEmail) {
                                HasSubstr("signing account cannot be empty")));
 }
 
+TEST_F(CreateSignedUrlTest, CreateV2SignedUrlValidatesBucketName) {
+  Client client(Options{}.set<UnifiedCredentialsOption>(
+      MakeServiceAccountCredentials(kJsonKeyfileContents)));
+
+  StatusOr<std::string> actual =
+      client.CreateV2SignedUrl("GET", "test-bucket/subpath", "test-object");
+  EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
+                               HasSubstr("bucket name cannot contain '/'")));
+}
+
+TEST_F(CreateSignedUrlTest, CreateV4SignedUrlValidatesBucketName) {
+  Client client(Options{}.set<UnifiedCredentialsOption>(
+      MakeServiceAccountCredentials(kJsonKeyfileContentsForV4)));
+
+  StatusOr<std::string> actual =
+      client.CreateV4SignedUrl("GET", "test-bucket/subpath", "test-object");
+  EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
+                               HasSubstr("bucket name cannot contain '/'")));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage
