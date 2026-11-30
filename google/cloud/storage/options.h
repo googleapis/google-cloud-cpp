@@ -161,7 +161,7 @@ struct ReadHedgeDelayOption {
  * initial stream open is raced; subsequent reads and stream resumes are not
  * hedged.
  *
- * The default is 2. Set to 0 to disable hedging even when
+ * The default is 1. Set to 0 to disable hedging even when
  * `EnableReadHedgingOption` is set.
  *
  * @ingroup storage-options
