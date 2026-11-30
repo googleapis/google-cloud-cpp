@@ -33,7 +33,6 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 /// Labels for recording time-to-first-byte (`gcp.storage.client.ttfb`).
 struct TtfbLabels {
-  std::string_view rpc_system;
   std::string_view operation;
   std::string_view network_path;
 };
@@ -42,7 +41,7 @@ struct TtfbLabels {
 /// (`rpc.client.call.duration`).
 struct RpcCallDurationLabels {
   std::string_view rpc_method;
-  std::string_view status_code;
+  std::string_view rpc_status_code;
   std::string_view error_type;
   std::string_view network_path;
 };
@@ -57,15 +56,33 @@ class AttemptTimingMetrics {
           opentelemetry::metrics::MeterProvider> const& provider,
       std::string server_address);
 
-  void RecordTtfb(TtfbLabels const& labels,
-                  std::chrono::steady_clock::duration elapsed,
-                  opentelemetry::context::Context const& ctx) const;
+  /// Records client-observed TTFB for a gRPC attempt that received a server
+  /// response (not called for pre-response failures). For reads and unary
+  /// RPCs, @p elapsed starts at attempt invocation and ends at the first
+  /// response message; for writes, @p elapsed starts when the client flushes
+  /// or finishes sending the request and ends at the first server response.
+  void RecordGrpcTtfb(TtfbLabels const& labels,
+                      std::chrono::steady_clock::duration elapsed,
+                      opentelemetry::context::Context const& ctx) const;
+
+  /// Records client-observed TTFB for an HTTP attempt that received a server
+  /// response (not called for pre-response failures). For reads and metadata
+  /// requests, @p elapsed starts at attempt start and ends at the first
+  /// response byte; for writes, @p elapsed starts when the client finishes
+  /// sending the request and ends at the first response byte.
+  void RecordHttpTtfb(TtfbLabels const& labels,
+                      std::chrono::steady_clock::duration elapsed,
+                      opentelemetry::context::Context const& ctx) const;
 
   void RecordRpcCallDuration(RpcCallDurationLabels const& labels,
                              std::chrono::steady_clock::duration elapsed,
                              opentelemetry::context::Context const& ctx) const;
 
  private:
+  void RecordTtfbImpl(std::string_view rpc_system, TtfbLabels const& labels,
+                      std::chrono::steady_clock::duration elapsed,
+                      opentelemetry::context::Context const& ctx) const;
+
   std::string client_version_;
   std::string server_address_;
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> meter_;

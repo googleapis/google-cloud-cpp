@@ -64,14 +64,30 @@ AttemptTimingMetrics::AttemptTimingMetrics(
       provider->GetMeter(kStorageMeterName, google::cloud::version_string());
   if (!meter_) return;
   ttfb_ = meter_->CreateDoubleHistogram(
-      ToNostd(kTtfbMetric), "Time to first byte of a Storage response.", "s");
+      ToNostd(kTtfbMetric),
+      "Client-observed time to first response byte or ack for attempts that "
+      "received a Storage server response.",
+      "s");
   rpc_call_duration_ =
       meter_->CreateDoubleHistogram(ToNostd(kRpcCallDurationMetric),
                                     "Duration of a single gRPC attempt.", "s");
 }
 
-void AttemptTimingMetrics::RecordTtfb(
+void AttemptTimingMetrics::RecordGrpcTtfb(
     TtfbLabels const& labels, std::chrono::steady_clock::duration elapsed,
+    opentelemetry::context::Context const& ctx) const {
+  RecordTtfbImpl("grpc", labels, elapsed, ctx);
+}
+
+void AttemptTimingMetrics::RecordHttpTtfb(
+    TtfbLabels const& labels, std::chrono::steady_clock::duration elapsed,
+    opentelemetry::context::Context const& ctx) const {
+  RecordTtfbImpl("http", labels, elapsed, ctx);
+}
+
+void AttemptTimingMetrics::RecordTtfbImpl(
+    std::string_view rpc_system, TtfbLabels const& labels,
+    std::chrono::steady_clock::duration elapsed,
     opentelemetry::context::Context const& ctx) const {
   if (!ttfb_) return;
   std::array<Attr, 7> const attrs{{
@@ -80,7 +96,7 @@ void AttemptTimingMetrics::RecordTtfb(
        opentelemetry::nostd::string_view("google-cloud-cpp")},
       {"gcp.client.service", opentelemetry::nostd::string_view("storage")},
       {"server.address", ToNostd(server_address_)},
-      {"rpc.system.name", ToNostd(labels.rpc_system)},
+      {"rpc.system.name", ToNostd(rpc_system)},
       {"gcp.storage.operation", ToNostd(labels.operation)},
       {"network.path", ToNostd(labels.network_path)},
   }};
@@ -101,7 +117,7 @@ void AttemptTimingMetrics::RecordRpcCallDuration(
       {"server.address", ToNostd(server_address_)},
       {"rpc.system.name", opentelemetry::nostd::string_view("grpc")},
       {"rpc.method", ToNostd(labels.rpc_method)},
-      {"rpc.response.status_code", ToNostd(labels.status_code)},
+      {"rpc.response.status_code", ToNostd(labels.rpc_status_code)},
       {"error.type", ToNostd(labels.error_type)},
       {"network.path", ToNostd(labels.network_path)},
   }};

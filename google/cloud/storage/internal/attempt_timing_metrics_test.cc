@@ -86,7 +86,8 @@ MakeProvider(opentelemetry::nostd::shared_ptr<MockMeter> const& meter) {
 }
 
 TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
-  std::map<std::string, std::string> ttfb_attrs;
+  std::map<std::string, std::string> http_ttfb_attrs;
+  std::map<std::string, std::string> grpc_ttfb_attrs;
   auto ttfb = std::make_unique<MockHistogram<double>>();
   EXPECT_CALL(*ttfb, Record(DoubleEq(0.125), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
@@ -96,7 +97,12 @@ TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        ttfb_attrs = ExtractStringAttrs(kv);
+        http_ttfb_attrs = ExtractStringAttrs(kv);
+      });
+  EXPECT_CALL(*ttfb, Record(DoubleEq(0.25), _, _))
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const&) {
+        grpc_ttfb_attrs = ExtractStringAttrs(kv);
       });
 
   std::map<std::string, std::string> rpc_attrs;
@@ -145,8 +151,10 @@ TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
       "private.googleapis.com");
 
   opentelemetry::context::Context const ctx("trace_marker", std::int64_t{42});
-  metrics.RecordTtfb({"http", "ReadObject", "cloudpath"},
-                     std::chrono::milliseconds(125), ctx);
+  metrics.RecordHttpTtfb({"ReadObject", "cloudpath"},
+                         std::chrono::milliseconds(125), ctx);
+  metrics.RecordGrpcTtfb({"WriteObject", "directpath"},
+                         std::chrono::milliseconds(250), ctx);
   metrics.RecordRpcCallDuration({"google.storage.v2.Storage/ReadObject",
                                  "CANCELLED", "TIMEOUT", "directpath"},
                                 std::chrono::milliseconds(500), ctx);
@@ -156,14 +164,25 @@ TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
       std::to_string(google::cloud::version_minor()) + "." +
       std::to_string(google::cloud::version_patch());
 
-  EXPECT_THAT(ttfb_attrs, UnorderedElementsAre(
-                              Pair("gcp.client.version", expected_version),
-                              Pair("gcp.client.artifact", "google-cloud-cpp"),
-                              Pair("gcp.client.service", "storage"),
-                              Pair("server.address", "private.googleapis.com"),
-                              Pair("rpc.system.name", "http"),
-                              Pair("gcp.storage.operation", "ReadObject"),
-                              Pair("network.path", "cloudpath")));
+  EXPECT_THAT(
+      http_ttfb_attrs,
+      UnorderedElementsAre(Pair("gcp.client.version", expected_version),
+                           Pair("gcp.client.artifact", "google-cloud-cpp"),
+                           Pair("gcp.client.service", "storage"),
+                           Pair("server.address", "private.googleapis.com"),
+                           Pair("rpc.system.name", "http"),
+                           Pair("gcp.storage.operation", "ReadObject"),
+                           Pair("network.path", "cloudpath")));
+
+  EXPECT_THAT(
+      grpc_ttfb_attrs,
+      UnorderedElementsAre(Pair("gcp.client.version", expected_version),
+                           Pair("gcp.client.artifact", "google-cloud-cpp"),
+                           Pair("gcp.client.service", "storage"),
+                           Pair("server.address", "private.googleapis.com"),
+                           Pair("rpc.system.name", "grpc"),
+                           Pair("gcp.storage.operation", "WriteObject"),
+                           Pair("network.path", "directpath")));
 
   EXPECT_THAT(
       rpc_attrs,
@@ -196,10 +215,10 @@ TEST(AttemptTimingMetricsTest, ClampsNegativeAndRecordsZeroDurations) {
 
   AttemptTimingMetrics metrics(MakeProvider(meter), "storage.googleapis.com");
   opentelemetry::context::Context const ctx;
-  metrics.RecordTtfb({"http", "ReadObject", "cloudpath"},
-                     std::chrono::milliseconds(-5), ctx);
-  metrics.RecordTtfb({"http", "ReadObject", "cloudpath"},
-                     std::chrono::milliseconds(0), ctx);
+  metrics.RecordHttpTtfb({"ReadObject", "cloudpath"},
+                         std::chrono::milliseconds(-5), ctx);
+  metrics.RecordGrpcTtfb({"ReadObject", "directpath"},
+                         std::chrono::milliseconds(0), ctx);
   metrics.RecordRpcCallDuration(
       {"google.storage.v2.Storage/GetObject", "OK", "OK", "cloudpath"},
       std::chrono::milliseconds(-10), ctx);
@@ -211,8 +230,10 @@ TEST(AttemptTimingMetricsTest, ClampsNegativeAndRecordsZeroDurations) {
 TEST(AttemptTimingMetricsTest, NullProviderAndNullMeterAreNoOps) {
   AttemptTimingMetrics null_provider(nullptr, "storage.googleapis.com");
   opentelemetry::context::Context const ctx;
-  null_provider.RecordTtfb({"grpc", "ReadObject", "cloudpath"},
-                           std::chrono::milliseconds(10), ctx);
+  null_provider.RecordGrpcTtfb({"ReadObject", "cloudpath"},
+                               std::chrono::milliseconds(10), ctx);
+  null_provider.RecordHttpTtfb({"ReadObject", "cloudpath"},
+                               std::chrono::milliseconds(10), ctx);
   null_provider.RecordRpcCallDuration(
       {"google.storage.v2.Storage/ReadObject", "OK", "OK", "cloudpath"},
       std::chrono::milliseconds(10), ctx);
@@ -225,8 +246,10 @@ TEST(AttemptTimingMetricsTest, NullProviderAndNullMeterAreNoOps) {
       opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
           provider),
       "storage.googleapis.com");
-  null_meter.RecordTtfb({"grpc", "ReadObject", "cloudpath"},
-                        std::chrono::milliseconds(10), ctx);
+  null_meter.RecordGrpcTtfb({"ReadObject", "cloudpath"},
+                            std::chrono::milliseconds(10), ctx);
+  null_meter.RecordHttpTtfb({"ReadObject", "cloudpath"},
+                            std::chrono::milliseconds(10), ctx);
   null_meter.RecordRpcCallDuration(
       {"google.storage.v2.Storage/ReadObject", "OK", "OK", "cloudpath"},
       std::chrono::milliseconds(10), ctx);
@@ -243,8 +266,8 @@ TEST(AttemptTimingMetricsTest, NullAndPartialInstrumentsAreSafe) {
       .WillOnce(Return(ByMove(HistPtr{})));
   AttemptTimingMetrics both_null(MakeProvider(empty_meter),
                                  "storage.googleapis.com");
-  both_null.RecordTtfb({"grpc", "ReadObject", "cloudpath"},
-                       std::chrono::milliseconds(5), ctx);
+  both_null.RecordGrpcTtfb({"ReadObject", "cloudpath"},
+                           std::chrono::milliseconds(5), ctx);
   both_null.RecordRpcCallDuration(
       {"google.storage.v2.Storage/ReadObject", "OK", "OK", "cloudpath"},
       std::chrono::milliseconds(5), ctx);
@@ -262,8 +285,8 @@ TEST(AttemptTimingMetricsTest, NullAndPartialInstrumentsAreSafe) {
       .WillOnce(Return(ByMove(HistPtr{})));
   AttemptTimingMetrics ttfb_only(MakeProvider(ttfb_only_meter),
                                  "storage.googleapis.com");
-  ttfb_only.RecordTtfb({"grpc", "ReadObject", "cloudpath"},
-                       std::chrono::milliseconds(10), ctx);
+  ttfb_only.RecordGrpcTtfb({"ReadObject", "cloudpath"},
+                           std::chrono::milliseconds(10), ctx);
   ttfb_only.RecordRpcCallDuration(
       {"google.storage.v2.Storage/ReadObject", "OK", "OK", "cloudpath"},
       std::chrono::milliseconds(10), ctx);
@@ -281,8 +304,8 @@ TEST(AttemptTimingMetricsTest, NullAndPartialInstrumentsAreSafe) {
       .WillOnce(Return(ByMove(HistPtr(rpc.release()))));
   AttemptTimingMetrics rpc_only(MakeProvider(rpc_only_meter),
                                 "storage.googleapis.com");
-  rpc_only.RecordTtfb({"grpc", "ReadObject", "cloudpath"},
-                      std::chrono::milliseconds(20), ctx);
+  rpc_only.RecordGrpcTtfb({"ReadObject", "cloudpath"},
+                          std::chrono::milliseconds(20), ctx);
   rpc_only.RecordRpcCallDuration(
       {"google.storage.v2.Storage/ReadObject", "OK", "OK", "cloudpath"},
       std::chrono::milliseconds(20), ctx);
