@@ -34,15 +34,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Labels for recording a failed attempt that did not reach the server
 /// (`gcp.storage.client.server.unreached`).
 struct ServerUnreachedLabels {
-  std::string_view rpc_system;
   std::string_view operation;
-  std::string_view network_path;
   std::string_view error_type;
+  std::string_view network_path;
 };
 
 /// Thread-safe recorder for the `gcp.storage.client.server.unreached`
-/// OpenTelemetry Storage counter. `rpc_system` is supplied per call so a
-/// single instance can be shared across gRPC and REST transports.
+/// OpenTelemetry Storage counter. A single instance can be shared across gRPC
+/// and HTTP transports via `RecordGrpcServerUnreached` and
+/// `RecordHttpServerUnreached`.
 /// When constructed with a null provider, all methods are no-ops.
 class ServerUnreachedMetrics {
  public:
@@ -51,10 +51,33 @@ class ServerUnreachedMetrics {
           opentelemetry::metrics::MeterProvider> const& provider,
       std::string server_address);
 
-  void RecordServerUnreached(ServerUnreachedLabels const& labels,
-                             opentelemetry::context::Context const& ctx) const;
+  /// Records a failed gRPC attempt (`rpc.system.name = "grpc"`) that is
+  /// positively proven not to have reached Google Cloud Storage (no server
+  /// response headers or trailers were received and the failure is a proven
+  /// pre-response error such as `DNS_FAILURE`, `TLS_FAILURE`,
+  /// `CONNECTION_ERROR`, or `AUTHENTICATION_ERROR`). Callers must not invoke
+  /// this for ambiguous client-side aborts such as `TIMEOUT`,
+  /// `DEADLINE_EXCEEDED`, or `CANCELLED`.
+  void RecordGrpcServerUnreached(
+      ServerUnreachedLabels const& labels,
+      opentelemetry::context::Context const& ctx) const;
+
+  /// Records a failed HTTP attempt (`rpc.system.name = "http"`) that is
+  /// positively proven not to have reached Google Cloud Storage (no server
+  /// response headers were received and the failure is a proven pre-response
+  /// error such as `DNS_FAILURE`, `TLS_FAILURE`, `CONNECTION_ERROR`, or
+  /// `AUTHENTICATION_ERROR`). Callers must not invoke this for ambiguous
+  /// client-side aborts such as `TIMEOUT`, `DEADLINE_EXCEEDED`, or
+  /// `CANCELLED`.
+  void RecordHttpServerUnreached(
+      ServerUnreachedLabels const& labels,
+      opentelemetry::context::Context const& ctx) const;
 
  private:
+  void RecordServerUnreachedImpl(
+      std::string_view rpc_system, ServerUnreachedLabels const& labels,
+      opentelemetry::context::Context const& ctx) const;
+
   std::string client_version_;
   std::string server_address_;
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> meter_;

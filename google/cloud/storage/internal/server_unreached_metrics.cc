@@ -58,12 +58,26 @@ ServerUnreachedMetrics::ServerUnreachedMetrics(
   if (!meter_) return;
   server_unreached_ = meter_->CreateUInt64Counter(
       ToNostd(kServerUnreachedMetric),
-      "Number of failed requests that did not reach Google Cloud Storage.",
+      "Number of failed attempts proven not to have reached Google Cloud "
+      "Storage (pre-response failures such as DNS, TLS, connection, or auth "
+      "errors; excludes ambiguous aborts like timeouts or cancellations).",
       "{request}");
 }
 
-void ServerUnreachedMetrics::RecordServerUnreached(
+void ServerUnreachedMetrics::RecordGrpcServerUnreached(
     ServerUnreachedLabels const& labels,
+    opentelemetry::context::Context const& ctx) const {
+  RecordServerUnreachedImpl("grpc", labels, ctx);
+}
+
+void ServerUnreachedMetrics::RecordHttpServerUnreached(
+    ServerUnreachedLabels const& labels,
+    opentelemetry::context::Context const& ctx) const {
+  RecordServerUnreachedImpl("http", labels, ctx);
+}
+
+void ServerUnreachedMetrics::RecordServerUnreachedImpl(
+    std::string_view rpc_system, ServerUnreachedLabels const& labels,
     opentelemetry::context::Context const& ctx) const {
   if (!server_unreached_) return;
   std::array<Attr, 8> const attrs{{
@@ -72,10 +86,10 @@ void ServerUnreachedMetrics::RecordServerUnreached(
        opentelemetry::nostd::string_view("google-cloud-cpp")},
       {"gcp.client.service", opentelemetry::nostd::string_view("storage")},
       {"server.address", ToNostd(server_address_)},
-      {"rpc.system.name", ToNostd(labels.rpc_system)},
+      {"rpc.system.name", ToNostd(rpc_system)},
       {"gcp.storage.operation", ToNostd(labels.operation)},
-      {"network.path", ToNostd(labels.network_path)},
       {"error.type", ToNostd(labels.error_type)},
+      {"network.path", ToNostd(labels.network_path)},
   }};
   server_unreached_->Add(std::uint64_t{1},
                          opentelemetry::common::MakeKeyValueIterableView(attrs),
