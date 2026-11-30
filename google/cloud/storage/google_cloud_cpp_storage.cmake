@@ -142,6 +142,8 @@ add_library(
     internal/metadata_parser.h
     internal/metrics_attributes.cc
     internal/metrics_attributes.h
+    internal/metrics_connection.cc
+    internal/metrics_connection.h
     internal/metrics_constants.h
     internal/metrics_error_type.cc
     internal/metrics_error_type.h
@@ -478,6 +480,7 @@ if (BUILD_TESTING)
         internal/md5hash_test.cc
         internal/metadata_parser_test.cc
         internal/metrics_attributes_test.cc
+        internal/metrics_connection_test.cc
         internal/metrics_error_type_test.cc
         internal/notification_requests_test.cc
         internal/object_acl_requests_test.cc
