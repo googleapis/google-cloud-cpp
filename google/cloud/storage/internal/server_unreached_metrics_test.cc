@@ -72,8 +72,9 @@ std::map<std::string, std::string> ExtractStringAttrs(
   return result;
 }
 
-TEST(ServerUnreachedMetricsTest, RecordsServerUnreachedWithAttributes) {
-  std::map<std::string, std::string> recorded_attrs;
+TEST(ServerUnreachedMetricsTest, RecordsHttpAndGrpcServerUnreached) {
+  std::map<std::string, std::string> http_attrs;
+  std::map<std::string, std::string> grpc_attrs;
   auto counter = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*counter, Add(std::uint64_t{1}, _, _))
       .WillOnce([&](std::uint64_t,
@@ -84,7 +85,17 @@ TEST(ServerUnreachedMetricsTest, RecordsServerUnreachedWithAttributes) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        recorded_attrs = ExtractStringAttrs(kv);
+        http_attrs = ExtractStringAttrs(kv);
+      })
+      .WillOnce([&](std::uint64_t,
+                    opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        opentelemetry::context::ContextValue const val =
+            ctx.GetValue("trace_marker");
+        auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
+        ASSERT_NE(marker, nullptr);
+        EXPECT_EQ(*marker, 99);
+        grpc_attrs = ExtractStringAttrs(kv);
       });
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
@@ -117,25 +128,40 @@ TEST(ServerUnreachedMetricsTest, RecordsServerUnreachedWithAttributes) {
           provider),
       "private.googleapis.com");
 
-  opentelemetry::context::Context const ctx("trace_marker", std::int64_t{42});
-  metrics.RecordServerUnreached(
-      {"http", "ReadObject", "cloudpath", "DNS_FAILURE"}, ctx);
+  opentelemetry::context::Context const http_ctx("trace_marker",
+                                                 std::int64_t{42});
+  metrics.RecordHttpServerUnreached({"ReadObject", "DNS_FAILURE", "cloudpath"},
+                                    http_ctx);
+
+  opentelemetry::context::Context const grpc_ctx("trace_marker",
+                                                 std::int64_t{99});
+  metrics.RecordGrpcServerUnreached(
+      {"WriteObject", "CONNECTION_ERROR", "directpath"}, grpc_ctx);
 
   std::string const expected_version =
       std::to_string(google::cloud::version_major()) + "." +
       std::to_string(google::cloud::version_minor()) + "." +
       std::to_string(google::cloud::version_patch());
 
-  EXPECT_THAT(
-      recorded_attrs,
-      UnorderedElementsAre(Pair("gcp.client.version", expected_version),
-                           Pair("gcp.client.artifact", "google-cloud-cpp"),
-                           Pair("gcp.client.service", "storage"),
-                           Pair("server.address", "private.googleapis.com"),
-                           Pair("rpc.system.name", "http"),
-                           Pair("gcp.storage.operation", "ReadObject"),
-                           Pair("network.path", "cloudpath"),
-                           Pair("error.type", "DNS_FAILURE")));
+  EXPECT_THAT(http_attrs, UnorderedElementsAre(
+                              Pair("gcp.client.version", expected_version),
+                              Pair("gcp.client.artifact", "google-cloud-cpp"),
+                              Pair("gcp.client.service", "storage"),
+                              Pair("server.address", "private.googleapis.com"),
+                              Pair("rpc.system.name", "http"),
+                              Pair("gcp.storage.operation", "ReadObject"),
+                              Pair("error.type", "DNS_FAILURE"),
+                              Pair("network.path", "cloudpath")));
+
+  EXPECT_THAT(grpc_attrs, UnorderedElementsAre(
+                              Pair("gcp.client.version", expected_version),
+                              Pair("gcp.client.artifact", "google-cloud-cpp"),
+                              Pair("gcp.client.service", "storage"),
+                              Pair("server.address", "private.googleapis.com"),
+                              Pair("rpc.system.name", "grpc"),
+                              Pair("gcp.storage.operation", "WriteObject"),
+                              Pair("error.type", "CONNECTION_ERROR"),
+                              Pair("network.path", "directpath")));
 }
 
 TEST(ServerUnreachedMetricsTest,
@@ -143,8 +169,10 @@ TEST(ServerUnreachedMetricsTest,
   opentelemetry::context::Context const ctx;
 
   ServerUnreachedMetrics null_provider(nullptr, "storage.googleapis.com");
-  null_provider.RecordServerUnreached(
-      {"grpc", "WriteObject", "directpath", "CONNECTION_ERROR"}, ctx);
+  null_provider.RecordGrpcServerUnreached(
+      {"WriteObject", "CONNECTION_ERROR", "directpath"}, ctx);
+  null_provider.RecordHttpServerUnreached(
+      {"ReadObject", "DNS_FAILURE", "cloudpath"}, ctx);
 
   auto null_meter_provider = std::make_shared<MockMeterProvider>();
   EXPECT_CALL(*null_meter_provider, GetMeter)
@@ -154,8 +182,10 @@ TEST(ServerUnreachedMetricsTest,
       opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
           null_meter_provider),
       "storage.googleapis.com");
-  null_meter.RecordServerUnreached(
-      {"grpc", "WriteObject", "directpath", "CONNECTION_ERROR"}, ctx);
+  null_meter.RecordGrpcServerUnreached(
+      {"WriteObject", "CONNECTION_ERROR", "directpath"}, ctx);
+  null_meter.RecordHttpServerUnreached(
+      {"ReadObject", "DNS_FAILURE", "cloudpath"}, ctx);
 
   opentelemetry::nostd::shared_ptr<MockMeter> empty_meter =
       std::make_shared<MockMeter>();
@@ -170,8 +200,10 @@ TEST(ServerUnreachedMetricsTest,
       opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
           empty_provider),
       "storage.googleapis.com");
-  null_instrument.RecordServerUnreached(
-      {"grpc", "WriteObject", "directpath", "CONNECTION_ERROR"}, ctx);
+  null_instrument.RecordGrpcServerUnreached(
+      {"WriteObject", "CONNECTION_ERROR", "directpath"}, ctx);
+  null_instrument.RecordHttpServerUnreached(
+      {"ReadObject", "DNS_FAILURE", "cloudpath"}, ctx);
 }
 
 }  // namespace
