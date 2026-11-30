@@ -618,15 +618,10 @@ StatusOr<google::storage::v2::UpdateObjectRequest> ToProto(
     *object.mutable_custom_time() = google::cloud::internal::ToProtoTimestamp(
         request.metadata().custom_time());
   }
+  result.mutable_update_mask()->add_paths("retention");
   if (request.metadata().has_retention()) {
     status = SetRetention(object, request.metadata().retention());
     if (!status.ok()) return status;
-    result.mutable_update_mask()->add_paths("retention");
-  } else if (request.GetOption<storage::OverrideUnlockedRetention>().value_or(
-                 false)) {
-    // Like a REST PUT without "retention", clear the field only when the
-    // caller explicitly allows unlocked retention changes.
-    result.mutable_update_mask()->add_paths("retention");
   }
 
   // We need to check each modifiable field.

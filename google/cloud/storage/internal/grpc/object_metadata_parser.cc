@@ -22,7 +22,6 @@
 #include "google/cloud/internal/big_endian.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/time_utils.h"
-#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 
 namespace google {
@@ -52,15 +51,12 @@ StatusOr<google::storage::v2::CustomerEncryption> ToProto(
 StatusOr<google::storage::v2::Object::Retention> ToProto(
     storage::ObjectRetention const& rhs) {
   google::storage::v2::Object::Retention result;
-  // Accept canonical TitleCase ("Unlocked"/"Locked") and uppercase proto enum
-  // names.
+  // Match canonical TitleCase ("Unlocked"/"Locked") expected by the REST API.
   if (rhs.mode.empty()) {
     result.set_mode(google::storage::v2::Object::Retention::MODE_UNSPECIFIED);
-  } else if (absl::EqualsIgnoreCase(rhs.mode,
-                                    storage::ObjectRetentionUnlocked())) {
+  } else if (rhs.mode == storage::ObjectRetentionUnlocked()) {
     result.set_mode(google::storage::v2::Object::Retention::UNLOCKED);
-  } else if (absl::EqualsIgnoreCase(rhs.mode,
-                                    storage::ObjectRetentionLocked())) {
+  } else if (rhs.mode == storage::ObjectRetentionLocked()) {
     result.set_mode(google::storage::v2::Object::Retention::LOCKED);
   } else {
     return google::cloud::internal::InvalidArgumentError(

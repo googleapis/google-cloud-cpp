@@ -325,21 +325,21 @@ TEST(GrpcClientFromProto, ObjectRetentionRoundtrip) {
     EXPECT_THAT(*end, IsProtoEqual(start));
   }
 
-  // Verify uppercase and lowercase mode strings match.
-  StatusOr<google::storage::v2::Object::Retention> const unlocked_upper =
-      ToProto(storage::ObjectRetention{"UNLOCKED", tp});
-  ASSERT_STATUS_OK(unlocked_upper);
-  EXPECT_EQ(unlocked_upper->mode(),
-            google::storage::v2::Object::Retention::UNLOCKED);
+  // Verify exact TitleCase mode strings succeed and non-canonical casing fails.
+  StatusOr<google::storage::v2::Object::Retention> const unlocked =
+      ToProto(storage::ObjectRetention{"Unlocked", tp});
+  ASSERT_STATUS_OK(unlocked);
+  EXPECT_EQ(unlocked->mode(), google::storage::v2::Object::Retention::UNLOCKED);
 
-  StatusOr<google::storage::v2::Object::Retention> const locked_lower =
-      ToProto(storage::ObjectRetention{"locked", tp});
-  ASSERT_STATUS_OK(locked_lower);
-  EXPECT_EQ(locked_lower->mode(),
-            google::storage::v2::Object::Retention::LOCKED);
+  StatusOr<google::storage::v2::Object::Retention> const locked =
+      ToProto(storage::ObjectRetention{"Locked", tp});
+  ASSERT_STATUS_OK(locked);
+  EXPECT_EQ(locked->mode(), google::storage::v2::Object::Retention::LOCKED);
 
-  EXPECT_THAT(ToProto(storage::ObjectRetention{"test-only-invalid", tp}),
-              StatusIs(StatusCode::kInvalidArgument));
+  for (char const* invalid_mode : {"UNLOCKED", "locked", "test-only-invalid"}) {
+    EXPECT_THAT(ToProto(storage::ObjectRetention{invalid_mode, tp}),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
 }
 
 }  // namespace

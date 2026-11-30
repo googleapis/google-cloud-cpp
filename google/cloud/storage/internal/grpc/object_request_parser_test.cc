@@ -1486,11 +1486,10 @@ TEST(GrpcObjectRequestParser, UpdateObjectRequestRetentionMask) {
   struct TestCase {
     std::optional<bool> override_unlocked;
     bool expected_override;
-    bool expect_retention_path;
   } const cases[] = {
-      {std::nullopt, false, false},
-      {false, false, false},
-      {true, true, true},
+      {std::nullopt, false},
+      {false, false},
+      {true, true},
   };
   for (TestCase const& test : cases) {
     SCOPED_TRACE(
@@ -1507,13 +1506,7 @@ TEST(GrpcObjectRequestParser, UpdateObjectRequestRetentionMask) {
     ASSERT_STATUS_OK(actual);
     EXPECT_EQ(actual->override_unlocked_retention(), test.expected_override);
     EXPECT_FALSE(actual->object().has_retention());
-    if (test.expect_retention_path) {
-      EXPECT_THAT(actual->update_mask().paths(),
-                  testing::Contains("retention"));
-    } else {
-      EXPECT_THAT(actual->update_mask().paths(),
-                  testing::Not(testing::Contains("retention")));
-    }
+    EXPECT_THAT(actual->update_mask().paths(), testing::Contains("retention"));
   }
 }
 
