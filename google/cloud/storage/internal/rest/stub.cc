@@ -44,6 +44,8 @@
 #include <optional>
 #include <sstream>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -143,17 +145,6 @@ std::string IamEndpoint(Options const& options) {
   return options.get<IamEndpointOption>();
 }
 
-struct ParsedOrigin {
-  std::string_view scheme;
-  std::string host;
-  std::uint16_t port = 0;
-
-  friend bool operator==(ParsedOrigin const& lhs, ParsedOrigin const& rhs) {
-    return lhs.scheme == rhs.scheme && lhs.host == rhs.host &&
-           lhs.port == rhs.port;
-  }
-};
-
 std::optional<std::uint16_t> ParsePort(std::string_view port_str) {
   if (port_str.empty()) return std::nullopt;
   std::uint32_t value = 0;
@@ -228,8 +219,9 @@ std::optional<ParsedHostPort> ParseUnbracketedAuthority(
   return ParsedHostPort{host, *port};
 }
 
-// Parses an http:// or https:// URL into its normalized (scheme, host, port).
-std::optional<ParsedOrigin> ParseOrigin(std::string_view url) {
+// Parses an http:// or https:// URL into its normalized "scheme://host:port"
+// origin string.
+std::optional<std::string> ParseOrigin(std::string_view url) {
   std::optional<ParsedScheme> parsed_scheme = ParseSchemeAndRest(url);
   if (!parsed_scheme) return std::nullopt;
 
@@ -246,8 +238,9 @@ std::optional<ParsedOrigin> ParseOrigin(std::string_view url) {
           : ParseUnbracketedAuthority(authority, parsed_scheme->default_port);
   if (!host_port) return std::nullopt;
 
-  return ParsedOrigin{parsed_scheme->scheme,
-                      absl::AsciiStrToLower(host_port->host), host_port->port};
+  return absl::StrCat(parsed_scheme->scheme, "://",
+                      absl::AsciiStrToLower(host_port->host), ":",
+                      host_port->port);
 }
 
 bool HasLineBreakOrNul(std::string_view url) {
@@ -264,11 +257,35 @@ std::string EffectiveStorageAuthority(Options const& options) {
   return {};
 }
 
+}  // namespace
+
+std::vector<std::string> RestStub::ComputeAllowedUploadOrigins(
+    Options const& options) {
+  std::optional<std::string> endpoint_origin =
+      ParseOrigin(RestEndpoint(options));
+  if (!endpoint_origin) return {};
+
+  std::vector<std::string> origins;
+  origins.push_back(std::move(*endpoint_origin));
+
+  std::string const authority = EffectiveStorageAuthority(options);
+  if (authority.empty()) return origins;
+
+  std::string_view const scheme =
+      absl::StartsWith(origins.front(), "https://") ? "https" : "http";
+  std::optional<std::string> authority_origin =
+      ParseOrigin(absl::StrCat(scheme, "://", authority));
+  if (authority_origin && *authority_origin != origins.front()) {
+    origins.push_back(std::move(*authority_origin));
+  }
+  return origins;
+}
+
 // Validates that an absolute resumable upload session URL matches the
-// configured REST endpoint origin (or resolved storage authority with matching
-// scheme). Relative session paths remain permitted.
-Status ValidateUploadSessionUrl(std::string_view upload_session_url,
-                                Options const& options) {
+// precomputed REST endpoint origin (or resolved storage authority with matching
+// scheme). Relative session paths are permitted.
+Status RestStub::ValidateUploadSessionUrl(
+    std::string_view upload_session_url) const {
   if (HasLineBreakOrNul(upload_session_url)) {
     return google::cloud::internal::InvalidArgumentError(
         "upload session URL contains invalid line break or NUL characters",
@@ -289,28 +306,20 @@ Status ValidateUploadSessionUrl(std::string_view upload_session_url,
     return Status{};
   }
 
-  std::optional<ParsedOrigin> session_origin = ParseOrigin(upload_session_url);
+  std::optional<std::string> session_origin = ParseOrigin(upload_session_url);
   if (!session_origin) {
     return google::cloud::internal::InvalidArgumentError(
         "malformed upload session URL", GCP_ERROR_INFO());
   }
 
-  std::optional<ParsedOrigin> endpoint_origin =
-      ParseOrigin(RestEndpoint(options));
-  if (!endpoint_origin) {
+  if (allowed_upload_origins_.empty()) {
     return google::cloud::internal::InvalidArgumentError(
         "upload session URL cannot be validated without a valid REST endpoint",
         GCP_ERROR_INFO());
   }
-  if (*session_origin == *endpoint_origin) return Status{};
-
-  std::string const authority = EffectiveStorageAuthority(options);
-  if (!authority.empty()) {
-    std::optional<ParsedOrigin> authority_origin =
-        ParseOrigin(absl::StrCat(endpoint_origin->scheme, "://", authority));
-    if (authority_origin && *session_origin == *authority_origin) {
-      return Status{};
-    }
+  if (std::find(allowed_upload_origins_.begin(), allowed_upload_origins_.end(),
+                *session_origin) != allowed_upload_origins_.end()) {
+    return Status{};
   }
 
   return google::cloud::internal::InvalidArgumentError(
@@ -318,14 +327,13 @@ Status ValidateUploadSessionUrl(std::string_view upload_session_url,
       GCP_ERROR_INFO());
 }
 
-}  // namespace
-
 RestStub::RestStub(Options options)
     : options_(std::move(options)),
       storage_rest_client_(rest::MakePooledRestClient(
           RestEndpoint(options_), ResolveStorageAuthority(options_))),
       iam_rest_client_(rest::MakePooledRestClient(
-          IamEndpoint(options_), ResolveIamAuthority(options_))) {
+          IamEndpoint(options_), ResolveIamAuthority(options_))),
+      allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)) {
   rest_internal::CurlInitializeOnce(options_);
 }
 
@@ -336,7 +344,8 @@ RestStub::RestStub(
     std::shared_ptr<google::cloud::rest_internal::RestClient> iam_rest_client)
     : options_(std::move(options)),
       storage_rest_client_(std::move(storage_rest_client)),
-      iam_rest_client_(std::move(iam_rest_client)) {
+      iam_rest_client_(std::move(iam_rest_client)),
+      allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)) {
   rest_internal::CurlInitializeOnce(options_);
 }
 
@@ -920,16 +929,20 @@ StatusOr<CreateResumableUploadResponse> RestStub::CreateResumableUpload(
   std::string request_payload;
   if (!resource.empty()) request_payload = resource.dump();
 
-  return ParseFromRestResponse<CreateResumableUploadResponse>(
-      storage_rest_client_->Post(context, std::move(builder).BuildRequest(),
-                                 {absl::MakeConstSpan(request_payload)}));
+  StatusOr<CreateResumableUploadResponse> response =
+      ParseFromRestResponse<CreateResumableUploadResponse>(
+          storage_rest_client_->Post(context, std::move(builder).BuildRequest(),
+                                     {absl::MakeConstSpan(request_payload)}));
+  if (!response.ok()) return response;
+  Status valid = ValidateUploadSessionUrl(response->upload_id);
+  if (!valid.ok()) return valid;
+  return response;
 }
 
 StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
     rest_internal::RestContext& context, Options const& options,
     QueryResumableUploadRequest const& request) {
-  Status valid =
-      ValidateUploadSessionUrl(request.upload_session_url(), options_);
+  Status valid = ValidateUploadSessionUrl(request.upload_session_url());
   if (!valid.ok()) return valid;
   RestRequestBuilder builder(request.upload_session_url());
   auto headers = AddHeaders(options, builder);
@@ -951,8 +964,7 @@ StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
 StatusOr<EmptyResponse> RestStub::DeleteResumableUpload(
     rest_internal::RestContext& context, Options const& options,
     DeleteResumableUploadRequest const& request) {
-  Status valid =
-      ValidateUploadSessionUrl(request.upload_session_url(), options_);
+  Status valid = ValidateUploadSessionUrl(request.upload_session_url());
   if (!valid.ok()) return valid;
   RestRequestBuilder builder(request.upload_session_url());
   auto headers = AddHeaders(options, builder);
@@ -972,8 +984,7 @@ StatusOr<EmptyResponse> RestStub::DeleteResumableUpload(
 StatusOr<QueryResumableUploadResponse> RestStub::UploadChunk(
     rest_internal::RestContext& context, Options const& options,
     UploadChunkRequest const& request) {
-  Status valid =
-      ValidateUploadSessionUrl(request.upload_session_url(), options_);
+  Status valid = ValidateUploadSessionUrl(request.upload_session_url());
   if (!valid.ok()) return valid;
   RestRequestBuilder builder(request.upload_session_url());
   auto headers = AddHeaders(options, builder);
