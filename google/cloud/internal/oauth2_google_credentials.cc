@@ -26,6 +26,8 @@
 #include "google/cloud/internal/oauth2_service_account_credentials.h"
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/throw_delegate.h"
+#include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <iterator>
@@ -69,11 +71,27 @@ StatusOr<std::unique_ptr<Credentials>> LoadCredsFromString(
                                                     std::move(client_factory)));
   }
   if (cred_type == "impersonated_service_account") {
-    auto info = ParseImpersonatedServiceAccountCredentials(contents, path);
+    StatusOr<ImpersonatedServiceAccountCredentialsInfo> info =
+        ParseImpersonatedServiceAccountCredentials(contents, path);
     if (!info) return std::move(info).status();
-    auto source_creds = LoadCredsFromString(std::move(info->source_credentials),
-                                            path, options, client_factory);
+    StatusOr<std::unique_ptr<Credentials>> source_creds = LoadCredsFromString(
+        std::move(info->source_credentials), path, options, client_factory);
     if (!source_creds) return std::move(source_creds).status();
+
+    StatusOr<std::string> source_universe_domain =
+        (*source_creds)->universe_domain(options);
+    if (!source_universe_domain) {
+      return std::move(source_universe_domain).status();
+    }
+    if (!absl::EqualsIgnoreCase(*source_universe_domain,
+                                info->universe_domain)) {
+      return internal::InvalidArgumentError(
+          absl::StrCat("Universe domain mismatch between impersonated "
+                       "credentials (",
+                       info->universe_domain, ") and source credentials (",
+                       *source_universe_domain, ") on data from ", path),
+          GCP_ERROR_INFO());
+    }
 
     auto opts = options;
     auto& delegates = opts.lookup<DelegatesOption>();

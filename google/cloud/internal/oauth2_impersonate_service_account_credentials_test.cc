@@ -99,6 +99,7 @@ TEST(ParseImpersonatedServiceAccountCredentials, Success) {
       ParseImpersonatedServiceAccountCredentials(kFullValidConfig, "test-data");
   ASSERT_STATUS_OK(actual);
   EXPECT_EQ(actual->service_account, "sa3@developer.gserviceaccount.com");
+  EXPECT_EQ(actual->universe_domain, "googleapis.com");
   EXPECT_THAT(actual->delegates,
               ElementsAre("sa1@developer.gserviceaccount.com",
                           "sa2@developer.gserviceaccount.com"));
@@ -152,6 +153,194 @@ TEST(ParseImpersonatedServiceAccountCredentials, MalformedJsonFields) {
   }
 }
 
+TEST(ParseImpersonatedServiceAccountCredentials,
+     TopLevelUniverseDomainPropagatedToSourceCredentials) {
+  nlohmann::json json = nlohmann::json::parse(kFullValidConfig);
+  json["universe_domain"] = "my-tpc-universe.com";
+  json["service_account_impersonation_url"] =
+      "https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+      "serviceAccounts/sa3@developer.gserviceaccount.com:generateAccessToken";
+  StatusOr<ImpersonatedServiceAccountCredentialsInfo> actual =
+      ParseImpersonatedServiceAccountCredentials(json.dump(), "test-data");
+  ASSERT_THAT(actual, IsOk());
+  EXPECT_EQ(actual->service_account, "sa3@developer.gserviceaccount.com");
+  EXPECT_EQ(actual->universe_domain, "my-tpc-universe.com");
+  nlohmann::json source_json =
+      nlohmann::json::parse(actual->source_credentials);
+  EXPECT_EQ(source_json.value("universe_domain", ""), "my-tpc-universe.com");
+}
+
+TEST(ParseImpersonatedServiceAccountCredentials,
+     UniverseDomainDerivedFromUrlWhenTopLevelOmitted) {
+  nlohmann::json json = nlohmann::json::parse(kFullValidConfig);
+  json["service_account_impersonation_url"] =
+      "https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+      "serviceAccounts/sa3@developer.gserviceaccount.com:generateAccessToken";
+  StatusOr<ImpersonatedServiceAccountCredentialsInfo> actual =
+      ParseImpersonatedServiceAccountCredentials(json.dump(), "test-data");
+  ASSERT_THAT(actual, IsOk());
+  EXPECT_EQ(actual->universe_domain, "my-tpc-universe.com");
+  nlohmann::json source_json =
+      nlohmann::json::parse(actual->source_credentials);
+  EXPECT_EQ(source_json.value("universe_domain", ""), "my-tpc-universe.com");
+}
+
+TEST(ParseImpersonatedServiceAccountCredentials,
+     UrlNormalizationAndGenerateIdToken) {
+  struct Case {
+    std::string url;
+    std::string expected_universe_domain;
+  };
+  std::vector<Case> const cases = {
+      {
+          "HTTPS://IAMCREDENTIALS.MY-TPC.COM:443/v1/projects/-/"
+          "serviceAccounts/sa3@developer.gserviceaccount.com:"
+          "generateAccessToken",
+          "my-tpc.com",
+      },
+      {
+          "https://iamcredentials.my-tpc.com./v1/projects/-/serviceAccounts/"
+          "sa3@developer.gserviceaccount.com:generateIdToken",
+          "my-tpc.com",
+      },
+  };
+  for (Case const& test_case : cases) {
+    nlohmann::json json = nlohmann::json::parse(kFullValidConfig);
+    json["service_account_impersonation_url"] = test_case.url;
+    StatusOr<ImpersonatedServiceAccountCredentialsInfo> actual =
+        ParseImpersonatedServiceAccountCredentials(json.dump(), "test-data");
+    ASSERT_THAT(actual, IsOk()) << "url=" << test_case.url;
+    EXPECT_EQ(actual->service_account, "sa3@developer.gserviceaccount.com");
+    EXPECT_EQ(actual->universe_domain, test_case.expected_universe_domain);
+  }
+}
+
+TEST(ParseImpersonatedServiceAccountCredentials,
+     MatchingExplicitSourceUniverseDomainSucceeds) {
+  nlohmann::json json = nlohmann::json::parse(kFullValidConfig);
+  json["universe_domain"] = "my-tpc-universe.com";
+  json["service_account_impersonation_url"] =
+      "https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+      "serviceAccounts/sa3@developer.gserviceaccount.com:generateAccessToken";
+  json["source_credentials"]["universe_domain"] = "my-tpc-universe.com";
+  StatusOr<ImpersonatedServiceAccountCredentialsInfo> actual =
+      ParseImpersonatedServiceAccountCredentials(json.dump(), "test-data");
+  ASSERT_THAT(actual, IsOk());
+  EXPECT_EQ(actual->universe_domain, "my-tpc-universe.com");
+}
+
+TEST(ParseImpersonatedServiceAccountCredentials, InvalidUniverseDomainField) {
+  nlohmann::json empty_top = nlohmann::json::parse(kFullValidConfig);
+  empty_top["universe_domain"] = "";
+  EXPECT_THAT(
+      ParseImpersonatedServiceAccountCredentials(empty_top.dump(), "test-data"),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr("universe_domain field in credentials file cannot be "
+                         "empty")));
+
+  nlohmann::json bad_type_top = nlohmann::json::parse(kFullValidConfig);
+  bad_type_top["universe_domain"] = 42;
+  EXPECT_THAT(ParseImpersonatedServiceAccountCredentials(bad_type_top.dump(),
+                                                         "test-data"),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid type for universe_domain field")));
+
+  nlohmann::json empty_source = nlohmann::json::parse(kFullValidConfig);
+  empty_source["source_credentials"]["universe_domain"] = "";
+  EXPECT_THAT(
+      ParseImpersonatedServiceAccountCredentials(empty_source.dump(),
+                                                 "test-data"),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr("universe_domain field in credentials file cannot be "
+                         "empty")));
+
+  nlohmann::json bad_type_source = nlohmann::json::parse(kFullValidConfig);
+  bad_type_source["source_credentials"]["universe_domain"] = true;
+  EXPECT_THAT(ParseImpersonatedServiceAccountCredentials(bad_type_source.dump(),
+                                                         "test-data"),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid type for universe_domain field")));
+}
+
+TEST(ParseImpersonatedServiceAccountCredentials, UniverseDomainMismatchesFail) {
+  // Top-level universe_domain disagrees with URL host.
+  nlohmann::json top_vs_url = nlohmann::json::parse(kFullValidConfig);
+  top_vs_url["universe_domain"] = "my-tpc-universe.com";
+  EXPECT_THAT(ParseImpersonatedServiceAccountCredentials(top_vs_url.dump(),
+                                                         "test-data"),
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("Universe domain mismatch"),
+                             HasSubstr("my-tpc-universe.com"),
+                             HasSubstr("googleapis.com"))));
+
+  // Top-level GDU disagrees with TPC URL host.
+  nlohmann::json gdu_top_vs_tpc_url = nlohmann::json::parse(kFullValidConfig);
+  gdu_top_vs_tpc_url["universe_domain"] = "googleapis.com";
+  gdu_top_vs_tpc_url["service_account_impersonation_url"] =
+      "https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+      "serviceAccounts/sa3@developer.gserviceaccount.com:generateAccessToken";
+  EXPECT_THAT(ParseImpersonatedServiceAccountCredentials(
+                  gdu_top_vs_tpc_url.dump(), "test-data"),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Universe domain mismatch")));
+
+  // Source universe_domain disagrees with URL host (top-level omitted).
+  nlohmann::json url_vs_source = nlohmann::json::parse(kFullValidConfig);
+  url_vs_source["service_account_impersonation_url"] =
+      "https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+      "serviceAccounts/sa3@developer.gserviceaccount.com:generateAccessToken";
+  url_vs_source["source_credentials"]["universe_domain"] = "googleapis.com";
+  EXPECT_THAT(ParseImpersonatedServiceAccountCredentials(url_vs_source.dump(),
+                                                         "test-data"),
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("Universe domain mismatch"),
+                             HasSubstr("source_credentials"))));
+
+  // Source TPC universe_domain disagrees with GDU URL host.
+  nlohmann::json gdu_url_vs_tpc_source =
+      nlohmann::json::parse(kFullValidConfig);
+  gdu_url_vs_tpc_source["source_credentials"]["universe_domain"] =
+      "my-tpc-universe.com";
+  EXPECT_THAT(ParseImpersonatedServiceAccountCredentials(
+                  gdu_url_vs_tpc_source.dump(), "test-data"),
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("Universe domain mismatch"),
+                             HasSubstr("source_credentials"))));
+}
+
+TEST(ParseImpersonatedServiceAccountCredentials, MalformedImpersonationUrls) {
+  std::string const path =
+      "/v1/projects/-/serviceAccounts/"
+      "sa@p.iam.gserviceaccount.com:generateAccessToken";
+  std::string const missing_sa_path =
+      "/v1/projects/-/serviceAccounts/:generateAccessToken";
+  std::vector<std::string> const bad_urls = {
+      "http://iamcredentials.googleapis.com" + path,
+      "https://evil.example.com" + path,
+      "https://iamcredentials.googleapis.com:8443" + path,
+      "https://iamcredentials.googleapis.com@evil.com" + path,
+      "https://iamcredentials." + path,
+      "https://iamcredentials..googleapis.com" + path,
+      "https://iamcredentials.-bad.com" + path,
+      "https://iamcredentials.googleapis.com.." + path,
+      "https://iamcredentials.googleapis.com",
+      "https://iamcredentials.googleapis.com/",
+      "https://iamcredentials.googleapis.com" + missing_sa_path,
+      "https://iamcredentials.googleapis.com" + path + "?foo=bar",
+      "https://iamcredentials.googleapis.com" + path + "#frag",
+  };
+  for (std::string const& url : bad_urls) {
+    nlohmann::json json = nlohmann::json::parse(kFullValidConfig);
+    json["service_account_impersonation_url"] = url;
+    EXPECT_THAT(
+        ParseImpersonatedServiceAccountCredentials(json.dump(), "test-data"),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Malformed"),
+                       HasSubstr("service_account_impersonation_url"))))
+        << "url=" << url;
+  }
+}
+
 class MockMinimalIamCredentialsRest : public MinimalIamCredentialsRest {
  public:
   MOCK_METHOD(StatusOr<google::cloud::AccessToken>, GenerateAccessToken,
@@ -180,7 +369,7 @@ TEST(ImpersonateServiceAccountCredentialsTest, Basic) {
       .WillOnce(
           Return(make_status_or(AccessToken{"token1", now + minutes(30)})))
       .WillOnce(Return(Status(StatusCode::kPermissionDenied, "")));
-  EXPECT_CALL(*mock, universe_domain).WillOnce(Return(universe_domain));
+  EXPECT_CALL(*mock, universe_domain).WillRepeatedly(Return(universe_domain));
 
   auto config = google::cloud::internal::ImpersonateServiceAccountConfig(
       google::cloud::MakeGoogleDefaultCredentials(),
@@ -189,8 +378,10 @@ TEST(ImpersonateServiceAccountCredentialsTest, Basic) {
 
   ImpersonateServiceAccountCredentials under_test(config, mock);
 
-  auto universe_domain_result = under_test.universe_domain({});
-  EXPECT_THAT(universe_domain_result, IsOkAndHolds(kExpectedUniverseDomain));
+  EXPECT_THAT(under_test.universe_domain(),
+              IsOkAndHolds(kExpectedUniverseDomain));
+  EXPECT_THAT(under_test.universe_domain({}),
+              IsOkAndHolds(kExpectedUniverseDomain));
 
   auto token = under_test.GetToken(now + minutes(1));
   ASSERT_THAT(token, IsOk());
@@ -215,6 +406,7 @@ TEST(ParseImpersonatedServiceAccountCredentialsWithoutAction, Success) {
       kFullValidConfigNoAction, "test-data");
   ASSERT_STATUS_OK(actual);
   EXPECT_EQ(actual->service_account, "sa3@developer.gserviceaccount.com");
+  EXPECT_EQ(actual->universe_domain, "googleapis.com");
   EXPECT_THAT(actual->delegates,
               ElementsAre("sa1@developer.gserviceaccount.com",
                           "sa2@developer.gserviceaccount.com"));

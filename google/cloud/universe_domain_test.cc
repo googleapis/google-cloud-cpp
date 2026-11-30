@@ -120,6 +120,35 @@ TEST(AddUniverseDomainOption, ErrorCredentials) {
   EXPECT_THAT(result_options, StatusIs(StatusCode::kFailedPrecondition));
 }
 
+auto constexpr kTpcImpersonatedServiceAccountCredContents = R"""({
+  "type": "impersonated_service_account",
+  "universe_domain": "test-tpc.net",
+  "service_account_impersonation_url": "https://iamcredentials.test-tpc.net/v1/projects/-/serviceAccounts/target@foo-project.iam.gserviceaccount.com:generateAccessToken",
+  "source_credentials": {
+    "type": "external_account_authorized_user",
+    "audience": "//iam.googleapis.com/locations/global/workforcePools/pool-id/providers/provider-id",
+    "client_id": "test-client-id",
+    "client_secret": "test-client-secret",
+    "refresh_token": "test-refresh-token",
+    "token_url": "https://sts.test-tpc.net/v1/oauthtoken"
+  }
+})""";
+
+TEST(AddUniverseDomainOption,
+     GoogleDefaultCredentialsTpcImpersonatedServiceAccount) {
+  std::string const filename = TempFileName();
+  std::ofstream(filename) << kTpcImpersonatedServiceAccountCredContents;
+  ScopedEnvironment const env(oauth2_internal::GoogleAdcEnvVar(),
+                              filename.c_str());
+  StatusOr<Options> result_options = AddUniverseDomainOption(Options{});
+  (void)std::remove(filename.c_str());
+
+  ASSERT_STATUS_OK(result_options);
+  EXPECT_THAT(result_options->get<UnifiedCredentialsOption>().get(), NotNull());
+  EXPECT_THAT(result_options->get<internal::UniverseDomainOption>(),
+              Eq("test-tpc.net"));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace cloud
