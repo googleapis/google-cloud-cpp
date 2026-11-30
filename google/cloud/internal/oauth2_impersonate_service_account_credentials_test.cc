@@ -341,6 +341,59 @@ TEST(ParseImpersonatedServiceAccountCredentials, MalformedImpersonationUrls) {
   }
 }
 
+TEST(ParseImpersonatedServiceAccountCredentials,
+     CanonicalizesUniverseDomainCasing) {
+  nlohmann::json json = nlohmann::json::parse(kFullValidConfig);
+  json["universe_domain"] = "GOOGLEAPIS.COM";
+  json["source_credentials"]["universe_domain"] = "GoogleAPIs.Com";
+  StatusOr<ImpersonatedServiceAccountCredentialsInfo> actual =
+      ParseImpersonatedServiceAccountCredentials(json.dump(), "test-data");
+  ASSERT_THAT(actual, IsOk());
+  EXPECT_EQ(actual->universe_domain, "googleapis.com");
+  nlohmann::json source_json =
+      nlohmann::json::parse(actual->source_credentials);
+  EXPECT_EQ(source_json.value("universe_domain", ""), "googleapis.com");
+
+  nlohmann::json tpc = nlohmann::json::parse(kFullValidConfig);
+  tpc["universe_domain"] = "MY-TPC-UNIVERSE.COM";
+  tpc["service_account_impersonation_url"] =
+      "https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+      "serviceAccounts/sa3@developer.gserviceaccount.com:generateAccessToken";
+  tpc["source_credentials"]["universe_domain"] = "My-Tpc-Universe.Com";
+  StatusOr<ImpersonatedServiceAccountCredentialsInfo> tpc_actual =
+      ParseImpersonatedServiceAccountCredentials(tpc.dump(), "test-data");
+  ASSERT_THAT(tpc_actual, IsOk());
+  EXPECT_EQ(tpc_actual->universe_domain, "my-tpc-universe.com");
+  nlohmann::json tpc_source =
+      nlohmann::json::parse(tpc_actual->source_credentials);
+  EXPECT_EQ(tpc_source.value("universe_domain", ""), "my-tpc-universe.com");
+}
+
+TEST(ParseImpersonatedServiceAccountCredentials, RejectsMtlsAndRegionalHosts) {
+  std::string const path =
+      "/v1/projects/-/serviceAccounts/"
+      "sa@p.iam.gserviceaccount.com:generateAccessToken";
+  std::vector<std::string> const unsupported_urls = {
+      "https://iamcredentials.mtls.googleapis.com" + path,
+      "https://iamcredentials.mtls.my-tpc-universe.com" + path,
+      "https://iamcredentials.us-central1.rep.googleapis.com" + path,
+      "https://iamcredentials.us-central1.rep.mtls.googleapis.com" + path,
+      "https://iamcredentials.us-central1.rep.my-tpc-universe.com" + path,
+      "https://iamcredentials.rep.googleapis.com" + path,
+  };
+  for (std::string const& url : unsupported_urls) {
+    nlohmann::json json = nlohmann::json::parse(kFullValidConfig);
+    json["service_account_impersonation_url"] = url;
+    EXPECT_THAT(
+        ParseImpersonatedServiceAccountCredentials(json.dump(), "test-data"),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Malformed"),
+                       HasSubstr("service_account_impersonation_url"),
+                       HasSubstr("mTLS and regional hosts are not supported"))))
+        << "url=" << url;
+  }
+}
+
 class MockMinimalIamCredentialsRest : public MinimalIamCredentialsRest {
  public:
   MOCK_METHOD(StatusOr<google::cloud::AccessToken>, GenerateAccessToken,

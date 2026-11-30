@@ -15,6 +15,7 @@
 #include "google/cloud/internal/oauth2_google_credentials.h"
 #include "google/cloud/internal/compute_engine_util.h"
 #include "google/cloud/internal/filesystem.h"
+#include "google/cloud/internal/format_time_point.h"
 #include "google/cloud/internal/oauth2_anonymous_credentials.h"
 #include "google/cloud/internal/oauth2_authorized_user_credentials.h"
 #include "google/cloud/internal/oauth2_compute_engine_credentials.h"
@@ -532,6 +533,15 @@ std::unique_ptr<RestResponse> MakeOkResponse(std::string payload) {
   return response;
 }
 
+std::unique_ptr<RestResponse> MakeImpersonationTokenResponse(
+    std::string const& access_token,
+    std::chrono::system_clock::time_point expire_time) {
+  nlohmann::json body = nlohmann::json::object();
+  body["accessToken"] = access_token;
+  body["expireTime"] = google::cloud::internal::FormatRfc3339(expire_time);
+  return MakeOkResponse(body.dump());
+}
+
 TEST_F(GoogleCredentialsTest,
        TpcImpersonatedServiceAccountRoutesToTpcEndpointWithTopLevelUniverse) {
   auto constexpr kTpcAdc = R"""({
@@ -553,6 +563,12 @@ TEST_F(GoogleCredentialsTest,
   std::ofstream(filename) << kTpcAdc;
   ScopedEnvironment const env(GoogleAdcEnvVar(), filename.c_str());
 
+  std::chrono::system_clock::time_point const now =
+      std::chrono::time_point_cast<std::chrono::seconds>(
+          std::chrono::system_clock::now());
+  std::chrono::system_clock::time_point const expire_time =
+      now + std::chrono::hours(1);
+
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call)
       .WillOnce([](Options const&) {
@@ -568,12 +584,13 @@ TEST_F(GoogleCredentialsTest,
             });
         return std::unique_ptr<rest_internal::RestClient>(std::move(client));
       })
-      .WillOnce([](Options const&) {
+      .WillOnce([expire_time](Options const&) {
         auto client = std::make_unique<MockRestClient>();
         EXPECT_CALL(*client,
                     Post(_, _, A<std::vector<absl::Span<char const>> const&>()))
-            .WillOnce([](RestContext&, RestRequest const& request,
-                         std::vector<absl::Span<char const>> const&) {
+            .WillOnce([expire_time](
+                          RestContext&, RestRequest const& request,
+                          std::vector<absl::Span<char const>> const&) {
               EXPECT_THAT(
                   request.path(),
                   Eq("https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
@@ -582,8 +599,8 @@ TEST_F(GoogleCredentialsTest,
                      "generateAccessToken"));
               EXPECT_THAT(request.GetHeader("authorization").values(),
                           Contains(Eq("Bearer tpc-source-token")));
-              return MakeOkResponse(
-                  R"""({"accessToken":"tpc-impersonated-token","expireTime":"2026-12-01T00:00:00Z"})""");
+              return MakeImpersonationTokenResponse("tpc-impersonated-token",
+                                                    expire_time);
             });
         return std::unique_ptr<rest_internal::RestClient>(std::move(client));
       });
@@ -596,10 +613,10 @@ TEST_F(GoogleCredentialsTest,
   EXPECT_THAT((*creds)->universe_domain(Options{}),
               IsOkAndHolds("my-tpc-universe.com"));
 
-  StatusOr<AccessToken> token =
-      (*creds)->GetToken(std::chrono::system_clock::now());
+  StatusOr<AccessToken> token = (*creds)->GetToken(now);
   ASSERT_THAT(token, IsOk());
   EXPECT_THAT(token->token, Eq("tpc-impersonated-token"));
+  EXPECT_THAT(token->expiration, Eq(expire_time));
 }
 
 TEST_F(GoogleCredentialsTest,
@@ -620,6 +637,12 @@ TEST_F(GoogleCredentialsTest,
   std::ofstream(filename) << kTpcAdc;
   ScopedEnvironment const env(GoogleAdcEnvVar(), filename.c_str());
 
+  std::chrono::system_clock::time_point const now =
+      std::chrono::time_point_cast<std::chrono::seconds>(
+          std::chrono::system_clock::now());
+  std::chrono::system_clock::time_point const expire_time =
+      now + std::chrono::hours(1);
+
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call)
       .WillOnce([](Options const&) {
@@ -635,12 +658,13 @@ TEST_F(GoogleCredentialsTest,
             });
         return std::unique_ptr<rest_internal::RestClient>(std::move(client));
       })
-      .WillOnce([](Options const&) {
+      .WillOnce([expire_time](Options const&) {
         auto client = std::make_unique<MockRestClient>();
         EXPECT_CALL(*client,
                     Post(_, _, A<std::vector<absl::Span<char const>> const&>()))
-            .WillOnce([](RestContext&, RestRequest const& request,
-                         std::vector<absl::Span<char const>> const&) {
+            .WillOnce([expire_time](
+                          RestContext&, RestRequest const& request,
+                          std::vector<absl::Span<char const>> const&) {
               EXPECT_THAT(
                   request.path(),
                   Eq("https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
@@ -649,8 +673,8 @@ TEST_F(GoogleCredentialsTest,
                      "generateAccessToken"));
               EXPECT_THAT(request.GetHeader("authorization").values(),
                           Contains(Eq("Bearer tpc-source-token")));
-              return MakeOkResponse(
-                  R"""({"accessToken":"tpc-impersonated-token","expireTime":"2026-12-01T00:00:00Z"})""");
+              return MakeImpersonationTokenResponse("tpc-impersonated-token",
+                                                    expire_time);
             });
         return std::unique_ptr<rest_internal::RestClient>(std::move(client));
       });
@@ -663,10 +687,10 @@ TEST_F(GoogleCredentialsTest,
   EXPECT_THAT((*creds)->universe_domain(Options{}),
               IsOkAndHolds("my-tpc-universe.com"));
 
-  StatusOr<AccessToken> token =
-      (*creds)->GetToken(std::chrono::system_clock::now());
+  StatusOr<AccessToken> token = (*creds)->GetToken(now);
   ASSERT_THAT(token, IsOk());
   EXPECT_THAT(token->token, Eq("tpc-impersonated-token"));
+  EXPECT_THAT(token->expiration, Eq(expire_time));
 }
 
 TEST_F(GoogleCredentialsTest,
@@ -684,13 +708,19 @@ TEST_F(GoogleCredentialsTest,
   std::ofstream(filename) << adc.dump();
   ScopedEnvironment const env(GoogleAdcEnvVar(), filename.c_str());
 
+  std::chrono::system_clock::time_point const now =
+      std::chrono::time_point_cast<std::chrono::seconds>(
+          std::chrono::system_clock::now());
+  std::chrono::system_clock::time_point const expire_time =
+      now + std::chrono::hours(1);
+
   MockHttpClientFactory client_factory;
-  EXPECT_CALL(client_factory, Call).WillOnce([](Options const&) {
+  EXPECT_CALL(client_factory, Call).WillOnce([expire_time](Options const&) {
     auto client = std::make_unique<MockRestClient>();
     EXPECT_CALL(*client,
                 Post(_, _, A<std::vector<absl::Span<char const>> const&>()))
-        .WillOnce([](RestContext&, RestRequest const& request,
-                     std::vector<absl::Span<char const>> const&) {
+        .WillOnce([expire_time](RestContext&, RestRequest const& request,
+                                std::vector<absl::Span<char const>> const&) {
           EXPECT_THAT(
               request.path(),
               Eq("https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
@@ -699,8 +729,8 @@ TEST_F(GoogleCredentialsTest,
                  "generateAccessToken"));
           EXPECT_THAT(request.GetHeader("authorization").values(),
                       Contains(HasSubstr("Bearer ")));
-          return MakeOkResponse(
-              R"""({"accessToken":"tpc-impersonated-token","expireTime":"2026-12-01T00:00:00Z"})""");
+          return MakeImpersonationTokenResponse("tpc-impersonated-token",
+                                                expire_time);
         });
     return std::unique_ptr<rest_internal::RestClient>(std::move(client));
   });
@@ -711,10 +741,10 @@ TEST_F(GoogleCredentialsTest,
   ASSERT_THAT(creds, IsOk());
   EXPECT_THAT((*creds)->universe_domain(), IsOkAndHolds("my-tpc-universe.com"));
 
-  StatusOr<AccessToken> token =
-      (*creds)->GetToken(std::chrono::system_clock::now());
+  StatusOr<AccessToken> token = (*creds)->GetToken(now);
   ASSERT_THAT(token, IsOk());
   EXPECT_THAT(token->token, Eq("tpc-impersonated-token"));
+  EXPECT_THAT(token->expiration, Eq(expire_time));
 }
 
 TEST_F(GoogleCredentialsTest,

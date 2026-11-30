@@ -106,6 +106,13 @@ StatusOr<ParsedImpersonationUrl> ParseImpersonationUrl(
       !IsValidHostname(universe_domain)) {
     return malformed_url("host must be `iamcredentials.<universe_domain>`");
   }
+  if (absl::StartsWith(universe_domain, "mtls.") ||
+      absl::StartsWith(universe_domain, "rep.") ||
+      absl::StrContains(universe_domain, ".rep.")) {
+    return malformed_url(
+        "mTLS and regional hosts are not supported; host must be "
+        "`iamcredentials.<universe_domain>`");
+  }
 
   if (path.find_first_of("?#") != std::string_view::npos) {
     return malformed_url("unexpected query or fragment");
@@ -175,20 +182,17 @@ ParseImpersonatedServiceAccountCredentials(std::string const& content,
   StatusOr<std::optional<std::string>> top_universe_domain =
       ParseOptionalUniverseDomain(credentials);
   if (!top_universe_domain) return std::move(top_universe_domain).status();
-  if (top_universe_domain->has_value()) {
-    if (!absl::EqualsIgnoreCase(**top_universe_domain,
-                                parsed_url->universe_domain)) {
-      return internal::InvalidArgumentError(
-          absl::StrCat("Universe domain mismatch between `universe_domain` (",
-                       **top_universe_domain,
-                       ") and `service_account_impersonation_url` host (",
-                       parsed_url->universe_domain, ") on data from ", source),
-          GCP_ERROR_INFO());
-    }
-    info.universe_domain = *std::move(*top_universe_domain);
-  } else {
-    info.universe_domain = std::move(parsed_url->universe_domain);
+  if (top_universe_domain->has_value() &&
+      !absl::EqualsIgnoreCase(**top_universe_domain,
+                              parsed_url->universe_domain)) {
+    return internal::InvalidArgumentError(
+        absl::StrCat("Universe domain mismatch between `universe_domain` (",
+                     **top_universe_domain,
+                     ") and `service_account_impersonation_url` host (",
+                     parsed_url->universe_domain, ") on data from ", source),
+        GCP_ERROR_INFO());
   }
+  info.universe_domain = std::move(parsed_url->universe_domain);
 
   it = credentials.find("delegates");
   if (it != credentials.end()) {
@@ -242,19 +246,16 @@ ParseImpersonatedServiceAccountCredentials(std::string const& content,
   if (!source_universe_domain) {
     return std::move(source_universe_domain).status();
   }
-  if (source_universe_domain->has_value()) {
-    if (!absl::EqualsIgnoreCase(**source_universe_domain,
-                                info.universe_domain)) {
-      return internal::InvalidArgumentError(
-          absl::StrCat("Universe domain mismatch between impersonated "
-                       "credentials (",
-                       info.universe_domain, ") and `source_credentials` (",
-                       **source_universe_domain, ") on data from ", source),
-          GCP_ERROR_INFO());
-    }
-  } else {
-    (*it)["universe_domain"] = info.universe_domain;
+  if (source_universe_domain->has_value() &&
+      !absl::EqualsIgnoreCase(**source_universe_domain, info.universe_domain)) {
+    return internal::InvalidArgumentError(
+        absl::StrCat("Universe domain mismatch between impersonated "
+                     "credentials (",
+                     info.universe_domain, ") and `source_credentials` (",
+                     **source_universe_domain, ") on data from ", source),
+        GCP_ERROR_INFO());
   }
+  (*it)["universe_domain"] = info.universe_domain;
   info.source_credentials = it->dump();
 
   return info;
