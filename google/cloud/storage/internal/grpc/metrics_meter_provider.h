@@ -46,9 +46,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 std::string ChannelCreationLatencyInstrument();
 
 /// Storage SDK latency histogram instruments registered with explicit buckets.
-inline constexpr std::array<std::string_view, 9>
+inline constexpr std::array<std::string_view, 10>
     kStorageLatencyHistogramInstruments = {{
         kRequestDurationMetric,
+        kHttpRequestDurationMetric,
         "gcp.storage.client.ttfb",
         "rpc.client.call.duration",
         "gcp.storage.client.stall.duration",
