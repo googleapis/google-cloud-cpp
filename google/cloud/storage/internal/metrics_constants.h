@@ -34,6 +34,8 @@ inline constexpr char const* kStorageMeterName = "gl-cpp";
 
 /// Shared OpenTelemetry instrument names referenced by both recorders and
 /// exporter/view registration so they cannot drift apart.
+inline constexpr std::string_view kHttpRequestDurationMetric =
+    "http.client.request.duration";
 inline constexpr std::string_view kOperationsMetric =
     "gcp.storage.client.operations";
 inline constexpr std::string_view kRequestDurationMetric =

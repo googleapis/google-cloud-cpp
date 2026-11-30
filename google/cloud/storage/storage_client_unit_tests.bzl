@@ -72,6 +72,7 @@ storage_client_unit_tests = [
     "internal/hedged_read_metrics_test.cc",
     "internal/hedging_thread_pool_test.cc",
     "internal/hmac_key_requests_test.cc",
+    "internal/http_attempt_timing_metrics_test.cc",
     "internal/http_response_test.cc",
     "internal/logging_stub_test.cc",
     "internal/make_jwt_assertion_test.cc",
