@@ -233,6 +233,23 @@ TEST(V2SignedUrlRequests, EncodeQueryParameter) {
   EXPECT_EQ(expected_blob, request.StringToSign());
 }
 
+TEST(V2SignedUrlRequests, ValidateBucketName) {
+  for (char const* valid_bucket : {"test-bucket", "my.bucket_123"}) {
+    V2SignUrlRequest request("GET", valid_bucket, "test-object");
+    EXPECT_STATUS_OK(request.Validate());
+  }
+
+  V2SignUrlRequest empty_request("GET", "", "test-object");
+  EXPECT_THAT(empty_request.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name cannot be empty")));
+
+  V2SignUrlRequest invalid_request("GET", "test-bucket/subpath", "test-object");
+  EXPECT_THAT(invalid_request.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name contains invalid characters")));
+}
+
 TEST(V4SignUrlRequest, SigningAccount) {
   V4SignUrlRequest request("GET", "test-bucket", "test-object");
   EXPECT_EQ("GET", request.verb());
@@ -653,6 +670,64 @@ TEST(V4SignedUrlRequests, CustomEndpoint) {
                            custom_endpoint_authority);
   ASSERT_STATUS_OK(request.Validate());
   EXPECT_THAT(request.Hostname(), StartsWith(custom_endpoint_authority));
+}
+
+TEST(V4SignedUrlRequests, ValidateBucketName) {
+  for (char const* valid_bucket : {"test-bucket", "my.bucket_123"}) {
+    V4SignUrlRequest default_request("GET", valid_bucket, "test-object");
+    EXPECT_STATUS_OK(default_request.Validate());
+
+    V4SignUrlRequest vhost_request("GET", valid_bucket, "test-object");
+    vhost_request.set_multiple_options(VirtualHostname(true));
+    EXPECT_STATUS_OK(vhost_request.Validate());
+
+    V4SignUrlRequest bound_request("GET", valid_bucket, "test-object");
+    bound_request.set_multiple_options(BucketBoundHostname("mydomain.tld"));
+    EXPECT_STATUS_OK(bound_request.Validate());
+  }
+
+  V4SignUrlRequest empty_default("GET", "", "test-object");
+  EXPECT_THAT(empty_default.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name cannot be empty")));
+
+  V4SignUrlRequest empty_vhost("GET", "", "test-object");
+  empty_vhost.set_multiple_options(VirtualHostname(true));
+  EXPECT_THAT(empty_vhost.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name cannot be empty")));
+
+  V4SignUrlRequest empty_bound("GET", "", "test-object");
+  empty_bound.set_multiple_options(BucketBoundHostname("mydomain.tld"));
+  EXPECT_STATUS_OK(empty_bound.Validate());
+
+  empty_bound.set_multiple_options(BucketBoundHostname{});
+  EXPECT_THAT(empty_bound.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name cannot be empty")));
+
+  V4SignUrlRequest empty_bound_hostname("GET", "", "test-object");
+  empty_bound_hostname.set_multiple_options(BucketBoundHostname(""));
+  EXPECT_THAT(empty_bound_hostname.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name cannot be empty")));
+
+  V4SignUrlRequest invalid_default("GET", "test-bucket/subpath", "test-object");
+  EXPECT_THAT(invalid_default.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name contains invalid characters")));
+
+  V4SignUrlRequest invalid_vhost("GET", "test-bucket/subpath", "test-object");
+  invalid_vhost.set_multiple_options(VirtualHostname(true));
+  EXPECT_THAT(invalid_vhost.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name contains invalid characters")));
+
+  V4SignUrlRequest invalid_bound("GET", "test-bucket/subpath", "test-object");
+  invalid_bound.set_multiple_options(BucketBoundHostname("mydomain.tld"));
+  EXPECT_THAT(invalid_bound.Validate(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("bucket name contains invalid characters")));
 }
 
 TEST(DefaultCtorsWork, Trivial) {

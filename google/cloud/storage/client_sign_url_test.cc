@@ -19,6 +19,7 @@
 #include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
 #include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -399,24 +400,104 @@ TEST_F(CreateSignedUrlTest, V4SignRemoteNoSigningEmail) {
                                HasSubstr("signing account cannot be empty")));
 }
 
-TEST_F(CreateSignedUrlTest, CreateV2SignedUrlValidatesBucketName) {
-  Client client(Options{}.set<UnifiedCredentialsOption>(
-      MakeServiceAccountCredentials(kJsonKeyfileContents)));
+struct InvalidBucketCase {
+  std::string bucket_name;
+  std::string object_name;
+  std::string expected_error;
+};
 
-  StatusOr<std::string> actual =
-      client.CreateV2SignedUrl("GET", "test-bucket/subpath", "test-object");
-  EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
-                               HasSubstr("bucket name cannot contain '/'")));
+std::vector<InvalidBucketCase> InvalidBucketCases() {
+  return {
+      {"test-bucket/subpath", "test-object",
+       "bucket name contains invalid characters"},
+      {"/test-bucket", "test-object",
+       "bucket name contains invalid characters"},
+      {"test-bucket/", "test-object",
+       "bucket name contains invalid characters"},
+      {"/", "test-object", "bucket name contains invalid characters"},
+      {"", "test-object", "bucket name cannot be empty"},
+      {".", "test-object", "bucket name cannot be '.' or '..'"},
+      {"..", "test-object", "bucket name cannot be '.' or '..'"},
+      {"test-bucket?foo=bar", "test-object",
+       "bucket name contains invalid characters"},
+      {"test-bucket#frag", "test-object",
+       "bucket name contains invalid characters"},
+      {"test-bucket\\sub", "test-object",
+       "bucket name contains invalid characters"},
+      {"test bucket", "test-object", "bucket name contains invalid characters"},
+      {"test-bucket\r\n", "test-object",
+       "bucket name contains invalid characters"},
+      {"test@bucket", "test-object", "bucket name contains invalid characters"},
+      {"test:8080", "test-object", "bucket name contains invalid characters"},
+      {"test-\x80-bucket", "test-object",
+       "bucket name contains invalid characters"},
+      {"test-bucket/subpath", "", "bucket name contains invalid characters"},
+  };
+}
+
+TEST_F(CreateSignedUrlTest, CreateV2SignedUrlValidatesBucketName) {
+  EXPECT_CALL(*mock_, SignBlob).Times(0);
+  Client client = ClientForMock();
+
+  for (InvalidBucketCase const& test_case : InvalidBucketCases()) {
+    SCOPED_TRACE("bucket_name=" + test_case.bucket_name +
+                 ", object_name=" + test_case.object_name);
+    StatusOr<std::string> actual = client.CreateV2SignedUrl(
+        "GET", test_case.bucket_name, test_case.object_name,
+        SigningAccount("test-only-invalid@example.com"));
+    EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
+                                 HasSubstr(test_case.expected_error)));
+  }
 }
 
 TEST_F(CreateSignedUrlTest, CreateV4SignedUrlValidatesBucketName) {
-  Client client(Options{}.set<UnifiedCredentialsOption>(
-      MakeServiceAccountCredentials(kJsonKeyfileContentsForV4)));
+  EXPECT_CALL(*mock_, SignBlob).Times(0);
+  Client client = ClientForMock();
 
-  StatusOr<std::string> actual =
-      client.CreateV4SignedUrl("GET", "test-bucket/subpath", "test-object");
-  EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
-                               HasSubstr("bucket name cannot contain '/'")));
+  for (InvalidBucketCase const& test_case : InvalidBucketCases()) {
+    SCOPED_TRACE("bucket_name=" + test_case.bucket_name +
+                 ", object_name=" + test_case.object_name);
+    StatusOr<std::string> default_actual = client.CreateV4SignedUrl(
+        "GET", test_case.bucket_name, test_case.object_name,
+        SigningAccount("test-only-invalid@example.com"));
+    EXPECT_THAT(default_actual, StatusIs(StatusCode::kInvalidArgument,
+                                         HasSubstr(test_case.expected_error)));
+
+    StatusOr<std::string> vhost_actual = client.CreateV4SignedUrl(
+        "GET", test_case.bucket_name, test_case.object_name,
+        SigningAccount("test-only-invalid@example.com"), VirtualHostname(true));
+    EXPECT_THAT(vhost_actual, StatusIs(StatusCode::kInvalidArgument,
+                                       HasSubstr(test_case.expected_error)));
+
+    if (!test_case.bucket_name.empty()) {
+      StatusOr<std::string> bound_actual = client.CreateV4SignedUrl(
+          "GET", test_case.bucket_name, test_case.object_name,
+          SigningAccount("test-only-invalid@example.com"),
+          BucketBoundHostname("mydomain.tld"));
+      EXPECT_THAT(bound_actual, StatusIs(StatusCode::kInvalidArgument,
+                                         HasSubstr(test_case.expected_error)));
+    }
+  }
+}
+
+TEST_F(CreateSignedUrlTest,
+       CreateV4SignedUrlAllowsEmptyBucketWithBucketBoundHostname) {
+  std::string const expected_signed_blob = "dGVzdC1zaWduZWQtYmxvYg==";
+  std::string const expected_signed_blob_hex =
+      "746573742d7369676e65642d626c6f62";
+
+  EXPECT_CALL(*mock_, SignBlob)
+      .WillOnce([&expected_signed_blob](internal::SignBlobRequest const&) {
+        return make_status_or(
+            internal::SignBlobResponse{"test-key-id", expected_signed_blob});
+      });
+  Client client = ClientForMock();
+  StatusOr<std::string> actual = client.CreateV4SignedUrl(
+      "GET", "", "test-object", BucketBoundHostname("mydomain.tld"),
+      SigningAccount("test-only-invalid@example.com"));
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(*actual, StartsWith("https://mydomain.tld/test-object?"));
+  EXPECT_THAT(*actual, HasSubstr(expected_signed_blob_hex));
 }
 
 }  // namespace
