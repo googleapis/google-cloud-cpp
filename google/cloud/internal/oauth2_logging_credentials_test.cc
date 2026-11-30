@@ -16,8 +16,11 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/cloud/tracing_options.h"
 #include <gmock/gmock.h>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -33,6 +36,7 @@ using ::testing::_;
 using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::HasSubstr;
+using ::testing::Not;
 using ::testing::Return;
 
 class MockCredentials : public Credentials {
@@ -114,10 +118,14 @@ TEST(LoggingCredentials, SignBlob) {
   LoggingCredentials tested("testing", TracingOptions(), mock);
   auto actual = tested.SignBlob("test-account", "test-blob");
   ASSERT_STATUS_OK(actual);
-  EXPECT_THAT(log.ExtractLines(),
+  EXPECT_EQ(*actual, expected);
+  std::vector<std::string> const lines = log.ExtractLines();
+  EXPECT_THAT(lines,
               Contains(AllOf(HasSubstr("SignBlob(testing)"),
-                             HasSubstr("signing_service_account=test-account")))
+                             HasSubstr("signing_service_account=test-account"),
+                             HasSubstr("string_to_sign=[censored]")))
                   .Times(1));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("test-blob"))));
 }
 
 TEST(LoggingCredentials, SignBlobOptional) {
@@ -129,10 +137,14 @@ TEST(LoggingCredentials, SignBlobOptional) {
   LoggingCredentials tested("testing", TracingOptions(), mock);
   auto actual = tested.SignBlob(std::nullopt, "test-blob");
   ASSERT_STATUS_OK(actual);
-  EXPECT_THAT(log.ExtractLines(),
+  EXPECT_EQ(*actual, expected);
+  std::vector<std::string> const lines = log.ExtractLines();
+  EXPECT_THAT(lines,
               Contains(AllOf(HasSubstr("SignBlob(testing)"),
-                             HasSubstr("signing_service_account=<not set>")))
+                             HasSubstr("signing_service_account=<not set>"),
+                             HasSubstr("string_to_sign=[censored]")))
                   .Times(1));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("test-blob"))));
 }
 
 TEST(LoggingCredentials, AccountEmail) {
