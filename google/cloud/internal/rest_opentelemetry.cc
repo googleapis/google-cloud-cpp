@@ -59,6 +59,14 @@ class RestClientCarrier
   RestContext& context_;
 };
 
+bool IsCensoredHeader(std::string_view name) {
+  std::string_view constexpr kEncryptionKeyHeader = "x-goog-encryption-key";
+  std::string_view constexpr kCopySourceEncryptionKeyHeader =
+      "x-goog-copy-source-encryption-key";
+  return absl::EqualsIgnoreCase(name, kEncryptionKeyHeader) ||
+         absl::EqualsIgnoreCase(name, kCopySourceEncryptionKeyHeader);
+}
+
 }  // namespace
 
 void InjectTraceContext(
@@ -89,6 +97,10 @@ opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> MakeSpanHttp(
     }
     if (absl::EqualsIgnoreCase(kv.first, "authorization")) {
       span->SetAttribute(name, kv.second.values().front().substr(0, 32));
+      continue;
+    }
+    if (IsCensoredHeader(kv.first.name())) {
+      span->SetAttribute(name, "[censored]");
       continue;
     }
     span->SetAttribute(name, kv.second.values().front());
