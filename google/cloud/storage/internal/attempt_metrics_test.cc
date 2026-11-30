@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/attempt_metrics.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/version.h"
 #include <gmock/gmock.h>
@@ -53,34 +54,6 @@ using ::testing::UnorderedElementsAre;
 using CounterPtr = opentelemetry::nostd::unique_ptr<
     opentelemetry::metrics::Counter<std::uint64_t>>;
 
-struct CapturedAttrs {
-  std::map<std::string, std::string> strings;
-  std::map<std::string, std::int64_t> ints;
-};
-
-CapturedAttrs ExtractAttrs(
-    opentelemetry::common::KeyValueIterable const& iterable) {
-  CapturedAttrs out;
-  iterable.ForEachKeyValue(
-      [&](opentelemetry::nostd::string_view key,
-          opentelemetry::common::AttributeValue value) noexcept {
-        std::string k(key.data(), key.size());
-        if (auto const* sv =
-                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
-                    &value)) {
-          out.strings.emplace(std::move(k),
-                              std::string(sv->data(), sv->size()));
-        } else if (auto const* i =
-                       opentelemetry::nostd::get_if<std::int64_t>(&value)) {
-          out.ints.emplace(std::move(k), *i);
-        } else {
-          ADD_FAILURE() << "Unexpected attribute type for key: " << k;
-        }
-        return true;
-      });
-  return out;
-}
-
 void ExpectTraceMarker(opentelemetry::context::Context const& ctx) {
   opentelemetry::context::ContextValue const val = ctx.GetValue("trace_marker");
   auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
@@ -104,7 +77,7 @@ std::map<std::string, std::string> ExpectedStringAttrs(
 }
 
 TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
-  std::vector<CapturedAttrs> attempt_attrs;
+  std::vector<CapturedMetricAttrs> attempt_attrs;
   auto attempts = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*attempts, Add(std::uint64_t{1}, _, _))
       .Times(4)
@@ -112,10 +85,10 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
                           opentelemetry::common::KeyValueIterable const& kv,
                           opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        attempt_attrs.push_back(ExtractAttrs(kv));
+        attempt_attrs.push_back(ExtractMetricAttrs(kv));
       });
 
-  std::vector<CapturedAttrs> error_attrs;
+  std::vector<CapturedMetricAttrs> error_attrs;
   auto errors = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*errors, Add(std::uint64_t{1}, _, _))
       .Times(2)
@@ -123,7 +96,7 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
                           opentelemetry::common::KeyValueIterable const& kv,
                           opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        error_attrs.push_back(ExtractAttrs(kv));
+        error_attrs.push_back(ExtractMetricAttrs(kv));
       });
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =

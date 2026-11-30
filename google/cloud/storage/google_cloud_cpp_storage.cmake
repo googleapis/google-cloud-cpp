@@ -370,6 +370,7 @@ if (BUILD_TESTING)
         testing/client_unit_test.h
         testing/constants.h
         testing/detect_sanitizers.h
+        testing/metrics_test_utils.h
         testing/mock_client.h
         testing/mock_generic_stub.h
         testing/mock_hash_function.h

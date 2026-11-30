@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/version.h"
 #include "absl/strings/match.h"
 #include "absl/strings/strip.h"
 #include <array>
@@ -183,6 +184,12 @@ std::string_view StripPeerWrapper(std::string_view peer) {
 }
 
 }  // namespace
+
+std::string SemanticVersionString() {
+  return std::to_string(google::cloud::version_major()) + "." +
+         std::to_string(google::cloud::version_minor()) + "." +
+         std::to_string(google::cloud::version_patch());
+}
 
 std::string NormalizeServerAddress(std::string_view endpoint) {
   std::size_t const scheme_pos = endpoint.find("://");

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/payload_metrics.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/version.h"
 #include <gmock/gmock.h>
@@ -52,26 +53,6 @@ using ::testing::UnorderedElementsAre;
 using HistPtr = opentelemetry::nostd::unique_ptr<
     opentelemetry::metrics::Histogram<std::uint64_t>>;
 
-std::map<std::string, std::string> ExtractStringAttrs(
-    opentelemetry::common::KeyValueIterable const& iterable) {
-  std::map<std::string, std::string> result;
-  iterable.ForEachKeyValue(
-      [&](opentelemetry::nostd::string_view key,
-          opentelemetry::common::AttributeValue value) noexcept {
-        if (auto const* sv =
-                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
-                    &value)) {
-          result.emplace(std::string(key.data(), key.size()),
-                         std::string(sv->data(), sv->size()));
-        } else {
-          ADD_FAILURE() << "Unexpected non-string attribute for key: "
-                        << std::string(key.data(), key.size());
-        }
-        return true;
-      });
-  return result;
-}
-
 TEST(PayloadMetricsTest, RecordsRequestAndResponseBodySizesWithAttributes) {
   std::map<std::string, std::string> req_attrs;
   auto req_hist = std::make_unique<MockHistogram<std::uint64_t>>();
@@ -84,7 +65,7 @@ TEST(PayloadMetricsTest, RecordsRequestAndResponseBodySizesWithAttributes) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        req_attrs = ExtractStringAttrs(kv);
+        req_attrs = ExtractStringMetricAttrs(kv);
       });
   constexpr std::uint64_t kLargeBytes = std::uint64_t{5} << 30;
   EXPECT_CALL(*req_hist, Record(std::uint64_t{0}, _, _)).Times(1);
@@ -101,7 +82,7 @@ TEST(PayloadMetricsTest, RecordsRequestAndResponseBodySizesWithAttributes) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        resp_attrs = ExtractStringAttrs(kv);
+        resp_attrs = ExtractStringMetricAttrs(kv);
       });
   EXPECT_CALL(*resp_hist, Record(std::uint64_t{0}, _, _)).Times(1);
 
