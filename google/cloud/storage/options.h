@@ -157,7 +157,7 @@ struct ReadHedgeDelayOption {
  * total number of hedges a stream may issue is bounded at a small multiple of
  * this value, so a uniformly slow stream cannot keep racing indefinitely.
  *
- * The default is 2. Set to 0 to disable hedging even when
+ * The default is 1. Set to 0 to disable hedging even when
  * `EnableReadHedgingOption` is set.
  *
  * @ingroup storage-options
