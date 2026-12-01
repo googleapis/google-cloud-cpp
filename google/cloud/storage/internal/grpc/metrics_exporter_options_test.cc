@@ -18,6 +18,12 @@
 #include "google/cloud/opentelemetry/monitoring_exporter.h"
 #include "google/cloud/storage/internal/grpc/default_options.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/storage/testing/constants.h"
+#include "google/cloud/storage/testing/temp_file.h"
+#include "google/cloud/common_options.h"
+#include "google/cloud/credentials.h"
+#include "google/cloud/grpc_options.h"
+#include "google/cloud/internal/filesystem.h"
 #include "google/cloud/options.h"
 #include "google/cloud/project.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
@@ -26,6 +32,12 @@
 #include "google/api/monitored_resource.pb.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <grpcpp/grpcpp.h>
+#include <nlohmann/json.hpp>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <regex>
 #include <string>
 #include <utility>
@@ -37,6 +49,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::testing_util::IsProtoEqual;
+using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::protobuf::TextFormat;
 using ::testing::Contains;
 using ::testing::Eq;
@@ -259,6 +272,346 @@ TEST(MetricsExporterOptions, MetricNameFormatter) {
     SCOPED_TRACE("Testing with " + t.input);
     EXPECT_THAT(formatter(t.input), Eq(t.expected));
   }
+}
+
+std::string MissingFile() {
+  return internal::PathAppend(
+      ::testing::TempDir(),
+      "grpc-metrics-exporter-options-test-missing-file.json");
+}
+
+std::shared_ptr<Credentials> AccessTokenCredentials() {
+  return MakeAccessTokenCredentials(
+      "test-only-invalid",
+      std::chrono::system_clock::now() + std::chrono::minutes(15));
+}
+
+nlohmann::json ServiceAccountKey() {
+  return nlohmann::json{
+      {"type", "service_account"},
+      {"project_id", "project-id-credentials"},
+      {"private_key_id", "test-only-key-id"},
+      {"private_key", google::cloud::storage::testing::kWellFormattedKey},
+      {"client_email", "sa@invalid-test-only-project.iam.gserviceaccount.com"},
+      {"client_id", "invalid-test-only-client-id"},
+      {"auth_uri", "https://accounts.google.com/o/oauth2/auth"},
+      {"token_uri", "https://accounts.google.com/o/oauth2/token"},
+      {"auth_provider_x509_cert_url",
+       "https://www.googleapis.com/oauth2/v1/certs"},
+      {"client_x509_cert_url",
+       "https://www.googleapis.com/robot/v1/metadata/x509/"
+       "foo-email%40foo-project.iam.gserviceaccount.com"},
+  };
+}
+
+/// @test Verify `MetricsExporterConnectionOptions()` forwards only the client's
+/// credential, CA certificates, and proxy options, omitting Storage-specific
+/// channel and request options.
+TEST(MetricsExporterConnectionOptions, ForwardsClientConnectionOptions) {
+  std::shared_ptr<Credentials> const unified = AccessTokenCredentials();
+  std::shared_ptr<grpc::ChannelCredentials> const channel =
+      grpc::InsecureChannelCredentials();
+  Options const storage_options =
+      Options{}
+          .set<UnifiedCredentialsOption>(unified)
+          .set<GrpcCredentialOption>(channel)
+          .set<CARootsFilePathOption>("/test-only/ca-certificates.pem")
+          .set<ProxyOption>(
+              ProxyConfig().set_hostname("proxy.example.com").set_port("3128"))
+          .set<AuthorityOption>("storage.googleapis.com")
+          .set<UserProjectOption>("test-only-user-project")
+          .set<CustomHeadersOption>({{"x-test-only-header", "value"}})
+          .set<GrpcChannelArgumentsOption>({{"test-only-argument", "value"}})
+          .set<GrpcNumChannelsOption>(4)
+          .set<storage::ProjectIdOption>("test-only-project");
+
+  Options const actual = MetricsExporterConnectionOptions(storage_options);
+  EXPECT_THAT(actual.get<UnifiedCredentialsOption>(), Eq(unified));
+  EXPECT_THAT(actual.get<GrpcCredentialOption>(), Eq(channel));
+  EXPECT_EQ(actual.get<CARootsFilePathOption>(),
+            "/test-only/ca-certificates.pem");
+  EXPECT_EQ(actual.get<ProxyOption>().hostname(), "proxy.example.com");
+  EXPECT_EQ(actual.get<ProxyOption>().port(), "3128");
+
+  EXPECT_FALSE(actual.has<AuthorityOption>());
+  EXPECT_FALSE(actual.has<UserProjectOption>());
+  EXPECT_FALSE(actual.has<CustomHeadersOption>());
+  EXPECT_FALSE(actual.has<GrpcChannelArgumentsOption>());
+  EXPECT_FALSE(actual.has<GrpcNumChannelsOption>());
+  EXPECT_FALSE(actual.has<storage::ProjectIdOption>());
+}
+
+/// @test Verify `MetricsExporterConnectionOptions()` leaves unset connection
+/// options absent instead of synthesizing defaults.
+TEST(MetricsExporterConnectionOptions, OmitsUnsetConnectionOptions) {
+  Options const actual = MetricsExporterConnectionOptions(Options{});
+  EXPECT_FALSE(actual.has<UnifiedCredentialsOption>());
+  EXPECT_FALSE(actual.has<GrpcCredentialOption>());
+  EXPECT_FALSE(actual.has<CARootsFilePathOption>());
+  EXPECT_FALSE(actual.has<ProxyOption>());
+  EXPECT_FALSE(actual.has<EndpointOption>());
+  EXPECT_FALSE(actual.has<internal::UniverseDomainOption>());
+}
+
+/// Controls process-wide environment variables read by `DefaultOptionsGrpc()`
+/// and the ADC lookup so `DetectMetricsExportMode()` tests are deterministic.
+class DetectMetricsExportModeTest : public ::testing::Test {
+ protected:
+  void SetApplicationDefaultCredentials(std::string const& contents) {
+    adc_file_.emplace(contents);
+    adc_override_.emplace("GOOGLE_APPLICATION_CREDENTIALS", adc_file_->name());
+  }
+
+  void SetMissingApplicationDefaultCredentials() {
+    adc_override_.emplace("GOOGLE_APPLICATION_CREDENTIALS", MissingFile());
+  }
+
+ private:
+  ScopedEnvironment universe_domain_{"GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt};
+  ScopedEnvironment emulator_{
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt};
+  ScopedEnvironment preserve_credentials_{
+      "GOOGLE_CLOUD_CPP_STORAGE_TESTING_PRESERVE_CREDENTIALS", std::nullopt};
+  ScopedEnvironment interconnect_{
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt};
+  ScopedEnvironment adc_{"GOOGLE_APPLICATION_CREDENTIALS", std::nullopt};
+  ScopedEnvironment gcloud_adc_{"GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
+                                MissingFile()};
+  std::optional<storage::testing::TempFile> adc_file_;
+  std::optional<ScopedEnvironment> adc_override_;
+};
+
+struct EndpointModeCase {
+  std::string name;
+  std::string endpoint;
+  std::optional<std::string> universe_domain;
+  MetricsExportMode expected;
+};
+
+class DetectMetricsExportModeEndpointTest
+    : public DetectMetricsExportModeTest,
+      public ::testing::WithParamInterface<EndpointModeCase> {};
+
+/// @test Verify `DetectMetricsExportMode()` enables export only when the
+/// parsed endpoint host is a subdomain of the client's universe domain.
+TEST_P(DetectMetricsExportModeEndpointTest, ClassifiesEndpoint) {
+  EndpointModeCase const& param = GetParam();
+  Options options =
+      Options{}
+          .set<EndpointOption>(param.endpoint)
+          .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials());
+  if (param.universe_domain.has_value()) {
+    options.set<internal::UniverseDomainOption>(*param.universe_domain);
+  }
+  EXPECT_EQ(DetectMetricsExportMode(options), param.expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Endpoint, DetectMetricsExportModeEndpointTest,
+    ::testing::Values(
+        EndpointModeCase{"CloudPath", "storage.googleapis.com", std::nullopt,
+                         MetricsExportMode::kWithHostResource},
+        EndpointModeCase{"CloudPathWithPort", "storage.googleapis.com:443",
+                         std::nullopt, MetricsExportMode::kWithHostResource},
+        EndpointModeCase{"DirectPath", "google-c2p:///storage.googleapis.com",
+                         std::nullopt, MetricsExportMode::kWithHostResource},
+        EndpointModeCase{
+            "Interconnect",
+            "google-c2p:///storage-direct.googleapis.com?force-xds",
+            std::nullopt, MetricsExportMode::kWithHostResource},
+        EndpointModeCase{"CustomUniverseDomain", "storage.ud.net", "ud.net",
+                         MetricsExportMode::kWithHostResource},
+        EndpointModeCase{"OtherUniverseEndpoint", "storage.ud.net",
+                         std::nullopt, MetricsExportMode::kDisabled},
+        EndpointModeCase{"DefaultEndpointInOtherUniverse",
+                         "storage.googleapis.com", "ud.net",
+                         MetricsExportMode::kDisabled},
+        EndpointModeCase{"SuffixWithoutDot", "storage.notgoogleapis.com",
+                         std::nullopt, MetricsExportMode::kDisabled},
+        EndpointModeCase{"Localhost", "localhost:8080", std::nullopt,
+                         MetricsExportMode::kDisabled},
+        EndpointModeCase{"DnsScheme", "dns:///storage.googleapis.com",
+                         std::nullopt, MetricsExportMode::kDisabled},
+        EndpointModeCase{"EndpointWithPath", "storage.googleapis.com/path",
+                         std::nullopt, MetricsExportMode::kDisabled},
+        EndpointModeCase{"EmptyEndpoint", "", std::nullopt,
+                         MetricsExportMode::kDisabled}),
+    [](::testing::TestParamInfo<EndpointModeCase> const& info) {
+      return info.param.name;
+    });
+
+struct CredentialsModeCase {
+  std::string name;
+  std::function<Options()> make_options;
+  MetricsExportMode expected;
+};
+
+class DetectMetricsExportModeCredentialsTest
+    : public DetectMetricsExportModeTest,
+      public ::testing::WithParamInterface<CredentialsModeCase> {};
+
+/// @test Verify `DetectMetricsExportMode()` classifies credential kinds and
+/// universe-domain compatibility into host-attributed, non-host, or disabled.
+TEST_P(DetectMetricsExportModeCredentialsTest, ClassifiesCredentials) {
+  CredentialsModeCase const& param = GetParam();
+  EXPECT_EQ(DetectMetricsExportMode(param.make_options()), param.expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Credentials, DetectMetricsExportModeCredentialsTest,
+    ::testing::Values(
+        CredentialsModeCase{"ComputeEngine",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeComputeEngineCredentials());
+                            },
+                            MetricsExportMode::kWithHostResource},
+        CredentialsModeCase{"GoogleDefaultHostMetadata",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeGoogleDefaultCredentials());
+                            },
+                            MetricsExportMode::kWithHostResource},
+        CredentialsModeCase{
+            "ImpersonationFromComputeEngine",
+            [] {
+              return Options{}
+                  .set<EndpointOption>("storage.googleapis.com")
+                  .set<UnifiedCredentialsOption>(
+                      MakeImpersonateServiceAccountCredentials(
+                          MakeComputeEngineCredentials(),
+                          "target@invalid-test-only.iam.gserviceaccount.com"));
+            },
+            MetricsExportMode::kWithHostResource},
+        CredentialsModeCase{"AccessToken",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      AccessTokenCredentials());
+                            },
+                            MetricsExportMode::kWithoutHostResource},
+        CredentialsModeCase{"GrpcCredentialOnly",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<GrpcCredentialOption>(
+                                      grpc::InsecureChannelCredentials());
+                            },
+                            MetricsExportMode::kWithoutHostResource},
+        CredentialsModeCase{"ServiceAccountDefaultUniverse",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeServiceAccountCredentials(
+                                          ServiceAccountKey().dump()));
+                            },
+                            MetricsExportMode::kWithoutHostResource},
+        CredentialsModeCase{"ServiceAccountMatchingCustomUniverse",
+                            [] {
+                              nlohmann::json key = ServiceAccountKey();
+                              key["universe_domain"] = "ud.net";
+                              return Options{}
+                                  .set<EndpointOption>("storage.ud.net")
+                                  .set<internal::UniverseDomainOption>("ud.net")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeServiceAccountCredentials(
+                                          key.dump()));
+                            },
+                            MetricsExportMode::kWithoutHostResource},
+        CredentialsModeCase{"ServiceAccountMismatchedUniverse",
+                            [] {
+                              nlohmann::json key = ServiceAccountKey();
+                              key["universe_domain"] = "ud.net";
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeServiceAccountCredentials(
+                                          key.dump()));
+                            },
+                            MetricsExportMode::kDisabled},
+        CredentialsModeCase{"ServiceAccountDefaultKeyInCustomUniverse",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.ud.net")
+                                  .set<internal::UniverseDomainOption>("ud.net")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeServiceAccountCredentials(
+                                          ServiceAccountKey().dump()));
+                            },
+                            MetricsExportMode::kDisabled},
+        CredentialsModeCase{"ServiceAccountInvalidJson",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeServiceAccountCredentials(
+                                          "not-json"));
+                            },
+                            MetricsExportMode::kDisabled},
+        CredentialsModeCase{"ServiceAccountMissingFile",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeServiceAccountCredentialsFromFile(
+                                          MissingFile()));
+                            },
+                            MetricsExportMode::kDisabled},
+        CredentialsModeCase{"InsecureCredentials",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeInsecureCredentials());
+                            },
+                            MetricsExportMode::kDisabled},
+        CredentialsModeCase{"ApiKeyCredentials",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeApiKeyCredentials("test-api-key"));
+                            },
+                            MetricsExportMode::kDisabled},
+        CredentialsModeCase{"GdchServiceAccountCredentials",
+                            [] {
+                              return Options{}
+                                  .set<EndpointOption>("storage.googleapis.com")
+                                  .set<UnifiedCredentialsOption>(
+                                      MakeGDCHServiceAccountCredentials("{}"));
+                            },
+                            MetricsExportMode::kDisabled}),
+    [](::testing::TestParamInfo<CredentialsModeCase> const& info) {
+      return info.param.name;
+    });
+
+/// @test Verify `DetectMetricsExportMode()` inspects ADC files for
+/// `MakeGoogleDefaultCredentials()`, disabling host attribution for matching
+/// files and disabling export on mismatched or unreadable files.
+TEST_F(DetectMetricsExportModeTest, DefaultCredentialsAdcFile) {
+  Options const options =
+      Options{}
+          .set<EndpointOption>("storage.googleapis.com")
+          .set<UnifiedCredentialsOption>(MakeGoogleDefaultCredentials());
+
+  SetApplicationDefaultCredentials(ServiceAccountKey().dump());
+  EXPECT_EQ(DetectMetricsExportMode(options),
+            MetricsExportMode::kWithoutHostResource);
+
+  nlohmann::json other_universe_key = ServiceAccountKey();
+  other_universe_key["universe_domain"] = "ud.net";
+  SetApplicationDefaultCredentials(other_universe_key.dump());
+  EXPECT_EQ(DetectMetricsExportMode(options), MetricsExportMode::kDisabled);
+
+  SetMissingApplicationDefaultCredentials();
+  EXPECT_EQ(DetectMetricsExportMode(options), MetricsExportMode::kDisabled);
 }
 
 }  // namespace
