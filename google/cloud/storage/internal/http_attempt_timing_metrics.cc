@@ -217,7 +217,7 @@ void HttpAttemptTimingMetrics::RecordHttpRequestDuration(
       {"rpc.system.name", opentelemetry::nostd::string_view("http")},
       {"http.request.method", ToNostd(labels.request_method)},
       {"url.template", ToNostd(labels.url_template)},
-      {"http.response.status_code", labels.status_code},
+      {"http.response.status_code", labels.http_status_code},
       {"error.type", ToNostd(labels.error_type)},
       {"network.path", ToNostd(labels.network_path)},
   }};
