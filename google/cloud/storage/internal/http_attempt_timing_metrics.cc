@@ -77,7 +77,7 @@ std::string_view PlaceholderForCollection(std::string_view collection) {
 }
 
 bool IsKnownJsonLiteralSegment(std::string_view segment) {
-  constexpr std::array<std::string_view, 27> kAllowed = {{
+  constexpr std::array<std::string_view, 28> kAllowed = {{
       "storage",
       "v1",
       "upload",
@@ -101,15 +101,16 @@ bool IsKnownJsonLiteralSegment(std::string_view segment) {
       "moveTo",
       "compose",
       "restore",
-      "rename",
+      "renameTo",
       "operations",
       "disable",
       "pause",
+      "resume",
   }};
   for (std::string_view allowed : kAllowed) {
     if (segment == allowed) return true;
   }
-  return segment == "resume";
+  return false;
 }
 
 // Normalizes a JSON API path (without leading '/') into a canonical
@@ -161,18 +162,14 @@ std::string ComputeUrlTemplate(std::string_view path, std::string_view host) {
   if (sep != std::string_view::npos) path = path.substr(0, sep);
 
   // Handle full URLs (e.g. resumable upload session URLs passed to RestStub).
+  // Only treat `://` as a scheme when it appears before the first `/`.
   std::size_t const scheme_end = path.find("://");
-  if (scheme_end != std::string_view::npos) {
+  if (scheme_end != std::string_view::npos && scheme_end < path.find('/')) {
     std::string_view const after_scheme = path.substr(scheme_end + 3);
     std::size_t const path_start = after_scheme.find('/');
-    if (host.empty()) {
-      host = path_start == std::string_view::npos
-                 ? after_scheme
-                 : after_scheme.substr(0, path_start);
-    }
-    path = path_start == std::string_view::npos
-               ? std::string_view{}
-               : after_scheme.substr(path_start);
+    if (path_start == std::string_view::npos) return "/";
+    if (host.empty()) host = after_scheme.substr(0, path_start);
+    path = after_scheme.substr(path_start);
   }
 
   std::size_t const first = path.find_first_not_of('/');
@@ -182,7 +179,8 @@ std::string ComputeUrlTemplate(std::string_view path, std::string_view host) {
   if (IsJsonApiPath(trimmed)) return NormalizeJsonPath(trimmed);
   if (IsVirtualHostedHost(host)) return "/{object}";
   std::size_t const slash = trimmed.find('/');
-  if (slash == std::string_view::npos || slash + 1 == trimmed.size()) {
+  if (slash == std::string_view::npos ||
+      trimmed.find_first_not_of('/', slash) == std::string_view::npos) {
     return "/{bucket}";
   }
   return "/{bucket}/{object}";
