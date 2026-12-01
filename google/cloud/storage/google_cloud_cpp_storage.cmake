@@ -67,6 +67,8 @@ add_library(
     idempotency_policy.cc
     idempotency_policy.h
     include_folders_as_prefixes.h
+    internal/attempt_metrics.cc
+    internal/attempt_metrics.h
     internal/base64.cc
     internal/base64.h
     internal/binary_data_as_debug_string.h
@@ -138,6 +140,11 @@ add_library(
     internal/md5hash.h
     internal/metadata_parser.cc
     internal/metadata_parser.h
+    internal/metrics_attributes.cc
+    internal/metrics_attributes.h
+    internal/metrics_constants.h
+    internal/metrics_error_type.cc
+    internal/metrics_error_type.h
     internal/notification_metadata_parser.cc
     internal/notification_metadata_parser.h
     internal/notification_requests.cc
@@ -156,6 +163,8 @@ add_library(
     internal/object_write_streambuf.cc
     internal/object_write_streambuf.h
     internal/openssl/hash_function_impl.cc
+    internal/operation_metrics.cc
+    internal/operation_metrics.h
     internal/patch_builder.cc
     internal/patch_builder.h
     internal/patch_builder_details.cc
@@ -429,6 +438,7 @@ if (BUILD_TESTING)
         hashing_options_test.cc
         hmac_key_metadata_test.cc
         idempotency_policy_test.cc
+        internal/attempt_metrics_test.cc
         internal/base64_test.cc
         internal/bucket_acl_requests_test.cc
         internal/bucket_metadata_cache_test.cc
@@ -464,11 +474,14 @@ if (BUILD_TESTING)
         internal/make_jwt_assertion_test.cc
         internal/md5hash_test.cc
         internal/metadata_parser_test.cc
+        internal/metrics_attributes_test.cc
+        internal/metrics_error_type_test.cc
         internal/notification_requests_test.cc
         internal/object_acl_requests_test.cc
         internal/object_read_streambuf_test.cc
         internal/object_requests_test.cc
         internal/object_write_streambuf_test.cc
+        internal/operation_metrics_test.cc
         internal/patch_builder_test.cc
         internal/policy_document_request_test.cc
         internal/request_project_id_test.cc
