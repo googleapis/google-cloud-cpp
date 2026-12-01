@@ -21,6 +21,7 @@
 #include <opentelemetry/nostd/span.h>
 #include <opentelemetry/nostd/string_view.h>
 #include <array>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
