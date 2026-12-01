@@ -77,19 +77,19 @@ class AsyncWriterConnectionImpl::State
   }
 
   void Shutdown() {
+    // Cancel the streaming RPC before setting `shutdown_` so `Cancel()` always
+    // happens-before `Finish()` (even if an in-flight callback sees
+    // `shutdown_` immediately after we release `mu_`).
+    impl_->Cancel();
+
     std::unique_lock<std::mutex> lk(mu_);
     shutdown_ = true;
-    bool const can_finish = (in_flight_ == 0);
-    lk.unlock();
-
-    // Cancel the streaming RPC.
-    impl_->Cancel();
     // It is safe to call Finish() only when no `Write()`, `Finalize()`,
     // `Flush()`, or `Close()` operation is currently in flight. If an
     // operation is still in flight, its completion handler will call
     // `Finish()` once `in_flight_` reaches 0.
-    if (can_finish) {
-      (void)Finish();
+    if (in_flight_ == 0) {
+      (void)FinishLocked(std::move(lk));
     }
   }
 
@@ -283,13 +283,7 @@ class AsyncWriterConnectionImpl::State
     std::unique_lock<std::mutex> lk(mu_);
     offset_ += upload_size;
     if (shutdown_) {
-      --in_flight_;
-      if (in_flight_ == 0) {
-        return FinishLocked(std::move(lk));
-      }
-      lk.unlock();
-      return make_ready_future(
-          internal::CancelledError("writer destroyed", GCP_ERROR_INFO()));
+      return FinishOnShutdownLocked(std::move(lk));
     }
     lk.unlock();
 
@@ -327,13 +321,7 @@ class AsyncWriterConnectionImpl::State
           return make_ready_future(Status{});
         }
         if (self->shutdown_) {
-          --self->in_flight_;
-          if (self->in_flight_ == 0) {
-            return self->FinishLocked(std::move(lk));
-          }
-          lk.unlock();
-          return make_ready_future(
-              internal::CancelledError("writer destroyed", GCP_ERROR_INFO()));
+          return self->FinishOnShutdownLocked(std::move(lk));
         }
         lk.unlock();
         auto impl = self->impl_;
@@ -355,13 +343,7 @@ class AsyncWriterConnectionImpl::State
     std::unique_lock<std::mutex> lk(mu_);
     offset_ += upload_size;
     if (shutdown_) {
-      --in_flight_;
-      if (in_flight_ == 0) {
-        return FinishLocked(std::move(lk));
-      }
-      lk.unlock();
-      return make_ready_future(
-          internal::CancelledError("writer destroyed", GCP_ERROR_INFO()));
+      return FinishOnShutdownLocked(std::move(lk));
     }
     lk.unlock();
 
@@ -404,13 +386,7 @@ class AsyncWriterConnectionImpl::State
     std::unique_lock<std::mutex> lk(mu_);
     offset_ += upload_size;
     if (shutdown_) {
-      --in_flight_;
-      if (in_flight_ == 0) {
-        return FinishLocked(std::move(lk)).then(transform);
-      }
-      lk.unlock();
-      return make_ready_future(StatusOr<google::storage::v2::Object>(
-          internal::CancelledError("writer destroyed", GCP_ERROR_INFO())));
+      return FinishOnShutdownLocked(std::move(lk)).then(transform);
     }
     lk.unlock();
 
@@ -460,6 +436,23 @@ class AsyncWriterConnectionImpl::State
         });
   }
 
+  future<Status> FinishOnShutdownLocked(std::unique_lock<std::mutex> lk) {
+    --in_flight_;
+    if (in_flight_ == 0) {
+      return FinishLocked(std::move(lk)).then([](future<Status> f) {
+        auto status = f.get();
+        if (!status.ok()) return status;
+        // The writer was destroyed before the operation could read its
+        // response, so never report OK (and avoid constructing
+        // StatusOr<Object>(Status{}) on the Finalize() path).
+        return internal::CancelledError("writer destroyed", GCP_ERROR_INFO());
+      });
+    }
+    lk.unlock();
+    return make_ready_future(
+        internal::CancelledError("writer destroyed", GCP_ERROR_INFO()));
+  }
+
   void CompleteOpLocked(std::unique_lock<std::mutex> lk) {
     --in_flight_;
     if (shutdown_ && in_flight_ == 0) {
@@ -470,11 +463,6 @@ class AsyncWriterConnectionImpl::State
   future<Status> FinishAndCompleteOp() {
     std::unique_lock<std::mutex> lk(mu_);
     --in_flight_;
-    return FinishLocked(std::move(lk));
-  }
-
-  future<Status> Finish() {
-    std::unique_lock<std::mutex> lk(mu_);
     return FinishLocked(std::move(lk));
   }
 
