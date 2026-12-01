@@ -13,11 +13,14 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/metrics_connection.h"
+#include "google/cloud/storage/internal/http_response.h"
+#include "google/cloud/storage/internal/object_read_source.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
 #include "google/cloud/storage/object_read_stream.h"
 #include "google/cloud/storage/testing/mock_client.h"
 #include "google/cloud/options.h"
 #include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
@@ -34,6 +37,7 @@
 #include <opentelemetry/nostd/unique_ptr.h>
 #include <opentelemetry/nostd/variant.h>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -221,14 +225,442 @@ TEST(MetricsConnectionTest, RecordsUnarySuccessErrorAndContext) {
   EXPECT_EQ(harness->ops[3].op_attrs["gcp.storage.operation"], "UpdateBucket");
   EXPECT_EQ(harness->ops[3].op_attrs["gcp.client.method"],
             "Client::PatchBucket");
+  EXPECT_EQ(harness->ops[3].dur_attrs["rpc.method"],
+            "google.storage.v2.Storage/UpdateBucket");
   EXPECT_EQ(harness->ops[4].op_attrs["gcp.storage.operation"],
             "UpdateBucketAcl");
   EXPECT_EQ(harness->ops[4].op_attrs["gcp.client.method"],
             "Client::PatchBucketAcl");
+  EXPECT_EQ(harness->ops[4].dur_attrs["rpc.method"],
+            "google.storage.v2.Storage/UpdateBucketAcl");
   EXPECT_EQ(harness->ops[5].op_attrs["gcp.storage.operation"],
             "CancelResumableWrite");
   EXPECT_EQ(harness->ops[5].dur_attrs["rpc.method"],
             "google.storage.v2.Storage/CancelResumableWrite");
+}
+
+TEST(MetricsConnectionTest, RecordsAllUnaryMethodsWithExpectedLabels) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockClient>();
+  std::shared_ptr<storage::internal::StorageConnection> conn =
+      MakeMetricsConnection(mock, harness->metrics);
+
+  auto verify = [&](char const* op, char const* client_method,
+                    char const* rpc_method, std::function<void()> call) {
+    SCOPED_TRACE(client_method);
+    std::size_t const before = harness->ops.size();
+    call();
+    ASSERT_EQ(harness->ops.size(), before + 1U);
+    RecordedOp const& rec = harness->ops.back();
+    EXPECT_EQ(rec.op_attrs.at("gcp.storage.operation"), op);
+    EXPECT_EQ(rec.op_attrs.at("gcp.client.method"), client_method);
+    EXPECT_EQ(rec.op_attrs.at("error.type"), "OK");
+    EXPECT_EQ(rec.dur_attrs.at("rpc.method"), rpc_method);
+    EXPECT_GE(rec.duration, 0.0);
+  };
+
+  EXPECT_CALL(*mock, ListBuckets)
+      .WillOnce(Return(storage::internal::ListBucketsResponse{}));
+  verify("ListBuckets", "Client::ListBuckets",
+         "google.storage.v2.Storage/ListBuckets", [&] {
+           ASSERT_STATUS_OK(
+               conn->ListBuckets(storage::internal::ListBucketsRequest()));
+         });
+
+  EXPECT_CALL(*mock, CreateBucket).WillOnce(Return(storage::BucketMetadata{}));
+  verify("CreateBucket", "Client::CreateBucket",
+         "google.storage.v2.Storage/CreateBucket", [&] {
+           ASSERT_STATUS_OK(
+               conn->CreateBucket(storage::internal::CreateBucketRequest()));
+         });
+
+  EXPECT_CALL(*mock, GetBucketMetadata)
+      .WillOnce(Return(storage::BucketMetadata{}));
+  verify("GetBucket", "Client::GetBucketMetadata",
+         "google.storage.v2.Storage/GetBucket", [&] {
+           ASSERT_STATUS_OK(conn->GetBucketMetadata(
+               storage::internal::GetBucketMetadataRequest()));
+         });
+
+  EXPECT_CALL(*mock, DeleteBucket)
+      .WillOnce(Return(storage::internal::EmptyResponse{}));
+  verify("DeleteBucket", "Client::DeleteBucket",
+         "google.storage.v2.Storage/DeleteBucket", [&] {
+           ASSERT_STATUS_OK(
+               conn->DeleteBucket(storage::internal::DeleteBucketRequest()));
+         });
+
+  EXPECT_CALL(*mock, UpdateBucket).WillOnce(Return(storage::BucketMetadata{}));
+  verify("UpdateBucket", "Client::UpdateBucket",
+         "google.storage.v2.Storage/UpdateBucket", [&] {
+           ASSERT_STATUS_OK(
+               conn->UpdateBucket(storage::internal::UpdateBucketRequest()));
+         });
+
+  EXPECT_CALL(*mock, PatchBucket).WillOnce(Return(storage::BucketMetadata{}));
+  verify("UpdateBucket", "Client::PatchBucket",
+         "google.storage.v2.Storage/UpdateBucket", [&] {
+           ASSERT_STATUS_OK(
+               conn->PatchBucket(storage::internal::PatchBucketRequest()));
+         });
+
+  EXPECT_CALL(*mock, GetNativeBucketIamPolicy)
+      .WillOnce(Return(
+          storage::NativeIamPolicy(std::vector<storage::NativeIamBinding>{})));
+  verify("GetIamPolicy", "Client::GetNativeBucketIamPolicy",
+         "google.storage.v2.Storage/GetIamPolicy", [&] {
+           ASSERT_STATUS_OK(conn->GetNativeBucketIamPolicy(
+               storage::internal::GetBucketIamPolicyRequest()));
+         });
+
+  EXPECT_CALL(*mock, SetNativeBucketIamPolicy)
+      .WillOnce(Return(
+          storage::NativeIamPolicy(std::vector<storage::NativeIamBinding>{})));
+  verify("SetIamPolicy", "Client::SetNativeBucketIamPolicy",
+         "google.storage.v2.Storage/SetIamPolicy", [&] {
+           ASSERT_STATUS_OK(conn->SetNativeBucketIamPolicy(
+               storage::internal::SetNativeBucketIamPolicyRequest(
+                   "bucket", storage::NativeIamPolicy(
+                                 std::vector<storage::NativeIamBinding>{}))));
+         });
+
+  EXPECT_CALL(*mock, TestBucketIamPermissions)
+      .WillOnce(Return(storage::internal::TestBucketIamPermissionsResponse{}));
+  verify("TestIamPermissions", "Client::TestBucketIamPermissions",
+         "google.storage.v2.Storage/TestIamPermissions", [&] {
+           ASSERT_STATUS_OK(conn->TestBucketIamPermissions(
+               storage::internal::TestBucketIamPermissionsRequest()));
+         });
+
+  EXPECT_CALL(*mock, LockBucketRetentionPolicy)
+      .WillOnce(Return(storage::BucketMetadata{}));
+  verify("LockBucketRetentionPolicy", "Client::LockBucketRetentionPolicy",
+         "google.storage.v2.Storage/LockBucketRetentionPolicy", [&] {
+           ASSERT_STATUS_OK(conn->LockBucketRetentionPolicy(
+               storage::internal::LockBucketRetentionPolicyRequest()));
+         });
+
+  EXPECT_CALL(*mock, InsertObjectMedia)
+      .WillOnce(Return(storage::ObjectMetadata{}));
+  verify("WriteObject", "Client::InsertObject",
+         "google.storage.v2.Storage/WriteObject", [&] {
+           ASSERT_STATUS_OK(conn->InsertObjectMedia(
+               storage::internal::InsertObjectMediaRequest()));
+         });
+
+  EXPECT_CALL(*mock, CopyObject).WillOnce(Return(storage::ObjectMetadata{}));
+  verify("RewriteObject", "Client::CopyObject",
+         "google.storage.v2.Storage/RewriteObject", [&] {
+           ASSERT_STATUS_OK(
+               conn->CopyObject(storage::internal::CopyObjectRequest()));
+         });
+
+  EXPECT_CALL(*mock, GetObjectMetadata)
+      .WillOnce(Return(storage::ObjectMetadata{}));
+  verify("GetObject", "Client::GetObjectMetadata",
+         "google.storage.v2.Storage/GetObject", [&] {
+           ASSERT_STATUS_OK(conn->GetObjectMetadata(
+               storage::internal::GetObjectMetadataRequest()));
+         });
+
+  EXPECT_CALL(*mock, ListObjects)
+      .WillOnce(Return(storage::internal::ListObjectsResponse{}));
+  verify("ListObjects", "Client::ListObjects",
+         "google.storage.v2.Storage/ListObjects", [&] {
+           ASSERT_STATUS_OK(
+               conn->ListObjects(storage::internal::ListObjectsRequest()));
+         });
+
+  EXPECT_CALL(*mock, DeleteObject)
+      .WillOnce(Return(storage::internal::EmptyResponse{}));
+  verify("DeleteObject", "Client::DeleteObject",
+         "google.storage.v2.Storage/DeleteObject", [&] {
+           ASSERT_STATUS_OK(
+               conn->DeleteObject(storage::internal::DeleteObjectRequest()));
+         });
+
+  EXPECT_CALL(*mock, UpdateObject).WillOnce(Return(storage::ObjectMetadata{}));
+  verify("UpdateObject", "Client::UpdateObject",
+         "google.storage.v2.Storage/UpdateObject", [&] {
+           ASSERT_STATUS_OK(
+               conn->UpdateObject(storage::internal::UpdateObjectRequest()));
+         });
+
+  EXPECT_CALL(*mock, MoveObject).WillOnce(Return(storage::ObjectMetadata{}));
+  verify("MoveObject", "Client::MoveObject",
+         "google.storage.v2.Storage/MoveObject", [&] {
+           ASSERT_STATUS_OK(
+               conn->MoveObject(storage::internal::MoveObjectRequest()));
+         });
+
+  EXPECT_CALL(*mock, PatchObject).WillOnce(Return(storage::ObjectMetadata{}));
+  verify("UpdateObject", "Client::PatchObject",
+         "google.storage.v2.Storage/UpdateObject", [&] {
+           ASSERT_STATUS_OK(
+               conn->PatchObject(storage::internal::PatchObjectRequest()));
+         });
+
+  EXPECT_CALL(*mock, ComposeObject).WillOnce(Return(storage::ObjectMetadata{}));
+  verify("ComposeObject", "Client::ComposeObject",
+         "google.storage.v2.Storage/ComposeObject", [&] {
+           ASSERT_STATUS_OK(
+               conn->ComposeObject(storage::internal::ComposeObjectRequest()));
+         });
+
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce(Return(storage::internal::RewriteObjectResponse{}));
+  verify("RewriteObject", "Client::RewriteObject",
+         "google.storage.v2.Storage/RewriteObject", [&] {
+           ASSERT_STATUS_OK(
+               conn->RewriteObject(storage::internal::RewriteObjectRequest()));
+         });
+
+  EXPECT_CALL(*mock, RestoreObject).WillOnce(Return(storage::ObjectMetadata{}));
+  verify("RestoreObject", "Client::RestoreObject",
+         "google.storage.v2.Storage/RestoreObject", [&] {
+           ASSERT_STATUS_OK(
+               conn->RestoreObject(storage::internal::RestoreObjectRequest()));
+         });
+
+  EXPECT_CALL(*mock, DeleteResumableUpload)
+      .WillOnce(Return(storage::internal::EmptyResponse{}));
+  verify("CancelResumableWrite", "Client::DeleteResumableUpload",
+         "google.storage.v2.Storage/CancelResumableWrite", [&] {
+           ASSERT_STATUS_OK(conn->DeleteResumableUpload(
+               storage::internal::DeleteResumableUploadRequest()));
+         });
+
+  EXPECT_CALL(*mock, ListBucketAcl)
+      .WillOnce(Return(storage::internal::ListBucketAclResponse{}));
+  verify("ListBucketAcl", "Client::ListBucketAcl",
+         "google.storage.v2.Storage/ListBucketAcl", [&] {
+           ASSERT_STATUS_OK(
+               conn->ListBucketAcl(storage::internal::ListBucketAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, CreateBucketAcl)
+      .WillOnce(Return(storage::BucketAccessControl{}));
+  verify("CreateBucketAcl", "Client::CreateBucketAcl",
+         "google.storage.v2.Storage/CreateBucketAcl", [&] {
+           ASSERT_STATUS_OK(conn->CreateBucketAcl(
+               storage::internal::CreateBucketAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, DeleteBucketAcl)
+      .WillOnce(Return(storage::internal::EmptyResponse{}));
+  verify("DeleteBucketAcl", "Client::DeleteBucketAcl",
+         "google.storage.v2.Storage/DeleteBucketAcl", [&] {
+           ASSERT_STATUS_OK(conn->DeleteBucketAcl(
+               storage::internal::DeleteBucketAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, GetBucketAcl)
+      .WillOnce(Return(storage::BucketAccessControl{}));
+  verify("GetBucketAcl", "Client::GetBucketAcl",
+         "google.storage.v2.Storage/GetBucketAcl", [&] {
+           ASSERT_STATUS_OK(
+               conn->GetBucketAcl(storage::internal::GetBucketAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, UpdateBucketAcl)
+      .WillOnce(Return(storage::BucketAccessControl{}));
+  verify("UpdateBucketAcl", "Client::UpdateBucketAcl",
+         "google.storage.v2.Storage/UpdateBucketAcl", [&] {
+           ASSERT_STATUS_OK(conn->UpdateBucketAcl(
+               storage::internal::UpdateBucketAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, PatchBucketAcl)
+      .WillOnce(Return(storage::BucketAccessControl{}));
+  verify("UpdateBucketAcl", "Client::PatchBucketAcl",
+         "google.storage.v2.Storage/UpdateBucketAcl", [&] {
+           ASSERT_STATUS_OK(
+               conn->PatchBucketAcl(storage::internal::PatchBucketAclRequest(
+                   "bucket", "allUsers",
+                   storage::BucketAccessControlPatchBuilder{})));
+         });
+
+  EXPECT_CALL(*mock, ListObjectAcl)
+      .WillOnce(Return(storage::internal::ListObjectAclResponse{}));
+  verify("ListObjectAcl", "Client::ListObjectAcl",
+         "google.storage.v2.Storage/ListObjectAcl", [&] {
+           ASSERT_STATUS_OK(
+               conn->ListObjectAcl(storage::internal::ListObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, CreateObjectAcl)
+      .WillOnce(Return(storage::ObjectAccessControl{}));
+  verify("CreateObjectAcl", "Client::CreateObjectAcl",
+         "google.storage.v2.Storage/CreateObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->CreateObjectAcl(
+               storage::internal::CreateObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, DeleteObjectAcl)
+      .WillOnce(Return(storage::internal::EmptyResponse{}));
+  verify("DeleteObjectAcl", "Client::DeleteObjectAcl",
+         "google.storage.v2.Storage/DeleteObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->DeleteObjectAcl(
+               storage::internal::DeleteObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, GetObjectAcl)
+      .WillOnce(Return(storage::ObjectAccessControl{}));
+  verify("GetObjectAcl", "Client::GetObjectAcl",
+         "google.storage.v2.Storage/GetObjectAcl", [&] {
+           ASSERT_STATUS_OK(
+               conn->GetObjectAcl(storage::internal::GetObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, UpdateObjectAcl)
+      .WillOnce(Return(storage::ObjectAccessControl{}));
+  verify("UpdateObjectAcl", "Client::UpdateObjectAcl",
+         "google.storage.v2.Storage/UpdateObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->UpdateObjectAcl(
+               storage::internal::UpdateObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, PatchObjectAcl)
+      .WillOnce(Return(storage::ObjectAccessControl{}));
+  verify("UpdateObjectAcl", "Client::PatchObjectAcl",
+         "google.storage.v2.Storage/UpdateObjectAcl", [&] {
+           ASSERT_STATUS_OK(
+               conn->PatchObjectAcl(storage::internal::PatchObjectAclRequest(
+                   "bucket", "obj", "allUsers",
+                   storage::ObjectAccessControlPatchBuilder{})));
+         });
+
+  EXPECT_CALL(*mock, ListDefaultObjectAcl)
+      .WillOnce(Return(storage::internal::ListDefaultObjectAclResponse{}));
+  verify("ListDefaultObjectAcl", "Client::ListDefaultObjectAcl",
+         "google.storage.v2.Storage/ListDefaultObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->ListDefaultObjectAcl(
+               storage::internal::ListDefaultObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, CreateDefaultObjectAcl)
+      .WillOnce(Return(storage::ObjectAccessControl{}));
+  verify("CreateDefaultObjectAcl", "Client::CreateDefaultObjectAcl",
+         "google.storage.v2.Storage/CreateDefaultObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->CreateDefaultObjectAcl(
+               storage::internal::CreateDefaultObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, DeleteDefaultObjectAcl)
+      .WillOnce(Return(storage::internal::EmptyResponse{}));
+  verify("DeleteDefaultObjectAcl", "Client::DeleteDefaultObjectAcl",
+         "google.storage.v2.Storage/DeleteDefaultObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->DeleteDefaultObjectAcl(
+               storage::internal::DeleteDefaultObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, GetDefaultObjectAcl)
+      .WillOnce(Return(storage::ObjectAccessControl{}));
+  verify("GetDefaultObjectAcl", "Client::GetDefaultObjectAcl",
+         "google.storage.v2.Storage/GetDefaultObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->GetDefaultObjectAcl(
+               storage::internal::GetDefaultObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, UpdateDefaultObjectAcl)
+      .WillOnce(Return(storage::ObjectAccessControl{}));
+  verify("UpdateDefaultObjectAcl", "Client::UpdateDefaultObjectAcl",
+         "google.storage.v2.Storage/UpdateDefaultObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->UpdateDefaultObjectAcl(
+               storage::internal::UpdateDefaultObjectAclRequest()));
+         });
+
+  EXPECT_CALL(*mock, PatchDefaultObjectAcl)
+      .WillOnce(Return(storage::ObjectAccessControl{}));
+  verify("UpdateDefaultObjectAcl", "Client::PatchDefaultObjectAcl",
+         "google.storage.v2.Storage/UpdateDefaultObjectAcl", [&] {
+           ASSERT_STATUS_OK(conn->PatchDefaultObjectAcl(
+               storage::internal::PatchDefaultObjectAclRequest(
+                   "bucket", "allUsers",
+                   storage::ObjectAccessControlPatchBuilder{})));
+         });
+
+  EXPECT_CALL(*mock, GetServiceAccount)
+      .WillOnce(Return(storage::ServiceAccount{}));
+  verify("GetServiceAccount", "Client::GetServiceAccount",
+         "google.storage.v2.Storage/GetServiceAccount", [&] {
+           ASSERT_STATUS_OK(conn->GetServiceAccount(
+               storage::internal::GetProjectServiceAccountRequest()));
+         });
+
+  EXPECT_CALL(*mock, ListHmacKeys)
+      .WillOnce(Return(storage::internal::ListHmacKeysResponse{}));
+  verify("ListHmacKeys", "Client::ListHmacKeys",
+         "google.storage.v2.Storage/ListHmacKeys", [&] {
+           ASSERT_STATUS_OK(conn->ListHmacKeys(
+               storage::internal::ListHmacKeysRequest("project")));
+         });
+
+  EXPECT_CALL(*mock, CreateHmacKey)
+      .WillOnce(Return(storage::internal::CreateHmacKeyResponse{}));
+  verify("CreateHmacKey", "Client::CreateHmacKey",
+         "google.storage.v2.Storage/CreateHmacKey", [&] {
+           ASSERT_STATUS_OK(
+               conn->CreateHmacKey(storage::internal::CreateHmacKeyRequest()));
+         });
+
+  EXPECT_CALL(*mock, DeleteHmacKey)
+      .WillOnce(Return(storage::internal::EmptyResponse{}));
+  verify("DeleteHmacKey", "Client::DeleteHmacKey",
+         "google.storage.v2.Storage/DeleteHmacKey", [&] {
+           ASSERT_STATUS_OK(conn->DeleteHmacKey(
+               storage::internal::DeleteHmacKeyRequest("project", "access")));
+         });
+
+  EXPECT_CALL(*mock, GetHmacKey).WillOnce(Return(storage::HmacKeyMetadata{}));
+  verify("GetHmacKey", "Client::GetHmacKey",
+         "google.storage.v2.Storage/GetHmacKey", [&] {
+           ASSERT_STATUS_OK(conn->GetHmacKey(
+               storage::internal::GetHmacKeyRequest("project", "access")));
+         });
+
+  EXPECT_CALL(*mock, UpdateHmacKey)
+      .WillOnce(Return(storage::HmacKeyMetadata{}));
+  verify("UpdateHmacKey", "Client::UpdateHmacKey",
+         "google.storage.v2.Storage/UpdateHmacKey", [&] {
+           ASSERT_STATUS_OK(
+               conn->UpdateHmacKey(storage::internal::UpdateHmacKeyRequest(
+                   "project", "access", storage::HmacKeyMetadata{})));
+         });
+
+  EXPECT_CALL(*mock, ListNotifications)
+      .WillOnce(Return(storage::internal::ListNotificationsResponse{}));
+  verify("ListNotifications", "Client::ListNotifications",
+         "google.storage.v2.Storage/ListNotifications", [&] {
+           ASSERT_STATUS_OK(conn->ListNotifications(
+               storage::internal::ListNotificationsRequest()));
+         });
+
+  EXPECT_CALL(*mock, CreateNotification)
+      .WillOnce(Return(storage::NotificationMetadata{}));
+  verify("CreateNotification", "Client::CreateNotification",
+         "google.storage.v2.Storage/CreateNotification", [&] {
+           ASSERT_STATUS_OK(conn->CreateNotification(
+               storage::internal::CreateNotificationRequest()));
+         });
+
+  EXPECT_CALL(*mock, GetNotification)
+      .WillOnce(Return(storage::NotificationMetadata{}));
+  verify("GetNotification", "Client::GetNotification",
+         "google.storage.v2.Storage/GetNotification", [&] {
+           ASSERT_STATUS_OK(conn->GetNotification(
+               storage::internal::GetNotificationRequest()));
+         });
+
+  EXPECT_CALL(*mock, DeleteNotification)
+      .WillOnce(Return(storage::internal::EmptyResponse{}));
+  verify("DeleteNotification", "Client::DeleteNotification",
+         "google.storage.v2.Storage/DeleteNotification", [&] {
+           ASSERT_STATUS_OK(conn->DeleteNotification(
+               storage::internal::DeleteNotificationRequest()));
+         });
+
+  EXPECT_EQ(harness->ops.size(), 50U);
 }
 
 TEST(MetricsConnectionTest, ReadObjectLifecycleAndContextPropagation) {
@@ -293,6 +725,7 @@ TEST(MetricsConnectionTest, ReadObjectLifecycleAndContextPropagation) {
 
   // 1. Open failure
   {
+    SCOPED_TRACE("1. Open failure");
     opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
         token = opentelemetry::context::RuntimeContext::Attach(
             opentelemetry::context::Context("trace_marker", std::int64_t{11}));
@@ -310,6 +743,7 @@ TEST(MetricsConnectionTest, ReadObjectLifecycleAndContextPropagation) {
 
   // 2. Multi-chunk Read -> EOF (context detached before Read!)
   {
+    SCOPED_TRACE("2. Multi-chunk Read to EOF");
     StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r;
     {
       opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
@@ -335,6 +769,7 @@ TEST(MetricsConnectionTest, ReadObjectLifecycleAndContextPropagation) {
 
   // 3. Mid-stream Read error
   {
+    SCOPED_TRACE("3. Mid-stream Read error");
     StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
         conn->ReadObject(req);
     ASSERT_STATUS_OK(r);
@@ -348,6 +783,7 @@ TEST(MetricsConnectionTest, ReadObjectLifecycleAndContextPropagation) {
 
   // 4. Early Close() returning OK
   {
+    SCOPED_TRACE("4. Early Close returning OK");
     StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
         conn->ReadObject(req);
     ASSERT_STATUS_OK(r);
@@ -359,6 +795,7 @@ TEST(MetricsConnectionTest, ReadObjectLifecycleAndContextPropagation) {
 
   // 5. Early Close() returning error
   {
+    SCOPED_TRACE("5. Early Close returning error");
     StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
         conn->ReadObject(req);
     ASSERT_STATUS_OK(r);
@@ -368,8 +805,10 @@ TEST(MetricsConnectionTest, ReadObjectLifecycleAndContextPropagation) {
   }
   EXPECT_EQ(harness->ops.size(), 5U);
 
-  // 6. Abandoned reader -> destructor records OK with saved Context
+  // 6. Abandoned reader outliving MetricsConnection -> destructor records OK
+  //    with saved Context.
   {
+    SCOPED_TRACE("6. Abandoned reader outliving MetricsConnection");
     StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r;
     {
       opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
@@ -379,6 +818,7 @@ TEST(MetricsConnectionTest, ReadObjectLifecycleAndContextPropagation) {
       r = conn->ReadObject(req);
     }
     ASSERT_STATUS_OK(r);
+    conn.reset();  // Verify reader safely outlives MetricsConnection.
     EXPECT_EQ(harness->ops.size(), 5U);
   }
   ASSERT_EQ(harness->ops.size(), 6U);

@@ -13,10 +13,13 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/metrics_connection.h"
+#include "google/cloud/storage/internal/http_response.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
 #include "google/cloud/storage/internal/object_read_source.h"
 #include "google/cloud/storage/object_read_stream.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/context/runtime_context.h>
 #include <chrono>
@@ -395,7 +398,7 @@ StatusOr<storage::BucketAccessControl> MetricsConnection::UpdateBucketAcl(
 StatusOr<storage::BucketAccessControl> MetricsConnection::PatchBucketAcl(
     storage::internal::PatchBucketAclRequest const& request) {
   return RecordCall(metrics_.get(), "UpdateBucketAcl", "Client::PatchBucketAcl",
-                    "google.storage.v2.Storage/PatchBucketAcl",
+                    "google.storage.v2.Storage/UpdateBucketAcl",
                     [&] { return impl_->PatchBucketAcl(request); });
 }
 
@@ -441,7 +444,7 @@ StatusOr<storage::ObjectAccessControl> MetricsConnection::UpdateObjectAcl(
 StatusOr<storage::ObjectAccessControl> MetricsConnection::PatchObjectAcl(
     storage::internal::PatchObjectAclRequest const& request) {
   return RecordCall(metrics_.get(), "UpdateObjectAcl", "Client::PatchObjectAcl",
-                    "google.storage.v2.Storage/PatchObjectAcl",
+                    "google.storage.v2.Storage/UpdateObjectAcl",
                     [&] { return impl_->PatchObjectAcl(request); });
 }
 
@@ -493,7 +496,7 @@ StatusOr<storage::ObjectAccessControl> MetricsConnection::PatchDefaultObjectAcl(
     storage::internal::PatchDefaultObjectAclRequest const& request) {
   return RecordCall(metrics_.get(), "UpdateDefaultObjectAcl",
                     "Client::PatchDefaultObjectAcl",
-                    "google.storage.v2.Storage/PatchDefaultObjectAcl",
+                    "google.storage.v2.Storage/UpdateDefaultObjectAcl",
                     [&] { return impl_->PatchDefaultObjectAcl(request); });
 }
 
