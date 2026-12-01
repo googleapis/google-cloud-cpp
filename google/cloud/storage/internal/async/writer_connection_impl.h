@@ -21,10 +21,8 @@
 #include "google/cloud/options.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
-#include <atomic>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 
 namespace google {
 namespace cloud {
@@ -51,14 +49,11 @@ class AsyncWriterConnectionImpl : public storage::AsyncWriterConnection {
       google::storage::v2::Object metadata, bool first_request = true);
   ~AsyncWriterConnectionImpl() override;
 
-  void Cancel() override { return impl_->Cancel(); }
+  void Cancel() override;
 
   std::string UploadId() const override;
   std::optional<google::storage::v2::BidiWriteHandle> WriteHandle()
-      const override {
-    std::unique_lock<std::mutex> lk(mu_);
-    return latest_write_handle_;
-  }
+      const override;
   std::variant<std::int64_t, google::storage::v2::Object> PersistedState()
       const override;
 
@@ -73,6 +68,8 @@ class AsyncWriterConnectionImpl : public storage::AsyncWriterConnection {
  private:
   using PersistedStateType =
       std::variant<std::int64_t, google::storage::v2::Object>;
+  class State;
+
   AsyncWriterConnectionImpl(
       google::cloud::internal::ImmutableOptions options,
       google::storage::v2::BidiWriteObjectRequest request,
@@ -81,41 +78,7 @@ class AsyncWriterConnectionImpl : public storage::AsyncWriterConnection {
       PersistedStateType persisted_state, std::int64_t offset,
       bool first_request = true);
 
-  google::storage::v2::BidiWriteObjectRequest MakeRequest();
-
-  future<Status> OnPartialUpload(std::size_t upload_size,
-                                 StatusOr<bool> success);
-  future<Status> OnFlush(std::size_t upload_size, StatusOr<bool> success);
-  future<Status> OnClose(std::size_t upload_size, StatusOr<bool> success);
-  future<StatusOr<google::storage::v2::Object>> OnFinalUpload(
-      std::size_t upload_size, StatusOr<bool> success);
-  future<Status> Finish();
-
-  google::cloud::internal::ImmutableOptions options_;
-  std::shared_ptr<StreamingRpc> impl_;
-  google::storage::v2::BidiWriteObjectRequest request_;
-  std::shared_ptr<storage::internal::HashFunction> hash_function_;
-  PersistedStateType persisted_state_;
-  std::int64_t offset_ = 0;
-  bool first_request_;
-
-  // `Finish()` must be called exactly once. If it has not been called by the
-  // time the destructor is reached, then the destructor will arrange for a
-  // call.
-  bool finish_called_ = false;
-
-  // We need to extend the lifetime of `impl_` until `Finish()` is called and
-  // completed. We cannot block in the destructor (that results in deadlocks).
-  // Instead, the destructor creates an object that extends the lifetime of
-  // `impl_` until `finished_` is satisfied. The destructor arranges things such
-  // that `on_finish_` is called when `Finish()` is completed.
-  google::cloud::promise<void> on_finish_;
-  google::cloud::future<void> finished_;
-
-  // Track the latest write handle seen in responses.
-  std::optional<google::storage::v2::BidiWriteHandle> latest_write_handle_;
-
-  mutable std::mutex mu_;
+  std::shared_ptr<State> state_;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
