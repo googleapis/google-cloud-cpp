@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/rest_opentelemetry.h"
+#include "google/cloud/internal/http_header.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/internal/opentelemetry_semantic_convention_compatibility.h"
 #include "google/cloud/internal/rest_context.h"
@@ -58,14 +59,6 @@ class RestClientCarrier
  private:
   RestContext& context_;
 };
-
-bool IsCensoredHeader(std::string_view name) {
-  std::string_view constexpr kEncryptionKeyHeader = "x-goog-encryption-key";
-  std::string_view constexpr kCopySourceEncryptionKeyHeader =
-      "x-goog-copy-source-encryption-key";
-  return absl::EqualsIgnoreCase(name, kEncryptionKeyHeader) ||
-         absl::EqualsIgnoreCase(name, kCopySourceEncryptionKeyHeader);
-}
 
 }  // namespace
 
