@@ -201,8 +201,8 @@ TEST(AttemptMetricsTest, NullProviderAndNullMeterAreNoOps) {
   no_provider.RecordGrpcAttempt({"ReadObject", "OK", "OK", "directpath"}, ctx);
   no_provider.RecordHttpAttempt({"ReadObject", "UNAVAILABLE", 503, "cloudpath"},
                                 ctx);
-  no_provider.RecordRetry({"grpc", "ReadObject", "UNAVAILABLE", "cloudpath"},
-                          ctx);
+  no_provider.RecordGrpcRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  no_provider.RecordHttpRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
 
   auto provider = std::make_shared<MockMeterProvider>();
   EXPECT_CALL(*provider, GetMeter)
@@ -217,7 +217,8 @@ TEST(AttemptMetricsTest, NullProviderAndNullMeterAreNoOps) {
       {"ReadObject", "UNAVAILABLE", "UNAVAILABLE", "cloudpath"}, ctx);
   no_meter.RecordHttpAttempt({"ReadObject", "UNAVAILABLE", 503, "cloudpath"},
                              ctx);
-  no_meter.RecordRetry({"grpc", "ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  no_meter.RecordGrpcRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  no_meter.RecordHttpRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
 }
 
 TEST(AttemptMetricsTest, NullAndPartialInstruments) {
@@ -259,7 +260,8 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
   AttemptMetrics none(mp, "storage.googleapis.com");
   none.RecordGrpcAttempt(
       {"ReadObject", "UNAVAILABLE", "UNAVAILABLE", "cloudpath"}, ctx);
-  none.RecordRetry({"grpc", "ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  none.RecordGrpcRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  none.RecordHttpRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
 
   AttemptMetrics no_attempts(mp, "storage.googleapis.com");
   no_attempts.RecordGrpcAttempt({"ReadObject", "OK", "OK", "directpath"}, ctx);
@@ -271,15 +273,16 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
       {"ReadObject", "UNAVAILABLE", "UNAVAILABLE", "cloudpath"}, ctx);
 }
 
-TEST(AttemptMetricsTest, RecordsRetryAttributes) {
-  CapturedAttrs retry_attrs;
+TEST(AttemptMetricsTest, RecordsGrpcAndHttpRetryAttributes) {
+  std::vector<CapturedAttrs> retry_attrs;
   auto retries = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*retries, Add(std::uint64_t{1}, _, _))
-      .WillOnce([&](std::uint64_t,
-                    opentelemetry::common::KeyValueIterable const& kv,
-                    opentelemetry::context::Context const& ctx) {
+      .Times(2)
+      .WillRepeatedly([&](std::uint64_t,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        retry_attrs = ExtractAttrs(kv);
+        retry_attrs.push_back(ExtractAttrs(kv));
       });
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
@@ -301,16 +304,25 @@ TEST(AttemptMetricsTest, RecordsRetryAttributes) {
           provider));
 
   AttemptMetrics metrics(mp, "storage.googleapis.com");
-  metrics.RecordRetry(
-      {"http", "DeleteObject", "UNAVAILABLE", "cloudpath"},
-      opentelemetry::context::Context("trace_marker", std::int64_t{42}));
-  EXPECT_THAT(retry_attrs.strings,
+  opentelemetry::context::Context const ctx("trace_marker", std::int64_t{42});
+  metrics.RecordHttpRetry({"DeleteObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  metrics.RecordGrpcRetry({"WriteObject", "SLOW_STREAM", "directpath"}, ctx);
+
+  ASSERT_EQ(retry_attrs.size(), 2U);
+  EXPECT_THAT(retry_attrs[0].strings,
               ContainerEq(ExpectedStringAttrs(
                   {{"rpc.system.name", "http"},
                    {"gcp.storage.operation", "DeleteObject"},
                    {"error.type", "UNAVAILABLE"},
                    {"network.path", "cloudpath"}})));
-  EXPECT_THAT(retry_attrs.ints, IsEmpty());
+  EXPECT_THAT(retry_attrs[0].ints, IsEmpty());
+  EXPECT_THAT(
+      retry_attrs[1].strings,
+      ContainerEq(ExpectedStringAttrs({{"rpc.system.name", "grpc"},
+                                       {"gcp.storage.operation", "WriteObject"},
+                                       {"error.type", "SLOW_STREAM"},
+                                       {"network.path", "directpath"}})));
+  EXPECT_THAT(retry_attrs[1].ints, IsEmpty());
 }
 
 }  // namespace
