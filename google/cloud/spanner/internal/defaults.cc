@@ -20,6 +20,7 @@
 #include "google/cloud/internal/populate_common_options.h"
 #include "google/cloud/internal/populate_grpc_options.h"
 #include "google/cloud/options.h"
+#include <algorithm>
 #include <chrono>
 #include <string>
 
@@ -30,6 +31,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 namespace {
 
+int constexpr kDefaultNumChannels = 4;
+
 // Sets basic defaults that apply to normal and admin connections.
 void SetBasicDefaults(Options& opts) {
   opts = internal::PopulateCommonOptions(
@@ -38,11 +41,44 @@ void SetBasicDefaults(Options& opts) {
       "spanner.googleapis.com");
   opts = internal::PopulateGrpcOptions(std::move(opts));
   if (!opts.has<GrpcNumChannelsOption>()) {
-    opts.set<GrpcNumChannelsOption>(4);
+    opts.set<GrpcNumChannelsOption>(kDefaultNumChannels);
   }
 }
 
 }  // namespace
+
+Options DefaultSessionPoolOptionsOnly(Options opts) {
+  return DefaultSessionPoolOptionsOnly(std::move(opts), kDefaultNumChannels);
+}
+
+Options DefaultSessionPoolOptionsOnly(Options opts, int num_channels) {
+  num_channels = (std::max)(num_channels, 1);
+  if (!opts.has<spanner::SessionPoolMinSessionsOption>()) {
+    opts.set<spanner::SessionPoolMinSessionsOption>(25 * num_channels);
+  }
+  if (!opts.has<spanner::SessionPoolMaxSessionsPerChannelOption>()) {
+    opts.set<spanner::SessionPoolMaxSessionsPerChannelOption>(100);
+  }
+  if (!opts.has<spanner::SessionPoolActionOnExhaustionOption>()) {
+    opts.set<spanner::SessionPoolActionOnExhaustionOption>(
+        spanner::ActionOnExhaustion::kBlock);
+  }
+  if (!opts.has<spanner::SessionPoolKeepAliveIntervalOption>()) {
+    opts.set<spanner::SessionPoolKeepAliveIntervalOption>(
+        std::chrono::minutes(55));
+  }
+  // Enforces some SessionPool constraints.
+  int& max_idle = opts.lookup<spanner::SessionPoolMaxIdleSessionsOption>();
+  max_idle = (std::max)(max_idle, 0);
+  int& max_sessions_per_channel =
+      opts.lookup<spanner::SessionPoolMaxSessionsPerChannelOption>();
+  max_sessions_per_channel = (std::max)(max_sessions_per_channel, 1);
+  int& min_sessions = opts.lookup<spanner::SessionPoolMinSessionsOption>();
+  min_sessions = (std::max)(min_sessions, 0);
+  min_sessions =
+      (std::min)(min_sessions, max_sessions_per_channel * num_channels);
+  return opts;
+}
 
 Options DefaultOptions(Options opts) {
   SetBasicDefaults(opts);
@@ -75,35 +111,12 @@ Options DefaultOptions(Options opts) {
   opts.set<spanner::EnableMultiplexedSessionOption>({});
 
   // Sets Spanner-specific session-pool options.
-  auto& num_channels = opts.lookup<GrpcNumChannelsOption>();
+  int& num_channels = opts.lookup<GrpcNumChannelsOption>();
   num_channels = (std::max)(num_channels, 1);
-  if (!opts.has<spanner::SessionPoolMinSessionsOption>()) {
-    opts.set<spanner::SessionPoolMinSessionsOption>(25 * num_channels);
-  }
-  if (!opts.has<spanner::SessionPoolMaxSessionsPerChannelOption>()) {
-    opts.set<spanner::SessionPoolMaxSessionsPerChannelOption>(100);
-  }
-  if (!opts.has<spanner::SessionPoolActionOnExhaustionOption>()) {
-    opts.set<spanner::SessionPoolActionOnExhaustionOption>(
-        spanner::ActionOnExhaustion::kBlock);
-  }
-  if (!opts.has<spanner::SessionPoolKeepAliveIntervalOption>()) {
-    opts.set<spanner::SessionPoolKeepAliveIntervalOption>(
-        std::chrono::minutes(55));
-  }
+  opts = DefaultSessionPoolOptionsOnly(std::move(opts), num_channels);
   if (!opts.has<SessionPoolClockOption>()) {
     opts.set<SessionPoolClockOption>(std::make_shared<Session::Clock>());
   }
-  // Enforces some SessionPool constraints.
-  auto& max_idle = opts.lookup<spanner::SessionPoolMaxIdleSessionsOption>();
-  max_idle = (std::max)(max_idle, 0);
-  auto& max_sessions_per_channel =
-      opts.lookup<spanner::SessionPoolMaxSessionsPerChannelOption>();
-  max_sessions_per_channel = (std::max)(max_sessions_per_channel, 1);
-  auto& min_sessions = opts.lookup<spanner::SessionPoolMinSessionsOption>();
-  min_sessions = (std::max)(min_sessions, 0);
-  min_sessions =
-      (std::min)(min_sessions, max_sessions_per_channel * num_channels);
 
   if (!opts.has<spanner::RouteToLeaderOption>()) {
     // The option defaults to on (unset), but the default can be changed with a
