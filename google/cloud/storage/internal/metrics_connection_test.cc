@@ -246,7 +246,7 @@ TEST(MetricsConnectionTest, RecordsAllUnaryMethodsWithExpectedLabels) {
       MakeMetricsConnection(mock, harness->metrics);
 
   auto verify = [&](char const* op, char const* client_method,
-                    char const* rpc_method, std::function<void()> call) {
+                    char const* rpc_method, std::function<void()> const& call) {
     SCOPED_TRACE(client_method);
     std::size_t const before = harness->ops.size();
     call();
