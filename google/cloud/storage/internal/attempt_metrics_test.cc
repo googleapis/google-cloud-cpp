@@ -285,14 +285,19 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpRetryAttributes) {
         retry_attrs.push_back(ExtractAttrs(kv));
       });
 
+  auto attempts =
+      std::make_unique<::testing::StrictMock<MockCounter<std::uint64_t>>>();
+  auto errors =
+      std::make_unique<::testing::StrictMock<MockCounter<std::uint64_t>>>();
+
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
       std::make_shared<MockMeter>();
   EXPECT_CALL(*meter,
               CreateUInt64Counter(Eq("gcp.storage.client.attempts"), _, _))
-      .WillOnce(Return(ByMove(CounterPtr(nullptr))));
+      .WillOnce(Return(ByMove(CounterPtr(attempts.release()))));
   EXPECT_CALL(*meter,
               CreateUInt64Counter(Eq("gcp.storage.client.errors"), _, _))
-      .WillOnce(Return(ByMove(CounterPtr(nullptr))));
+      .WillOnce(Return(ByMove(CounterPtr(errors.release()))));
   EXPECT_CALL(*meter, CreateUInt64Counter(Eq("gcp.storage.client.retries"), _,
                                           Eq("{retry}")))
       .WillOnce(Return(ByMove(CounterPtr(retries.release()))));
