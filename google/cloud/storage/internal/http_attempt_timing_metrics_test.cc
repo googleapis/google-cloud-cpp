@@ -144,6 +144,15 @@ TEST(ComputeUrlTemplateTest, NormalizesJsonAndXmlPaths) {
        "/storage/v1/b/{bucket}/o/{object}/compose"},
       {"/storage/v1/b/my-bucket/iam", "storage.googleapis.com",
        "/storage/v1/b/{bucket}/iam"},
+      {"/storage/v1/b/my-bucket/iam/testPermissions", "storage.googleapis.com",
+       "/storage/v1/b/{bucket}/iam/testPermissions"},
+      {"/storage/v1/b/my-bucket/lockRetentionPolicy", "storage.googleapis.com",
+       "/storage/v1/b/{bucket}/lockRetentionPolicy"},
+      {"/storage/v1/b/my-bucket/o/obj/restore", "storage.googleapis.com",
+       "/storage/v1/b/{bucket}/o/{object}/restore"},
+      {"/storage/v1/b/my-bucket/folders/src/renameTo/folders/dst",
+       "storage.googleapis.com",
+       "/storage/v1/b/{bucket}/folders/{folder}/renameTo/folders/{folder}"},
       {"/storage/v1/b/my-bucket/acl/allUsers", "storage.googleapis.com",
        "/storage/v1/b/{bucket}/acl/{entity}"},
       {"/storage/v1/b/my-bucket/defaultObjectAcl/user-a@example.com",
@@ -164,6 +173,15 @@ TEST(ComputeUrlTemplateTest, NormalizesJsonAndXmlPaths) {
       {"/storage/v1/b/my-bucket/anywhereCaches/cache-1",
        "storage.googleapis.com",
        "/storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}"},
+      {"/storage/v1/b/my-bucket/anywhereCaches/cache-1/disable",
+       "storage.googleapis.com",
+       "/storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}/disable"},
+      {"/storage/v1/b/my-bucket/anywhereCaches/cache-1/pause",
+       "storage.googleapis.com",
+       "/storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}/pause"},
+      {"/storage/v1/b/my-bucket/anywhereCaches/cache-1/resume",
+       "storage.googleapis.com",
+       "/storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}/resume"},
       {"/storage/v1/b/my-bucket/operations/op-123", "storage.googleapis.com",
        "/storage/v1/b/{bucket}/operations/{operation}"},
       // XML API path-style (with and without leading '/')
@@ -171,6 +189,9 @@ TEST(ComputeUrlTemplateTest, NormalizesJsonAndXmlPaths) {
       {"my-bucket/dir/file.txt", "storage.googleapis.com",
        "/{bucket}/{object}"},
       {"/my-bucket/", "storage.googleapis.com", "/{bucket}"},
+      {"/my-bucket//", "storage.googleapis.com", "/{bucket}"},
+      {"/my-bucket/http://example.com/obj", "storage.googleapis.com",
+       "/{bucket}/{object}"},
       {"/my-bucket/dir/file.txt?generation=1", "storage.googleapis.com",
        "/{bucket}/{object}"},
       {"/my-bucket/dir/file.txt", ".storage.googleapis.com",
@@ -180,6 +201,8 @@ TEST(ComputeUrlTemplateTest, NormalizesJsonAndXmlPaths) {
       {"/dir/file.txt", "my-bucket.STORAGE.GOOGLEAPIS.COM:443", "/{object}"},
       {"https://my-bucket.storage.googleapis.com/dir/file.txt", "",
        "/{object}"},
+      {"https://my-bucket.storage.googleapis.com/dir/file.txt",
+       "storage.googleapis.com", "/{bucket}/{object}"},
       {"/", "my-bucket.storage.googleapis.com", "/"},
   };
   for (TestCase const& c : cases) {
@@ -205,7 +228,12 @@ TEST(HttpAttemptTimingMetricsTest, RecordsHttpRequestDurationWithAttributes) {
   CapturedAttrs no_response;
   EXPECT_CALL(*hist, Record(DoubleEq(0.1), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
-                    opentelemetry::context::Context const&) {
+                    opentelemetry::context::Context const& ctx) {
+        opentelemetry::context::ContextValue const val =
+            ctx.GetValue("trace_marker");
+        auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
+        ASSERT_NE(marker, nullptr);
+        EXPECT_EQ(*marker, 42);
         no_response = ExtractAttrs(kv);
       });
 
@@ -265,9 +293,19 @@ TEST(HttpAttemptTimingMetricsTest, RecordsHttpRequestDurationWithAttributes) {
   EXPECT_THAT(recorded.ints,
               UnorderedElementsAre(Pair("http.response.status_code", 503)));
 
+  EXPECT_THAT(
+      no_response.strings,
+      UnorderedElementsAre(
+          Pair("gcp.client.version", expected_version),
+          Pair("gcp.client.artifact", "google-cloud-cpp"),
+          Pair("gcp.client.service", "storage"),
+          Pair("server.address", "private.googleapis.com"),
+          Pair("rpc.system.name", "http"), Pair("http.request.method", "GET"),
+          Pair("url.template", "/storage/v1/b/{bucket}/o/{object}"),
+          Pair("error.type", "CONNECTION_ERROR"),
+          Pair("network.path", "cloudpath")));
   EXPECT_THAT(no_response.ints,
               UnorderedElementsAre(Pair("http.response.status_code", 0)));
-  EXPECT_EQ(no_response.strings["error.type"], "CONNECTION_ERROR");
 }
 
 TEST(HttpAttemptTimingMetricsTest, ClampsNegativeAndRecordsZeroDurations) {
