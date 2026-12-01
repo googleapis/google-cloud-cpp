@@ -48,9 +48,9 @@ struct HttpAttemptLabels {
   std::string_view network_path;
 };
 
-/// Labels for recording a client-initiated retry attempt.
+/// Labels for recording a client-initiated retry attempt
+/// (`gcp.storage.client.retries`).
 struct RetryLabels {
-  std::string_view rpc_system;
   std::string_view operation;
   std::string_view error_type;
   std::string_view network_path;
@@ -70,8 +70,18 @@ class AttemptMetrics {
   void RecordHttpAttempt(HttpAttemptLabels const& labels,
                          opentelemetry::context::Context const& ctx) const;
 
-  void RecordRetry(RetryLabels const& labels,
-                   opentelemetry::context::Context const& ctx) const;
+  /// Records a client-initiated gRPC retry (`rpc.system.name = "grpc"`).
+  /// Callers should invoke this only for actual retries (`attempt > 1`) or
+  /// proactive write stream rotations, setting `labels.error_type` to the
+  /// prior failed attempt's error type (or `"SLOW_STREAM"`).
+  void RecordGrpcRetry(RetryLabels const& labels,
+                       opentelemetry::context::Context const& ctx) const;
+
+  /// Records a client-initiated HTTP retry (`rpc.system.name = "http"`).
+  /// Callers should invoke this only for actual retries (`attempt > 1`),
+  /// setting `labels.error_type` to the prior failed attempt's error type.
+  void RecordHttpRetry(RetryLabels const& labels,
+                       opentelemetry::context::Context const& ctx) const;
 
  private:
   void RecordAttemptImpl(std::string_view rpc_system,
@@ -80,6 +90,9 @@ class AttemptMetrics {
                          std::string_view network_path, char const* status_key,
                          opentelemetry::common::AttributeValue status_value,
                          opentelemetry::context::Context const& ctx) const;
+
+  void RecordRetryImpl(std::string_view rpc_system, RetryLabels const& labels,
+                       opentelemetry::context::Context const& ctx) const;
 
   std::string client_version_;
   std::string server_address_;

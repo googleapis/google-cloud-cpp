@@ -118,8 +118,20 @@ void AttemptMetrics::RecordAttemptImpl(
   }
 }
 
-void AttemptMetrics::RecordRetry(
+void AttemptMetrics::RecordGrpcRetry(
     RetryLabels const& labels,
+    opentelemetry::context::Context const& ctx) const {
+  RecordRetryImpl("grpc", labels, ctx);
+}
+
+void AttemptMetrics::RecordHttpRetry(
+    RetryLabels const& labels,
+    opentelemetry::context::Context const& ctx) const {
+  RecordRetryImpl("http", labels, ctx);
+}
+
+void AttemptMetrics::RecordRetryImpl(
+    std::string_view rpc_system, RetryLabels const& labels,
     opentelemetry::context::Context const& ctx) const {
   if (!retries_) return;
   std::array<Attr, 8> const attrs{{
@@ -128,7 +140,7 @@ void AttemptMetrics::RecordRetry(
        opentelemetry::nostd::string_view("google-cloud-cpp")},
       {"gcp.client.service", opentelemetry::nostd::string_view("storage")},
       {"server.address", ToNostd(server_address_)},
-      {"rpc.system.name", ToNostd(labels.rpc_system)},
+      {"rpc.system.name", ToNostd(rpc_system)},
       {"gcp.storage.operation", ToNostd(labels.operation)},
       {"error.type", ToNostd(labels.error_type)},
       {"network.path", ToNostd(labels.network_path)},
