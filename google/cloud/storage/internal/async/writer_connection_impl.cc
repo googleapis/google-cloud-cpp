@@ -23,6 +23,7 @@
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
 #include "google/cloud/internal/make_status.h"
+#include "absl/strings/cord.h"
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -107,7 +108,7 @@ class AsyncWriterConnectionImpl::State
     return persisted_state_;
   }
 
-  future<Status> Write(storage::WritePayload payload) {
+  future<Status> Write(storage::WritePayload const& payload) {
     std::unique_lock<std::mutex> lk(mu_);
     google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
     ++in_flight_;
@@ -119,15 +120,15 @@ class AsyncWriterConnectionImpl::State
         PartialUpload::Call(impl_, hash_function_, std::move(write),
                             std::move(p), PartialUpload::kNone);
 
-    return coro->Start().then([coro, size,
-                               self = shared_from_this()](auto f) mutable {
+    return coro->Start().then([coro, size, self = shared_from_this()](
+                                  future<StatusOr<bool>> f) mutable {
       coro.reset();  // breaks the cycle between the completion queue and coro
       return self->OnPartialUpload(size, f.get());
     });
   }
 
   future<StatusOr<google::storage::v2::Object>> Finalize(
-      storage::WritePayload payload) {
+      storage::WritePayload const& payload) {
     std::unique_lock<std::mutex> lk(mu_);
     google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
     ++in_flight_;
@@ -179,14 +180,14 @@ class AsyncWriterConnectionImpl::State
 
     std::shared_ptr<PartialUpload> coro = PartialUpload::Call(
         impl_, hash_function_, std::move(write), std::move(p), action);
-    return coro->Start().then([coro, size,
-                               self = shared_from_this()](auto f) mutable {
+    return coro->Start().then([coro, size, self = shared_from_this()](
+                                  future<StatusOr<bool>> f) mutable {
       coro.reset();  // breaks the cycle between the completion queue and coro
       return self->OnFinalUpload(size, f.get());
     });
   }
 
-  future<Status> Flush(storage::WritePayload payload) {
+  future<Status> Flush(storage::WritePayload const& payload) {
     std::unique_lock<std::mutex> lk(mu_);
     google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
     ++in_flight_;
@@ -198,14 +199,14 @@ class AsyncWriterConnectionImpl::State
         PartialUpload::Call(impl_, hash_function_, std::move(write),
                             std::move(p), PartialUpload::kFlush);
 
-    return coro->Start().then([coro, size,
-                               self = shared_from_this()](auto f) mutable {
+    return coro->Start().then([coro, size, self = shared_from_this()](
+                                  future<StatusOr<bool>> f) mutable {
       coro.reset();  // breaks the cycle between the completion queue and coro
       return self->OnFlush(size, f.get());
     });
   }
 
-  future<Status> Close(storage::WritePayload payload) {
+  future<Status> Close(storage::WritePayload const& payload) {
     std::unique_lock<std::mutex> lk(mu_);
     google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
     ++in_flight_;
@@ -217,8 +218,8 @@ class AsyncWriterConnectionImpl::State
         PartialUpload::Call(impl_, hash_function_, std::move(write),
                             std::move(p), PartialUpload::kFlushAndClose);
 
-    return coro->Start().then([coro, size,
-                               self = shared_from_this()](auto f) mutable {
+    return coro->Start().then([coro, size, self = shared_from_this()](
+                                  future<StatusOr<bool>> f) mutable {
       coro.reset();  // breaks the cycle between the completion queue and coro
       return self->OnClose(size, f.get());
     });
@@ -366,7 +367,7 @@ class AsyncWriterConnectionImpl::State
 
     return impl_->Read()
         .then(ConsumeLoop{impl_})
-        .then([self = shared_from_this()](auto f) {
+        .then([self = shared_from_this()](future<void> f) {
           f.get();
           return self->FinishAndCompleteOp();
         });
@@ -423,10 +424,11 @@ class AsyncWriterConnectionImpl::State
 
     return impl_->Read()
         .then(ConsumeLoop{shared_from_this()})
-        .then([self = shared_from_this()](auto f) {
+        .then([self = shared_from_this()](future<void> f) {
           std::move(f).get();
           return self->FinishAndCompleteOp().then(
-              [self](auto f2) -> StatusOr<google::storage::v2::Object> {
+              [self](
+                  future<Status> f2) -> StatusOr<google::storage::v2::Object> {
                 Status status = f2.get();
                 if (!status.ok()) return status;
                 std::unique_lock<std::mutex> lk(self->mu_);
@@ -481,12 +483,13 @@ class AsyncWriterConnectionImpl::State
 
     // Extend the lifetime of `*this` (and therefore `impl_`) until
     // `impl_->Finish()` completes.
-    return impl_->Finish().then([self = shared_from_this()](auto f) mutable {
-      // Break any ownership cycle between the completion queue and this
-      // callback.
-      self.reset();
-      return f.get();
-    });
+    return impl_->Finish().then(
+        [self = shared_from_this()](future<Status> f) mutable {
+          // Break any ownership cycle between the completion queue and this
+          // callback.
+          self.reset();
+          return f.get();
+        });
   }
 
   google::cloud::internal::ImmutableOptions const options_;
@@ -562,20 +565,20 @@ AsyncWriterConnectionImpl::PersistedState() const {
 }
 
 future<Status> AsyncWriterConnectionImpl::Write(storage::WritePayload payload) {
-  return state_->Write(std::move(payload));
+  return state_->Write(payload);
 }
 
 future<StatusOr<google::storage::v2::Object>>
 AsyncWriterConnectionImpl::Finalize(storage::WritePayload payload) {
-  return state_->Finalize(std::move(payload));
+  return state_->Finalize(payload);
 }
 
 future<Status> AsyncWriterConnectionImpl::Flush(storage::WritePayload payload) {
-  return state_->Flush(std::move(payload));
+  return state_->Flush(payload);
 }
 
 future<Status> AsyncWriterConnectionImpl::Close(storage::WritePayload payload) {
-  return state_->Close(std::move(payload));
+  return state_->Close(payload);
 }
 
 future<StatusOr<std::int64_t>> AsyncWriterConnectionImpl::Query() {
