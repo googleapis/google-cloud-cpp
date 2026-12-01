@@ -37,7 +37,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// placeholders.
 ///
 /// Supports JSON API paths (`/storage/v1/...`, `/upload/storage/v1/...`,
-/// `/download/storage/v1/...`), XML virtual-hosted-style paths
+/// `/download/storage/v1/...`), full URLs (such as resumable upload session
+/// URLs), XML virtual-hosted-style paths
 /// (`<bucket>.storage.googleapis.com/<object>`), and XML path-style paths
 /// (`/<bucket>/<object>`).
 std::string ComputeUrlTemplate(std::string_view path,
