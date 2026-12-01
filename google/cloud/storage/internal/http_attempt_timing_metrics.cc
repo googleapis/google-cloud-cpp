@@ -20,6 +20,7 @@
 #include <opentelemetry/common/key_value_iterable_view.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/nostd/string_view.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -107,10 +108,9 @@ bool IsKnownJsonLiteralSegment(std::string_view segment) {
       "pause",
       "resume",
   }};
-  for (std::string_view allowed : kAllowed) {
-    if (segment == allowed) return true;
-  }
-  return false;
+  return std::any_of(
+      kAllowed.begin(), kAllowed.end(),
+      [segment](std::string_view allowed) { return segment == allowed; });
 }
 
 // Normalizes a JSON API path (without leading '/') into a canonical
