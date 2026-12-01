@@ -19,6 +19,9 @@
 #include "google/cloud/storage/internal/storage_connection.h"
 #include "google/cloud/storage/parallel_upload.h"
 #include "google/cloud/storage/version.h"
+#include "google/cloud/options.h"
+#include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
 #include <cstddef>
 #include <iosfwd>
 #include <memory>
@@ -34,6 +37,12 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// `StorageConnection` decorator that records operation-level OpenTelemetry
 /// metrics (`gcp.storage.client.operations` and `gcp.client.request.duration`)
 /// using a constructor-injected `OperationMetrics` recorder.
+///
+/// For `ReadObject`, operation metrics span the full download stream lifetime
+/// (from open until EOF, read error, `Close()`, or reader destruction) using
+/// the `opentelemetry::context::Context` active when `ReadObject` was called.
+/// Resumable upload chunk RPCs, local file helpers, and IAM `SignBlob` are
+/// forwarded without recording logical operation metrics here.
 class MetricsConnection : public storage::internal::StorageConnection {
  public:
   MetricsConnection(std::shared_ptr<StorageConnection> impl,
