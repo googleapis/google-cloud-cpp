@@ -20,6 +20,7 @@
 #include "absl/time/civil_time.h"
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
+#include <google/protobuf/util/message_differencer.h>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -104,7 +105,8 @@ bool Equal(google::spanner::v1::Type const& pt1,  // NOLINT(misc-no-recursion)
       return true;
     }
     default:
-      return false;
+      return google::protobuf::util::MessageDifferencer::Equals(pt1, pt2) &&
+             google::protobuf::util::MessageDifferencer::Equals(pv1, pv2);
   }
 }
 

@@ -484,6 +484,9 @@ TEST(Value, UnknownTypeCodeEquality) {
   pv2.set_string_value("bar");
   Value const v1 = spanner_internal::FromProto(type, pv1);
   Value const v2 = spanner_internal::FromProto(type, pv2);
+  Value const v3 = spanner_internal::FromProto(type, pv1);
+  EXPECT_EQ(v1, v1);
+  EXPECT_EQ(v1, v3);
   EXPECT_NE(v1, v2);
 }
 
