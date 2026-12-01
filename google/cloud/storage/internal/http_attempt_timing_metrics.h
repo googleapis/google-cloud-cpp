@@ -48,7 +48,7 @@ std::string ComputeUrlTemplate(std::string_view path,
 struct HttpRequestDurationLabels {
   std::string_view request_method;
   std::string_view url_template;
-  std::int64_t status_code = 0;
+  std::int64_t http_status_code = 0;
   std::string_view error_type;
   std::string_view network_path;
 };
@@ -63,6 +63,10 @@ class HttpAttemptTimingMetrics {
           opentelemetry::metrics::MeterProvider> const& provider,
       std::string server_address);
 
+  /// Records the duration of a single HTTP request attempt (`elapsed` spans
+  /// from request start until the response body finishes or closes, or until
+  /// the request fails). Callers should leave `labels.http_status_code` as `0`
+  /// when no HTTP response was received.
   void RecordHttpRequestDuration(
       HttpRequestDurationLabels const& labels,
       std::chrono::steady_clock::duration elapsed,
