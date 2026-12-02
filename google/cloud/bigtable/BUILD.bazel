@@ -58,6 +58,7 @@ cc_library(
     deps = [
         "//:common",
         "//:grpc_utils",
+        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
         "@googleapis//google/bigtable/admin/v2:admin_cc_grpc",
         "@googleapis//google/bigtable/v2:bigtable_cc_grpc",
@@ -138,6 +139,7 @@ cc_library(
         "//:grpc_utils",
         "//google/cloud/testing_util:google_cloud_cpp_testing_grpc_private",
         "//google/cloud/testing_util:google_cloud_cpp_testing_private",
+        "@abseil-cpp//absl/strings",
         "@googletest//:gtest_main",
     ],
 ) for test in bigtable_client_unit_tests]
