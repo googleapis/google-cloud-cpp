@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace google {
@@ -142,7 +143,7 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
 
   /// Opens the bidirectional session stream, attaching required session
   /// metadata and sending the initial `OpenSessionRequest`.
-  void StartOpen(std::string table_name, std::string app_profile_id,
+  void StartOpen(std::string_view table_name, std::string_view app_profile_id,
                  google::bigtable::v2::OpenTableRequest::Permission permission);
 
   /// Emits a raw envelope request onto the stream.

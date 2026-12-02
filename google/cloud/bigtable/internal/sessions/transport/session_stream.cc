@@ -75,7 +75,8 @@ bool IsKnownSessionResponseFrame(
       google::bigtable::v2::SessionResponse::PAYLOAD_NOT_SET) {
     return true;
   }
-  google::protobuf::Reflection const* reflection = response.GetReflection();
+  google::protobuf::Reflection const* reflection =
+      google::bigtable::v2::SessionResponse::GetReflection();
   if (reflection == nullptr) return false;
   google::protobuf::UnknownFieldSet const& unknown_fields =
       reflection->GetUnknownFields(response);
@@ -178,6 +179,10 @@ void AttachOpenMetadata(
   }
 }
 
+char const* NonNullData(std::string_view sv) {
+  return sv.data() != nullptr ? sv.data() : "";
+}
+
 google::bigtable::v2::OpenSessionRequest BuildOpenSessionRequest(
     SessionStream::OpenConfig const& open_config,
     std::optional<google::bigtable::v2::SessionRefreshConfig> const&
@@ -202,16 +207,20 @@ google::bigtable::v2::OpenSessionRequest BuildOpenSessionRequest(
 
   if (open_config.authorized_view_permission.has_value()) {
     google::bigtable::v2::OpenAuthorizedViewRequest open_payload;
-    open_payload.set_authorized_view_name(std::string(table_name));
-    open_payload.set_app_profile_id(std::string(app_profile_id));
+    open_payload.set_authorized_view_name(NonNullData(table_name),
+                                          table_name.size());
+    open_payload.set_app_profile_id(NonNullData(app_profile_id),
+                                    app_profile_id.size());
     open_payload.set_permission(*open_config.authorized_view_permission);
     (void)open_payload.SerializeToString(open_request.mutable_payload());
     return open_request;
   }
   if (open_config.materialized_view_permission.has_value()) {
     google::bigtable::v2::OpenMaterializedViewRequest open_payload;
-    open_payload.set_materialized_view_name(std::string(table_name));
-    open_payload.set_app_profile_id(std::string(app_profile_id));
+    open_payload.set_materialized_view_name(NonNullData(table_name),
+                                            table_name.size());
+    open_payload.set_app_profile_id(NonNullData(app_profile_id),
+                                    app_profile_id.size());
     open_payload.set_permission(*open_config.materialized_view_permission);
     (void)open_payload.SerializeToString(open_request.mutable_payload());
     return open_request;
@@ -222,8 +231,9 @@ google::bigtable::v2::OpenSessionRequest BuildOpenSessionRequest(
     return open_request;
   }
   google::bigtable::v2::OpenTableRequest open_payload;
-  open_payload.set_table_name(std::string(table_name));
-  open_payload.set_app_profile_id(std::string(app_profile_id));
+  open_payload.set_table_name(NonNullData(table_name), table_name.size());
+  open_payload.set_app_profile_id(NonNullData(app_profile_id),
+                                  app_profile_id.size());
   open_payload.set_permission(permission);
   if (!open_payload.SerializeToString(open_request.mutable_payload())) {
     ::google::cloud::bigtable_internal::sessions::internal::LogVerboseWarning(
@@ -350,7 +360,7 @@ std::shared_ptr<SessionStream> SessionStream::Create(
 }
 
 void SessionStream::StartOpen(
-    std::string table_name, std::string app_profile_id,
+    std::string_view table_name, std::string_view app_profile_id,
     google::bigtable::v2::OpenTableRequest::Permission permission) {
   std::unique_lock<std::mutex> l(grpc_mutex_);
   if (is_closed_.load(std::memory_order_acquire) || cancel_requested_ ||

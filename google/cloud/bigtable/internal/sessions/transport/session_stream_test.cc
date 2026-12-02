@@ -31,6 +31,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace google {
@@ -185,10 +186,9 @@ class TestableSessionStream : public SessionStream {
     StartOpen("projects/p/instances/i/tables/t", "default",
               OpenTableRequest::PERMISSION_READ);
   }
-  void ExecuteStartOpenWithName(std::string resource_name,
-                                std::string app_profile_id) {
-    StartOpen(std::move(resource_name), std::move(app_profile_id),
-              OpenTableRequest::PERMISSION_READ);
+  void ExecuteStartOpenWithName(std::string_view resource_name,
+                                std::string_view app_profile_id) {
+    StartOpen(resource_name, app_profile_id, OpenTableRequest::PERMISSION_READ);
   }
   void OpenWithFactory(StreamFactory factory) {
     stream_factory_ = std::move(factory);
@@ -342,10 +342,11 @@ TEST_F(SessionStreamTest, FullAsyncBidiStreamLifecycleDrainsBeforeFinish) {
 
   auto rpc_holder = std::make_shared<std::unique_ptr<MockAsyncBidiStream>>(
       std::move(mock_rpc));
-  stream_->OpenWithFactory([rpc_holder](google::cloud::CompletionQueue const&,
-                                        std::shared_ptr<grpc::ClientContext>) {
-    return std::move(*rpc_holder);
-  });
+  stream_->OpenWithFactory(
+      [rpc_holder](google::cloud::CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&) {
+        return std::move(*rpc_holder);
+      });
 
   SessionResponse open_resp;
   open_resp.mutable_open_session();
@@ -397,10 +398,11 @@ TEST_F(SessionStreamTest, CloseDuringInFlightWriteQueuesCloseSessionRequest) {
 
   auto rpc_holder = std::make_shared<std::unique_ptr<MockAsyncBidiStream>>(
       std::move(mock_rpc));
-  stream_->OpenWithFactory([rpc_holder](google::cloud::CompletionQueue const&,
-                                        std::shared_ptr<grpc::ClientContext>) {
-    return std::move(*rpc_holder);
-  });
+  stream_->OpenWithFactory(
+      [rpc_holder](google::cloud::CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&) {
+        return std::move(*rpc_holder);
+      });
 
   // OpenSessionResponse arrives before OpenSessionRequest write finishes, and
   // Close() is called while open write is still in flight.
@@ -432,10 +434,11 @@ TEST_F(SessionStreamTest, StartFailureTransitionsDirectlyToFinish) {
 
   auto rpc_holder = std::make_shared<std::unique_ptr<MockAsyncBidiStream>>(
       std::move(mock_rpc));
-  stream_->OpenWithFactory([rpc_holder](google::cloud::CompletionQueue const&,
-                                        std::shared_ptr<grpc::ClientContext>) {
-    return std::move(*rpc_holder);
-  });
+  stream_->OpenWithFactory(
+      [rpc_holder](google::cloud::CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&) {
+        return std::move(*rpc_holder);
+      });
 
   listener_->WaitForClosed(1);
   EXPECT_THAT(listener_->last_status_, StatusIs(StatusCode::kUnavailable));
@@ -457,10 +460,11 @@ TEST_F(SessionStreamTest, WriteFailureCancelsPendingReadBeforeFinish) {
 
   auto rpc_holder = std::make_shared<std::unique_ptr<MockAsyncBidiStream>>(
       std::move(mock_rpc));
-  stream_->OpenWithFactory([rpc_holder](google::cloud::CompletionQueue const&,
-                                        std::shared_ptr<grpc::ClientContext>) {
-    return std::move(*rpc_holder);
-  });
+  stream_->OpenWithFactory(
+      [rpc_holder](google::cloud::CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&) {
+        return std::move(*rpc_holder);
+      });
 
   open_write.set_value(false);
   EXPECT_EQ(listener_->closed_calls_, 0);
@@ -486,10 +490,11 @@ TEST_F(SessionStreamTest, ReadEofCancelsPendingWriteBeforeFinish) {
 
   auto rpc_holder = std::make_shared<std::unique_ptr<MockAsyncBidiStream>>(
       std::move(mock_rpc));
-  stream_->OpenWithFactory([rpc_holder](google::cloud::CompletionQueue const&,
-                                        std::shared_ptr<grpc::ClientContext>) {
-    return std::move(*rpc_holder);
-  });
+  stream_->OpenWithFactory(
+      [rpc_holder](google::cloud::CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&) {
+        return std::move(*rpc_holder);
+      });
 
   read1.set_value(std::nullopt);
   EXPECT_EQ(listener_->closed_calls_, 0);
@@ -502,7 +507,7 @@ TEST_F(SessionStreamTest, ReadEofCancelsPendingWriteBeforeFinish) {
 TEST_F(SessionStreamTest, NullStreamFactoryReturnNotifiesUnavailable) {
   stream_->OpenWithFactory(
       [](google::cloud::CompletionQueue const&,
-         std::shared_ptr<grpc::ClientContext>) { return nullptr; });
+         std::shared_ptr<grpc::ClientContext> const&) { return nullptr; });
   listener_->WaitForClosed(1);
   EXPECT_THAT(listener_->last_status_, StatusIs(StatusCode::kUnavailable));
 }
@@ -572,7 +577,7 @@ TEST_F(SessionStreamTest,
 
   SessionResponse peer_load_resp;
   google::protobuf::UnknownFieldSet* mutable_unknown =
-      peer_load_resp.GetReflection()->MutableUnknownFields(&peer_load_resp);
+      SessionResponse::GetReflection()->MutableUnknownFields(&peer_load_resp);
   mutable_unknown->AddLengthDelimited(8, "");
   stream_->ExecuteOnReadDone(peer_load_resp);
   listener_->WaitForMessage(2);

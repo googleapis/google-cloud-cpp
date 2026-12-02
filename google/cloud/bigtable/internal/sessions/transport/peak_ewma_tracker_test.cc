@@ -14,8 +14,13 @@
 
 #include "google/cloud/bigtable/internal/sessions/transport/peak_ewma_tracker.h"
 #include <gtest/gtest.h>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <memory>
+#include <thread>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -116,6 +121,38 @@ TEST(PeakEwmaTrackerTest, ScoreAccountsForActiveRequestsSetDecayAndReset) {
   EXPECT_EQ(tracker.active_requests(), 0);
   EXPECT_EQ(tracker.GetCurrentEwma(t0 + std::chrono::seconds(10)),
             std::chrono::nanoseconds(0));
+}
+
+TEST(PeakEwmaTrackerTest, ConcurrentUpdateAndReadDoesNotDoubleDecay) {
+  PeakEwmaTracker::TimePoint const t0(std::chrono::seconds(100));
+  PeakEwmaTracker::TimePoint const t1 = t0 + std::chrono::seconds(1);
+  double const expected_decayed_ms = 100.0 * std::exp(-1.0);
+
+  constexpr std::size_t kNumTrackers = 256;
+  std::vector<std::unique_ptr<PeakEwmaTracker>> trackers;
+  trackers.reserve(kNumTrackers);
+  for (std::size_t i = 0; i < kNumTrackers; ++i) {
+    auto tracker = std::make_unique<PeakEwmaTracker>(std::chrono::seconds(1));
+    tracker->OnRequestComplete(std::chrono::milliseconds(100), t0);
+    trackers.push_back(std::move(tracker));
+  }
+
+  std::atomic<std::size_t> current_idx{0};
+  std::thread reader([&] {
+    while (true) {
+      std::size_t const idx = current_idx.load(std::memory_order_acquire);
+      if (idx >= kNumTrackers) break;
+      double const observed_ms = ToDoubleMs(trackers[idx]->GetCurrentEwma(t1));
+      EXPECT_NEAR(observed_ms, expected_decayed_ms, 0.01);
+    }
+  });
+
+  for (std::size_t i = 0; i < kNumTrackers; ++i) {
+    current_idx.store(i, std::memory_order_release);
+    trackers[i]->OnRequestComplete(std::chrono::milliseconds(10), t1);
+  }
+  current_idx.store(kNumTrackers, std::memory_order_release);
+  reader.join();
 }
 
 }  // namespace

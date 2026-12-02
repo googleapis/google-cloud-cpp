@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <mutex>
 
 namespace google {
 namespace cloud {
@@ -37,7 +38,8 @@ PeakEwmaTracker::PeakEwmaTracker(std::chrono::nanoseconds decay_time)
     : decay_time_ns_(decay_time.count()) {}
 
 void PeakEwmaTracker::SetDecayTime(std::chrono::nanoseconds decay_time) {
-  decay_time_ns_.store(decay_time.count(), std::memory_order_relaxed);
+  std::lock_guard<std::mutex> lock(mu_);
+  decay_time_ns_ = decay_time.count();
 }
 
 void PeakEwmaTracker::OnRequestStart() {
@@ -61,45 +63,23 @@ void PeakEwmaTracker::OnRequestComplete(std::chrono::nanoseconds latency,
 
   double const lat_ns = (std::max)(0.0, static_cast<double>(latency.count()));
   std::int64_t const now_ns = ToNanos(now);
-  std::int64_t const decay_ns = decay_time_ns_.load(std::memory_order_relaxed);
-  double cur_ewma_ns = ewma_ns_.load(std::memory_order_acquire);
-  for (;;) {
-    std::int64_t const last_ns =
-        last_update_time_ns_.load(std::memory_order_acquire);
-    double decayed_ns = cur_ewma_ns;
-    if (cur_ewma_ns > 0.0 && now_ns > last_ns && decay_ns > 0) {
-      double const exponent = -static_cast<double>(now_ns - last_ns) /
-                              static_cast<double>(decay_ns);
-      decayed_ns = cur_ewma_ns * std::exp(exponent);
-    }
-    double const next_ewma_ns = (std::max)(decayed_ns, lat_ns);
-    if (ewma_ns_.compare_exchange_weak(cur_ewma_ns, next_ewma_ns,
-                                       std::memory_order_acq_rel,
-                                       std::memory_order_acquire)) {
-      std::int64_t prev_ts =
-          last_update_time_ns_.load(std::memory_order_acquire);
-      while (prev_ts < now_ns && !last_update_time_ns_.compare_exchange_weak(
-                                     prev_ts, now_ns, std::memory_order_release,
-                                     std::memory_order_acquire)) {
-      }
-      break;
-    }
+
+  std::lock_guard<std::mutex> lock(mu_);
+  double const decayed_ns = GetDecayedEwmaNsLocked(now);
+  ewma_ns_ = (std::max)(decayed_ns, lat_ns);
+  if (now_ns > last_update_time_ns_) {
+    last_update_time_ns_ = now_ns;
   }
 }
 
-double PeakEwmaTracker::GetDecayedEwmaNs(TimePoint now) const {
-  double const cur_ewma_ns = ewma_ns_.load(std::memory_order_acquire);
-  if (cur_ewma_ns <= 0.0) return 0.0;
-  std::int64_t const last_ns =
-      last_update_time_ns_.load(std::memory_order_acquire);
+double PeakEwmaTracker::GetDecayedEwmaNsLocked(TimePoint now) const {
+  if (ewma_ns_ <= 0.0) return 0.0;
   std::int64_t const now_ns = ToNanos(now);
-  std::int64_t const dt_ns = now_ns - last_ns;
-  if (dt_ns <= 0) return cur_ewma_ns;
-  std::int64_t const decay_ns = decay_time_ns_.load(std::memory_order_relaxed);
-  if (decay_ns <= 0) return cur_ewma_ns;
+  std::int64_t const dt_ns = now_ns - last_update_time_ns_;
+  if (dt_ns <= 0 || decay_time_ns_ <= 0) return ewma_ns_;
   double const exponent =
-      -static_cast<double>(dt_ns) / static_cast<double>(decay_ns);
-  return cur_ewma_ns * std::exp(exponent);
+      -static_cast<double>(dt_ns) / static_cast<double>(decay_time_ns_);
+  return ewma_ns_ * std::exp(exponent);
 }
 
 std::chrono::nanoseconds PeakEwmaTracker::GetCurrentEwma() const {
@@ -107,14 +87,19 @@ std::chrono::nanoseconds PeakEwmaTracker::GetCurrentEwma() const {
 }
 
 std::chrono::nanoseconds PeakEwmaTracker::GetCurrentEwma(TimePoint now) const {
+  std::lock_guard<std::mutex> lock(mu_);
   return std::chrono::nanoseconds(
-      static_cast<std::int64_t>(std::llround(GetDecayedEwmaNs(now))));
+      static_cast<std::int64_t>(std::llround(GetDecayedEwmaNsLocked(now))));
 }
 
 double PeakEwmaTracker::GetScore() const { return GetScore(Clock::now()); }
 
 double PeakEwmaTracker::GetScore(TimePoint now) const {
-  double ewma_ns = GetDecayedEwmaNs(now);
+  double ewma_ns = 0.0;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    ewma_ns = GetDecayedEwmaNsLocked(now);
+  }
   if (ewma_ns == 0.0) {
     ewma_ns = static_cast<double>(
         std::chrono::nanoseconds(std::chrono::milliseconds(1)).count());
@@ -129,8 +114,9 @@ int PeakEwmaTracker::active_requests() const {
 }
 
 void PeakEwmaTracker::Reset() {
-  ewma_ns_.store(0.0, std::memory_order_release);
-  last_update_time_ns_.store(0, std::memory_order_release);
+  std::lock_guard<std::mutex> lock(mu_);
+  ewma_ns_ = 0.0;
+  last_update_time_ns_ = 0;
   active_requests_.store(0, std::memory_order_release);
 }
 

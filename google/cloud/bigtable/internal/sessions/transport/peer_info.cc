@@ -94,10 +94,10 @@ void ApplyTextFallbackHeaders(
       info.present_in_headers = true;
     }
   }
-  auto const afe_it = headers.find("bigtable-peer-info-afe-id");
-  if (afe_it != headers.end()) {
+  auto const app_frontend_it = headers.find("bigtable-peer-info-afe-id");
+  if (app_frontend_it != headers.end()) {
     std::int64_t parsed = 0;
-    if (absl::SimpleAtoi(afe_it->second, &parsed)) {
+    if (absl::SimpleAtoi(app_frontend_it->second, &parsed)) {
       info.application_frontend_id = parsed;
       info.present_in_headers = true;
     }

@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <mutex>
 
 namespace google {
 namespace cloud {
@@ -26,7 +27,7 @@ namespace bigtable_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace sessions {
 
-/// Lock-free tracker for exponentially weighted moving average (Peak-EWMA)
+/// Thread-safe tracker for exponentially weighted moving average (Peak-EWMA)
 /// latency and in-flight request concurrency for load-aware session and peer
 /// selection.
 class PeakEwmaTracker {
@@ -62,12 +63,13 @@ class PeakEwmaTracker {
   int active_requests() const;
 
  private:
-  double GetDecayedEwmaNs(TimePoint now) const;
+  double GetDecayedEwmaNsLocked(TimePoint now) const;
   static std::int64_t ToNanos(TimePoint tp);
 
-  std::atomic<std::int64_t> decay_time_ns_;
-  std::atomic<double> ewma_ns_{0.0};
-  std::atomic<std::int64_t> last_update_time_ns_{0};
+  mutable std::mutex mu_;
+  std::int64_t decay_time_ns_;
+  double ewma_ns_{0.0};
+  std::int64_t last_update_time_ns_{0};
   std::atomic<int> active_requests_{0};
 };
 
