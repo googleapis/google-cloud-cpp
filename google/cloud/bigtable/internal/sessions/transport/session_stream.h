@@ -18,7 +18,6 @@
 #include "google/cloud/async_streaming_read_write_rpc.h"
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/status.h"
-#include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/bigtable/v2/bigtable.grpc.pb.h"
 #include "google/bigtable/v2/bigtable.pb.h"
@@ -225,9 +224,9 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
   std::weak_ptr<SessionStreamListener> listener_;
   std::shared_ptr<SessionStream> self_;
 
-  std::atomic<bool> is_closed_{false};
+  bool is_closed_ = false;
   std::atomic<bool> write_in_flight_{false};
-  std::atomic<bool> initial_metadata_delivered_{false};
+  bool initial_metadata_delivered_ = false;
   bool started_ = false;
   bool start_pending_ = false;
   bool read_pending_ = false;

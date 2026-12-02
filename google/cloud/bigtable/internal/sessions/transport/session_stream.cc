@@ -179,10 +179,6 @@ void AttachOpenMetadata(
   }
 }
 
-char const* NonNullData(std::string_view sv) {
-  return sv.data() != nullptr ? sv.data() : "";
-}
-
 google::bigtable::v2::OpenSessionRequest BuildOpenSessionRequest(
     SessionStream::OpenConfig const& open_config,
     std::optional<google::bigtable::v2::SessionRefreshConfig> const&
@@ -207,33 +203,35 @@ google::bigtable::v2::OpenSessionRequest BuildOpenSessionRequest(
 
   if (open_config.authorized_view_permission.has_value()) {
     google::bigtable::v2::OpenAuthorizedViewRequest open_payload;
-    open_payload.set_authorized_view_name(NonNullData(table_name),
-                                          table_name.size());
-    open_payload.set_app_profile_id(NonNullData(app_profile_id),
-                                    app_profile_id.size());
+    open_payload.set_authorized_view_name(table_name);
+    open_payload.set_app_profile_id(app_profile_id);
     open_payload.set_permission(*open_config.authorized_view_permission);
-    (void)open_payload.SerializeToString(open_request.mutable_payload());
+    if (!open_payload.SerializeToString(open_request.mutable_payload())) {
+      ::google::cloud::bigtable_internal::sessions::internal::LogVerboseWarning(
+          1, "SessionStream",
+          "Failed to serialize OpenAuthorizedViewRequest payload");
+    }
     return open_request;
   }
   if (open_config.materialized_view_permission.has_value()) {
     google::bigtable::v2::OpenMaterializedViewRequest open_payload;
-    open_payload.set_materialized_view_name(NonNullData(table_name),
-                                            table_name.size());
-    open_payload.set_app_profile_id(NonNullData(app_profile_id),
-                                    app_profile_id.size());
+    open_payload.set_materialized_view_name(table_name);
+    open_payload.set_app_profile_id(app_profile_id);
     open_payload.set_permission(*open_config.materialized_view_permission);
-    (void)open_payload.SerializeToString(open_request.mutable_payload());
+    if (!open_payload.SerializeToString(open_request.mutable_payload())) {
+      ::google::cloud::bigtable_internal::sessions::internal::LogVerboseWarning(
+          1, "SessionStream",
+          "Failed to serialize OpenMaterializedViewRequest payload");
+    }
     return open_request;
   }
   if (!pre_serialized_open_payload.empty()) {
-    open_request.set_payload(pre_serialized_open_payload.data(),
-                             pre_serialized_open_payload.size());
+    open_request.set_payload(pre_serialized_open_payload);
     return open_request;
   }
   google::bigtable::v2::OpenTableRequest open_payload;
-  open_payload.set_table_name(NonNullData(table_name), table_name.size());
-  open_payload.set_app_profile_id(NonNullData(app_profile_id),
-                                  app_profile_id.size());
+  open_payload.set_table_name(table_name);
+  open_payload.set_app_profile_id(app_profile_id);
   open_payload.set_permission(permission);
   if (!open_payload.SerializeToString(open_request.mutable_payload())) {
     ::google::cloud::bigtable_internal::sessions::internal::LogVerboseWarning(
@@ -363,8 +361,7 @@ void SessionStream::StartOpen(
     std::string_view table_name, std::string_view app_profile_id,
     google::bigtable::v2::OpenTableRequest::Permission permission) {
   std::unique_lock<std::mutex> l(grpc_mutex_);
-  if (is_closed_.load(std::memory_order_acquire) || cancel_requested_ ||
-      terminated_ || started_) {
+  if (is_closed_ || cancel_requested_ || terminated_ || started_) {
     bool const notify_closed = !started_;
     if (notify_closed) {
       terminated_ = true;
@@ -442,14 +439,13 @@ void SessionStream::OnStartDone(bool ok) {
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);
     start_pending_ = false;
-    bool const closed = is_closed_.load(std::memory_order_acquire);
-    if (!ok || cancel_requested_ || closed || stream_eof_) {
+    if (!ok || cancel_requested_ || is_closed_ || stream_eof_) {
       stream_eof_ = true;
       open_write_in_flight_ = false;
       write_in_flight_.store(false, std::memory_order_release);
       pending_open_response_.reset();
       pending_close_reason_.reset();
-      should_cancel = cancel_requested_ || closed;
+      should_cancel = cancel_requested_ || is_closed_;
     } else {
       open_req = current_write_request_;
       write_pending_ = true;
@@ -482,8 +478,7 @@ google::cloud::Status SessionStream::Write(
   google::bigtable::v2::SessionRequest write_req;
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);
-    if (is_closed_.load(std::memory_order_acquire) || stream_eof_ ||
-        terminated_) {
+    if (is_closed_ || stream_eof_ || terminated_) {
       return google::cloud::internal::UnavailableError(
           "SessionStream is closed");
     }
@@ -516,9 +511,10 @@ void SessionStream::Close(
   bool cancel_unstarted = false;
   {
     std::unique_lock<std::mutex> l(grpc_mutex_);
-    if (is_closed_.exchange(true, std::memory_order_acq_rel)) {
+    if (is_closed_) {
       return;
     }
+    is_closed_ = true;
     if (terminated_ || stream_eof_) return;
     if (rpc_ == nullptr) {
       l.unlock();
@@ -562,7 +558,7 @@ void SessionStream::Cancel() {
   bool should_cancel_rpc = false;
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);
-    is_closed_.store(true, std::memory_order_release);
+    is_closed_ = true;
     cancel_requested_ = true;
     stream_eof_ = true;
     pending_close_reason_.reset();
@@ -617,9 +613,8 @@ void SessionStream::OnReadDone(
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);
     read_pending_ = false;
-    if (!initial_metadata_delivered_.exchange(true,
-                                              std::memory_order_acq_rel) &&
-        rpc_ != nullptr) {
+    if (!initial_metadata_delivered_ && rpc_ != nullptr) {
+      initial_metadata_delivered_ = true;
       req_metadata = rpc_->GetRequestMetadata();
     }
     if (resp->has_open_session() && open_write_in_flight_) {
@@ -684,16 +679,15 @@ SessionStream::WriteDoneActions SessionStream::HandleWriteSuccessLocked() {
   if (open_write_in_flight_) {
     open_write_in_flight_ = false;
     actions.resume_deferred_read = pending_open_response_.has_value();
-    if (stream_eof_ || terminated_ ||
-        is_closed_.load(std::memory_order_acquire)) {
+    if (stream_eof_ || terminated_ || is_closed_) {
       pending_open_response_.reset();
     } else if (pending_open_response_.has_value()) {
       actions.ready_open_response = std::move(*pending_open_response_);
       pending_open_response_.reset();
     }
   }
-  actions.should_try_cancel = is_closed_.load(std::memory_order_acquire) &&
-                              !closing_write_sent_ && rpc_ != nullptr;
+  actions.should_try_cancel =
+      is_closed_ && !closing_write_sent_ && rpc_ != nullptr;
   return actions;
 }
 
@@ -721,9 +715,15 @@ void SessionStream::OnWriteDone(bool ok) {
 
   if (std::shared_ptr<SessionStreamListener> listener = listener_.lock()) {
     listener->OnWriteDone(ok);
-    if (actions.ready_open_response.has_value() &&
-        !is_closed_.load(std::memory_order_acquire)) {
-      listener->OnSessionReady(*actions.ready_open_response);
+    if (actions.ready_open_response.has_value()) {
+      bool closed = false;
+      {
+        std::lock_guard<std::mutex> l(grpc_mutex_);
+        closed = is_closed_;
+      }
+      if (!closed) {
+        listener->OnSessionReady(*actions.ready_open_response);
+      }
     }
   }
 
@@ -754,7 +754,7 @@ void SessionStream::OnFinishDone(google::cloud::Status status) {
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);
     terminated_ = true;
-    is_closed_.store(true, std::memory_order_release);
+    is_closed_ = true;
     pending_open_response_.reset();
     pending_close_reason_.reset();
     cq_.reset();

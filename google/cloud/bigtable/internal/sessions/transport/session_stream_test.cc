@@ -157,17 +157,17 @@ class TestableSessionStream : public SessionStream {
   grpc::ClientContext& client_context() { return *context_; }
 
   void ExecuteOnReadDone(std::optional<SessionResponse> resp) {
-    bool const old_closed = is_closed_.load();
-    is_closed_.store(true);
+    bool const old_closed = is_closed_;
+    is_closed_ = true;
     OnReadDone(std::move(resp));
-    is_closed_.store(old_closed);
+    is_closed_ = old_closed;
   }
 
   void ExecuteOnWriteDone(bool ok) { OnWriteDone(ok); }
 
   void ExecuteOnFinishDone(Status status) { OnFinishDone(std::move(status)); }
 
-  void SetClosed(bool closed) { is_closed_.store(closed); }
+  void SetClosed(bool closed) { is_closed_ = closed; }
   void SetWriteInFlight(bool in_flight) { write_in_flight_.store(in_flight); }
   void SetOpenWriteInFlight(bool in_flight) {
     open_write_in_flight_ = in_flight;
