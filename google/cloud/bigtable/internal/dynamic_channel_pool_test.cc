@@ -820,6 +820,33 @@ TEST_F(DynamicChannelPoolTest,
   fake_cq_impl_->SimulateCompletion(false);
 }
 
+void RunRpcMutatorLoop(
+    std::vector<std::shared_ptr<ChannelUsage<BigtableStub>>> const& channels,
+    std::atomic<bool> const& stop) {
+  while (!stop.load(std::memory_order_relaxed)) {
+    for (auto const& ch : channels) {
+      (void)ch->AcquireStub();
+    }
+    for (auto const& ch : channels) {
+      ch->ReleaseStub();
+    }
+  }
+}
+
+void RunRefreshMutatorLoop(
+    std::vector<std::shared_ptr<ChannelUsage<BigtableStub>>> const& channels,
+    std::atomic<bool> const& stop) {
+  Status const bad = internal::InternalError("refresh failed");
+  bool toggle = false;
+  while (!stop.load(std::memory_order_relaxed)) {
+    toggle = !toggle;
+    for (std::size_t i = 0; i < channels.size(); ++i) {
+      bool const set_bad = ((i + (toggle ? 1U : 0U)) % 2 == 0);
+      channels[i]->set_last_refresh_status(set_bad ? bad : Status{});
+    }
+  }
+}
+
 TEST_F(DynamicChannelPoolTest, RemoveChannelsConcurrentRpcAndRefreshMutations) {
   auto instance_name =
       bigtable::InstanceResource(Project("my-project"), "my-instance")
@@ -868,27 +895,10 @@ TEST_F(DynamicChannelPoolTest, RemoveChannelsConcurrentRpcAndRefreshMutations) {
   auto const& d = wrapper.SetDrainingChannels(worker_refs);
 
   std::atomic<bool> stop{false};
-  std::thread rpc_mutator([&] {
-    while (!stop.load(std::memory_order_relaxed)) {
-      for (auto const& ch : worker_refs) {
-        (void)ch->AcquireStub();
-      }
-      for (auto const& ch : worker_refs) {
-        ch->ReleaseStub();
-      }
-    }
-  });
-  std::thread refresh_mutator([&] {
-    Status const bad = internal::InternalError("refresh failed");
-    bool toggle = false;
-    while (!stop.load(std::memory_order_relaxed)) {
-      toggle = !toggle;
-      for (std::size_t i = 0; i < worker_refs.size(); ++i) {
-        worker_refs[i]->set_last_refresh_status(
-            ((i + (toggle ? 1U : 0U)) % 2 == 0) ? bad : Status{});
-      }
-    }
-  });
+  std::thread rpc_mutator(RunRpcMutatorLoop, std::cref(worker_refs),
+                          std::cref(stop));
+  std::thread refresh_mutator(RunRefreshMutatorLoop, std::cref(worker_refs),
+                              std::cref(stop));
 
   for (int iter = 0; iter < 500; ++iter) {
     wrapper.RemoveChannels();
