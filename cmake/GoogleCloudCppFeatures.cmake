@@ -44,6 +44,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "advisorynotifications"
     "agentidentity"
     "agentregistry"
+    "agentregistryendpoint"
     "aiplatform"
     "alloydb"
     "apigateway"
@@ -354,6 +355,9 @@ macro (google_cloud_cpp_enable_deps)
 
     if (agentregistry IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
         list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub)
+    endif ()
+    if (agentregistryendpoint IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
+        list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub agentregistry)
     endif ()
     if (asset IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
         list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 accesscontextmanager osconfig)

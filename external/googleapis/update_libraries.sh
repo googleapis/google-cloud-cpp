@@ -19,6 +19,7 @@ declare -A -r LIBRARIES=(
   ["accessapproval"]="@googleapis//google/cloud/accessapproval/v1:accessapproval_cc_grpc"
   ["agentidentity"]="@googleapis//google/cloud/agentidentity/v1:agentidentity_cc_grpc"
   ["agentregistry"]="@googleapis//google/cloud/agentregistry/v1:agentregistry_cc_grpc"
+  ["agentregistryendpoint"]="@googleapis//google/cloud/agentregistryendpoint/v1:agentregistryendpoint_cc_grpc"
   ["accesscontextmanager"]="$(
     printf ",%s" \
       "@googleapis//google/identity/accesscontextmanager/type:type_cc_grpc" \

@@ -306,7 +306,8 @@ function (google_cloud_cpp_load_protodeps var file)
         "cloud_documentai_v1_documentai_protos\;documentai_protos"
         "cloud_orgpolicy_v2_orgpolicy_protos\;orgpolicy_protos"
         "cloud_apphub_v1_apphub_protos\;apphub_protos"
-        "cloud_config_v1_config_protos\;config_protos")
+        "cloud_config_v1_config_protos\;config_protos"
+        "cloud_agentregistry_v1_agentregistry_protos\;agentregistry_protos")
 
     foreach (line IN LISTS contents)
         if ("${line}" STREQUAL "")
