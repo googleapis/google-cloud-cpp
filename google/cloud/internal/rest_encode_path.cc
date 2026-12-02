@@ -18,6 +18,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include <cstddef>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -40,7 +41,12 @@ bool IsValidSingleSegment(std::string_view value) {
 
 StatusOr<std::string> EncodePathImpl(std::initializer_list<PathPiece> pieces) {
   if (pieces.size() == 0) return std::string("/");
+  std::size_t total_size = 0;
+  for (PathPiece const& piece : pieces) {
+    total_size += piece.value().size() + 1;
+  }
   std::string result;
+  result.reserve(total_size);
   for (auto const* it = pieces.begin(); it != pieces.end(); ++it) {
     PathPiece const& piece = *it;
     switch (piece.kind()) {
