@@ -142,7 +142,8 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsed(
     std::string_view instance_name, StubManager::Priming priming,
     Options const& options, BaseBigtableStubFactory stub_factory,
     std::shared_ptr<ConnectionRefreshState> refresh_state) {
-  auto const cancel_token = options.get<PrimingCancellationTokenOption>();
+  std::shared_ptr<PrimingCancellationToken> const cancel_token =
+      options.get<PrimingCancellationTokenOption>();
   Options runtime_options = options;
   runtime_options.unset<PrimingCancellationTokenOption>();
 
@@ -172,8 +173,9 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsed(
       }
     };
 
-    auto channel = CreateGrpcChannel(*auth, options, id);
-    auto stub = stub_factory(std::move(channel));
+    std::shared_ptr<grpc::Channel> channel =
+        CreateGrpcChannel(*auth, options, id);
+    std::shared_ptr<BigtableStub> stub = stub_factory(std::move(channel));
     if (channel_priming == StubManager::Priming::kSynchronousPriming) {
       auto client_context = std::make_shared<grpc::ClientContext>();
       client_context->set_deadline(std::chrono::system_clock::now() +
@@ -185,8 +187,9 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsed(
       google::bigtable::v2::PingAndWarmRequest request;
       request.set_name(std::string{inst_name});
       OperationContext op_ctx;
-      auto response = stub->PingAndWarm(*client_context, options,
-                                        std::move(request), op_ctx);
+      StatusOr<google::bigtable::v2::PingAndWarmResponse> response =
+          stub->PingAndWarm(*client_context, options, std::move(request),
+                            op_ctx);
       if (token != nullptr) token->ClearContext();
       if (!response.ok()) return response.status();
     }
@@ -204,7 +207,7 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsed(
   std::uint32_t id = 0;
   for (std::size_t i = 0; i < children.capacity(); ++i) {
     if (cancel_token != nullptr && cancel_token->IsCancelled()) break;
-    auto stub =
+    StatusOr<std::shared_ptr<ChannelUsage<BigtableStub>>> stub =
         create_channel_usage(id++, instance_name, priming, cancel_token.get());
     if (stub.ok()) {
       children.push_back(*std::move(stub));

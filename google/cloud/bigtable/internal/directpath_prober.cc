@@ -140,14 +140,14 @@ bool ParseIpv6Hextets(std::string_view part, bool allow_ipv4_tail,
 
 bool ParseIpv6(std::string_view ip_str, std::array<std::uint8_t, 16>& out) {
   out.fill(0);
-  auto const pct = ip_str.find('%');
+  std::string_view::size_type const pct = ip_str.find('%');
   if (pct != std::string_view::npos) {
     if (pct + 1 == ip_str.size()) return false;
     ip_str = ip_str.substr(0, pct);
   }
   if (ip_str.empty()) return false;
 
-  auto const double_colon = ip_str.find("::");
+  std::string_view::size_type const double_colon = ip_str.find("::");
   if (double_colon == std::string_view::npos) {
     std::vector<std::uint16_t> hextets;
     hextets.reserve(8);
@@ -220,7 +220,7 @@ bool IsDirectPathIp(std::string_view peer_address) {
     std::string_view const rest = peer_address.substr(5);
     std::string_view ip_str;
     if (absl::StartsWith(rest, "[")) {
-      auto const close = rest.find(']');
+      std::string_view::size_type const close = rest.find(']');
       if (close == std::string_view::npos) return false;
       if (close + 1 < rest.size()) {
         if (rest[close + 1] != ':' || !ParsePort(rest.substr(close + 2))) {
@@ -236,7 +236,7 @@ bool IsDirectPathIp(std::string_view peer_address) {
   }
   if (absl::StartsWith(peer_address, "ipv4:")) {
     std::string_view const rest = peer_address.substr(5);
-    auto const colon = rest.find(':');
+    std::string_view::size_type const colon = rest.find(':');
     std::string_view ip_str = rest;
     if (colon != std::string_view::npos) {
       if (!ParsePort(rest.substr(colon + 1))) return false;
