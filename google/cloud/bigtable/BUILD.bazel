@@ -40,9 +40,40 @@ filegroup(
 )
 
 cc_library(
+    name = "sessions_l1_transport",
+    srcs = [
+        s
+        for s in google_cloud_cpp_bigtable_srcs
+        if s.startswith("internal/sessions/transport/")
+    ],
+    hdrs = [
+        h
+        for h in google_cloud_cpp_bigtable_hdrs
+        if h == "internal/sessions/logging_helper.h" or
+           h.startswith("internal/sessions/transport/")
+    ],
+    # Do not sort: grpc++ must come last
+    deps = [
+        "//:common",
+        "//:grpc_utils",
+        "@abseil-cpp//absl/strings",
+        "@googleapis//google/bigtable/v2:bigtable_cc_grpc",
+        "@grpc//:grpc++",
+    ],
+)
+
+cc_library(
     name = "google_cloud_cpp_bigtable",
-    srcs = google_cloud_cpp_bigtable_srcs,
-    hdrs = google_cloud_cpp_bigtable_hdrs,
+    srcs = [
+        s
+        for s in google_cloud_cpp_bigtable_srcs
+        if not s.startswith("internal/sessions/")
+    ],
+    hdrs = [
+        h
+        for h in google_cloud_cpp_bigtable_hdrs
+        if not h.startswith("internal/sessions/")
+    ],
     local_defines = select({
         ":metrics_enabled": [
             "GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS",
@@ -56,6 +87,7 @@ cc_library(
     ],
     # Do not sort: grpc++ must come last
     deps = [
+        ":sessions_l1_transport",
         "//:common",
         "//:grpc_utils",
         "@abseil-cpp//absl/strings:str_format",
@@ -134,10 +166,12 @@ cc_library(
     deps = [
         ":bigtable_client_testing",
         ":google_cloud_cpp_bigtable",
+        ":sessions_l1_transport",
         "//:common",
         "//:grpc_utils",
         "//google/cloud/testing_util:google_cloud_cpp_testing_grpc_private",
         "//google/cloud/testing_util:google_cloud_cpp_testing_private",
+        "@abseil-cpp//absl/strings",
         "@googletest//:gtest_main",
     ],
 ) for test in bigtable_client_unit_tests]
