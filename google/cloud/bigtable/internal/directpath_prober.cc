@@ -109,7 +109,7 @@ bool ParseIpv6Hextets(std::string_view part, bool allow_ipv4_tail,
     std::string_view const group = groups[i];
     if (group.empty()) return false;
     if (allow_ipv4_tail && i + 1 == groups.size() &&
-        group.find('.') != std::string_view::npos) {
+        absl::StrContains(group, '.')) {
       std::array<std::uint8_t, 4> v4{};
       if (!ParseIpv4(group, v4)) return false;
       hextets.push_back(static_cast<std::uint16_t>(
@@ -162,7 +162,7 @@ bool ParseIpv6(std::string_view ip_str, std::array<std::uint8_t, 16>& out) {
     return true;
   }
 
-  if (ip_str.find("::", double_colon + 1) != std::string_view::npos) {
+  if (absl::StrContains(ip_str.substr(double_colon + 1), "::")) {
     return false;
   }
   std::string_view const head_str = ip_str.substr(0, double_colon);

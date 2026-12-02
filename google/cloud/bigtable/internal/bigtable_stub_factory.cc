@@ -121,6 +121,43 @@ std::shared_ptr<BigtableStub> ApplyCommonDecorators(
   return stub;
 }
 
+std::function<void(Status const&)> MakeConnectionStatusFn(
+    std::weak_ptr<ChannelUsage<BigtableStub>> weak) {
+  return [weak = std::move(weak)](Status const& s) {
+    if (auto self = weak.lock()) {
+      self->set_last_refresh_status(s);
+    }
+    if (!s.ok()) {
+      if (ChannelUsage<BigtableStub>::IsSuccessfulRefreshStatus(s)) {
+        GCP_LOG(WARNING)
+            << "Connection refreshed; treating received Status as non-error: "
+            << s;
+      } else {
+        GCP_LOG(WARNING) << "Failed to refresh connection. Error: " << s;
+      }
+    }
+  };
+}
+
+Status PrimeChannelSynchronously(BigtableStub& stub, Options const& options,
+                                 std::string_view instance_name,
+                                 PrimingCancellationToken* token) {
+  auto client_context = std::make_shared<grpc::ClientContext>();
+  client_context->set_deadline(std::chrono::system_clock::now() +
+                               PrimingTimeout(options));
+  if (token != nullptr && !token->RegisterContext(client_context)) {
+    return internal::CancelledError("Speculative priming cancelled",
+                                    GCP_ERROR_INFO());
+  }
+  google::bigtable::v2::PingAndWarmRequest request;
+  request.set_name(std::string{instance_name});
+  OperationContext op_ctx;
+  StatusOr<google::bigtable::v2::PingAndWarmResponse> response =
+      stub.PingAndWarm(*client_context, options, std::move(request), op_ctx);
+  if (token != nullptr) token->ClearContext();
+  return response.status();
+}
+
 }  // namespace
 
 std::shared_ptr<BigtableStub> CreateBigtableStubRoundRobin(
@@ -142,7 +179,7 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsed(
     std::string_view instance_name, StubManager::Priming priming,
     Options const& options, BaseBigtableStubFactory stub_factory,
     std::shared_ptr<ConnectionRefreshState> refresh_state) {
-  std::shared_ptr<PrimingCancellationToken> const cancel_token =
+  std::shared_ptr<PrimingCancellationToken> const& cancel_token =
       options.get<PrimingCancellationTokenOption>();
   Options runtime_options = options;
   runtime_options.unset<PrimingCancellationTokenOption>();
@@ -158,44 +195,17 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsed(
                                       GCP_ERROR_INFO());
     }
     auto wrapper = std::make_shared<ChannelUsage<BigtableStub>>();
-    auto connection_status_fn = [weak = wrapper->MakeWeak()](Status const& s) {
-      if (auto self = weak.lock()) {
-        self->set_last_refresh_status(s);
-      }
-      if (!s.ok()) {
-        if (ChannelUsage<BigtableStub>::IsSuccessfulRefreshStatus(s)) {
-          GCP_LOG(WARNING)
-              << "Connection refreshed; treating received Status as non-error: "
-              << s;
-        } else {
-          GCP_LOG(WARNING) << "Failed to refresh connection. Error: " << s;
-        }
-      }
-    };
-
     std::shared_ptr<grpc::Channel> channel =
         CreateGrpcChannel(*auth, options, id);
     std::shared_ptr<BigtableStub> stub = stub_factory(std::move(channel));
     if (channel_priming == StubManager::Priming::kSynchronousPriming) {
-      auto client_context = std::make_shared<grpc::ClientContext>();
-      client_context->set_deadline(std::chrono::system_clock::now() +
-                                   PrimingTimeout(options));
-      if (token != nullptr && !token->RegisterContext(client_context)) {
-        return internal::CancelledError("Speculative priming cancelled",
-                                        GCP_ERROR_INFO());
-      }
-      google::bigtable::v2::PingAndWarmRequest request;
-      request.set_name(std::string{inst_name});
-      OperationContext op_ctx;
-      StatusOr<google::bigtable::v2::PingAndWarmResponse> response =
-          stub->PingAndWarm(*client_context, options, std::move(request),
-                            op_ctx);
-      if (token != nullptr) token->ClearContext();
-      if (!response.ok()) return response.status();
+      Status status =
+          PrimeChannelSynchronously(*stub, options, inst_name, token);
+      if (!status.ok()) return status;
     }
 
     ScheduleStubRefresh(cq_impl, refresh_state, stub, std::string{inst_name},
-                        std::move(connection_status_fn));
+                        MakeConnectionStatusFn(wrapper->MakeWeak()));
 
     wrapper->set_stub(std::move(stub));
     return wrapper;
