@@ -92,10 +92,16 @@ TEST(PeakEwmaTrackerTest, PeakBehaviorAndOutOfOrderTimestamps) {
   EXPECT_NEAR(ToDoubleMs(tracker.GetCurrentEwma(t1)), expected_decayed_ms,
               0.01);
 
-  // Older timestamp does not regress the stored update time or decay backward.
+  // Older timestamp does not regress the stored update time or decay backward,
+  // and decays incoming out-of-order latency forward to last_update_time_ns_.
   PeakEwmaTracker::TimePoint const earlier = t0;
   tracker.OnRequestComplete(std::chrono::milliseconds(5), earlier);
   EXPECT_NEAR(ToDoubleMs(tracker.GetCurrentEwma(t1)), expected_decayed_ms,
+              0.01);
+
+  tracker.OnRequestComplete(std::chrono::milliseconds(200), earlier);
+  double const expected_out_of_order_ms = 200.0 * std::exp(-1.0);
+  EXPECT_NEAR(ToDoubleMs(tracker.GetCurrentEwma(t1)), expected_out_of_order_ms,
               0.01);
 
   PeakEwmaTracker::TimePoint const t2 = t1 + std::chrono::seconds(1);

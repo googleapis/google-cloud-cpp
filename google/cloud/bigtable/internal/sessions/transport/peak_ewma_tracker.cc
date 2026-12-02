@@ -65,10 +65,24 @@ void PeakEwmaTracker::OnRequestComplete(std::chrono::nanoseconds latency,
   std::int64_t const now_ns = ToNanos(now);
 
   std::lock_guard<std::mutex> lock(mu_);
-  double const decayed_ns = GetDecayedEwmaNsLocked(now);
-  ewma_ns_ = (std::max)(decayed_ns, lat_ns);
-  if (now_ns > last_update_time_ns_) {
+  if (ewma_ns_ <= 0.0) {
+    ewma_ns_ = lat_ns;
     last_update_time_ns_ = now_ns;
+    return;
+  }
+  if (now_ns > last_update_time_ns_) {
+    double const decayed_ns = GetDecayedEwmaNsLocked(now);
+    ewma_ns_ = (std::max)(decayed_ns, lat_ns);
+    last_update_time_ns_ = now_ns;
+  } else {
+    std::int64_t const dt_ns = last_update_time_ns_ - now_ns;
+    double decayed_lat_ns = lat_ns;
+    if (dt_ns > 0 && decay_time_ns_ > 0) {
+      double const exponent =
+          -static_cast<double>(dt_ns) / static_cast<double>(decay_time_ns_);
+      decayed_lat_ns = lat_ns * std::exp(exponent);
+    }
+    ewma_ns_ = (std::max)(ewma_ns_, decayed_lat_ns);
   }
 }
 
