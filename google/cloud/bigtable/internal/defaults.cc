@@ -30,10 +30,12 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace google {
@@ -122,18 +124,46 @@ Options DefaultConnectionRefreshOptions(Options opts) {
     opts.set<MinConnectionRefreshOption>(kDefaultMinRefreshPeriod);
     opts.set<MaxConnectionRefreshOption>(kDefaultMaxRefreshPeriod);
   } else if (has_min && !has_max) {
-    opts.set<MaxConnectionRefreshOption>((std::max)(
-        opts.get<MinConnectionRefreshOption>(), kDefaultMaxRefreshPeriod));
+    auto const min_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MinConnectionRefreshOption>());
+    opts.set<MinConnectionRefreshOption>(min_refresh);
+    opts.set<MaxConnectionRefreshOption>(
+        (std::max)(min_refresh, kDefaultMaxRefreshPeriod));
   } else if (!has_min && has_max) {
-    opts.set<MinConnectionRefreshOption>((std::min)(
-        opts.get<MaxConnectionRefreshOption>(), kDefaultMinRefreshPeriod));
+    auto const max_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MaxConnectionRefreshOption>());
+    opts.set<MaxConnectionRefreshOption>(max_refresh);
+    opts.set<MinConnectionRefreshOption>(
+        (std::min)(max_refresh, kDefaultMinRefreshPeriod));
   } else {
-    // If the range is invalid, use the greater value as both the min and max
-    auto const p = opts.get<MinConnectionRefreshOption>();
-    if (p > opts.get<MaxConnectionRefreshOption>()) {
-      opts.set<MaxConnectionRefreshOption>(std::move(p));
+    auto const max_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MaxConnectionRefreshOption>());
+    if (max_refresh == std::chrono::milliseconds(0)) {
+      opts.set<MinConnectionRefreshOption>(std::chrono::milliseconds(0));
+      opts.set<MaxConnectionRefreshOption>(std::chrono::milliseconds(0));
+    } else {
+      // If the range is invalid, use the greater value as both the min and max
+      auto const min_refresh = (std::max)(
+          std::chrono::milliseconds(0), opts.get<MinConnectionRefreshOption>());
+      opts.set<MinConnectionRefreshOption>(min_refresh);
+      if (min_refresh > max_refresh) {
+        opts.set<MaxConnectionRefreshOption>(min_refresh);
+      }
     }
   }
+  return opts;
+}
+
+Options ConfigureConnectionRefreshOptions(Options opts, bool has_emulator) {
+  if (!has_emulator) return DefaultConnectionRefreshOptions(std::move(opts));
+  auto const zero = std::chrono::milliseconds(0);
+  auto const max_refresh =
+      (std::max)(zero, opts.get<MaxConnectionRefreshOption>());
+  auto const clamped_min =
+      (std::max)(zero, opts.get<MinConnectionRefreshOption>());
+  auto const min_refresh = (std::min)(clamped_min, max_refresh);
+  opts.set<MinConnectionRefreshOption>(min_refresh);
+  opts.set<MaxConnectionRefreshOption>(max_refresh);
   return opts;
 }
 
@@ -343,7 +373,8 @@ Options DefaultOptions(Options opts) {
 
   opts = MergeOptions(std::move(opts), std::move(defaults));
 
-  if (!emulator) opts = DefaultConnectionRefreshOptions(std::move(opts));
+  opts =
+      ConfigureConnectionRefreshOptions(std::move(opts), emulator.has_value());
   opts = DefaultChannelArgumentOptions(std::move(opts));
 
   // Inserts our user-agent string at the front.
