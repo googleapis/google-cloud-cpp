@@ -175,7 +175,7 @@ void ScheduleStubRefresh(
             stub->AsyncPingAndWarm(cq, client_context, options, request,
                                    std::move(op_ctx))
                 .then(
-                    [weak_stub, weak_cq_impl, state,
+                    [weak_stub, weak_cq_impl, state = std::move(state),
                      options = std::move(options), instance_name,
                      connection_status_fn = std::move(connection_status_fn)](
                         future<

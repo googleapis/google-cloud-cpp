@@ -126,7 +126,8 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
     std::string_view instance_name, StubManager::Priming priming,
     Options const& options, BaseBigtableStubFactory stub_factory,
     std::shared_ptr<ConnectionRefreshState> refresh_state) {
-  auto immutable_options = internal::MakeImmutableOptions(options);
+  internal::ImmutableOptions immutable_options =
+      internal::MakeImmutableOptions(options);
   auto refreshing_channel_stub_factory =
       [stub_factory = std::move(stub_factory), cq_impl, refresh_state,
        auth = std::move(auth), requires_configure_context,
@@ -232,7 +233,7 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsed(
     std::string_view instance_name, StubManager::Priming priming,
     Options const& options, BaseBigtableStubFactory stub_factory,
     std::shared_ptr<ConnectionRefreshState> refresh_state) {
-  auto const requires_configure_context = auth->RequiresConfigureContext();
+  bool const requires_configure_context = auth->RequiresConfigureContext();
   return CreateBigtableStubRandomTwoLeastUsedImpl(
       std::move(auth), requires_configure_context, std::move(cq_impl),
       instance_name, priming, options, std::move(stub_factory),
@@ -248,8 +249,8 @@ std::shared_ptr<BigtableStub> CreateDecoratedStubs(
   auto refresh = std::make_shared<ConnectionRefreshState>(
       cq_impl, options.get<bigtable::MinConnectionRefreshOption>(),
       options.get<bigtable::MaxConnectionRefreshOption>());
-  auto const requires_configure_context = auth->RequiresConfigureContext();
-  auto stub = CreateBigtableStubRandomTwoLeastUsedImpl(
+  bool const requires_configure_context = auth->RequiresConfigureContext();
+  std::shared_ptr<BigtableStub> stub = CreateBigtableStubRandomTwoLeastUsedImpl(
       auth, requires_configure_context, std::move(cq_impl), instance_name,
       priming, options, stub_factory, std::move(refresh));
   return ApplyCommonDecorators(std::move(auth), requires_configure_context,
@@ -277,7 +278,7 @@ std::shared_ptr<BigtableStub> CreateDecoratedStubs(
     stub = std::make_shared<BigtableChannelRefresh>(std::move(stub),
                                                     std::move(refresh));
   }
-  auto const requires_configure_context = auth->RequiresConfigureContext();
+  bool const requires_configure_context = auth->RequiresConfigureContext();
   return ApplyCommonDecorators(std::move(auth), requires_configure_context,
                                std::move(stub), options);
 }
