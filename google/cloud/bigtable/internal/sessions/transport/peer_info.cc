@@ -26,24 +26,25 @@ namespace sessions {
 namespace transport {
 namespace {
 
-void ApplyPeerInfoProto(google::bigtable::v2::PeerInfo const& proto_info,
+void ApplyPeerInfoProto(google::bigtable::v2::PeerInfo proto_info,
                         PeerInfo& info) {
   info.present_in_headers = true;
   info.google_frontend_id = proto_info.google_frontend_id();
   info.application_frontend_id = proto_info.application_frontend_id();
   if (!proto_info.application_frontend_region().empty()) {
-    info.application_frontend_region = proto_info.application_frontend_region();
+    info.application_frontend_region =
+        std::move(*proto_info.mutable_application_frontend_region());
   }
   if (!proto_info.application_frontend_zone().empty()) {
-    info.application_frontend_zone = proto_info.application_frontend_zone();
+    info.application_frontend_zone =
+        std::move(*proto_info.mutable_application_frontend_zone());
     if (info.application_frontend_subzone.empty()) {
-      info.application_frontend_subzone =
-          proto_info.application_frontend_zone();
+      info.application_frontend_subzone = info.application_frontend_zone;
     }
   }
   if (!proto_info.application_frontend_subzone().empty()) {
     info.application_frontend_subzone =
-        proto_info.application_frontend_subzone();
+        std::move(*proto_info.mutable_application_frontend_subzone());
   }
   if (proto_info.transport_type() !=
       google::bigtable::v2::PeerInfo::TRANSPORT_TYPE_UNKNOWN) {
@@ -64,7 +65,7 @@ bool ApplyBase64PeerInfoHeaders(
     }
     google::bigtable::v2::PeerInfo proto_info;
     if (proto_info.ParseFromString(decoded)) {
-      ApplyPeerInfoProto(proto_info, info);
+      ApplyPeerInfoProto(std::move(proto_info), info);
       return true;
     }
   }
@@ -78,7 +79,7 @@ void ApplyBinaryPeerInfoHeaders(
     if (it->second.empty()) continue;
     google::bigtable::v2::PeerInfo proto_info;
     if (proto_info.ParseFromString(it->second)) {
-      ApplyPeerInfoProto(proto_info, info);
+      ApplyPeerInfoProto(std::move(proto_info), info);
       return;
     }
   }
