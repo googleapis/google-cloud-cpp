@@ -902,10 +902,10 @@ TEST(BigtableStubFactory,
   auto mock = std::make_shared<MockBigtableStub>();
   EXPECT_CALL(*mock, AsyncPingAndWarm)
       .WillOnce([](CompletionQueue&,
-                   std::shared_ptr<grpc::ClientContext> context,
-                   internal::ImmutableOptions options,
+                   std::shared_ptr<grpc::ClientContext> const& context,
+                   internal::ImmutableOptions const& options,
                    google::bigtable::v2::PingAndWarmRequest const& request,
-                   std::shared_ptr<OperationContext>) {
+                   std::shared_ptr<OperationContext> const&) {
         EXPECT_NE(context, nullptr);
         EXPECT_NE(options, nullptr);
         EXPECT_LT(context->deadline(),

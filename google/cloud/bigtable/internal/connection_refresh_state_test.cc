@@ -238,10 +238,10 @@ TEST_F(ScheduleStubRefreshTest, ForwardsImmutableOptionsAndAppProfileId) {
   auto mock_stub = std::make_shared<MockBigtableStub>();
   EXPECT_CALL(*mock_stub, AsyncPingAndWarm)
       .WillOnce([&](CompletionQueue&,
-                    std::shared_ptr<grpc::ClientContext> context,
-                    internal::ImmutableOptions options,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    internal::ImmutableOptions const& options,
                     google::bigtable::v2::PingAndWarmRequest const& request,
-                    std::shared_ptr<OperationContext>) {
+                    std::shared_ptr<OperationContext> const&) {
         EXPECT_NE(context, nullptr);
         EXPECT_NE(options, nullptr);
         if (options) {
@@ -252,10 +252,11 @@ TEST_F(ScheduleStubRefreshTest, ForwardsImmutableOptionsAndAppProfileId) {
         EXPECT_THAT(request.app_profile_id(), Eq("my-app-profile"));
         return p2.get_future();
       })
-      .WillRepeatedly([](CompletionQueue&, std::shared_ptr<grpc::ClientContext>,
-                         internal::ImmutableOptions,
+      .WillRepeatedly([](CompletionQueue&,
+                         std::shared_ptr<grpc::ClientContext> const&,
+                         internal::ImmutableOptions const&,
                          google::bigtable::v2::PingAndWarmRequest const&,
-                         std::shared_ptr<OperationContext>) {
+                         std::shared_ptr<OperationContext> const&) {
         return make_ready_future(
             make_status_or(google::bigtable::v2::PingAndWarmResponse{}));
       });

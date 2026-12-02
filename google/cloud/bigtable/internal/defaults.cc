@@ -154,6 +154,19 @@ Options DefaultConnectionRefreshOptions(Options opts) {
   return opts;
 }
 
+Options ConfigureConnectionRefreshOptions(Options opts, bool has_emulator) {
+  if (!has_emulator) return DefaultConnectionRefreshOptions(std::move(opts));
+  auto const zero = std::chrono::milliseconds(0);
+  auto const max_refresh =
+      (std::max)(zero, opts.get<MaxConnectionRefreshOption>());
+  auto const clamped_min =
+      (std::max)(zero, opts.get<MinConnectionRefreshOption>());
+  auto const min_refresh = (std::min)(clamped_min, max_refresh);
+  opts.set<MinConnectionRefreshOption>(min_refresh);
+  opts.set<MaxConnectionRefreshOption>(max_refresh);
+  return opts;
+}
+
 Options DefaultChannelArgumentOptions(Options opts) {
   using ::google::cloud::internal::GetIntChannelArgument;
   auto c_arg = [](std::chrono::milliseconds ms) {
@@ -360,18 +373,8 @@ Options DefaultOptions(Options opts) {
 
   opts = MergeOptions(std::move(opts), std::move(defaults));
 
-  if (!emulator) {
-    opts = DefaultConnectionRefreshOptions(std::move(opts));
-  } else {
-    auto const max_refresh = (std::max)(std::chrono::milliseconds(0),
-                                        opts.get<MaxConnectionRefreshOption>());
-    auto const min_refresh =
-        (std::min)((std::max)(std::chrono::milliseconds(0),
-                              opts.get<MinConnectionRefreshOption>()),
-                   max_refresh);
-    opts.set<MinConnectionRefreshOption>(min_refresh);
-    opts.set<MaxConnectionRefreshOption>(max_refresh);
-  }
+  opts = ConfigureConnectionRefreshOptions(std::move(opts),
+                                           emulator.has_value());
   opts = DefaultChannelArgumentOptions(std::move(opts));
 
   // Inserts our user-agent string at the front.

@@ -119,6 +119,46 @@ std::shared_ptr<BigtableStub> ApplyCommonDecorators(
   return stub;
 }
 
+std::function<void(Status const&)> MakeConnectionStatusFn(
+    std::weak_ptr<ChannelUsage<BigtableStub>> weak) {
+  return [weak = std::move(weak)](Status const& s) {
+    if (auto self = weak.lock()) {
+      self->set_last_refresh_status(s);
+    }
+    if (!s.ok()) {
+      if (ChannelUsage<BigtableStub>::IsSuccessfulRefreshStatus(s)) {
+        GCP_LOG(WARNING)
+            << "Connection refreshed; treating received Status as non-error: "
+            << s;
+      } else {
+        GCP_LOG(WARNING) << "Failed to refresh connection. Error: " << s;
+      }
+    }
+  };
+}
+
+Status PrimeChannelSynchronously(BigtableStub& refresh_stub,
+                                 Options const& options,
+                                 std::string_view target_instance) {
+  grpc::ClientContext client_context;
+  client_context.set_deadline(std::chrono::system_clock::now() +
+                              kChannelRefreshTimeout);
+  internal::ConfigureContext(client_context, options);
+  if (options.has<bigtable::DeadlineOption>()) {
+    client_context.set_deadline(std::chrono::system_clock::now() +
+                                options.get<bigtable::DeadlineOption>());
+  }
+  google::bigtable::v2::PingAndWarmRequest request;
+  request.set_name(std::string{target_instance});
+  if (options.has<bigtable::AppProfileIdOption>()) {
+    request.set_app_profile_id(options.get<bigtable::AppProfileIdOption>());
+  }
+  OperationContext op_ctx;
+  StatusOr<google::bigtable::v2::PingAndWarmResponse> response =
+      refresh_stub.PingAndWarm(client_context, options, request, op_ctx);
+  return response.status();
+}
+
 std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
     std::shared_ptr<internal::GrpcAuthenticationStrategy> auth,
     bool requires_configure_context,
@@ -136,56 +176,25 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
           StubManager::Priming target_priming)
       -> StatusOr<std::shared_ptr<ChannelUsage<BigtableStub>>> {
     auto wrapper = std::make_shared<ChannelUsage<BigtableStub>>();
-    auto connection_status_fn = [weak = wrapper->MakeWeak()](Status const& s) {
-      if (auto self = weak.lock()) {
-        self->set_last_refresh_status(s);
-      }
-      if (!s.ok()) {
-        if (ChannelUsage<BigtableStub>::IsSuccessfulRefreshStatus(s)) {
-          GCP_LOG(WARNING)
-              << "Connection refreshed; treating received Status as non-error: "
-              << s;
-        } else {
-          GCP_LOG(WARNING) << "Failed to refresh connection. Error: " << s;
-        }
-      }
-    };
-
-    auto channel = CreateGrpcChannel(*auth, *immutable_options, id);
-    auto stub = stub_factory(std::move(channel));
-    auto refresh_stub = ApplyAuthAndMetadataDecorators(
+    std::shared_ptr<grpc::Channel> channel =
+        CreateGrpcChannel(*auth, *immutable_options, id);
+    std::shared_ptr<BigtableStub> stub = stub_factory(std::move(channel));
+    std::shared_ptr<BigtableStub> refresh_stub = ApplyAuthAndMetadataDecorators(
         auth, requires_configure_context, stub, *immutable_options);
     if (target_priming == StubManager::Priming::kSynchronousPriming) {
-      grpc::ClientContext client_context;
-      client_context.set_deadline(std::chrono::system_clock::now() +
-                                  kChannelRefreshTimeout);
-      internal::ConfigureContext(client_context, *immutable_options);
-      if (immutable_options->has<bigtable::DeadlineOption>()) {
-        client_context.set_deadline(
-            std::chrono::system_clock::now() +
-            immutable_options->get<bigtable::DeadlineOption>());
+      Status status = PrimeChannelSynchronously(
+          *refresh_stub, *immutable_options, target_instance);
+      if (!ChannelUsage<BigtableStub>::IsSuccessfulRefreshStatus(status)) {
+        return status;
       }
-      google::bigtable::v2::PingAndWarmRequest request;
-      request.set_name(std::string{target_instance});
-      if (immutable_options->has<bigtable::AppProfileIdOption>()) {
-        request.set_app_profile_id(
-            immutable_options->get<bigtable::AppProfileIdOption>());
-      }
-      OperationContext op_ctx;
-      auto response = refresh_stub->PingAndWarm(
-          client_context, *immutable_options, request, op_ctx);
-      if (!ChannelUsage<BigtableStub>::IsSuccessfulRefreshStatus(
-              response.status())) {
-        return response.status();
-      }
-      wrapper->set_last_refresh_status(response.status());
+      wrapper->set_last_refresh_status(std::move(status));
     }
 
     wrapper->set_stub(std::move(stub)).set_refresh_stub(refresh_stub);
     if (refresh_state && refresh_state->enabled()) {
       ScheduleStubRefresh(cq_impl, refresh_state, refresh_stub,
                           immutable_options, std::string{target_instance},
-                          std::move(connection_status_fn));
+                          MakeConnectionStatusFn(wrapper->MakeWeak()));
     }
     return wrapper;
   };
