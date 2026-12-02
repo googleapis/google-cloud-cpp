@@ -723,15 +723,18 @@ TEST_F(AsyncBulkApplyTest, RetryInfoHeededNonIdempotent) {
       });
   CompletionQueue cq(mock_cq);
 
-  auto retry = DataLimitedErrorCountRetryPolicy(kNumRetries).clone();
+  std::unique_ptr<bigtable::DataRetryPolicy> retry =
+      DataLimitedErrorCountRetryPolicy(kNumRetries).clone();
   auto mock_b = std::make_unique<MockBackoffPolicy>();
   EXPECT_CALL(*mock_b, OnCompletion).Times(2);
-  auto idempotency = bigtable::DefaultIdempotentMutationPolicy();
+  std::unique_ptr<bigtable::IdempotentMutationPolicy> idempotency =
+      bigtable::DefaultIdempotentMutationPolicy();
 
-  auto actual = AsyncBulkApplier::Create(
-      cq, mock, std::make_shared<NoopMutateRowsLimiter>(), std::move(retry),
-      std::move(mock_b), true, *idempotency, kAppProfile, kTableName,
-      std::move(mut), std::move(operation_context));
+  future<std::vector<bigtable::FailedMutation>> actual =
+      AsyncBulkApplier::Create(
+          cq, mock, std::make_shared<NoopMutateRowsLimiter>(), std::move(retry),
+          std::move(mock_b), true, *idempotency, kAppProfile, kTableName,
+          std::move(mut), std::move(operation_context));
 
   CheckFailedMutations(actual.get(), {});
 }
@@ -780,15 +783,18 @@ TEST_F(AsyncBulkApplyTest, RetryInfoIgnoredNonIdempotent) {
   EXPECT_CALL(*mock_cq, MakeRelativeTimer).Times(0);
   CompletionQueue cq(mock_cq);
 
-  auto retry = DataLimitedErrorCountRetryPolicy(kNumRetries).clone();
+  std::unique_ptr<bigtable::DataRetryPolicy> retry =
+      DataLimitedErrorCountRetryPolicy(kNumRetries).clone();
   auto mock_b = std::make_unique<MockBackoffPolicy>();
   EXPECT_CALL(*mock_b, OnCompletion).Times(0);
-  auto idempotency = bigtable::DefaultIdempotentMutationPolicy();
+  std::unique_ptr<bigtable::IdempotentMutationPolicy> idempotency =
+      bigtable::DefaultIdempotentMutationPolicy();
 
-  auto actual = AsyncBulkApplier::Create(
-      cq, mock, std::make_shared<NoopMutateRowsLimiter>(), std::move(retry),
-      std::move(mock_b), false, *idempotency, kAppProfile, kTableName,
-      std::move(mut), std::move(operation_context));
+  future<std::vector<bigtable::FailedMutation>> actual =
+      AsyncBulkApplier::Create(
+          cq, mock, std::make_shared<NoopMutateRowsLimiter>(), std::move(retry),
+          std::move(mock_b), false, *idempotency, kAppProfile, kTableName,
+          std::move(mut), std::move(operation_context));
 
   CheckFailedMutations(actual.get(), expected);
 }

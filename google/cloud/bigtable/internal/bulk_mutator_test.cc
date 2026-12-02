@@ -886,8 +886,9 @@ TEST_F(BulkMutatorTest, StateOnCancelPreservesExistingStreamError) {
 }
 
 TEST_F(BulkMutatorTest, StateOnFinishServerRetries) {
-  auto policy = DefaultIdempotentMutationPolicy();
-  auto retry_status =
+  std::unique_ptr<IdempotentMutationPolicy> policy =
+      DefaultIdempotentMutationPolicy();
+  Status retry_status =
       google::cloud::internal::ResourceExhaustedError("try again");
   google::cloud::internal::SetRetryInfo(
       retry_status, google::cloud::internal::RetryInfo{10_ms});
@@ -895,12 +896,14 @@ TEST_F(BulkMutatorTest, StateOnFinishServerRetries) {
   bigtable_internal::BulkMutatorState state_enabled(
       kAppProfile, kTableName, *policy,
       BulkMutation(NonIdempotentMutation("r0"), NonIdempotentMutation("r1")));
-  auto const& req1 = state_enabled.BeforeStart();
+  google::bigtable::v2::MutateRowsRequest const& req1 =
+      state_enabled.BeforeStart();
   ASSERT_EQ(2, req1.entries_size());
   state_enabled.OnRead(MakeResponse({{0, grpc::StatusCode::OK}}));
   state_enabled.OnFinish(retry_status, /*enable_server_retries=*/true);
   EXPECT_TRUE(state_enabled.HasPendingMutations());
-  auto const& req2 = state_enabled.BeforeStart();
+  google::bigtable::v2::MutateRowsRequest const& req2 =
+      state_enabled.BeforeStart();
   ASSERT_EQ(1, req2.entries_size());
   EXPECT_EQ("r1", req2.entries(0).row_key());
   state_enabled.OnRead(MakeResponse({{0, grpc::StatusCode::OK}}));
