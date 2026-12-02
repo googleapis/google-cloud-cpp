@@ -1431,13 +1431,22 @@ class ScopedTempFile {
                          "abcdefghijklmnopqrstuvwxyz0123456789"));
     std::ofstream os(path_);
     os << contents;
+    os.close();
+    ok_ = os.good();
   }
   ~ScopedTempFile() { (void)std::remove(path_.c_str()); }
 
+  ScopedTempFile(ScopedTempFile const&) = delete;
+  ScopedTempFile& operator=(ScopedTempFile const&) = delete;
+  ScopedTempFile(ScopedTempFile&&) = delete;
+  ScopedTempFile& operator=(ScopedTempFile&&) = delete;
+
+  bool ok() const { return ok_; }
   std::string const& path() const { return path_; }
 
  private:
   std::string path_;
+  bool ok_ = false;
 };
 
 std::shared_ptr<grpc::ServerCredentials> MakeTlsServerCredentials() {
@@ -1515,8 +1524,16 @@ class LoopbackSpannerServer {
     builder.RegisterService(&service_);
     server_ = builder.BuildAndStart();
   }
-  ~LoopbackSpannerServer() { server_->Shutdown(); }
+  ~LoopbackSpannerServer() {
+    if (server_) server_->Shutdown();
+  }
 
+  LoopbackSpannerServer(LoopbackSpannerServer const&) = delete;
+  LoopbackSpannerServer& operator=(LoopbackSpannerServer const&) = delete;
+  LoopbackSpannerServer(LoopbackSpannerServer&&) = delete;
+  LoopbackSpannerServer& operator=(LoopbackSpannerServer&&) = delete;
+
+  bool started() const { return server_ != nullptr && port_ > 0; }
   std::string endpoint() const { return "localhost:" + std::to_string(port_); }
   FakeSpannerService const& service() const { return service_; }
 
@@ -1535,6 +1552,7 @@ TEST(ClientTest, LegacyMakeConnection2ArgPreservesGrpcCredentialOption) {
       "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", std::nullopt);
 
   LoopbackSpannerServer server;
+  ASSERT_TRUE(server.started());
   std::shared_ptr<grpc::ChannelCredentials> const creds =
       grpc::InsecureChannelCredentials();
   ConnectionOptions conn_opts(creds);
@@ -1560,6 +1578,7 @@ TEST(ClientTest, LegacyMakeConnection3ArgPreservesGrpcCredentialOption) {
       "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", std::nullopt);
 
   LoopbackSpannerServer server;
+  ASSERT_TRUE(server.started());
   std::shared_ptr<grpc::ChannelCredentials> const creds =
       grpc::InsecureChannelCredentials();
   ConnectionOptions conn_opts(creds);
@@ -1592,6 +1611,7 @@ TEST(ClientTest, LegacyMakeConnection5ArgPreservesGrpcCredentialOption) {
       "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", std::nullopt);
 
   LoopbackSpannerServer server;
+  ASSERT_TRUE(server.started());
   std::shared_ptr<grpc::ChannelCredentials> const creds =
       grpc::InsecureChannelCredentials();
   ConnectionOptions conn_opts(creds);
@@ -1622,6 +1642,7 @@ TEST(ClientTest, LegacyMakeConnection5ArgPreservesGrpcCredentialOption) {
 TEST(ClientTest,
      LegacyMakeConnectionSendsExplicitCredentialsOverTlsInsteadOfAdc) {
   ScopedTempFile const adc_file(kAmbientServiceAccountAdc);
+  ASSERT_TRUE(adc_file.ok());
   testing_util::ScopedEnvironment adc_env("GOOGLE_APPLICATION_CREDENTIALS",
                                           adc_file.path());
   testing_util::ScopedEnvironment gcloud_adc_env(
@@ -1634,6 +1655,7 @@ TEST(ClientTest,
       "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", "localhost");
 
   LoopbackSpannerServer server(MakeTlsServerCredentials());
+  ASSERT_TRUE(server.started());
 
   {
     std::shared_ptr<grpc::ChannelCredentials> const creds =
@@ -1712,12 +1734,13 @@ TEST(ClientTest,
 
 TEST(ClientTest, LegacyMakeConnectionEmulatorHostOverridesCredentials) {
   LoopbackSpannerServer server;
+  ASSERT_TRUE(server.started());
   testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
                                                server.endpoint());
   testing_util::ScopedEnvironment endpoint_env(
       "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_ENDPOINT", std::nullopt);
 
-  ConnectionOptions conn_opts(grpc::InsecureChannelCredentials());
+  ConnectionOptions conn_opts(MakeExplicitTlsCredentials("ignored-token"));
   conn_opts.set_endpoint("invalid.invalid:1").set_num_channels(1);
 
   std::shared_ptr<Connection> const conn =
@@ -1732,6 +1755,7 @@ TEST(ClientTest, LegacyMakeConnectionEmulatorHostOverridesCredentials) {
                                          v);
   EXPECT_THAT(v.name, Eq("InsecureCredentialsConfig"));
   EXPECT_THAT(server.service().create_session_calls(), Eq(1));
+  EXPECT_THAT(server.service().last_authorization(), Eq(std::nullopt));
 }
 
 }  // namespace

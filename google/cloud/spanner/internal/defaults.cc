@@ -111,8 +111,9 @@ Options DefaultOptions(Options opts) {
   opts.set<spanner::EnableMultiplexedSessionOption>({});
 
   // Sets Spanner-specific session-pool options.
-  int& num_channels = opts.lookup<GrpcNumChannelsOption>();
-  num_channels = (std::max)(num_channels, 1);
+  int& num_channels_ref = opts.lookup<GrpcNumChannelsOption>();
+  num_channels_ref = (std::max)(num_channels_ref, 1);
+  int const num_channels = num_channels_ref;
   opts = DefaultSessionPoolOptionsOnly(std::move(opts), num_channels);
   if (!opts.has<SessionPoolClockOption>()) {
     opts.set<SessionPoolClockOption>(std::make_shared<Session::Clock>());
