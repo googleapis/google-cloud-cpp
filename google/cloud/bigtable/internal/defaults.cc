@@ -373,8 +373,8 @@ Options DefaultOptions(Options opts) {
 
   opts = MergeOptions(std::move(opts), std::move(defaults));
 
-  opts = ConfigureConnectionRefreshOptions(std::move(opts),
-                                           emulator.has_value());
+  opts =
+      ConfigureConnectionRefreshOptions(std::move(opts), emulator.has_value());
   opts = DefaultChannelArgumentOptions(std::move(opts));
 
   // Inserts our user-agent string at the front.
