@@ -1039,6 +1039,10 @@ class QueryPlanRefreshingPartialResultSource
       if (!source_.has_value() || !source_->ok()) {
         UpdateSource();
       }
+      if (!source_->ok()) {
+        last_status_ = source_->status();
+        return last_status_;
+      }
       row = (**source_)->NextRow();
       last_status_ = row.status();
       if (ExecuteQueryPlanRefreshRetry::IsQueryPlanExpired(row.status())) {
