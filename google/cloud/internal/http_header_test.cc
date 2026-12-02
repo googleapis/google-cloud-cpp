@@ -146,6 +146,41 @@ TEST(HttpHeader, DebugString) {
   EXPECT_THAT(long_value.DebugString(), Eq("key: valuelonge"));
 }
 
+/// @test Verify DebugString formats encryption key header values as [censored]
+/// while preserving headers with no values and sibling header truncation.
+TEST(HttpHeader, DebugStringEncryptionKeyHeaders) {
+  EXPECT_THAT(HttpHeader("x-goog-encryption-key",
+                         "MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=")
+                  .DebugString(),
+              Eq("x-goog-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("X-Goog-Encryption-Key", "short").DebugString(),
+              Eq("x-goog-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("x-goog-copy-source-encryption-key",
+                         "QUJDRDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg=")
+                  .DebugString(),
+              Eq("x-goog-copy-source-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("X-Goog-Copy-Source-Encryption-Key", {"k1", "k2"})
+                  .DebugString(),
+              Eq("x-goog-copy-source-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("x-goog-encryption-key", "").DebugString(),
+              Eq("x-goog-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("x-goog-encryption-key").DebugString(),
+              Eq("x-goog-encryption-key:"));
+  EXPECT_THAT(HttpHeader("x-goog-encryption-key-sha256",
+                         "dGVzdC1zaGEyNTYtaGFzaC12YWx1ZS0wMTIzNDU2Nzg5")
+                  .DebugString(),
+              Eq("x-goog-encryption-key-sha256: dGVzdC1zaG"));
+  EXPECT_THAT(HttpHeader("x-goog-copy-source-encryption-key-sha256",
+                         "c291cmNlLXNoYTI1Ni1oYXNoLXZhbHVlLTAxMjM0NTY3")
+                  .DebugString(),
+              Eq("x-goog-copy-source-encryption-key-sha256: c291cmNlLX"));
+  EXPECT_THAT(HttpHeader("x-goog-encryption-algorithm", "AES256").DebugString(),
+              Eq("x-goog-encryption-algorithm: AES256"));
+  EXPECT_THAT(HttpHeader("x-custom-x-goog-encryption-key", "customvalue123")
+                  .DebugString(),
+              Eq("x-custom-x-goog-encryption-key: customvalu"));
+}
+
 TEST(HttpHeader, MergeHeader) {
   HttpHeader k1_v1("k1", "k1-value1");
   HttpHeader k2_v1("k2", "k2-value1");

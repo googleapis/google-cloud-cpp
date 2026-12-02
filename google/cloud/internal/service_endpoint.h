@@ -25,7 +25,11 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 
 /**
- * Returns the default endpoint, respecting the `UniverseDomainOption`.
+ * Returns the default endpoint, respecting `GOOGLE_CLOUD_UNIVERSE_DOMAIN` and
+ * `UniverseDomainOption`.
+ *
+ * If the `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable is set to a
+ * non-empty value, it takes precedence over `UniverseDomainOption`.
  *
  * For example:
  *
