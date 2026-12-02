@@ -13,8 +13,11 @@
 // limitations under the License.
 
 #include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
+#include <optional>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -22,22 +25,60 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 namespace {
 
+using ::google::cloud::testing_util::ScopedEnvironment;
+using ::testing::Eq;
+
 TEST(UniverseDomainEndpoint, WithoutUniverseDomainOption) {
-  auto ep = UniverseDomainEndpoint("foo.googleapis.com.", Options{});
-  EXPECT_EQ(ep, "foo.googleapis.com.");
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::string ep = UniverseDomainEndpoint("foo.googleapis.com.", Options{});
+  EXPECT_THAT(ep, Eq("foo.googleapis.com."));
 
   ep = UniverseDomainEndpoint("foo.googleapis.com", Options{});
-  EXPECT_EQ(ep, "foo.googleapis.com");
+  EXPECT_THAT(ep, Eq("foo.googleapis.com"));
 }
 
 TEST(UniverseDomainEndpoint, WithUniverseDomainOption) {
-  auto ep = UniverseDomainEndpoint(
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::string ep = UniverseDomainEndpoint(
       "foo.googleapis.com.", Options{}.set<UniverseDomainOption>("my-ud.net"));
-  EXPECT_EQ(ep, "foo.my-ud.net");
+  EXPECT_THAT(ep, Eq("foo.my-ud.net"));
 
   ep = UniverseDomainEndpoint("foo.googleapis.com",
                               Options{}.set<UniverseDomainOption>("my-ud.net"));
-  EXPECT_EQ(ep, "foo.my-ud.net");
+  EXPECT_THAT(ep, Eq("foo.my-ud.net"));
+}
+
+TEST(UniverseDomainEndpoint, WithUniverseDomainEnvVar) {
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+  std::string ep = UniverseDomainEndpoint("foo.googleapis.com.", Options{});
+  EXPECT_THAT(ep, Eq("foo.env-ud.net"));
+
+  ep = UniverseDomainEndpoint("foo.googleapis.com", Options{});
+  EXPECT_THAT(ep, Eq("foo.env-ud.net"));
+}
+
+TEST(UniverseDomainEndpoint, EmptyUniverseDomainEnvVar) {
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "");
+  std::string ep = UniverseDomainEndpoint("foo.googleapis.com.", Options{});
+  EXPECT_THAT(ep, Eq("foo.googleapis.com."));
+
+  ep = UniverseDomainEndpoint("foo.googleapis.com", Options{});
+  EXPECT_THAT(ep, Eq("foo.googleapis.com"));
+
+  ep = UniverseDomainEndpoint("foo.googleapis.com",
+                              Options{}.set<UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(ep, Eq("foo.my-ud.net"));
+}
+
+TEST(UniverseDomainEndpoint, EnvVarOverridesUniverseDomainOption) {
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+  std::string ep = UniverseDomainEndpoint(
+      "foo.googleapis.com.", Options{}.set<UniverseDomainOption>("opt-ud.net"));
+  EXPECT_THAT(ep, Eq("foo.env-ud.net"));
+
+  ep = UniverseDomainEndpoint(
+      "foo.googleapis.com", Options{}.set<UniverseDomainOption>("opt-ud.net"));
+  EXPECT_THAT(ep, Eq("foo.env-ud.net"));
 }
 
 }  // namespace
