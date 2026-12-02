@@ -103,6 +103,8 @@ add_library(
     internal/async/connection_fwd.h
     internal/async/connection_impl.cc
     internal/async/connection_impl.h
+    internal/async/connection_metrics.cc
+    internal/async/connection_metrics.h
     internal/async/connection_tracing.cc
     internal/async/connection_tracing.h
     internal/async/default_options.cc
@@ -125,6 +127,7 @@ add_library(
     internal/async/open_object.h
     internal/async/open_stream.cc
     internal/async/open_stream.h
+    internal/async/operation_metrics_state.h
     internal/async/options.h
     internal/async/partial_upload.cc
     internal/async/partial_upload.h
@@ -423,6 +426,7 @@ set(storage_client_grpc_unit_tests
     internal/async/connection_impl_test.cc
     internal/async/connection_impl_upload_hash_test.cc
     internal/async/connection_impl_upload_test.cc
+    internal/async/connection_metrics_test.cc
     internal/async/connection_tracing_test.cc
     internal/async/default_options_test.cc
     internal/async/handle_redirect_error_test.cc
