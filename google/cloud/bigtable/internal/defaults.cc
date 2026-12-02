@@ -143,9 +143,8 @@ Options DefaultConnectionRefreshOptions(Options opts) {
       opts.set<MaxConnectionRefreshOption>(std::chrono::milliseconds(0));
     } else {
       // If the range is invalid, use the greater value as both the min and max
-      auto const min_refresh =
-          (std::max)(std::chrono::milliseconds(0),
-                     opts.get<MinConnectionRefreshOption>());
+      auto const min_refresh = (std::max)(
+          std::chrono::milliseconds(0), opts.get<MinConnectionRefreshOption>());
       opts.set<MinConnectionRefreshOption>(min_refresh);
       if (min_refresh > max_refresh) {
         opts.set<MaxConnectionRefreshOption>(min_refresh);
