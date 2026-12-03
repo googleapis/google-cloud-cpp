@@ -186,17 +186,15 @@ void OpenStream::ArmReadTimer(std::uint64_t epoch) {
             }
             if (should_cancel) self->Cancel();
           });
-  bool cancel_stale = false;
   {
     std::lock_guard<std::mutex> lk(mu_);
     if (!cancel_ && !finish_issued_ && read_in_flight_ && read_active_ &&
         read_epoch_ == epoch && !read_timer_.valid()) {
       read_timer_ = std::move(timer);
-    } else {
-      cancel_stale = true;
+      return;
     }
   }
-  if (cancel_stale && timer.valid()) timer.cancel();
+  if (timer.valid()) timer.cancel();
 }
 
 future<Status> OpenStream::Finish() {
