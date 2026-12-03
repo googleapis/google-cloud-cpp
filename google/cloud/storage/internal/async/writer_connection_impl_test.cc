@@ -31,6 +31,7 @@
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <type_traits>
 
 namespace google {
 namespace cloud {
@@ -1902,6 +1903,143 @@ TEST(AsyncWriterConnectionTest, DestroyWithCloseWriteInFlightFinishOk) {
   ASSERT_EQ(next.second, "Finish");
   next.first.set_value(true);
   EXPECT_THAT(close.get(), StatusIs(StatusCode::kCancelled));
+}
+
+static_assert(!std::is_copy_constructible<AsyncWriterConnectionImpl>::value,
+              "copies would share the stream state");
+static_assert(!std::is_copy_assignable<AsyncWriterConnectionImpl>::value,
+              "copies would share the stream state");
+
+/// @test Destroying the connection cancels the stream, so a pending `Flush()`
+/// read normally completes with no response.
+TEST(AsyncWriterConnectionTest, DestroyWithFlushReadInFlightReadFails) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then([](future<bool> f) {
+      if (!f.get()) return std::optional<Response>();
+      Response response;
+      response.set_persisted_size(1024);
+      return std::make_optional(std::move(response));
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(false);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+  EXPECT_THAT(flush.get(), StatusIs(PermanentError().code()));
+}
+
+/// @test A `Flush()` response with the object resource completes the
+/// operation, so `Finish()` still runs once the connection is destroyed.
+TEST(AsyncWriterConnectionTest, FlushReturnsResource) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then([](future<bool> f) {
+      if (!f.get()) return std::optional<Response>();
+      return std::make_optional(MakeTestResponse());
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read");
+  next.first.set_value(true);
+  EXPECT_THAT(flush.get(), IsOk());
+  EXPECT_THAT(tested->PersistedState(),
+              VariantWith<google::storage::v2::Object>(
+                  IsProtoEqual(MakeTestObject())));
+
+  tested.reset();
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+/// @test Destroying the connection while `Finish()` is already pending (after
+/// a failed `Write()`) does not call `Finish()` again.
+TEST(AsyncWriterConnectionTest, DestroyWithFinishInFlight) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> write = tested->Write(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(false);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(false);
+  EXPECT_THAT(write.get(), StatusIs(PermanentError().code()));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

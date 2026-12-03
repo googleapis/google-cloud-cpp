@@ -445,20 +445,17 @@ class AsyncWriterConnectionImpl::State
   }
 
   future<Status> FinishOnShutdownLocked(std::unique_lock<std::mutex> lk) {
+    // At most one operation is in flight (see `in_flight_`), so this is the
+    // last one and `Finish()` can be called now.
     --in_flight_;
-    if (in_flight_ == 0) {
-      return FinishLocked(std::move(lk)).then([](future<Status> f) {
-        Status status = f.get();
-        if (!status.ok()) return status;
-        // The writer was destroyed before the operation could read its
-        // response, so never report OK (and avoid constructing
-        // StatusOr<Object>(Status{}) on the Finalize() path).
-        return internal::CancelledError("writer destroyed", GCP_ERROR_INFO());
-      });
-    }
-    lk.unlock();
-    return make_ready_future(
-        internal::CancelledError("writer destroyed", GCP_ERROR_INFO()));
+    return FinishLocked(std::move(lk)).then([](future<Status> f) {
+      Status status = f.get();
+      if (!status.ok()) return status;
+      // The writer was destroyed before the operation could read its
+      // response, so never report OK (and avoid constructing
+      // StatusOr<Object>(Status{}) on the Finalize() path).
+      return internal::CancelledError("writer destroyed", GCP_ERROR_INFO());
+    });
   }
 
   void CompleteOpLocked(std::unique_lock<std::mutex> lk) {
@@ -505,6 +502,9 @@ class AsyncWriterConnectionImpl::State
   // operation to complete after `Shutdown()`) will arrange for a call.
   bool finish_called_ = false;
   bool shutdown_ = false;
+  // The number of `Write()`, `Finalize()`, `Flush()`, or `Close()` operations
+  // in flight. The `AsyncWriterConnection` contract allows at most one such
+  // operation at a time, so this is always 0 or 1.
   std::size_t in_flight_ = 0;
 
   // Track the latest write handle seen in responses.

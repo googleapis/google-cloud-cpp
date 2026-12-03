@@ -49,6 +49,12 @@ class AsyncWriterConnectionImpl : public storage::AsyncWriterConnection {
       google::storage::v2::Object metadata, bool first_request = true);
   ~AsyncWriterConnectionImpl() override;
 
+  // Copies would share `state_`, and destroying one copy would cancel the
+  // stream used by the others.
+  AsyncWriterConnectionImpl(AsyncWriterConnectionImpl const&) = delete;
+  AsyncWriterConnectionImpl& operator=(AsyncWriterConnectionImpl const&) =
+      delete;
+
   void Cancel() override;
 
   std::string UploadId() const override;
