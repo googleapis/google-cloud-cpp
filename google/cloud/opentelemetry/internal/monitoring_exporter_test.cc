@@ -39,6 +39,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -594,16 +595,17 @@ TEST(MetricsExporterConnectionOptionsTest, ForwardsAllowlistedOptions) {
 }
 
 TEST(MetricsExporterConnectionOptionsTest, PreservesPrivateAndRestrictedVips) {
-  for (std::string const& prefix : {"", "google-c2p:///"}) {
+  for (std::string_view const prefix : {"", "google-c2p:///"}) {
     Options const private_gdu = MetricsExporterConnectionOptions(
-        Options{}.set<EndpointOption>(prefix + "private.googleapis.com"),
+        Options{}.set<EndpointOption>(std::string(prefix) +
+                                      "private.googleapis.com"),
         "bigtable");
     EXPECT_THAT(private_gdu.get<EndpointOption>(),
                 Eq("private.googleapis.com"));
 
     Options const restricted_ud = MetricsExporterConnectionOptions(
         Options{}
-            .set<EndpointOption>(prefix + "restricted.tpc.invalid")
+            .set<EndpointOption>(std::string(prefix) + "restricted.tpc.invalid")
             .set<internal::UniverseDomainOption>("tpc.invalid"),
         "bigtable");
     EXPECT_THAT(restricted_ud.get<EndpointOption>(),
@@ -612,7 +614,8 @@ TEST(MetricsExporterConnectionOptionsTest, PreservesPrivateAndRestrictedVips) {
                 Eq("tpc.invalid"));
 
     Options const canonical = MetricsExporterConnectionOptions(
-        Options{}.set<EndpointOption>(prefix + "bigtable.googleapis.com"),
+        Options{}.set<EndpointOption>(std::string(prefix) +
+                                      "bigtable.googleapis.com"),
         "bigtable");
     EXPECT_FALSE(canonical.has<EndpointOption>());
   }

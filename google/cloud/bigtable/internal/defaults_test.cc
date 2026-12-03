@@ -35,6 +35,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace google {
@@ -1254,7 +1255,7 @@ class BigtableMetricsExportOptionsTest : public ::testing::Test {
 };
 
 TEST_F(BigtableMetricsExportOptionsTest, ShouldExportMetricsGduEndpoints) {
-  for (std::string const& endpoint : {
+  for (std::string_view const endpoint : {
            "bigtable.googleapis.com",
            "bigtable.googleapis.com:443",
            "google-c2p:///bigtable.googleapis.com",
@@ -1262,36 +1263,40 @@ TEST_F(BigtableMetricsExportOptionsTest, ShouldExportMetricsGduEndpoints) {
            "restricted.googleapis.com",
            "bigtable-psc.p.googleapis.com",
        }) {
-    SCOPED_TRACE("endpoint=" + endpoint);
+    SCOPED_TRACE("endpoint=" + std::string(endpoint));
     Options const opts = DefaultDataOptions(
-        Options{}.set<EndpointOption>(endpoint).set<UnifiedCredentialsOption>(
-            TestAccessTokenCredentials()));
+        Options{}
+            .set<EndpointOption>(std::string(endpoint))
+            .set<UnifiedCredentialsOption>(TestAccessTokenCredentials()));
     EXPECT_TRUE(ShouldExportMetrics(opts));
   }
 }
 
 TEST_F(BigtableMetricsExportOptionsTest,
        ShouldExportMetricsRejectsTpcEndpointWithoutUniverseDomain) {
-  for (std::string const& endpoint : {
+  for (std::string_view const endpoint : {
            "bigtable.tpc.invalid",
            "bigtable.tpc.invalid:443",
            "bigtable-psc.internal:443",
            "10.0.0.1:443",
            "bigtable.notgoogleapis.com",
        }) {
-    SCOPED_TRACE("endpoint=" + endpoint);
+    SCOPED_TRACE("endpoint=" + std::string(endpoint));
     Options const unified = DefaultDataOptions(
-        Options{}.set<EndpointOption>(endpoint).set<UnifiedCredentialsOption>(
-            MakeServiceAccountCredentials(kTpcServiceAccountJson)));
+        Options{}
+            .set<EndpointOption>(std::string(endpoint))
+            .set<UnifiedCredentialsOption>(
+                MakeServiceAccountCredentials(kTpcServiceAccountJson)));
     EXPECT_FALSE(ShouldExportMetrics(unified));
 
     Options const grpc_creds = DefaultDataOptions(
-        Options{}.set<EndpointOption>(endpoint).set<GrpcCredentialOption>(
-            grpc::InsecureChannelCredentials()));
+        Options{}
+            .set<EndpointOption>(std::string(endpoint))
+            .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials()));
     EXPECT_FALSE(ShouldExportMetrics(grpc_creds));
 
-    Options const default_creds =
-        DefaultDataOptions(Options{}.set<EndpointOption>(endpoint));
+    Options const default_creds = DefaultDataOptions(
+        Options{}.set<EndpointOption>(std::string(endpoint)));
     EXPECT_FALSE(ShouldExportMetrics(default_creds));
   }
 
