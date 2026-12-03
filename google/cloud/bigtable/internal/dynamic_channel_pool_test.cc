@@ -130,6 +130,7 @@ using ::google::cloud::testing_util::FakeCompletionQueueImpl;
 using ::google::cloud::testing_util::MockCompletionQueueImpl;
 using ::testing::Each;
 using ::testing::ElementsAre;
+using ::testing::ElementsAreArray;
 using ::testing::Eq;
 using ::testing::IsEmpty;
 using ::testing::MockFunction;
@@ -884,7 +885,7 @@ TEST_F(DynamicChannelPoolTest, RemoveChannelsConcurrentRpcAndRefreshMutations) {
       TransportType::kCloudPath);
   DynamicChannelPoolTestWrapper wrapper(pool);
 
-  constexpr std::size_t kNumDrainingChannels = 12;
+  constexpr std::size_t kNumDrainingChannels = 32;
   std::vector<std::shared_ptr<ChannelUsage<BigtableStub>>> worker_refs;
   worker_refs.reserve(kNumDrainingChannels);
   for (std::size_t i = 0; i < kNumDrainingChannels; ++i) {
@@ -913,12 +914,14 @@ TEST_F(DynamicChannelPoolTest, RemoveChannelsConcurrentRpcAndRefreshMutations) {
   ASSERT_THAT(d.size(), Eq(kNumDrainingChannels));
 
   // Release baseline RPC on half the channels; RemoveChannels should erase
-  // exactly those 6 and retain the remaining 6.
+  // exactly those channels and retain the remaining half.
   for (std::size_t i = 0; i < kNumDrainingChannels / 2; ++i) {
     worker_refs[i]->ReleaseStub();
   }
   wrapper.RemoveChannels();
-  ASSERT_THAT(d.size(), Eq(kNumDrainingChannels / 2));
+  EXPECT_THAT(d,
+              ElementsAreArray(worker_refs.begin() + kNumDrainingChannels / 2,
+                               worker_refs.end()));
 
   // Release baseline RPC on the remaining channels; RemoveChannels should now
   // drain the vector completely.
@@ -928,6 +931,94 @@ TEST_F(DynamicChannelPoolTest, RemoveChannelsConcurrentRpcAndRefreshMutations) {
   }
   wrapper.RemoveChannels();
   EXPECT_THAT(d, IsEmpty());
+
+  fake_cq_impl_->SimulateCompletion(false);
+}
+
+TEST_F(DynamicChannelPoolTest, RemoveChannelsTimerRepollsUntilDrained) {
+  std::string const instance_name =
+      bigtable::InstanceResource(Project("my-project"), "my-instance")
+          .FullName();
+  auto refresh_state = std::make_shared<ConnectionRefreshState>(
+      fake_cq_impl_, std::chrono::milliseconds(1),
+      std::chrono::milliseconds(10));
+
+  std::vector<std::shared_ptr<ChannelUsage<BigtableStub>>> channels;
+  DynamicChannelPoolSizingPolicy sizing_policy;
+
+  MockFunction<StatusOr<std::shared_ptr<ChannelUsage<BigtableStub>>>(
+      std::uint32_t, std::string const&, StubManager::Priming)>
+      stub_factory_fn;
+
+  promise<StatusOr<std::chrono::system_clock::time_point>> first_poll_timer;
+  promise<StatusOr<std::chrono::system_clock::time_point>> second_poll_timer;
+
+  EXPECT_CALL(*mock_cq_impl_, MakeRelativeTimer)
+      .WillOnce([&](std::chrono::nanoseconds ns) {
+        EXPECT_THAT(ns.count(),
+                    Eq(std::chrono::nanoseconds(
+                           sizing_policy.pool_size_decrease_cooldown_interval)
+                           .count()));
+        return make_ready_future(StatusOr(std::chrono::system_clock::now()));
+      })
+      .WillOnce([&](std::chrono::nanoseconds ns) {
+        EXPECT_THAT(ns.count(),
+                    Eq(std::chrono::nanoseconds(
+                           sizing_policy.remove_channel_polling_interval)
+                           .count()));
+        return first_poll_timer.get_future();
+      })
+      .WillOnce([&](std::chrono::nanoseconds ns) {
+        EXPECT_THAT(ns.count(),
+                    Eq(std::chrono::nanoseconds(
+                           sizing_policy.remove_channel_polling_interval)
+                           .count()));
+        return second_poll_timer.get_future();
+      });
+
+  std::shared_ptr<DynamicChannelPool<BigtableStub>> pool =
+      DynamicChannelPool<BigtableStub>::Create(
+          instance_name, CompletionQueue(mock_cq_impl_), channels,
+          refresh_state, stub_factory_fn.AsStdFunction(), sizing_policy,
+          TransportType::kCloudPath);
+  DynamicChannelPoolTestWrapper wrapper(pool);
+
+  auto bad_active = std::make_shared<ChannelUsage<BigtableStub>>(
+      std::make_shared<MockBigtableStub>(), 1,
+      internal::InternalError("bad channel with active rpc"));
+  auto bad_idle = std::make_shared<ChannelUsage<BigtableStub>>(
+      std::make_shared<MockBigtableStub>(), 0,
+      internal::InternalError("bad idle channel"));
+  std::weak_ptr<ChannelUsage<BigtableStub>> weak_active =
+      bad_active->MakeWeak();
+  std::weak_ptr<ChannelUsage<BigtableStub>> weak_idle = bad_idle->MakeWeak();
+
+  std::vector<std::shared_ptr<ChannelUsage<BigtableStub>>> draining_channels;
+  draining_channels.push_back(std::move(bad_active));
+  draining_channels.push_back(std::move(bad_idle));
+  std::vector<std::shared_ptr<ChannelUsage<BigtableStub>>> const& d =
+      wrapper.SetDrainingChannels(std::move(draining_channels));
+
+  {
+    std::scoped_lock<std::mutex> lk = wrapper.CreateLock();
+    wrapper.ScheduleRemoveChannels(lk);
+  }
+
+  // First poll fires: erases idle channel, retains active unhealthy channel,
+  // and schedules a second poll timer because the first timer slot was reset.
+  first_poll_timer.set_value(std::chrono::system_clock::now());
+  EXPECT_THAT(weak_idle.lock(), Eq(nullptr));
+  ASSERT_THAT(d, SizeIs(1));
+  std::shared_ptr<ChannelUsage<BigtableStub>> active = weak_active.lock();
+  ASSERT_NE(active, nullptr);
+  EXPECT_THAT(active->outstanding_rpcs(), Eq(1));
+
+  // Complete the in-flight RPC and fire the re-scheduled second poll timer.
+  active->ReleaseStub();
+  active.reset();
+  second_poll_timer.set_value(std::chrono::system_clock::now());
+  EXPECT_THAT(d, IsEmpty());
+  EXPECT_THAT(weak_active.lock(), Eq(nullptr));
 
   fake_cq_impl_->SimulateCompletion(false);
 }

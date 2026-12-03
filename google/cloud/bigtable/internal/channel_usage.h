@@ -56,6 +56,9 @@ class ChannelUsage : public std::enable_shared_from_this<ChannelUsage<T>> {
     return outstanding_rpcs_;
   }
 
+  // Returns the raw in-flight RPC count unmasked by `last_refresh_status_`
+  // (unlike `instant_outstanding_rpcs()`, which returns an error status when
+  // the most recent refresh failed).
   int outstanding_rpcs() const {
     std::scoped_lock lk(mu_);
     return outstanding_rpcs_;

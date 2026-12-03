@@ -335,23 +335,31 @@ class DynamicChannelPool
                      std::make_move_iterator(new_stubs.end()));
   }
 
-  // Calls CompletionQueuer::MakeRelativeTimer using
+  // Calls CompletionQueue::MakeRelativeTimer using
   // remove_channel_polling_interval with a callback that executes
   // RemoveChannels.
   void ScheduleRemoveChannels(std::scoped_lock<std::mutex> const&) {
     if (remove_channel_poll_timer_.valid()) return;
-    std::weak_ptr<DynamicChannelPool<T>> foo = this->shared_from_this();
+    std::weak_ptr<DynamicChannelPool<T>> weak_self = this->shared_from_this();
     remove_channel_poll_timer_ =
         cq_.MakeRelativeTimer(sizing_policy_.remove_channel_polling_interval)
             .then(
-                [weak = std::move(foo)](
+                [weak = std::move(weak_self)](
                     future<StatusOr<std::chrono::system_clock::time_point>> f) {
-                  if (f.get().ok()) {
-                    if (auto self = weak.lock()) {
-                      self->RemoveChannels();
-                    }
+                  bool const ok = f.get().ok();
+                  if (std::shared_ptr<DynamicChannelPool<T>> self =
+                          weak.lock()) {
+                    self->OnRemoveChannelsTimer(ok);
                   }
                 });
+  }
+
+  void OnRemoveChannelsTimer(bool ok) {
+    std::scoped_lock lk(mu_);
+    remove_channel_poll_timer_ = {};
+    if (ok) {
+      RemoveChannels(lk);
+    }
   }
 
   // Locks the mutex and removes any channels in draining_channels_ that have
@@ -359,10 +367,14 @@ class DynamicChannelPool
   // remains non-empty.
   void RemoveChannels() {
     std::scoped_lock lk(mu_);
+    RemoveChannels(lk);
+  }
+
+  void RemoveChannels(std::scoped_lock<std::mutex> const& lk) {
     draining_channels_.erase(
         std::remove_if(draining_channels_.begin(), draining_channels_.end(),
                        [](std::shared_ptr<ChannelUsage<T>> const& ch) {
-                         return ch->outstanding_rpcs() == 0;
+                         return ch->outstanding_rpcs() <= 0;
                        }),
         draining_channels_.end());
     if (!draining_channels_.empty()) {
