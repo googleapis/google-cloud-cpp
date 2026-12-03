@@ -69,6 +69,10 @@ extend-exclude = [
 ]
 
 [default]
+extend-ignore-re = [
+  # Bigtable peer info Application Frontend ID fallback header.
+  "bigtable-peer-info-afe-id",
+]
 extend-ignore-identifiers-re = [
   # This pattern can be found in long hex strings.
   "[0-9]caf[0-9]",
