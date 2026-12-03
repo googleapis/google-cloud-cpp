@@ -45,6 +45,15 @@ StatusOr<std::unique_ptr<bigtable::ResultSourceInterface>>
 PartialResultSetSource::Create(
     std::optional<google::bigtable::v2::ResultSetMetadata> metadata,
     std::shared_ptr<OperationContext> operation_context,
+    std::unique_ptr<PartialResultSetReader> reader) {
+  return Create(std::move(metadata), std::move(operation_context),
+                std::move(reader), /*invoke_on_done=*/true);
+}
+
+StatusOr<std::unique_ptr<bigtable::ResultSourceInterface>>
+PartialResultSetSource::Create(
+    std::optional<google::bigtable::v2::ResultSetMetadata> metadata,
+    std::shared_ptr<OperationContext> operation_context,
     std::unique_ptr<PartialResultSetReader> reader, bool invoke_on_done) {
   std::unique_ptr<PartialResultSetSource> source(new PartialResultSetSource(
       std::move(metadata), std::move(operation_context), std::move(reader),

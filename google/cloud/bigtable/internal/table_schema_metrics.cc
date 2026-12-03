@@ -429,9 +429,9 @@ void FirstResponseLatency::PostCall(opentelemetry::context::Context const&,
 
 void FirstResponseLatency::ElementDelivery(
     opentelemetry::context::Context const&, ElementDeliveryParams const& p) {
-  if (p.first_response) {
+  if (p.first_response && operation_start_.has_value()) {
     first_response_latency_ = std::chrono::duration_cast<LatencyDuration>(
-        p.element_delivery - operation_start_);
+        p.element_delivery - *operation_start_);
   }
 }
 

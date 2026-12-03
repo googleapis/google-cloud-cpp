@@ -215,7 +215,7 @@ class FirstResponseLatency : public TableSchemaMetric {
   TableDataLabels data_labels_;
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Histogram<double>>
       first_response_latencies_;
-  OperationContext::Clock::time_point operation_start_;
+  std::optional<OperationContext::Clock::time_point> operation_start_;
   std::optional<LatencyDuration> first_response_latency_;
 };
 

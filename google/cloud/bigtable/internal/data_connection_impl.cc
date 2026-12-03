@@ -1032,7 +1032,6 @@ class QueryPlanRefreshingPartialResultSource
   }
 
   StatusOr<bigtable::QueryRow> NextRow() override {
-    operation_started_ = true;
     StatusOr<bigtable::QueryRow> row;
     do {
       if (!query_plan_valid_) source_ = std::nullopt;
@@ -1087,6 +1086,7 @@ class QueryPlanRefreshingPartialResultSource
       query_plan_data_ = query_plan_->response();
       if (query_plan_data_.ok()) {
         query_plan_valid_ = true;
+        operation_started_ = true;
         request_.set_prepared_query(query_plan_data_->prepared_query());
         source_ = source_factory_(
             request_, query_plan_data_->metadata(),

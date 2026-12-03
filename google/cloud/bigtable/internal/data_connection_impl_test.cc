@@ -4385,17 +4385,12 @@ TEST_F(DataConnectionTest, ExecuteQueryFailureWithSchemaChange) {
 }
 
 TEST_F(DataConnectionTest,
-       ExecuteQueryInitialQueryPlanRefreshFailureCallsOnDoneOnce) {
+       ExecuteQueryInitialQueryPlanRefreshFailureDoesNotCallOnDone) {
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
   auto mock_metric = std::make_unique<MockMetric>();
   EXPECT_CALL(*mock_metric, PreCall).Times(0);
   EXPECT_CALL(*mock_metric, PostCall).Times(0);
-  EXPECT_CALL(*mock_metric, OnDone)
-      .WillOnce(
-          [](opentelemetry::context::Context const&, OnDoneParams const& p) {
-            EXPECT_THAT(p.operation_status,
-                        StatusIs(StatusCode::kPermissionDenied));
-          });
+  EXPECT_CALL(*mock_metric, OnDone).Times(0);
   EXPECT_CALL(*mock_metric, ElementRequest).Times(0);
   EXPECT_CALL(*mock_metric, ElementDelivery).Times(0);
   auto fake_metric = std::make_shared<CloningMetric>(std::move(mock_metric));
@@ -4426,9 +4421,12 @@ TEST_F(DataConnectionTest,
 
   {
     auto row_stream = conn->ExecuteQuery({std::move(bq)});
+    int row_count = 0;
     for (auto const& row : row_stream) {
+      ++row_count;
       EXPECT_THAT(row, StatusIs(StatusCode::kPermissionDenied));
     }
+    EXPECT_EQ(row_count, 1);
   }
 }
 
@@ -4489,9 +4487,12 @@ TEST_F(DataConnectionTest,
 
   {
     auto row_stream = conn->ExecuteQuery({std::move(bq)});
+    int row_count = 0;
     for (auto const& row : row_stream) {
+      ++row_count;
       EXPECT_THAT(row, StatusIs(StatusCode::kPermissionDenied));
     }
+    EXPECT_EQ(row_count, 1);
   }
   fake_cq_impl->SimulateCompletion(false);
 }
