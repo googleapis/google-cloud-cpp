@@ -812,14 +812,7 @@ void ObjectDescriptorImpl::OnResume(
     std::shared_ptr<ReadStream> const& old_read_stream,
     std::shared_ptr<OpenStream> const& old_stream,
     StatusOr<OpenStreamResult> result) {
-  {
-    std::unique_lock<std::mutex> lk(mu_);
-    if (cancelled_) {
-      lk.unlock();
-      CloseUnusedStream(result);
-      return;
-    }
-  }
+  // `OnFinish()` discards the failure if the descriptor was cancelled.
   if (!result) {
     return OnFinish(old_read_stream, old_stream, std::move(result).status());
   }
