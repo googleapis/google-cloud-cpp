@@ -1319,9 +1319,12 @@ TEST(ObjectDescriptorImpl, PendingFinish) {
   auto write1 = sequencer.PopFrontWithName();
   EXPECT_EQ(write1.second, "Write[1]");
 
-  // Simulate a (nearly) simultaneous error in the `Write()` and `Read()` calls.
-  read1.first.set_value(false);
+  // Simulate a (nearly) simultaneous error where `Write()` fails while `Read()`
+  // is still parked: `OnWrite()` requests `Finish()`, which `OpenStream` defers
+  // until `Read()` drains.
   write1.first.set_value(false);
+  EXPECT_TRUE(sequencer.empty());
+  read1.first.set_value(false);
   auto next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
   next.first.set_value(true);
@@ -3602,11 +3605,10 @@ TEST(ObjectDescriptorImpl, IgnoresCallbacksFromStaleStreams) {
           return f.get();
         });
       });
-  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Finish[1]").then([](auto f) {
-      if (f.get()) return TransientError();
-      return PermanentError();
-    });
+  int stream1_finish_calls = 0;
+  EXPECT_CALL(*stream1, Finish).WillOnce([&stream1_finish_calls]() {
+    ++stream1_finish_calls;
+    return make_ready_future(TransientError());
   });
 
   auto stream2 = std::make_unique<MockStream>();
@@ -3623,7 +3625,9 @@ TEST(ObjectDescriptorImpl, IgnoresCallbacksFromStaleStreams) {
           return f.get();
         });
       });
-  EXPECT_CALL(*stream2, Finish).WillRepeatedly([]() {
+  int stream2_finish_calls = 0;
+  EXPECT_CALL(*stream2, Finish).WillRepeatedly([&stream2_finish_calls]() {
+    ++stream2_finish_calls;
     return make_ready_future(Status{});
   });
 
@@ -3657,20 +3661,22 @@ TEST(ObjectDescriptorImpl, IgnoresCallbacksFromStaleStreams) {
   auto write1 = sequencer.PopFrontWithName();
   EXPECT_EQ(write1.second, "Write[1]");
 
-  // Stream 1 fails on read and resumes stream 2
+  // Stream 1 fails on read while Write[1] is still in flight. OpenStream defers
+  // Finish[1] until Write[1] drains.
   read1.first.set_value(false);
+  EXPECT_EQ(stream1_finish_calls, 0);
+  EXPECT_TRUE(sequencer.empty());
 
-  auto next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish[1]");
-  next.first.set_value(true);
+  // When Write[1] completes, OpenStream::EndOp() runs Finish[1] synchronously,
+  // resuming stream 2 before ObjectDescriptorImpl::OnWrite() runs with the
+  // stale stream 1 callback. It must NOT call Finish[2] on stream 2.
+  write1.first.set_value(false);
+  EXPECT_EQ(stream1_finish_calls, 1);
+  EXPECT_EQ(stream2_finish_calls, 0);
 
   // Stream 2 is now active
   auto read2 = sequencer.PopFrontWithName();
   EXPECT_EQ(read2.second, "Read[2]");
-
-  // A stale Write[1] callback from stream 1 arrives late with false (error).
-  // It should NOT call Finish[2] on stream 2!
-  write1.first.set_value(false);
 
   EXPECT_TRUE(sequencer.empty());
 

@@ -40,12 +40,15 @@ TEST(OpenStream, CancelBlocksAllRequest) {
   EXPECT_CALL(*mock, Start).Times(0);
   EXPECT_CALL(*mock, Write).Times(0);
   EXPECT_CALL(*mock, Read).Times(0);
-  EXPECT_CALL(*mock, Cancel).Times(1);
-  EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
-    return sequencer.PushBack("Finish").then([](auto) {
-      return internal::CancelledError("test-only", GCP_ERROR_INFO());
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+      return sequencer.PushBack("Finish").then([](auto) {
+        return internal::CancelledError("test-only", GCP_ERROR_INFO());
+      });
     });
-  });
+  }
 
   auto actual = std::make_shared<OpenStream>(std::move(mock));
   actual->Cancel();
@@ -73,7 +76,8 @@ TEST(OpenStream, DuplicateFinish) {
 
   auto actual = std::make_shared<OpenStream>(std::move(mock));
 
-  auto f1 = actual->Finish();
+  future<Status> f1 = actual->Finish();
+  EXPECT_FALSE(actual->Finish().valid());
   auto next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
   next.first.set_value(true);
@@ -117,6 +121,255 @@ TEST(OpenStream, CleanShutdown) {
   auto next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
   next.first.set_value(true);
+}
+
+TEST(OpenStream, CancelDuringStartDefersFinishAndHandsOffFutureOnce) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Start).WillOnce([&sequencer] {
+    return sequencer.PushBack("Start").then(
+        [](future<bool> f) { return f.get(); });
+  });
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+      return sequencer.PushBack("Finish").then([](future<bool>) {
+        return internal::CancelledError("test-only", GCP_ERROR_INFO());
+      });
+    });
+  }
+
+  auto actual = std::make_shared<OpenStream>(std::move(mock));
+  future<bool> start = actual->Start();
+  auto [pending_start, start_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(start_name, "Start");
+
+  actual->Cancel();
+  actual->Cancel();
+  future<Status> claimed = actual->Finish();
+  ASSERT_TRUE(claimed.valid());
+  EXPECT_FALSE(claimed.is_ready());
+  EXPECT_FALSE(actual->Finish().valid());
+  actual.reset();
+
+  // `Finish` must not be invoked on `mock` until `Start` completes.
+  EXPECT_TRUE(sequencer.empty());
+  pending_start.set_value(true);
+  EXPECT_FALSE(start.get());
+
+  auto [pending_finish, finish_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(finish_name, "Finish");
+  pending_finish.set_value(true);
+  EXPECT_THAT(claimed.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(OpenStream, CancelDuringReadDropsResponseAndReleasesRetainedPromise) {
+  auto retained_read = std::make_shared<promise<ReadType>>();
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([retained_read] {
+    return retained_read->get_future();
+  });
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Finish).WillOnce([] {
+      return make_ready_future(Status{});
+    });
+  }
+
+  auto actual = std::make_shared<OpenStream>(std::move(mock));
+  std::weak_ptr<OpenStream> weak = actual;
+  future<ReadType> read = actual->Read();
+
+  actual->Cancel();
+  actual.reset();
+  EXPECT_FALSE(weak.expired());
+
+  retained_read->set_value(
+      ReadType(google::storage::v2::BidiReadObjectResponse{}));
+  EXPECT_FALSE(read.get().has_value());
+  EXPECT_TRUE(weak.expired());
+}
+
+TEST(OpenStream, FinishDefersUntilInFlightOpCompletes) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(0);
+  EXPECT_CALL(*mock, Read).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock, Write).WillOnce([&sequencer] {
+      return sequencer.PushBack("Write").then(
+          [](future<bool> f) { return f.get(); });
+    });
+    EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+      return sequencer.PushBack("Finish").then([](future<bool>) {
+        return internal::UnavailableError("try-again", GCP_ERROR_INFO());
+      });
+    });
+  }
+
+  std::shared_ptr<OpenStream> actual =
+      std::make_shared<OpenStream>(std::move(mock));
+  future<bool> write =
+      actual->Write(google::storage::v2::BidiReadObjectRequest{});
+  auto [pending_write, write_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(write_name, "Write");
+
+  future<Status> finish = actual->Finish();
+  ASSERT_TRUE(finish.valid());
+  EXPECT_FALSE(finish.is_ready());
+  EXPECT_FALSE(actual->Finish().valid());
+  EXPECT_FALSE(actual->Read().get().has_value());
+  EXPECT_TRUE(sequencer.empty());
+
+  pending_write.set_value(false);
+  EXPECT_FALSE(write.get());
+
+  auto [pending_finish, finish_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(finish_name, "Finish");
+  pending_finish.set_value(true);
+  EXPECT_THAT(finish.get(), StatusIs(StatusCode::kUnavailable));
+}
+
+TEST(OpenStream, FinishDeferredThenCancelDoesNotOverwritePromise) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock, Write).WillOnce([&sequencer] {
+      return sequencer.PushBack("Write").then(
+          [](future<bool> f) { return f.get(); });
+    });
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+      return sequencer.PushBack("Finish").then([](future<bool>) {
+        return internal::CancelledError("test-only", GCP_ERROR_INFO());
+      });
+    });
+  }
+
+  std::shared_ptr<OpenStream> actual =
+      std::make_shared<OpenStream>(std::move(mock));
+  future<bool> write =
+      actual->Write(google::storage::v2::BidiReadObjectRequest{});
+  auto [pending_write, write_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(write_name, "Write");
+
+  future<Status> finish = actual->Finish();
+  ASSERT_TRUE(finish.valid());
+  EXPECT_FALSE(finish.is_ready());
+
+  actual->Cancel();
+  EXPECT_FALSE(actual->Finish().valid());
+  EXPECT_TRUE(sequencer.empty());
+
+  pending_write.set_value(true);
+  EXPECT_FALSE(write.get());
+
+  auto [pending_finish, finish_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(finish_name, "Finish");
+  pending_finish.set_value(true);
+  EXPECT_THAT(finish.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(OpenStream, CancelResolvingStartInlineDefersFinishUntilCancelReturns) {
+  promise<bool> pending_start;
+  bool in_cancel = false;
+  int finish_calls = 0;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Start).WillOnce([&pending_start] {
+    return pending_start.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&] {
+    in_cancel = true;
+    pending_start.set_value(true);
+    EXPECT_EQ(finish_calls, 0);
+    in_cancel = false;
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    EXPECT_FALSE(in_cancel);
+    ++finish_calls;
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+
+  std::shared_ptr<OpenStream> actual =
+      std::make_shared<OpenStream>(std::move(mock));
+  future<bool> start = actual->Start();
+
+  actual->Cancel();
+  EXPECT_EQ(finish_calls, 1);
+  EXPECT_FALSE(start.get());
+  EXPECT_THAT(actual->Finish().get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(OpenStream, CancelPinsSelfWhenInlineContinuationDropsLastRef) {
+  promise<bool> pending_start;
+  int finish_calls = 0;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Start).WillOnce([&pending_start] {
+    return pending_start.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&pending_start] {
+    pending_start.set_value(false);
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&finish_calls] {
+    ++finish_calls;
+    return make_ready_future(Status{});
+  });
+
+  std::shared_ptr<OpenStream> holder =
+      std::make_shared<OpenStream>(std::move(mock));
+  std::weak_ptr<OpenStream> weak = holder;
+  future<void> done = holder->Start().then([&holder](future<bool> f) {
+    EXPECT_FALSE(f.get());
+    holder.reset();
+  });
+
+  OpenStream* raw = holder.get();
+  raw->Cancel();
+  done.get();
+  EXPECT_EQ(holder, nullptr);
+  EXPECT_TRUE(weak.expired());
+  EXPECT_EQ(finish_calls, 1);
+}
+
+TEST(OpenStream, CancelDuringWriteReturnsFalseAndDefersFinish) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock, Write).WillOnce([&sequencer] {
+      return sequencer.PushBack("Write").then(
+          [](future<bool> f) { return f.get(); });
+    });
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+      return sequencer.PushBack("Finish").then([](future<bool>) {
+        return internal::CancelledError("test-only", GCP_ERROR_INFO());
+      });
+    });
+  }
+
+  std::shared_ptr<OpenStream> actual =
+      std::make_shared<OpenStream>(std::move(mock));
+  future<bool> write =
+      actual->Write(google::storage::v2::BidiReadObjectRequest{});
+  auto [pending_write, write_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(write_name, "Write");
+
+  actual->Cancel();
+  EXPECT_TRUE(sequencer.empty());
+
+  pending_write.set_value(true);
+  EXPECT_FALSE(write.get());
+
+  auto [pending_finish, finish_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(finish_name, "Finish");
+  pending_finish.set_value(true);
+  EXPECT_THAT(actual->Finish().get(), StatusIs(StatusCode::kCancelled));
 }
 
 }  // namespace
