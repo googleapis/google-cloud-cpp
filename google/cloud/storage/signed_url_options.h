@@ -61,7 +61,20 @@ inline AddExtensionHeaderOption AddExtensionHeader(std::string header,
 }
 
 /**
- * Add a extension header to a signed URL.
+ * Add a query parameter to a signed URL.
+ *
+ * @warning For V2 Signed URLs (`Client::CreateV2SignedUrl()`), query
+ *     parameters are not used to compute the signature and can be added,
+ *     removed, or altered after the URL has been signed. Prefer
+ *     `Client::CreateV4SignedUrl()` when supplying additional query
+ *     parameters, as query parameters cannot be added, removed, or otherwise
+ *     altered after a V4 signature is generated.
+ *
+ * @see https://cloud.google.com/storage/docs/authentication/canonical-requests
+ *     for details about canonical requests in V4 signing.
+ *
+ * @see https://cloud.google.com/storage/docs/access-control/signed-urls-v2
+ *     for details about the V2 signing process.
  */
 struct AddQueryParameterOption
     : public internal::ComplexOption<AddQueryParameterOption,

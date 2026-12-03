@@ -2972,6 +2972,12 @@ class Client {
   /**
    * Create a V2 signed URL for the given parameters.
    *
+   * @warning For V2 Signed URLs, query parameters are not used to compute the
+   *     signature and can be added, removed, or altered after the URL has been
+   *     signed. Prefer `CreateV4SignedUrl()` instead, as query parameters
+   *     cannot be added, removed, or otherwise altered after a V4 signature is
+   *     generated.
+   *
    * @note By default URLs created with this function expire after 7 days.
    *
    * @note The application must ensure that any URL created with this function
@@ -3017,6 +3023,13 @@ class Client {
    *
    * @see https://cloud.google.com/storage/docs/access-control/signed-urls for
    *     a general description of signed URLs and how they can be used.
+   *
+   * @see https://cloud.google.com/storage/docs/access-control/signed-urls-v2
+   *     for details about the V2 signing process.
+   *
+   * @see
+   * https://cloud.google.com/storage/docs/authentication/canonical-requests
+   *     for details about canonical requests in V4 signing.
    *
    * @see https://cloud.google.com/storage/docs/xml-api/overview for a detailed
    *     description of the XML API.
