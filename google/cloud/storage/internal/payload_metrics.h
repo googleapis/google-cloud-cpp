@@ -47,15 +47,16 @@ class PayloadMetrics {
                      opentelemetry::metrics::MeterProvider> const& provider,
                  std::string server_address, std::string rpc_system);
 
-  /// Records the total logical payload bytes uploaded for one completed
-  /// logical Storage operation (including `0`-byte objects), not per-attempt
-  /// or per-chunk sizes.
+  /// Records the logical payload bytes actually uploaded by a logical Storage
+  /// operation when it finishes or closes (including `0`-byte objects and
+  /// uploads closed early), rather than per-attempt or per-chunk sizes.
   void RecordRequestBodySize(PayloadLabels const& labels, std::uint64_t bytes,
                              opentelemetry::context::Context const& ctx) const;
 
-  /// Records the total logical payload bytes downloaded for one completed
-  /// logical Storage operation (including `0`-byte objects), not per-attempt
-  /// or per-chunk sizes.
+  /// Records the logical payload bytes actually delivered to the application
+  /// when a logical download finishes or closes (including `0`-byte objects
+  /// and early-closed/partial reads), rather than per-attempt sizes or
+  /// `Content-Length`.
   void RecordResponseBodySize(PayloadLabels const& labels, std::uint64_t bytes,
                               opentelemetry::context::Context const& ctx) const;
 
