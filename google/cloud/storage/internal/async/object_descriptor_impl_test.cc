@@ -2831,12 +2831,11 @@ TEST(ObjectDescriptorImpl,
   next.first.set_value(true);
   read1.first.set_value(true);
 
+  // The chunk fails CRC32C validation, so the corrupt payload must not be
+  // delivered; the pending Read() receives the checksum error directly and
+  // subsequent Read() calls observe the same sticky status.
   EXPECT_THAT(s1r1.get(),
-              VariantWith<storage::ReadPayload>(ResultOf(
-                  "contents are",
-                  [](storage::ReadPayload const& p) { return p.contents(); },
-                  ElementsAre(std::string_view{
-                      "The quick brown fox jumps over the lazy dog"}))));
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
 
   EXPECT_THAT(s1->Read().get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
