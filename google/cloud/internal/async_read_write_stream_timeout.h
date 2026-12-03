@@ -131,7 +131,7 @@ class AsyncStreamingReadWriteRpcTimeout
       {
         std::lock_guard<std::mutex> lk(mu);
         cancelled = true;
-        for (auto const& w : active_watchdogs) {
+        for (std::weak_ptr<Watchdog> const& w : active_watchdogs) {
           if (auto wd = w.lock()) to_cancel.push_back(std::move(wd));
         }
         active_watchdogs.clear();
@@ -245,7 +245,7 @@ class AsyncStreamingReadWriteRpcTimeout
 
       auto wd = std::make_shared<Watchdog>();
       promise<bool> done([wd] { wd->Cancel(); });
-      auto result = done.get_future();
+      future<bool> result = done.get_future();
       wd->timer_chain = cq.MakeRelativeTimer(timeout).then(
           [w = WeakFromThis(), p = std::move(done)](auto f) mutable {
             bool expired = false;
