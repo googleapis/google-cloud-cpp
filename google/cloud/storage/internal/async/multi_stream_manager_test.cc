@@ -16,6 +16,7 @@
 #include <gmock/gmock.h>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -171,6 +172,64 @@ TEST(MultiStreamManagerTest, CancelAllInvokesCancel) {
   mgr.CancelAll();
   EXPECT_EQ(s1->cancelled, 1);
   EXPECT_EQ(s2->cancelled, 1);
+}
+
+/// @test Verify `TakeActiveRanges()` returns the active ranges from all
+/// streams.
+TEST(MultiStreamManagerTest, TakeActiveRangesReturnsRangesOfAllStreams) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto r1 = std::make_shared<FakeRange>();
+  auto r2 = std::make_shared<FakeRange>();
+  auto r3 = std::make_shared<FakeRange>();
+  mgr.GetFirstStream()->active_ranges.emplace(11, r1);
+  auto second = mgr.AddStream(std::make_shared<FakeStream>());
+  second->active_ranges.emplace(22, r2);
+  second->active_ranges.emplace(33, r3);
+
+  std::vector<std::shared_ptr<FakeRange>> const ranges = mgr.TakeActiveRanges();
+
+  EXPECT_THAT(ranges, ::testing::UnorderedElementsAre(r1, r2, r3));
+}
+
+/// @test Verify `TakeActiveRanges()` detaches active ranges without notifying
+/// them and leaves all streams in place.
+TEST(MultiStreamManagerTest,
+     TakeActiveRangesDetachesWithoutNotifyingAndKeepsStreams) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto r1 = std::make_shared<FakeRange>();
+  auto r2 = std::make_shared<FakeRange>();
+  auto first = mgr.GetFirstStream();
+  first->active_ranges.emplace(11, r1);
+  auto second = mgr.AddStream(std::make_shared<FakeStream>());
+  second->active_ranges.emplace(22, r2);
+
+  (void)mgr.TakeActiveRanges();
+
+  EXPECT_EQ(mgr.Size(), 2U);
+  EXPECT_THAT(first->active_ranges, ::testing::IsEmpty());
+  EXPECT_THAT(second->active_ranges, ::testing::IsEmpty());
+  EXPECT_EQ(r1->finished, 0);
+  EXPECT_EQ(r2->finished, 0);
+  EXPECT_THAT(mgr.TakeActiveRanges(), ::testing::IsEmpty());
+}
+
+/// @test Verify `TakeActiveRanges()` returns an empty vector when no stream
+/// has active ranges.
+TEST(MultiStreamManagerTest, TakeActiveRangesReturnsEmptyWithoutRanges) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  mgr.AddStream(std::make_shared<FakeStream>());
+
+  EXPECT_THAT(mgr.TakeActiveRanges(), ::testing::IsEmpty());
+}
+
+/// @test Verify `TakeActiveRanges()` returns an empty vector when no streams
+/// remain.
+TEST(MultiStreamManagerTest, TakeActiveRangesReturnsEmptyWhenNoStreamsRemain) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  mgr.RemoveStreamAndNotifyRanges(mgr.GetFirstStream(), Status{});
+  ASSERT_TRUE(mgr.Empty());
+
+  EXPECT_THAT(mgr.TakeActiveRanges(), ::testing::IsEmpty());
 }
 
 TEST(MultiStreamManagerTest, ReuseIdleStreamToFrontMovesElement) {

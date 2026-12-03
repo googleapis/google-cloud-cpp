@@ -23,6 +23,8 @@
 #include <list>
 #include <memory>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -137,6 +139,23 @@ class MultiStreamManager {
     for (auto const& kv : ranges) {
       kv.second->OnFinish(status);
     }
+  }
+
+  // Detaches and returns all active ranges across all streams without
+  // notifying them.
+  //
+  // Unlike `RemoveStreamAndNotifyRanges()`, this leaves the streams in place
+  // and defers range notifications so the caller can invoke them after
+  // releasing its mutex.
+  std::vector<std::shared_ptr<RangeT>> TakeActiveRanges() {
+    std::vector<std::shared_ptr<RangeT>> ranges;
+    for (Stream& stream : streams_) {
+      for (auto& [id, range] : stream.active_ranges) {
+        ranges.push_back(std::move(range));
+      }
+      stream.active_ranges.clear();
+    }
+    return ranges;
   }
 
   void MoveActiveRanges(StreamIterator from, StreamIterator to) {

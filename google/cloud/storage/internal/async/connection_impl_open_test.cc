@@ -35,7 +35,9 @@
 #include "absl/strings/match.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <chrono>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -73,6 +75,7 @@ using ::testing::NotNull;
 using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::SizeIs;
+using ::testing::VariantWith;
 
 using BidiReadStream = google::cloud::AsyncStreamingReadWriteRpc<
     google::storage::v2::BidiReadObjectRequest,
@@ -906,6 +909,89 @@ TEST(AsyncConnectionImplTest, OpenWithReadRanges) {
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
   next.first.set_value(true);
+}
+
+/// @test Verify that `AsyncConnectionImpl::Open()` passes its completion queue
+/// to the `ObjectDescriptorImpl` it creates, so destroying the descriptor
+/// schedules cancellation of active range reads on that queue.
+TEST(AsyncConnectionImplTest, OpenPassesCompletionQueueToDescriptor) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncBidiReadObject)
+      .WillOnce([&sequencer](CompletionQueue const&,
+                             std::shared_ptr<grpc::ClientContext> const&,
+                             google::cloud::internal::ImmutableOptions const&) {
+        auto stream = std::make_unique<NiceMock<MockStream>>();
+        ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([] {
+          return make_ready_future(true);
+        }));
+        ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
+          return make_ready_future(true);
+        });
+        ON_CALL(*stream, Read)
+            .WillByDefault(InvokeWithoutArgs([&sequencer,
+                                              read_count = 0]() mutable {
+              using Response = google::storage::v2::BidiReadObjectResponse;
+              // The first read satisfies Open(); the second stays parked
+              // until the descriptor is destroyed.
+              if (read_count++ == 0) {
+                return make_ready_future(std::optional<Response>(Response{}));
+              }
+              return sequencer.PushBack("Read").then(
+                  [](auto) { return std::optional<Response>(); });
+            }));
+        ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
+          return make_ready_future(Status{});
+        }));
+        return std::unique_ptr<BidiReadStream>(std::move(stream));
+      });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise;
+  bool timer_started = false;
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer(std::chrono::nanoseconds(0)))
+      .WillOnce([&timer_started, &timer_promise] {
+        timer_started = true;
+        return timer_promise.get_future();
+      });
+
+  auto connection = std::make_shared<AsyncConnectionImpl>(
+      CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
+      TestOptions(
+          Options{}.set<storage::EnableMultiStreamOptimizationOption>(false)));
+
+  google::storage::v2::BidiReadObjectSpec request;
+  request.set_bucket("test-only-invalid");
+  request.set_object("test-object");
+  StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> opened =
+      connection->Open({std::move(request), connection->options()}).get();
+  ASSERT_THAT(opened, IsOkAndHolds(NotNull()));
+  std::shared_ptr<storage::ObjectDescriptorConnection> descriptor =
+      *std::move(opened);
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      descriptor->Read({/*start=*/0, /*length=*/1024});
+  future<storage::AsyncReaderConnection::ReadResponse> pending_read =
+      reader->Read();
+  ASSERT_FALSE(pending_read.is_ready());
+  ASSERT_FALSE(timer_started);
+
+  descriptor.reset();
+  EXPECT_TRUE(timer_started);
+  // Cancellation waits for the connection's completion queue timer rather than
+  // running inline on the destroying thread.
+  EXPECT_FALSE(pending_read.is_ready());
+
+  timer_promise.set_value(std::chrono::system_clock::now());
+  ASSERT_TRUE(pending_read.is_ready());
+  EXPECT_THAT(pending_read.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+
+  // Release the parked read so the stream winds down before mocks are
+  // destroyed.
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read");
+  next.first.set_value(false);
 }
 
 }  // namespace

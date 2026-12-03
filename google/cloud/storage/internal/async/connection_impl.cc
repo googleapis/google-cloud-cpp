@@ -344,7 +344,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
 
   auto pending = factory(std::move(initial_request));
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
-  return pending.then([rp = std::move(resume_policy), fa = std::move(factory),
+  return pending.then([cq = cq_, rp = std::move(resume_policy),
+                       fa = std::move(factory),
                        qfa = std::move(clean_resume_factory),
                        rs = std::move(p.read_spec),
                        options = std::move(p.options), refresh = refresh_](
@@ -367,8 +368,9 @@ AsyncConnectionImpl::Open(OpenParams p) {
           });
     };
     auto impl = std::make_shared<ObjectDescriptorImpl>(
-        std::move(rp), std::move(fa), std::move(qfa), std::move(rs),
-        std::move(result->stream), std::move(options), std::move(transport_ok));
+        std::move(cq), std::move(rp), std::move(fa), std::move(qfa),
+        std::move(rs), std::move(result->stream), std::move(options),
+        std::move(transport_ok));
     impl->Start(std::move(result->first_response));
     return ReturnType(impl);
   });

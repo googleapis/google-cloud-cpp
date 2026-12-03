@@ -35,6 +35,17 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *
  * Applications use an `ObjectDescriptor` to perform multiple reads on the same
  * Google Cloud Storage object.
+ *
+ * Destroying an `ObjectDescriptor` cancels any unfinished reads started from
+ * it. Each affected `AsyncReader` returns any data received before
+ * cancellation, followed by `StatusCode::kCancelled`. To receive all data, keep
+ * the `ObjectDescriptor` alive until every `AsyncReader` started from it
+ * returns its final status.
+ *
+ * Cancelled reads complete on the client's completion queue, like any other
+ * read. If that queue has already been shut down (for example, via
+ * `CompletionQueue::Shutdown()` or because the owning `AsyncClient` was
+ * destroyed), they complete on the thread that destroys the descriptor.
  */
 class ObjectDescriptor {
  public:
