@@ -111,11 +111,12 @@ class ObjectDescriptorImpl
 
   // Cancel the underlying RPC and stop the resume loop.
   //
-  // Any unfinished ranges complete with `StatusCode::kCancelled`. Notifications
-  // are scheduled on the completion queue rather than invoked inline because
-  // callers may destroy the descriptor while holding locks needed by their
-  // continuations. Only when the completion queue is already shut down are
-  // ranges notified before this function returns.
+  // Any unfinished ranges active when `Cancel()` runs complete with
+  // `StatusCode::kCancelled`. Notifications are scheduled on the completion
+  // queue rather than invoked inline because callers may destroy the descriptor
+  // while holding locks needed by their continuations. Only when the completion
+  // queue is already shut down are ranges notified before this function
+  // returns.
   void Cancel();
 
   Options options() const override { return options_; }
