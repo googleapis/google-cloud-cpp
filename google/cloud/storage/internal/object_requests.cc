@@ -475,8 +475,7 @@ std::ostream& operator<<(std::ostream& os, ResumableUploadRequest const& r) {
 
 std::ostream& operator<<(std::ostream& os,
                          DeleteResumableUploadRequest const& r) {
-  os << "DeleteResumableUploadRequest={upload_session_url="
-     << r.upload_session_url();
+  os << "DeleteResumableUploadRequest={upload_session_url=[censored]";
   r.DumpOptions(os, ", ");
   return os << "}";
 }
@@ -497,9 +496,8 @@ bool operator==(CreateResumableUploadResponse const& lhs,
 }
 
 std::ostream& operator<<(std::ostream& os,
-                         CreateResumableUploadResponse const& r) {
-  return os << "CreateResumableUploadResponse={upload_id=" << r.upload_id
-            << "}";
+                         CreateResumableUploadResponse const&) {
+  return os << "CreateResumableUploadResponse={upload_id=[censored]}";
 }
 
 UploadChunkRequest::UploadChunkRequest(
@@ -573,25 +571,16 @@ HashValues FinishHashes(UploadChunkRequest const& request) {
 }
 
 std::ostream& operator<<(std::ostream& os, UploadChunkRequest const& r) {
-  os << "UploadChunkRequest={upload_session_url=" << r.upload_session_url()
-     << ", range=<" << r.RangeHeader() << ">" << ", known_object_hashes={"
-     << Format(r.known_object_hashes()) << "}";
+  os << "UploadChunkRequest={upload_session_url=[censored]"
+     << ", range=<" << r.RangeHeader() << ">"
+     << ", known_object_hashes={" << Format(r.known_object_hashes()) << "}";
   r.DumpOptions(os, ", ");
-  os << ", payload={";
-  auto constexpr kMaxOutputBytes = 128;
-  char const* sep = "";
-  for (auto const& b : r.payload()) {
-    os << sep << "{"
-       << BinaryDataAsDebugString(b.data(), b.size(), kMaxOutputBytes) << "}";
-    sep = ", ";
-  }
-  return os << "}}";
+  return os << ", payload_size=" << r.payload_size() << "}";
 }
 
 std::ostream& operator<<(std::ostream& os,
                          QueryResumableUploadRequest const& r) {
-  os << "QueryResumableUploadRequest={upload_session_url="
-     << r.upload_session_url();
+  os << "QueryResumableUploadRequest={upload_session_url=[censored]";
   r.DumpOptions(os, ", ");
   return os << "}";
 }

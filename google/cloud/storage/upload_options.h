@@ -18,6 +18,7 @@
 #include "google/cloud/storage/internal/complex_option.h"
 #include "google/cloud/storage/version.h"
 #include "google/cloud/storage/well_known_headers.h"
+#include <ostream>
 #include <string>
 
 namespace google {
@@ -43,6 +44,14 @@ struct UseResumableUploadSession
 
   static char const* name() { return "resumable-upload"; }
 };
+
+/// Formats a UseResumableUploadSession option for stream output.
+inline std::ostream& operator<<(std::ostream& os,
+                                UseResumableUploadSession const& rhs) {
+  if (!rhs.has_value()) return os << rhs.option_name() << "=<not set>";
+  if (rhs.value().empty()) return os << rhs.option_name() << "=";
+  return os << rhs.option_name() << "=[censored]";
+}
 
 /// Create a UseResumableUploadSession option that restores previous sessions.
 inline UseResumableUploadSession RestoreResumableUploadSession(

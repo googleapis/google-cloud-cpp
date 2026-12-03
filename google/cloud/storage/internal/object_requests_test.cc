@@ -21,8 +21,11 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
+#include <cstddef>
+#include <cstdint>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,7 +38,9 @@ namespace {
 
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::AllOf;
 using ::testing::ElementsAre;
+using ::testing::Eq;
 using ::testing::HasSubstr;
 using ::testing::Not;
 using ::testing::Pair;
@@ -599,7 +604,8 @@ TEST(ObjectRequestsTest, DeleteResumableUpload) {
   std::ostringstream os;
   os << request;
   std::string actual = os.str();
-  EXPECT_THAT(actual, HasSubstr("source-upload-session-url"));
+  EXPECT_THAT(actual, AllOf(HasSubstr("upload_session_url=[censored]"),
+                            Not(HasSubstr("source-upload-session-url"))));
 }
 
 TEST(ObjectRequestsTest, UploadChunk) {
@@ -618,8 +624,11 @@ TEST(ObjectRequestsTest, UploadChunk) {
   std::ostringstream os;
   os << request;
   std::string actual = os.str();
-  EXPECT_THAT(actual, HasSubstr(url));
-  EXPECT_THAT(actual, HasSubstr("<Content-Range: bytes 0-2047/2048>"));
+  EXPECT_THAT(actual,
+              AllOf(HasSubstr("upload_session_url=[censored]"),
+                    HasSubstr("<Content-Range: bytes 0-2047/2048>"),
+                    HasSubstr("payload_size=2048"), Not(HasSubstr(url)),
+                    Not(HasSubstr("xa298sd_sdlkj2")), Not(HasSubstr("AAAA"))));
 }
 
 TEST(ObjectRequestsTest, UploadChunkRemainingChunk) {
@@ -686,7 +695,9 @@ TEST(ObjectRequestsTest, QueryResumableUpload) {
   std::ostringstream os;
   os << request;
   std::string actual = os.str();
-  EXPECT_THAT(actual, HasSubstr(url));
+  EXPECT_THAT(actual,
+              AllOf(HasSubstr("upload_session_url=[censored]"),
+                    Not(HasSubstr(url)), Not(HasSubstr("xa298sd_sdlkj2"))));
 }
 
 ObjectMetadata CreateObjectMetadataForTest() {
@@ -1142,7 +1153,8 @@ TEST(CreateResumableUploadResponseTest, Base) {
   std::ostringstream os;
   os << actual;
   auto actual_str = os.str();
-  EXPECT_THAT(actual_str, HasSubstr("upload_id=location-value"));
+  EXPECT_THAT(actual_str,
+              Eq("CreateResumableUploadResponse={upload_id=[censored]}"));
 }
 
 TEST(CreateResumableUploadResponseTest, NoLocation) {
@@ -1224,6 +1236,203 @@ TEST(QueryResumableUploadResponseTest, NegativeEnd) {
   auto actual = QueryResumableUploadResponse::FromHttpResponse(
       HttpResponse{308, {}, {{"range", "bytes=0--7"}}});
   EXPECT_THAT(actual, StatusIs(StatusCode::kInternal, HasSubstr("bytes=0--7")));
+}
+
+struct ResumableSessionFormatCase {
+  std::string_view name;
+  std::string_view session_id;
+};
+
+class ResumableSessionFormatTest
+    : public ::testing::TestWithParam<ResumableSessionFormatCase> {};
+
+/// @test Verify resumable upload request and response stream operators format
+/// session identifiers consistently while keeping accessors unchanged.
+TEST_P(ResumableSessionFormatTest, FormatsSessionOutput) {
+  std::string const session_id{GetParam().session_id};
+
+  DeleteResumableUploadRequest delete_request(session_id);
+  delete_request.set_option(UserProject("my-project"));
+  EXPECT_EQ(delete_request.upload_session_url(), session_id);
+  std::ostringstream delete_os;
+  delete_os << delete_request;
+  EXPECT_THAT(delete_os.str(),
+              Eq("DeleteResumableUploadRequest={upload_session_url=[censored], "
+                 "userProject=my-project}"));
+
+  QueryResumableUploadRequest query_request(session_id);
+  query_request.set_option(QuotaUser("test-quota-user"));
+  EXPECT_EQ(query_request.upload_session_url(), session_id);
+  std::ostringstream query_os;
+  query_os << query_request;
+  EXPECT_THAT(query_os.str(),
+              Eq("QueryResumableUploadRequest={upload_session_url=[censored], "
+                 "quotaUser=test-quota-user}"));
+
+  CreateResumableUploadResponse const create_response{session_id};
+  EXPECT_EQ(create_response.upload_id, session_id);
+  std::ostringstream create_os;
+  create_os << create_response;
+  EXPECT_THAT(create_os.str(),
+              Eq("CreateResumableUploadResponse={upload_id=[censored]}"));
+
+  std::string const payload(128, 'Z');
+  UploadChunkRequest chunk_request(session_id, 0, {{payload}},
+                                   CreateNullHashFunction(), HashValues{});
+  chunk_request.set_option(UserProject("my-project"));
+  EXPECT_EQ(chunk_request.upload_session_url(), session_id);
+  std::ostringstream chunk_os;
+  chunk_os << chunk_request;
+  EXPECT_THAT(chunk_os.str(),
+              Eq("UploadChunkRequest={upload_session_url=[censored], "
+                 "range=<Content-Range: bytes 0-127/128>, "
+                 "known_object_hashes={}, userProject=my-project, "
+                 "payload_size=128}"));
+
+  if (!session_id.empty()) {
+    UseResumableUploadSession const option =
+        RestoreResumableUploadSession(session_id);
+    EXPECT_TRUE(option.has_value());
+    EXPECT_EQ(option.value(), session_id);
+    std::ostringstream option_os;
+    option_os << option;
+    EXPECT_THAT(option_os.str(), Eq("resumable-upload=[censored]"));
+
+    ResumableUploadRequest resumable_request("source-bucket", "source-object");
+    resumable_request.set_option(option);
+    std::ostringstream resumable_os;
+    resumable_os << resumable_request;
+    EXPECT_THAT(resumable_os.str(),
+                Eq("ResumableUploadRequest={bucket_name=source-bucket, "
+                   "object_name=source-object, resumable-upload=[censored], "
+                   "auto-finalize=enabled}"));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    SessionShapes, ResumableSessionFormatTest,
+    ::testing::Values(
+        ResumableSessionFormatCase{
+            "RestUrl",
+            "https://storage.googleapis.com/upload/storage/v1/b/myBucket/"
+            "o?uploadType=resumable&upload_id=xa298sd_sdlkj2"},
+        ResumableSessionFormatCase{
+            "SignedUrl",
+            "https://storage.googleapis.com/upload/storage/v1/b/myBucket/"
+            "o?uploadType=resumable&upload_id=signed-id-123"
+            "&X-Goog-Signature=abcdef0123456789"},
+        ResumableSessionFormatCase{
+            "UserinfoAndDuplicateParam",
+            "https://user:pass@storage.googleapis.com/upload/storage/v1/b/"
+            "myBucket/o?upload_id=first-tok&upload_id=second-tok"},
+        ResumableSessionFormatCase{
+            "GrpcResourceId",
+            "projects/_/buckets/myBucket/tokens/grpc-tok-123"},
+        ResumableSessionFormatCase{"ShortToken", "ab12"},
+        ResumableSessionFormatCase{"Empty", ""}),
+    [](::testing::TestParamInfo<ResumableSessionFormatCase> const& info) {
+      return std::string{info.param.name};
+    });
+
+struct UploadChunkPayloadFormatCase {
+  std::string_view name;
+  std::uint64_t offset;
+  std::vector<std::string> buffers;
+  bool final_chunk;
+  std::string_view expected_range;
+  std::size_t expected_size;
+};
+
+class UploadChunkPayloadFormatTest
+    : public ::testing::TestWithParam<UploadChunkPayloadFormatCase> {};
+
+/// @test Verify `UploadChunkRequest` stream formatting reports `payload_size`
+/// across empty and multi-buffer payloads.
+TEST_P(UploadChunkPayloadFormatTest, FormatsPayloadSize) {
+  UploadChunkPayloadFormatCase const& param = GetParam();
+  ConstBufferSequence sequence;
+  sequence.reserve(param.buffers.size());
+  for (std::string const& buffer : param.buffers) {
+    sequence.emplace_back(buffer.data(), buffer.size());
+  }
+
+  constexpr std::string_view kSessionUrl =
+      "https://storage.googleapis.com/upload/storage/v1/b/myBucket/"
+      "o?uploadType=resumable&upload_id=xa298sd_sdlkj2";
+  UploadChunkRequest const request =
+      param.final_chunk
+          ? UploadChunkRequest(std::string{kSessionUrl}, param.offset, sequence,
+                               CreateNullHashFunction(), HashValues{})
+          : UploadChunkRequest(std::string{kSessionUrl}, param.offset, sequence,
+                               CreateNullHashFunction());
+
+  std::ostringstream os;
+  os << request;
+  std::ostringstream expected;
+  expected << "UploadChunkRequest={upload_session_url=[censored], range=<"
+           << param.expected_range
+           << ">, known_object_hashes={}, payload_size=" << param.expected_size
+           << "}";
+  EXPECT_THAT(os.str(), Eq(expected.str()));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    PayloadBoundaries, UploadChunkPayloadFormatTest,
+    ::testing::Values(
+        UploadChunkPayloadFormatCase{"EmptyFinalChunk",
+                                     1024,
+                                     {},
+                                     true,
+                                     "Content-Range: bytes */1024",
+                                     0},
+        UploadChunkPayloadFormatCase{"EmptyNonFinalChunk",
+                                     1024,
+                                     {},
+                                     false,
+                                     "Content-Range: bytes */*",
+                                     0},
+        UploadChunkPayloadFormatCase{"SingleEmptyBuffer",
+                                     1024,
+                                     {""},
+                                     false,
+                                     "Content-Range: bytes */*",
+                                     0},
+        UploadChunkPayloadFormatCase{
+            "MultiBufferLarge",
+            0,
+            {"chunk-one-marker" + std::string(200, 'A'),
+             "chunk-two-marker" + std::string(250, 'B')},
+            true,
+            "Content-Range: bytes 0-481/482",
+            482}),
+    [](::testing::TestParamInfo<UploadChunkPayloadFormatCase> const& info) {
+      return std::string{info.param.name};
+    });
+
+/// @test Verify `UseResumableUploadSession` stream formatting for unset and
+/// new-session states.
+TEST(ObjectRequestsTest, ResumableUploadFormatsSessionOption) {
+  UseResumableUploadSession const unset;
+  EXPECT_FALSE(unset.has_value());
+  std::ostringstream unset_os;
+  unset_os << unset;
+  EXPECT_THAT(unset_os.str(), Eq("resumable-upload=<not set>"));
+
+  UseResumableUploadSession const new_session = NewResumableUploadSession();
+  EXPECT_TRUE(new_session.has_value());
+  EXPECT_EQ(new_session.value(), "");
+  std::ostringstream new_os;
+  new_os << new_session;
+  EXPECT_THAT(new_os.str(), Eq("resumable-upload="));
+
+  ResumableUploadRequest request("source-bucket", "source-object");
+  request.set_option(new_session);
+  std::ostringstream request_os;
+  request_os << request;
+  EXPECT_THAT(request_os.str(),
+              Eq("ResumableUploadRequest={bucket_name=source-bucket, "
+                 "object_name=source-object, resumable-upload=, "
+                 "auto-finalize=enabled}"));
 }
 
 }  // namespace
