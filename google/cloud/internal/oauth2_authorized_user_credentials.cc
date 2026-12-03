@@ -15,6 +15,8 @@
 #include "google/cloud/internal/oauth2_authorized_user_credentials.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
+#include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include <nlohmann/json.hpp>
 
 namespace google {
@@ -25,8 +27,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 StatusOr<AuthorizedUserCredentialsInfo> ParseAuthorizedUserCredentials(
     std::string const& content, std::string const& source,
     std::string const& default_token_uri) {
-  auto credentials = nlohmann::json::parse(content, nullptr, false);
-  if (credentials.is_discarded()) {
+  nlohmann::json credentials = nlohmann::json::parse(content, nullptr, false);
+  if (credentials.is_discarded() || !credentials.is_object()) {
     return internal::InvalidArgumentError(
         "Invalid AuthorizedUserCredentials, parsing failed on data from " +
             source,
@@ -52,18 +54,48 @@ StatusOr<AuthorizedUserCredentialsInfo> ParseAuthorizedUserCredentials(
     }
   }
 
-  auto universe_domain = GetUniverseDomainFromCredentialsJson(credentials);
+  StatusOr<std::string> universe_domain =
+      GetUniverseDomainFromCredentialsJson(credentials);
   if (!universe_domain.ok()) return std::move(universe_domain).status();
 
-  return AuthorizedUserCredentialsInfo{
-      credentials.value(client_id_key, ""),
-      credentials.value(client_secret_key, ""),
-      credentials.value(refresh_token_key, ""),
-      // Some credential formats (e.g. gcloud's ADC file) don't contain a
-      // "token_uri" attribute in the JSON object.  In this case, we try using
-      // the default value.
-      credentials.value("token_uri", default_token_uri),
-      *std::move(universe_domain)};
+  std::string token_uri;
+  auto const token_uri_it = credentials.find("token_uri");
+  if (token_uri_it != credentials.end()) {
+    if (!token_uri_it->is_string()) {
+      return internal::InvalidArgumentError(
+          "Invalid AuthorizedUserCredentials, the token_uri field is not a "
+          "string on data loaded from " +
+              source,
+          GCP_ERROR_INFO());
+    }
+    token_uri = token_uri_it->get<std::string>();
+    if (token_uri.empty()) {
+      return internal::InvalidArgumentError(
+          "Invalid AuthorizedUserCredentials, the token_uri field is empty on "
+          "data loaded from " +
+              source,
+          GCP_ERROR_INFO());
+    }
+  } else {
+    if (!absl::EqualsIgnoreCase(*universe_domain,
+                                GoogleDefaultUniverseDomain())) {
+      return internal::InvalidArgumentError(
+          absl::StrCat("Invalid AuthorizedUserCredentials, the token_uri field "
+                       "is missing for non-default universe_domain (",
+                       *universe_domain, ") on data loaded from ", source),
+          GCP_ERROR_INFO());
+    }
+    // Some credential formats (e.g. gcloud's ADC file) don't contain a
+    // "token_uri" attribute in the JSON object. In this case, we use the
+    // default value for the Google Default Universe.
+    token_uri = default_token_uri;
+  }
+
+  return AuthorizedUserCredentialsInfo{credentials.value(client_id_key, ""),
+                                       credentials.value(client_secret_key, ""),
+                                       credentials.value(refresh_token_key, ""),
+                                       std::move(token_uri),
+                                       *std::move(universe_domain)};
 }
 
 StatusOr<AccessToken> ParseAuthorizedUserRefreshResponse(
@@ -110,6 +142,16 @@ StatusOr<AccessToken> AuthorizedUserCredentials::GetToken(
   if (!response.ok()) return std::move(response).status();
   if (IsHttpError(**response)) return AsStatus(std::move(**response));
   return ParseAuthorizedUserRefreshResponse(**response, tp);
+}
+
+StatusOr<std::string> AuthorizedUserCredentials::universe_domain() const {
+  return info_.universe_domain;
+}
+
+StatusOr<std::string> AuthorizedUserCredentials::universe_domain(
+    Options const&) const {
+  // universe_domain is stored locally, so any retry options are unnecessary.
+  return universe_domain();
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

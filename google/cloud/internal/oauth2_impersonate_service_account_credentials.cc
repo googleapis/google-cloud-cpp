@@ -44,6 +44,15 @@ GenerateAccessTokenRequest MakeRequest(
   };
 }
 
+std::shared_ptr<MinimalIamCredentialsRest> MakeStub(
+    google::cloud::internal::ImpersonateServiceAccountConfig const& config,
+    HttpClientFactory client_factory) {
+  std::shared_ptr<Credentials> base =
+      rest_internal::MapCredentials(*config.base_credentials(), client_factory);
+  return MakeMinimalIamCredentialsRestStub(std::move(base), config.options(),
+                                           std::move(client_factory));
+}
+
 bool IsValidHostname(std::string_view host) {
   if (host.empty()) return false;
   for (std::string_view const label : absl::StrSplit(host, '.')) {
@@ -265,9 +274,7 @@ ImpersonateServiceAccountCredentials::ImpersonateServiceAccountCredentials(
     google::cloud::internal::ImpersonateServiceAccountConfig const& config,
     HttpClientFactory client_factory)
     : ImpersonateServiceAccountCredentials(
-          config, MakeMinimalIamCredentialsRestStub(
-                      rest_internal::MapCredentials(*config.base_credentials()),
-                      config.options(), std::move(client_factory))) {}
+          config, MakeStub(config, std::move(client_factory))) {}
 
 ImpersonateServiceAccountCredentials::ImpersonateServiceAccountCredentials(
     google::cloud::internal::ImpersonateServiceAccountConfig const& config,

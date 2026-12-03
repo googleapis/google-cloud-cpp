@@ -17,6 +17,7 @@
 
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/oauth2_credentials.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <string>
@@ -33,12 +34,18 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 class AccessTokenCredentials : public oauth2_internal::Credentials {
  public:
   explicit AccessTokenCredentials(google::cloud::AccessToken access_token);
+  AccessTokenCredentials(google::cloud::AccessToken access_token,
+                         Options options);
 
   StatusOr<AccessToken> GetToken(
       std::chrono::system_clock::time_point tp) override;
 
+  StatusOr<std::string> universe_domain() const override;
+  StatusOr<std::string> universe_domain(Options const& options) const override;
+
  private:
   AccessToken access_token_;
+  Options options_;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

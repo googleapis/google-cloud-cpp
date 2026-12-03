@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_access_token_credentials.h"
+#include "google/cloud/testing_util/status_matchers.h"
+#include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
 #include <chrono>
 
@@ -23,6 +25,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::AccessToken;
+using ::google::cloud::testing_util::IsOkAndHolds;
+using ::google::cloud::testing_util::StatusIs;
+using ::testing::Eq;
+using ::testing::HasSubstr;
 
 TEST(AccessTokenCredentials, Simple) {
   auto const now = std::chrono::system_clock::now();
@@ -31,6 +37,43 @@ TEST(AccessTokenCredentials, Simple) {
   AccessTokenCredentials tested(expected);
   EXPECT_EQ(expected, tested.GetToken(now).value());
   EXPECT_EQ(expected, tested.GetToken(now).value());
+}
+
+TEST(AccessTokenCredentials, UniverseDomainMissingByDefault) {
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now() + std::chrono::minutes(10);
+  AccessTokenCredentials tested(AccessToken{"token1", expiration});
+  EXPECT_THAT(tested.universe_domain(),
+              StatusIs(StatusCode::kNotFound, HasSubstr("universe_domain")));
+  EXPECT_THAT(tested.universe_domain(Options{}),
+              StatusIs(StatusCode::kNotFound, HasSubstr("universe_domain")));
+  // Call-time options do not override the credential's universe domain.
+  EXPECT_THAT(tested.universe_domain(
+                  Options{}.set<internal::UniverseDomainOption>("ignored.net")),
+              StatusIs(StatusCode::kNotFound, HasSubstr("universe_domain")));
+}
+
+TEST(AccessTokenCredentials, UniverseDomainFromOptions) {
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now() + std::chrono::minutes(10);
+  AccessTokenCredentials tested(
+      AccessToken{"token1", expiration},
+      Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(tested.universe_domain(), IsOkAndHolds(Eq("my-ud.net")));
+  EXPECT_THAT(tested.universe_domain(Options{}), IsOkAndHolds(Eq("my-ud.net")));
+}
+
+TEST(AccessTokenCredentials, UniverseDomainEmptyOptionError) {
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now() + std::chrono::minutes(10);
+  AccessTokenCredentials tested(
+      AccessToken{"token1", expiration},
+      Options{}.set<internal::UniverseDomainOption>(""));
+  EXPECT_THAT(tested.universe_domain(), StatusIs(StatusCode::kInvalidArgument,
+                                                 HasSubstr("cannot be empty")));
+  EXPECT_THAT(
+      tested.universe_domain(Options{}),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
 }
 
 }  // namespace
