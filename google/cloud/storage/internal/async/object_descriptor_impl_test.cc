@@ -22,12 +22,14 @@
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/internal/async/default_options.h"
+#include "google/cloud/storage/internal/async/open_object.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
+#include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/match.h"
@@ -5189,6 +5191,308 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
 
   tested.reset();
   read1.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, IdleStreamDoesNotArmDownloadStallTimeout) {
+  AsyncSequencer<bool> sequencer;
+  std::atomic<int> timer_calls{0};
+  int cancel_calls = 0;
+
+  auto mock_cq =
+      std::make_shared<google::cloud::testing_util::MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillRepeatedly([&sequencer, &timer_calls](auto) {
+        ++timer_calls;
+        return sequencer.PushBack("Timer").then(
+            [](future<bool> f)
+                -> StatusOr<std::chrono::system_clock::time_point> {
+              if (!f.get()) {
+                return internal::CancelledError("test-only", GCP_ERROR_INFO());
+              }
+              return std::chrono::system_clock::now();
+            });
+      });
+
+  google::storage::v2::BidiReadObjectResponse first_response;
+  first_response.mutable_metadata()->set_bucket("projects/_/buckets/b");
+  first_response.mutable_metadata()->set_name("obj");
+  first_response.mutable_metadata()->set_size(1024);
+  first_response.mutable_read_handle()->set_handle("h1");
+
+  google::cloud::storage::testing::MockStorageStub stub;
+  EXPECT_CALL(stub, AsyncBidiReadObject)
+      .WillOnce([&sequencer, &cancel_calls, first_response] {
+        auto stream = std::make_unique<MockStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
+          return sequencer.PushBack("Start").then(
+              [](future<bool> f) { return f.get(); });
+        });
+        EXPECT_CALL(*stream, Write).WillOnce([&sequencer] {
+          return sequencer.PushBack("Write").then(
+              [](future<bool> f) { return f.get(); });
+        });
+        EXPECT_CALL(*stream, Read)
+            .WillOnce([&sequencer, first_response] {
+              return sequencer.PushBack("InitialRead")
+                  .then([first_response](future<bool>) {
+                    return std::make_optional(first_response);
+                  });
+            })
+            .WillOnce([&sequencer] {
+              return sequencer.PushBack("IdleRead").then([](future<bool>) {
+                return std::optional<Response>{};
+              });
+            });
+        EXPECT_CALL(*stream, Cancel).WillOnce([&cancel_calls] {
+          ++cancel_calls;
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(
+              internal::CancelledError("cancelled", GCP_ERROR_INFO()));
+        });
+        return std::unique_ptr<OpenStream::StreamingRpc>(std::move(stream));
+      });
+
+  CompletionQueue cq(mock_cq);
+  Options options;
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(5));
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+
+  google::storage::v2::BidiReadObjectRequest open_req;
+  open_req.mutable_read_object_spec()->set_bucket("projects/_/buckets/b");
+  open_req.mutable_read_object_spec()->set_object("obj");
+
+  auto open_op = std::make_shared<OpenObject>(
+      stub, cq, std::make_shared<grpc::ClientContext>(),
+      internal::MakeImmutableOptions(options), open_req);
+  future<StatusOr<OpenStreamResult>> open_future = open_op->Call();
+
+  auto [t1, n1] = sequencer.PopFrontWithName();
+  EXPECT_EQ(n1, "Timer");
+  auto [start, ns] = sequencer.PopFrontWithName();
+  EXPECT_EQ(ns, "Start");
+  start.set_value(true);
+  t1.set_value(false);
+
+  auto [t2, n2] = sequencer.PopFrontWithName();
+  EXPECT_EQ(n2, "Timer");
+  auto [write, nw] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nw, "Write");
+  write.set_value(true);
+  t2.set_value(false);
+
+  auto [t3, n3] = sequencer.PopFrontWithName();
+  EXPECT_EQ(n3, "Timer");
+  auto [init_read, nr] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nr, "InitialRead");
+  init_read.set_value(true);
+  t3.set_value(false);
+
+  StatusOr<OpenStreamResult> opened = open_future.get();
+  ASSERT_STATUS_OK(opened);
+  EXPECT_EQ(timer_calls.load(), 3);
+
+  ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(Request)> factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(), open_req.read_object_spec(),
+      std::move(opened->stream), options);
+  tested->Start(std::move(opened->first_response));
+
+  // The descriptor has no active read ranges; the parked idle Read() must NOT
+  // arm a DownloadStallTimeout timer (otherwise idle streams are killed after
+  // DownloadStallTimeoutOption).
+  EXPECT_EQ(timer_calls.load(), 3);
+  auto [idle_read, nir] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nir, "IdleRead");
+  EXPECT_EQ(cancel_calls, 0);
+
+  tested->Cancel();
+  idle_read.set_value(false);
+  while (!sequencer.empty()) sequencer.PopFront().set_value(false);
+}
+
+TEST(ObjectDescriptorImpl, ActiveReadArmsStallTimeoutAndIdleDisarmsIt) {
+  AsyncSequencer<bool> sequencer;
+  std::atomic<int> timer_calls{0};
+  int cancel_calls = 0;
+
+  auto mock_cq =
+      std::make_shared<google::cloud::testing_util::MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillRepeatedly([&sequencer, &timer_calls](auto) {
+        ++timer_calls;
+        return sequencer.PushBack("Timer").then(
+            [](future<bool> f)
+                -> StatusOr<std::chrono::system_clock::time_point> {
+              if (!f.get()) {
+                return internal::CancelledError("test-only", GCP_ERROR_INFO());
+              }
+              return std::chrono::system_clock::now();
+            });
+      });
+
+  google::storage::v2::BidiReadObjectResponse first_response;
+  first_response.mutable_metadata()->set_bucket("projects/_/buckets/b");
+  first_response.mutable_metadata()->set_name("obj");
+  first_response.mutable_metadata()->set_size(1024);
+  first_response.mutable_read_handle()->set_handle("h1");
+
+  google::storage::v2::BidiReadObjectResponse range1_response;
+  auto* range_data = range1_response.add_object_data_ranges();
+  range_data->mutable_read_range()->set_read_id(1);
+  range_data->mutable_read_range()->set_read_offset(0);
+  range_data->mutable_read_range()->set_read_length(5);
+  range_data->mutable_checksummed_data()->set_content("hello");
+  range_data->set_range_end(true);
+
+  google::cloud::storage::testing::MockStorageStub stub;
+  EXPECT_CALL(stub, AsyncBidiReadObject)
+      .WillOnce([&sequencer, &cancel_calls, first_response, range1_response] {
+        auto stream = std::make_unique<MockStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
+          return sequencer.PushBack("Start").then(
+              [](future<bool> f) { return f.get(); });
+        });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce([&sequencer] {
+              return sequencer.PushBack("OpenWrite").then([](future<bool> f) {
+                return f.get();
+              });
+            })
+            .WillOnce([&sequencer] {
+              return sequencer.PushBack("Range1Write").then([](future<bool> f) {
+                return f.get();
+              });
+            })
+            .WillOnce([&sequencer] {
+              return sequencer.PushBack("Range2Write").then([](future<bool> f) {
+                return f.get();
+              });
+            });
+        EXPECT_CALL(*stream, Read)
+            .WillOnce([&sequencer, first_response] {
+              return sequencer.PushBack("InitialRead")
+                  .then([first_response](future<bool>) {
+                    return std::make_optional(first_response);
+                  });
+            })
+            .WillOnce([&sequencer, range1_response] {
+              return sequencer.PushBack("Read1").then(
+                  [range1_response](future<bool>) {
+                    return std::make_optional(range1_response);
+                  });
+            })
+            .WillOnce([&sequencer] {
+              return sequencer.PushBack("Read2").then(
+                  [](future<bool>) { return std::optional<Response>{}; });
+            });
+        EXPECT_CALL(*stream, Cancel).WillOnce([&cancel_calls] {
+          ++cancel_calls;
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(
+              internal::CancelledError("stall-timeout", GCP_ERROR_INFO()));
+        });
+        return std::unique_ptr<OpenStream::StreamingRpc>(std::move(stream));
+      });
+
+  CompletionQueue cq(mock_cq);
+  Options options;
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(5));
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+
+  google::storage::v2::BidiReadObjectRequest open_req;
+  open_req.mutable_read_object_spec()->set_bucket("projects/_/buckets/b");
+  open_req.mutable_read_object_spec()->set_object("obj");
+
+  auto open_op = std::make_shared<OpenObject>(
+      stub, cq, std::make_shared<grpc::ClientContext>(),
+      internal::MakeImmutableOptions(options), open_req);
+  future<StatusOr<OpenStreamResult>> open_future = open_op->Call();
+
+  auto [t1, n1] = sequencer.PopFrontWithName();
+  EXPECT_EQ(n1, "Timer");
+  auto [start, ns] = sequencer.PopFrontWithName();
+  EXPECT_EQ(ns, "Start");
+  start.set_value(true);
+  t1.set_value(false);
+
+  auto [t2, n2] = sequencer.PopFrontWithName();
+  EXPECT_EQ(n2, "Timer");
+  auto [open_write, now] = sequencer.PopFrontWithName();
+  EXPECT_EQ(now, "OpenWrite");
+  open_write.set_value(true);
+  t2.set_value(false);
+
+  auto [t3, n3] = sequencer.PopFrontWithName();
+  EXPECT_EQ(n3, "Timer");
+  auto [init_read, nir] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nir, "InitialRead");
+  init_read.set_value(true);
+  t3.set_value(false);
+
+  StatusOr<OpenStreamResult> opened = open_future.get();
+  ASSERT_STATUS_OK(opened);
+  EXPECT_EQ(timer_calls.load(), 3);
+
+  ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(Request)> factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(), open_req.read_object_spec(),
+      std::move(opened->stream), options);
+  tested->Start(std::move(opened->first_response));
+
+  // Idle parked Read1 must not arm any timer.
+  EXPECT_EQ(timer_calls.load(), 3);
+  auto [read1, nr1] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nr1, "Read1");
+
+  // Starting an active range read must arm both the Write timer and the Read
+  // stall timer on the already-parked Read1.
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 5});
+  auto [wt1, nwt1] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nwt1, "Timer");
+  auto [rw1, nrw1] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nrw1, "Range1Write");
+  auto [rt1, nrt1] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nrt1, "Timer");
+  EXPECT_EQ(timer_calls.load(), 5);
+
+  rw1.set_value(true);
+  wt1.set_value(false);
+
+  // Deliver range1 completion; the descriptor returns to idle and parks Read2
+  // with NO new stall timer.
+  read1.set_value(true);
+  rt1.set_value(false);
+  auto [read2, nr2] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nr2, "Read2");
+  EXPECT_EQ(timer_calls.load(), 5);
+  EXPECT_EQ(cancel_calls, 0);
+
+  // Starting range2 arms a fresh stall timer on Read2; letting it expire must
+  // cancel the stalled stream.
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({10, 5});
+  auto [wt2, nwt2] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nwt2, "Timer");
+  auto [rw2, nrw2] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nrw2, "Range2Write");
+  auto [rt2, nrt2] = sequencer.PopFrontWithName();
+  EXPECT_EQ(nrt2, "Timer");
+  EXPECT_EQ(timer_calls.load(), 7);
+
+  rw2.set_value(true);
+  wt2.set_value(false);
+  rt2.set_value(true);
+  EXPECT_EQ(cancel_calls, 1);
+
+  read2.set_value(false);
+  while (!sequencer.empty()) sequencer.PopFront().set_value(false);
 }
 
 }  // namespace

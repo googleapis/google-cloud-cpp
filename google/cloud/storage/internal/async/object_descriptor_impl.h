@@ -56,6 +56,10 @@ struct ReadStream : public storage_internal::StreamBase {
   bool write_pending = false;
   bool read_pending = false;
   bool resuming = false;
+  // Monotonic sequence number for `OpenStream::SetReadActive` notifications so
+  // out-of-order calls after releasing `ObjectDescriptorImpl::mu_` cannot
+  // overwrite newer activity state. Guarded by the descriptor's `mu_`.
+  std::uint64_t read_activity_seq = 0;
   // Consecutive resume attempts for *this* stream, used only for diagnostics.
   // Guarded by the descriptor's `mu_`.
   //

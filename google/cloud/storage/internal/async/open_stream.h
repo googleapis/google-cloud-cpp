@@ -16,11 +16,14 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_OPEN_STREAM_H
 
 #include "google/cloud/async_streaming_read_write_rpc.h"
+#include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -62,6 +65,8 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
   using ReadType = std::optional<google::storage::v2::BidiReadObjectResponse>;
 
   explicit OpenStream(std::unique_ptr<StreamingRpc> rpc);
+  OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
+             std::chrono::milliseconds read_timeout);
 
   /// Cancels the stream and calls `Finish()` once pending operations drain.
   void Cancel();
@@ -72,11 +77,29 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
   /// pending operations drain); subsequent calls return `{}`.
   future<Status> Finish();
 
+  /**
+   * Controls whether in-flight and subsequent `Read()` operations arm the read
+   * stall watchdog timer.
+   *
+   * When @p active is `false`, `Read()` may remain parked on an idle stream
+   * without timing out (and any armed read timer is cancelled). When @p active
+   * transitions to `true` while a `Read()` is already in flight, a fresh read
+   * stall timer is armed immediately.
+   */
+  void SetReadActive(bool active);
+  /// Same as `SetReadActive(bool)`, ignoring out-of-order updates whose
+  /// @p sequence is less than or equal to the last applied sequence number.
+  void SetReadActive(bool active, std::uint64_t sequence);
+
  private:
+  bool HasReadTimeout() const;
   bool BeginOp();
   /// Decrements `pending_ops_`, starts any deferred `Finish()` at 0,
   /// and returns whether `Cancel()` has been called.
   bool EndOp();
+  void SetReadActiveLocked(bool active, future<void>& old_timer,
+                           bool& should_arm, std::uint64_t& epoch);
+  void ArmReadTimer(std::uint64_t epoch);
 
   std::mutex mu_;
   /// Active `Start()`, `Write()`, `Read()`, and `Cancel()` calls blocking
@@ -85,8 +108,17 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
   bool cancel_ = false;
   bool finish_issued_ = false;
   bool finish_deferred_ = false;
+  /// Starts `true` so the initial stream-open handshake `Read()` is guarded by
+  /// `read_timeout_`.
+  bool read_active_ = true;
+  bool read_in_flight_ = false;
+  std::uint64_t read_epoch_ = 0;
+  std::uint64_t read_activity_seq_ = 0;
+  future<void> read_timer_;
   promise<Status> finish_promise_{null_promise_t{}};
   future<Status> finish_;
+  std::optional<CompletionQueue> cq_;
+  std::chrono::milliseconds read_timeout_{0};
   std::unique_ptr<StreamingRpc> rpc_;
 };
 
