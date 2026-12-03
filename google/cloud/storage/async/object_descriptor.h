@@ -44,8 +44,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *
  * Cancelled reads complete on the client's completion queue, like any other
  * read. If that queue has already been shut down (for example, via
- * `CompletionQueue::Shutdown()` or because the owning `AsyncClient` was
- * destroyed), they complete on the thread that destroys the descriptor.
+ * `CompletionQueue::Shutdown()`), they complete on the thread that destroys
+ * the descriptor.
  */
 class ObjectDescriptor {
  public:
