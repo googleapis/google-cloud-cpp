@@ -27,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -51,6 +52,59 @@ using ResourceFilterDataFn = std::function<bool(
 struct ResourceFilterDataFnOption {
   using Type = std::set<std::string>;
 };
+
+/// How Cloud Monitoring metrics export should be configured for a client.
+enum class MetricsExportMode {
+  /// Skip metrics export.
+  kDisabled,
+  /// Export metrics without host-detected monitored resource attributes.
+  kWithoutHostResource,
+  /// Export metrics using host-detected monitored resource attributes.
+  kWithHostResource,
+};
+
+/**
+ * Determines the `MetricsExportMode` for the resolved client @p options.
+ *
+ * Cloud Monitoring export targets the Monitoring service in the client's
+ * universe domain using the client's credentials, so export is enabled only
+ * when @p options are compatible with that target:
+ *
+ * - The effective universe domain (`GOOGLE_CLOUD_UNIVERSE_DOMAIN` if set and
+ *   non-empty, else `UniverseDomainOption`, else `"googleapis.com"`) must be
+ *   non-empty.
+ * - The client's `EndpointOption` must be a `google-c2p` target or
+ *   `host[:port]` whose host is a dot-delimited subdomain of the effective
+ *   universe domain.
+ * - The client must not use `MakeInsecureCredentials()`,
+ *   `MakeApiKeyCredentials()`, or `MakeGDCHServiceAccountCredentials()`.
+ * - If the credentials specify a universe domain (e.g. service account,
+ *   external account, authorized user, ADC file, or impersonated base
+ *   credentials), it must match the effective universe domain; if it cannot be
+ *   determined, export is disabled.
+ *
+ * Returns `kWithHostResource` when the client uses metadata-server credentials,
+ * and `kWithoutHostResource` for other supported credentials. Logs the reason
+ * at `INFO` when returning `kDisabled`.
+ */
+MetricsExportMode DetectMetricsExportMode(Options const& options);
+
+/**
+ * Returns allowlisted Cloud Monitoring exporter connection options derived
+ * from resolved client @p options.
+ *
+ * Propagates only the client's credentials, CA certificates file, proxy, and
+ * universe domain options. Preserves `private.<ud>` and `restricted.<ud>` VIP
+ * endpoints (stripping any `google-c2p:///` prefix), and leaves
+ * `EndpointOption` and `AuthorityOption` unset otherwise so
+ * `MakeMetricServiceConnection()` targets `monitoring.<ud>`.
+ *
+ * @param options the client's resolved options.
+ * @param canonical_service the client's canonical service subdomain prefix
+ *     (for example, `"bigtable"` or `"storage"`).
+ */
+Options MetricsExporterConnectionOptions(Options const& options,
+                                         std::string_view canonical_service);
 
 class MonitoringExporter final
     : public opentelemetry::sdk::metrics::PushMetricExporter {

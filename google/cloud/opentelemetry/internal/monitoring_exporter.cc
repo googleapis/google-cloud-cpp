@@ -15,17 +15,185 @@
 #include "google/cloud/opentelemetry/internal/monitoring_exporter.h"
 #include "google/cloud/monitoring/v3/metric_connection.h"
 #include "google/cloud/opentelemetry/internal/time_series.h"
+#include "google/cloud/common_options.h"
+#include "google/cloud/credentials.h"
+#include "google/cloud/grpc_options.h"
+#include "google/cloud/internal/credentials_impl.h"
+#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/noexcept_action.h"
+#include "google/cloud/internal/oauth2_universe_domain.h"
+#include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/log.h"
 #include "google/cloud/project.h"
+#include "google/cloud/status_or.h"
+#include "google/cloud/universe_domain_options.h"
+#include "absl/strings/ascii.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
 namespace otel_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
+
+constexpr std::string_view kC2pPrefix = "google-c2p:///";
+constexpr std::string_view kC2pExperimentalPrefix =
+    "google-c2p-experimental:///";
+
+template <typename Option>
+void Forward(Options const& from, Options& to) {
+  if (from.has<Option>()) to.set<Option>(from.get<Option>());
+}
+
+// Returns true if @p host is a DNS name: non-empty labels of letters, digits
+// and `-`, separated by `.`.
+bool IsHostName(std::string_view host) {
+  for (std::string_view const label : absl::StrSplit(host, '.')) {
+    if (label.empty()) return false;
+    for (unsigned char const c : label) {
+      if (!absl::ascii_isalnum(c) && c != '-') return false;
+    }
+  }
+  return true;
+}
+
+// Extracts the DNS host from supported gRPC targets (`google-c2p` targets and
+// scheme-less `host` or `host:port` endpoints). Returns an empty view for
+// other gRPC target formats (such as `unix:` or `dns:` URIs, IPv6 literals,
+// or targets with paths).
+std::string_view EndpointHost(std::string_view endpoint) {
+  for (std::string_view const prefix : {kC2pPrefix, kC2pExperimentalPrefix}) {
+    if (absl::StartsWith(endpoint, prefix)) {
+      std::string_view const rest = endpoint.substr(prefix.size());
+      endpoint = rest.substr(0, rest.find('?'));
+      break;
+    }
+  }
+  std::string_view::size_type const colon = endpoint.find(':');
+  std::string_view const host = endpoint.substr(0, colon);
+  if (colon != std::string_view::npos) {
+    std::string_view const port = endpoint.substr(colon + 1);
+    bool const is_port =
+        !port.empty() &&
+        std::all_of(port.begin(), port.end(),
+                    [](unsigned char c) { return absl::ascii_isdigit(c); });
+    if (!is_port) return {};
+  }
+  if (!IsHostName(host)) return {};
+  return host;
+}
+
+struct CredentialsSummary {
+  bool insecure = false;
+  bool unsupported = false;
+  bool from_host = false;
+  // False when a credential source carries a universe domain that could not
+  // be read or parsed.
+  bool universe_domain_known = true;
+  std::optional<std::string> universe_domain;
+};
+
+CredentialsSummary Summarize(Credentials const& credentials) {
+  struct Visitor : public internal::CredentialsVisitor {
+    CredentialsSummary summary;
+
+    void UniverseDomainUnknown() { summary.universe_domain_known = false; }
+
+    void FromCredentialsFile(std::string const& contents) {
+      nlohmann::json const json =
+          nlohmann::json::parse(contents, nullptr, false);
+      // `GetUniverseDomainFromCredentialsJson()` expects a JSON object. It
+      // reads anything else as a file without the field, that is, as a file
+      // for the default universe.
+      if (!json.is_object()) return UniverseDomainUnknown();
+      StatusOr<std::string> universe_domain =
+          oauth2_internal::GetUniverseDomainFromCredentialsJson(json);
+      if (!universe_domain) return UniverseDomainUnknown();
+      summary.universe_domain = *std::move(universe_domain);
+    }
+
+    void visit(internal::ErrorCredentialsConfig const&) override {}
+    void visit(internal::InsecureCredentialsConfig const&) override {
+      summary.insecure = true;
+    }
+    void visit(internal::GoogleDefaultCredentialsConfig const&) override {
+      StatusOr<internal::AdcLookup> adc =
+          internal::LookupApplicationDefaultCredentials();
+      if (!adc) return UniverseDomainUnknown();
+      switch (adc->source) {
+        case internal::AdcSource::kNone:
+          summary.from_host = true;
+          return;
+        case internal::AdcSource::kServiceAccount:
+        case internal::AdcSource::kAuthorizedUser:
+        case internal::AdcSource::kExternalAccount:
+          return FromCredentialsFile(*adc->contents);
+        case internal::AdcSource::kNotJsonObject:
+        case internal::AdcSource::kUnsupportedType:
+          // gRPC's Google Default credentials do not accept these files, so
+          // this library cannot tell which credentials the channel uses.
+          return UniverseDomainUnknown();
+      }
+    }
+    void visit(internal::AccessTokenConfig const&) override {}
+    void visit(internal::ImpersonateServiceAccountConfig const& cfg) override {
+      // Impersonated credentials are obtained with the base credentials, so
+      // the base credentials decide which universe they are for, and whether
+      // they come from the host.
+      std::shared_ptr<Credentials> const base = cfg.base_credentials();
+      if (!base) return UniverseDomainUnknown();
+      internal::CredentialsVisitor::dispatch(*base, *this);
+    }
+    void visit(internal::ServiceAccountConfig const& cfg) override {
+      if (cfg.json_object().has_value()) {
+        return FromCredentialsFile(*cfg.json_object());
+      }
+      // A file that cannot be read yields an empty string, which is not a
+      // JSON object.
+      std::ifstream is(cfg.file_path().value_or(""));
+      FromCredentialsFile(std::string{std::istreambuf_iterator<char>{is}, {}});
+    }
+    void visit(internal::ExternalAccountConfig const& cfg) override {
+      FromCredentialsFile(cfg.json_object());
+    }
+    void visit(internal::ApiKeyConfig const&) override {
+      summary.unsupported = true;
+    }
+    void visit(internal::ComputeEngineCredentialsConfig const&) override {
+      summary.from_host = true;
+    }
+    void visit(internal::AuthorizedUserConfig const& cfg) override {
+      FromCredentialsFile(cfg.json_object());
+    }
+    void visit(internal::GDCHServiceAccountConfig const&) override {
+      summary.unsupported = true;
+    }
+  };
+
+  Visitor visitor;
+  internal::CredentialsVisitor::dispatch(credentials, visitor);
+  return visitor.summary;
+}
+
+std::string EffectiveUniverseDomain(Options const& options) {
+  std::optional<std::string> ud_env =
+      internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (ud_env && !ud_env->empty()) return *std::move(ud_env);
+  if (options.has<internal::UniverseDomainOption>()) {
+    return options.get<internal::UniverseDomainOption>();
+  }
+  return oauth2_internal::GoogleDefaultUniverseDomain();
+}
 
 std::string FormatProjectFullName(std::string const& project) {
   return absl::StrCat("projects/", project);
@@ -69,6 +237,86 @@ otel_internal::MonitoredResourceFromDataFn MakeDynamicResourceFn(
 }
 
 }  // namespace
+
+MetricsExportMode DetectMetricsExportMode(Options const& options) {
+  std::string const universe_domain = EffectiveUniverseDomain(options);
+  if (universe_domain.empty()) {
+    GCP_LOG(INFO) << "Cloud Monitoring metrics export is disabled: the"
+                     " universe domain is empty";
+    return MetricsExportMode::kDisabled;
+  }
+  std::string_view const host = EndpointHost(options.get<EndpointOption>());
+  // Require a dot-delimited subdomain of `universe_domain` (for example,
+  // `bigtable.googleapis.com` or `storage.googleapis.com` in
+  // `googleapis.com`).
+  if (!absl::EndsWithIgnoreCase(host, absl::StrCat(".", universe_domain))) {
+    GCP_LOG(INFO) << "Cloud Monitoring metrics export is disabled: the"
+                     " endpoint is not in the universe domain, endpoint_host="
+                  << (host.empty() ? "(unrecognized)" : host)
+                  << ", universe_domain=" << universe_domain;
+    return MetricsExportMode::kDisabled;
+  }
+
+  std::shared_ptr<Credentials> const& credentials =
+      options.get<UnifiedCredentialsOption>();
+  // Only `GrpcCredentialOption` is set. gRPC channel credentials are opaque,
+  // so nothing ties them to the host.
+  if (!credentials) return MetricsExportMode::kWithoutHostResource;
+  CredentialsSummary const summary = Summarize(*credentials);
+  if (summary.insecure) {
+    GCP_LOG(INFO) << "Cloud Monitoring metrics export is disabled: the client"
+                     " uses insecure credentials";
+    return MetricsExportMode::kDisabled;
+  }
+  if (summary.unsupported) {
+    GCP_LOG(INFO) << "Cloud Monitoring metrics export is disabled: the client"
+                     " uses unsupported credentials";
+    return MetricsExportMode::kDisabled;
+  }
+  if (!summary.universe_domain_known) {
+    GCP_LOG(INFO) << "Cloud Monitoring metrics export is disabled: cannot"
+                     " determine the universe domain of the credentials,"
+                     " universe_domain="
+                  << universe_domain;
+    return MetricsExportMode::kDisabled;
+  }
+  if (summary.universe_domain.has_value() &&
+      !absl::EqualsIgnoreCase(*summary.universe_domain, universe_domain)) {
+    GCP_LOG(INFO)
+        << "Cloud Monitoring metrics export is disabled: the credentials are"
+           " for another universe domain, credentials_universe_domain="
+        << *summary.universe_domain << ", universe_domain=" << universe_domain;
+    return MetricsExportMode::kDisabled;
+  }
+  return summary.from_host ? MetricsExportMode::kWithHostResource
+                           : MetricsExportMode::kWithoutHostResource;
+}
+
+Options MetricsExporterConnectionOptions(Options const& options,
+                                         std::string_view canonical_service) {
+  Options result;
+  Forward<UnifiedCredentialsOption>(options, result);
+  Forward<GrpcCredentialOption>(options, result);
+  Forward<CARootsFilePathOption>(options, result);
+  Forward<ProxyOption>(options, result);
+  std::string ud = oauth2_internal::GoogleDefaultUniverseDomain();
+  if (options.has<internal::UniverseDomainOption>()) {
+    ud = options.get<internal::UniverseDomainOption>();
+    result.set<internal::UniverseDomainOption>(ud);
+  }
+  if (!options.has<EndpointOption>()) return result;
+  std::string const ep_canonical = absl::StrCat(canonical_service, ".", ud);
+  std::string const ep_private = absl::StrCat("private.", ud);
+  std::string const ep_restricted = absl::StrCat("restricted.", ud);
+  std::string const& ep = options.get<EndpointOption>();
+  auto matches = [&ep](std::string const& candidate) {
+    return ep == candidate || ep == absl::StrCat(kC2pPrefix, candidate);
+  };
+  if (matches(ep_canonical)) return result;
+  if (matches(ep_private)) result.set<EndpointOption>(ep_private);
+  if (matches(ep_restricted)) result.set<EndpointOption>(ep_restricted);
+  return result;
+}
 
 MonitoringExporter::MonitoringExporter(
     std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,

@@ -109,7 +109,16 @@ Options DefaultInstanceAdminOptions(Options opts);
 Options DefaultTableAdminOptions(Options opts);
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-Options MetricsExporterConnectionOptions(Options options);
+/**
+ * Returns true if the resolved Bigtable @p options are compatible with
+ * exporting metrics to Cloud Monitoring.
+ *
+ * Delegates endpoint-vs-universe and credential validation to
+ * `otel_internal::DetectMetricsExportMode()`.
+ */
+bool ShouldExportMetrics(Options const& options);
+
+Options MetricsExporterConnectionOptions(Options const& options);
 #endif
 
 }  // namespace internal

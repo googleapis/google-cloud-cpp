@@ -70,7 +70,8 @@ MakeOperationContextFactory(
     std::vector<bigtable::InstanceResource> const& instances) {
   (void)instances;
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-  if (options.get<bigtable::EnableMetricsOption>()) {
+  if (options.get<bigtable::EnableMetricsOption>() &&
+      bigtable::internal::ShouldExportMetrics(options)) {
     std::shared_ptr<monitoring_v3::MetricServiceConnection> const
         metric_service_connection = monitoring_v3::MakeMetricServiceConnection(
             bigtable::internal::MetricsExporterConnectionOptions(options));

@@ -22,6 +22,7 @@
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/universe_domain_options.h"
 #include "rpc_retry_policy.h"
 #include <gmock/gmock.h>
@@ -36,10 +37,16 @@ namespace {
 using ms = std::chrono::milliseconds;
 using ::google::cloud::testing_util::DisableTracing;
 using ::google::cloud::testing_util::EnableTracing;
+using ::google::cloud::testing_util::ScopedEnvironment;
+using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::SpanNamed;
+using ::testing::AllOf;
 using ::testing::Contains;
+using ::testing::Each;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
+using ::testing::Not;
 
 Options TestOptions() {
   return Options{}
@@ -222,6 +229,114 @@ TEST(MakeDataConnection, DirectPathInitializationModeSpeculative) {
   options.unset<EndpointOption>();
   auto conn = MakeDataConnection({instance_a}, std::move(options));
   EXPECT_NE(conn, nullptr);
+}
+
+TEST(MakeDataConnection, MetricsDisabledForTpcEndpointWithoutUniverseDomain) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
+
+  std::shared_ptr<Credentials> const access_token = MakeAccessTokenCredentials(
+      "test-only-invalid",
+      std::chrono::system_clock::now() + std::chrono::minutes(15));
+
+  {
+    ScopedLog log;
+    std::shared_ptr<DataConnection> conn =
+        MakeDataConnection(TestOptions()
+                               .set<EnableMetricsOption>(true)
+                               .set<EndpointOption>("bigtable.tpc.invalid")
+                               .set<UnifiedCredentialsOption>(access_token));
+    ASSERT_THAT(conn, testing::NotNull());
+    EXPECT_THAT(log.ExtractLines(),
+                Contains(AllOf(HasSubstr("metrics export is disabled"),
+                               HasSubstr("endpoint_host=bigtable.tpc.invalid,"),
+                               HasSubstr("universe_domain=googleapis.com"))));
+  }
+  {
+    ScopedLog log;
+    Options opts =
+        TestOptions()
+            .set<EnableMetricsOption>(true)
+            .set<EndpointOption>("bigtable.tpc.invalid")
+            .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials());
+    opts.unset<UnifiedCredentialsOption>();
+    std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
+    ASSERT_THAT(conn, testing::NotNull());
+    EXPECT_THAT(log.ExtractLines(),
+                Contains(AllOf(HasSubstr("metrics export is disabled"),
+                               HasSubstr("endpoint_host=bigtable.tpc.invalid,"),
+                               HasSubstr("universe_domain=googleapis.com"))));
+  }
+}
+
+TEST(MakeDataConnection, MetricsDisabledForMismatchedCredentialsUniverse) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
+
+  constexpr char kTpcSaJson[] = R"json({
+    "type": "service_account",
+    "project_id": "test-only-project",
+    "private_key_id": "test-only-key-id",
+    "private_key": "test-only-key",
+    "client_email": "sa@test-only-project.iam.gserviceaccount.com",
+    "client_id": "test-only-client-id",
+    "auth_uri": "https://accounts.tpc.invalid/o/oauth2/auth",
+    "token_uri": "https://accounts.tpc.invalid/o/oauth2/token",
+    "universe_domain": "tpc.invalid"
+  })json";
+
+  ScopedLog log;
+  Options opts = TestOptions()
+                     .set<EnableMetricsOption>(true)
+                     .set<UnifiedCredentialsOption>(
+                         MakeServiceAccountCredentials(kTpcSaJson));
+  opts.unset<EndpointOption>();
+  std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
+  ASSERT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(
+      log.ExtractLines(),
+      Contains(AllOf(HasSubstr("metrics export is disabled"),
+                     HasSubstr("credentials_universe_domain=tpc.invalid"),
+                     HasSubstr("universe_domain=googleapis.com"))));
+}
+
+TEST(MakeDataConnection, MetricsEnabledForProperlyConfiguredTpc) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
+
+  constexpr char kTpcSaJson[] = R"json({
+    "type": "service_account",
+    "project_id": "test-only-project",
+    "private_key_id": "test-only-key-id",
+    "private_key": "test-only-key",
+    "client_email": "sa@test-only-project.iam.gserviceaccount.com",
+    "client_id": "test-only-client-id",
+    "auth_uri": "https://accounts.tpc.invalid/o/oauth2/auth",
+    "token_uri": "https://accounts.tpc.invalid/o/oauth2/token",
+    "universe_domain": "tpc.invalid"
+  })json";
+
+  ScopedLog log;
+  Options opts =
+      TestOptions()
+          .set<EnableMetricsOption>(true)
+          .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
+          .set<UnifiedCredentialsOption>(
+              MakeServiceAccountCredentials(kTpcSaJson));
+  opts.unset<EndpointOption>();
+  std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
+  ASSERT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(log.ExtractLines(),
+              Each(Not(HasSubstr("metrics export is disabled"))));
 }
 #endif
 
