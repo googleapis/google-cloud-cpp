@@ -740,8 +740,7 @@ TEST_F(AsyncBulkApplyTest, RetryInfoHeededNonIdempotent) {
 }
 
 TEST_F(AsyncBulkApplyTest, RetryInfoIgnoredNonIdempotent) {
-  auto const throttled = Status(StatusCode::kResourceExhausted, "try again");
-  std::vector<bigtable::FailedMutation> expected = {{throttled, 0}};
+  std::vector<bigtable::FailedMutation> expected = {{TransientError(), 0}};
   bigtable::BulkMutation mut(NonIdempotentMutation("r0"));
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
@@ -772,7 +771,7 @@ TEST_F(AsyncBulkApplyTest, RetryInfoIgnoredNonIdempotent) {
           return make_ready_future(false);
         });
         EXPECT_CALL(*stream, Finish).WillOnce([] {
-          auto status = Status(StatusCode::kResourceExhausted, "try again");
+          Status status = TransientError();
           internal::SetRetryInfo(status, internal::RetryInfo{ms(10)});
           return make_ready_future(status);
         });
