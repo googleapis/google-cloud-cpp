@@ -808,12 +808,14 @@ TEST(BigtableStubFactory,
      RandomTwoLeastUsedPrimingAppliesAuthAndMetadataWithoutDoubleDecorating) {
   MockFactory factory;
   auto mock = std::make_shared<MockBigtableStub>();
+  std::chrono::system_clock::time_point before_priming;
+  std::chrono::system_clock::time_point captured_deadline;
   EXPECT_CALL(*mock, PingAndWarm)
-      .WillOnce([](grpc::ClientContext& context, Options const&,
-                   google::bigtable::v2::PingAndWarmRequest const& request,
-                   OperationContext&) {
-        EXPECT_LT(context.deadline(),
-                  (std::chrono::system_clock::time_point::max)());
+      .WillOnce([&](grpc::ClientContext& context, Options const&,
+                    google::bigtable::v2::PingAndWarmRequest const& request,
+                    OperationContext&) {
+        EXPECT_EQ(context.compression_algorithm(), GRPC_COMPRESS_GZIP);
+        captured_deadline = context.deadline();
         EXPECT_EQ(request.name(), "projects/my-project/instances/my-instance");
         EXPECT_EQ(request.app_profile_id(), "my-app-profile");
 
@@ -879,12 +881,23 @@ TEST(BigtableStubFactory,
           .set<EndpointOption>("localhost:1")
           .set<UserProjectOption>("my-quota-project")
           .set<bigtable::AppProfileIdOption>("my-app-profile")
+          .set<bigtable::DeadlineOption>(std::chrono::milliseconds(1))
+          .set<internal::GrpcSetupOption>([](grpc::ClientContext& ctx) {
+            ctx.set_compression_algorithm(GRPC_COMPRESS_GZIP);
+            ctx.set_deadline(std::chrono::system_clock::now() +
+                             std::chrono::hours(1));
+          })
           .set<bigtable::MaxConnectionRefreshOption>(
               std::chrono::milliseconds(0));
+  before_priming = std::chrono::system_clock::now();
   auto stub = CreateDecoratedStubs(std::move(auth), cq,
                                    "projects/my-project/instances/my-instance",
                                    StubManager::Priming::kSynchronousPriming,
                                    options, factory.AsStdFunction());
+  std::chrono::system_clock::time_point const after_priming =
+      std::chrono::system_clock::now();
+  EXPECT_GE(captured_deadline, before_priming + std::chrono::seconds(9));
+  EXPECT_LE(captured_deadline, after_priming + std::chrono::seconds(11));
 
   google::bigtable::v2::MutateRowRequest mutate_request;
   mutate_request.set_table_name(

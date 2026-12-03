@@ -159,11 +159,15 @@ Options ConfigureConnectionRefreshOptions(Options opts, bool has_emulator) {
   auto const zero = std::chrono::milliseconds(0);
   auto const max_refresh =
       (std::max)(zero, opts.get<MaxConnectionRefreshOption>());
-  auto const clamped_min =
+  if (max_refresh == zero) {
+    opts.set<MinConnectionRefreshOption>(zero);
+    opts.set<MaxConnectionRefreshOption>(zero);
+    return opts;
+  }
+  auto const min_refresh =
       (std::max)(zero, opts.get<MinConnectionRefreshOption>());
-  auto const min_refresh = (std::min)(clamped_min, max_refresh);
   opts.set<MinConnectionRefreshOption>(min_refresh);
-  opts.set<MaxConnectionRefreshOption>(max_refresh);
+  opts.set<MaxConnectionRefreshOption>((std::max)(min_refresh, max_refresh));
   return opts;
 }
 

@@ -24,7 +24,6 @@
 #include "google/cloud/testing_util/scoped_environment.h"
 #include <gmock/gmock.h>
 #include <chrono>
-#include <optional>
 
 namespace google {
 namespace cloud {

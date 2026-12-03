@@ -141,13 +141,9 @@ Status PrimeChannelSynchronously(BigtableStub& refresh_stub,
                                  Options const& options,
                                  std::string_view target_instance) {
   grpc::ClientContext client_context;
+  internal::ConfigureContext(client_context, options);
   client_context.set_deadline(std::chrono::system_clock::now() +
                               kChannelRefreshTimeout);
-  internal::ConfigureContext(client_context, options);
-  if (options.has<bigtable::DeadlineOption>()) {
-    client_context.set_deadline(std::chrono::system_clock::now() +
-                                options.get<bigtable::DeadlineOption>());
-  }
   google::bigtable::v2::PingAndWarmRequest request;
   request.set_name(std::string{target_instance});
   if (options.has<bigtable::AppProfileIdOption>()) {
@@ -179,9 +175,15 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
     std::shared_ptr<grpc::Channel> channel =
         CreateGrpcChannel(*auth, *immutable_options, id);
     std::shared_ptr<BigtableStub> stub = stub_factory(std::move(channel));
-    std::shared_ptr<BigtableStub> refresh_stub = ApplyAuthAndMetadataDecorators(
-        auth, requires_configure_context, stub, *immutable_options);
-    if (target_priming == StubManager::Priming::kSynchronousPriming) {
+    bool const needs_priming =
+        target_priming == StubManager::Priming::kSynchronousPriming;
+    bool const refresh_enabled = refresh_state && refresh_state->enabled();
+    std::shared_ptr<BigtableStub> refresh_stub;
+    if (needs_priming || refresh_enabled) {
+      refresh_stub = ApplyAuthAndMetadataDecorators(
+          auth, requires_configure_context, stub, *immutable_options);
+    }
+    if (needs_priming) {
       Status status = PrimeChannelSynchronously(
           *refresh_stub, *immutable_options, target_instance);
       if (!ChannelUsage<BigtableStub>::IsSuccessfulRefreshStatus(status)) {
@@ -190,8 +192,9 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
       wrapper->set_last_refresh_status(std::move(status));
     }
 
-    wrapper->set_stub(std::move(stub)).set_refresh_stub(refresh_stub);
-    if (refresh_state && refresh_state->enabled()) {
+    wrapper->set_stub(std::move(stub));
+    if (refresh_enabled) {
+      wrapper->set_refresh_stub(refresh_stub);
       ScheduleStubRefresh(cq_impl, refresh_state, refresh_stub,
                           immutable_options, std::string{target_instance},
                           MakeConnectionStatusFn(wrapper->MakeWeak()));

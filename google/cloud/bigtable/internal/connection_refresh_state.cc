@@ -35,17 +35,20 @@ namespace {
  */
 auto constexpr kConnectionReadyTimeout = std::chrono::seconds(10);
 
-std::chrono::milliseconds ClampMaxRefreshPeriod(
-    std::chrono::milliseconds max_period) {
-  return (std::max)(std::chrono::milliseconds(0), max_period);
-}
-
-std::chrono::milliseconds ClampMinRefreshPeriod(
+std::chrono::milliseconds NormalizeMinRefreshPeriod(
     std::chrono::milliseconds min_period,
     std::chrono::milliseconds max_period) {
-  auto const clamped_max = ClampMaxRefreshPeriod(max_period);
-  return (std::min)((std::max)(std::chrono::milliseconds(0), min_period),
-                    clamped_max);
+  auto const zero = std::chrono::milliseconds(0);
+  if (max_period <= zero) return zero;
+  return (std::max)(zero, min_period);
+}
+
+std::chrono::milliseconds NormalizeMaxRefreshPeriod(
+    std::chrono::milliseconds min_period,
+    std::chrono::milliseconds max_period) {
+  auto const zero = std::chrono::milliseconds(0);
+  if (max_period <= zero) return zero;
+  return (std::max)((std::max)(zero, min_period), max_period);
 }
 
 void LogFailedConnectionRefresh(Status const& conn_status) {
@@ -60,9 +63,10 @@ ConnectionRefreshState::ConnectionRefreshState(
     std::shared_ptr<internal::CompletionQueueImpl> const& cq_impl,
     std::chrono::milliseconds min_conn_refresh_period,
     std::chrono::milliseconds max_conn_refresh_period)
-    : min_conn_refresh_period_(ClampMinRefreshPeriod(min_conn_refresh_period,
-                                                     max_conn_refresh_period)),
-      max_conn_refresh_period_(ClampMaxRefreshPeriod(max_conn_refresh_period)),
+    : min_conn_refresh_period_(NormalizeMinRefreshPeriod(
+          min_conn_refresh_period, max_conn_refresh_period)),
+      max_conn_refresh_period_(NormalizeMaxRefreshPeriod(
+          min_conn_refresh_period, max_conn_refresh_period)),
       rng_(std::random_device{}()),
       timers_(std::make_shared<OutstandingTimers>(cq_impl)) {}
 
@@ -155,16 +159,12 @@ void ScheduleStubRefresh(
             auto cq = CompletionQueue(cq_impl);
 
             auto client_context = std::make_shared<grpc::ClientContext>();
-            // Use the client_context to set a deadline similar to
+            // Configure non-deadline context settings (e.g., compression)
+            // first, then enforce the bounded refresh timeout similar to
             // AsyncWaitConnectionReady.
+            internal::ConfigureContext(*client_context, *options);
             client_context->set_deadline(std::chrono::system_clock::now() +
                                          kConnectionReadyTimeout);
-            internal::ConfigureContext(*client_context, *options);
-            if (options->has<bigtable::DeadlineOption>()) {
-              client_context->set_deadline(
-                  std::chrono::system_clock::now() +
-                  options->get<bigtable::DeadlineOption>());
-            }
             google::bigtable::v2::PingAndWarmRequest request;
             request.set_name(instance_name);
             if (options->has<bigtable::AppProfileIdOption>()) {
