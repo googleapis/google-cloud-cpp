@@ -45,7 +45,9 @@ struct UseResumableUploadSession
   static char const* name() { return "resumable-upload"; }
 };
 
-/// Formats a UseResumableUploadSession option for stream output.
+/// Formats a `UseResumableUploadSession` option for stream output:
+/// `<not set>` when unset, an empty value for a new session, and `[censored]`
+/// when a session identifier is set.
 inline std::ostream& operator<<(std::ostream& os,
                                 UseResumableUploadSession const& rhs) {
   if (!rhs.has_value()) return os << rhs.option_name() << "=<not set>";
