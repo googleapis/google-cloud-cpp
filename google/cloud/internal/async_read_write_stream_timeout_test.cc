@@ -404,6 +404,130 @@ TEST(AsyncStreamingReadWriteRpcTimeout, GetRequestMetadata) {
   EXPECT_THAT(actual.trailers, ElementsAreArray(expected.trailers));
 }
 
+TEST(AsyncStreamingReadWriteRpcTimeout, CancelCancelsActiveWatchdogs) {
+  auto mock = std::make_unique<MockStream>();
+  promise<std::optional<std::string>> read_promise;
+  promise<bool> write_promise;
+  EXPECT_CALL(*mock, Read).WillOnce([&] { return read_promise.get_future(); });
+  EXPECT_CALL(*mock, Write(42, _)).WillOnce([&] {
+    return write_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).Times(1);
+
+  bool read_timer_cancelled = false;
+  bool write_timer_cancelled = false;
+  promise<StatusOr<std::chrono::system_clock::time_point>> read_timer_promise(
+      [&] { read_timer_cancelled = true; });
+  promise<StatusOr<std::chrono::system_clock::time_point>> write_timer_promise(
+      [&] { write_timer_cancelled = true; });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kReadTimeout)))
+      .WillOnce([&](auto) { return read_timer_promise.get_future(); });
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kWriteTimeout)))
+      .WillOnce([&](auto) { return write_timer_promise.get_future(); });
+
+  CompletionQueue cq(mock_cq);
+  TestedStream uut(cq, kStartTimeout, kReadTimeout, kWriteTimeout,
+                   std::move(mock));
+
+  auto read_future = uut.Read();
+  auto write_future = uut.Write(42, grpc::WriteOptions{});
+  EXPECT_FALSE(read_timer_cancelled);
+  EXPECT_FALSE(write_timer_cancelled);
+
+  uut.Cancel();
+  EXPECT_TRUE(read_timer_cancelled);
+  EXPECT_TRUE(write_timer_cancelled);
+
+  read_timer_promise.set_value(CancelledTimer());
+  write_timer_promise.set_value(CancelledTimer());
+  read_promise.set_value(std::nullopt);
+  write_promise.set_value(false);
+  EXPECT_EQ(read_future.get(), std::nullopt);
+  EXPECT_FALSE(write_future.get());
+}
+
+TEST(AsyncStreamingReadWriteRpcTimeout, DestructorCancelsActiveWatchdogs) {
+  auto mock = std::make_unique<MockStream>();
+  promise<std::optional<std::string>> read_promise;
+  EXPECT_CALL(*mock, Read).WillOnce([&] { return read_promise.get_future(); });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  bool read_timer_cancelled = false;
+  promise<StatusOr<std::chrono::system_clock::time_point>> read_timer_promise(
+      [&] { read_timer_cancelled = true; });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kReadTimeout)))
+      .WillOnce([&](auto) { return read_timer_promise.get_future(); });
+
+  CompletionQueue cq(mock_cq);
+  future<std::optional<std::string>> read_future;
+  {
+    TestedStream uut(cq, kStartTimeout, kReadTimeout, kWriteTimeout,
+                     std::move(mock));
+    read_future = uut.Read();
+    EXPECT_FALSE(read_timer_cancelled);
+  }
+  EXPECT_TRUE(read_timer_cancelled);
+
+  read_timer_promise.set_value(CancelledTimer());
+  read_promise.set_value(std::nullopt);
+  EXPECT_EQ(read_future.get(), std::nullopt);
+}
+
+TEST(AsyncStreamingReadWriteRpcTimeout,
+     ChildCompletionAfterDestructionCancelsWatchdog) {
+  auto mock = std::make_unique<MockStream>();
+  promise<bool> start_promise;
+  promise<bool> writes_done_promise;
+  EXPECT_CALL(*mock, Start).WillOnce([&] {
+    return start_promise.get_future();
+  });
+  EXPECT_CALL(*mock, WritesDone).WillOnce([&] {
+    return writes_done_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  bool start_timer_cancelled = false;
+  bool writes_done_timer_cancelled = false;
+  promise<StatusOr<std::chrono::system_clock::time_point>> start_timer_promise(
+      [&] { start_timer_cancelled = true; });
+  promise<StatusOr<std::chrono::system_clock::time_point>>
+      writes_done_timer_promise([&] { writes_done_timer_cancelled = true; });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kStartTimeout)))
+      .WillOnce([&](auto) { return start_timer_promise.get_future(); });
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kWriteTimeout)))
+      .WillOnce([&](auto) { return writes_done_timer_promise.get_future(); });
+
+  CompletionQueue cq(mock_cq);
+  future<bool> start_future;
+  future<bool> writes_done_future;
+  {
+    TestedStream uut(cq, kStartTimeout, kReadTimeout, kWriteTimeout,
+                     std::move(mock));
+    start_future = uut.Start();
+    writes_done_future = uut.WritesDone();
+  }
+  start_promise.set_value(false);
+  writes_done_promise.set_value(false);
+  EXPECT_TRUE(start_timer_cancelled);
+  EXPECT_TRUE(writes_done_timer_cancelled);
+
+  start_timer_promise.set_value(CancelledTimer());
+  writes_done_timer_promise.set_value(CancelledTimer());
+  EXPECT_FALSE(start_future.get());
+  EXPECT_FALSE(writes_done_future.get());
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

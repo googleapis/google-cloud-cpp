@@ -18,6 +18,11 @@
 #include "google/cloud/async_streaming_read_write_rpc.h"
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/version.h"
+#include <algorithm>
+#include <memory>
+#include <mutex>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -62,7 +67,11 @@ class AsyncStreamingReadWriteRpcTimeout
                                        per_read_timeout, per_write_timeout,
                                        std::move(child))) {}
 
-  void Cancel() override { state_->child->Cancel(); }
+  ~AsyncStreamingReadWriteRpcTimeout() override {
+    if (state_) state_->CancelWatchdogs();
+  }
+
+  void Cancel() override { state_->Cancel(); }
 
   future<bool> Start() override { return state_->Start(); }
 
@@ -102,10 +111,44 @@ class AsyncStreamingReadWriteRpcTimeout
 
     std::weak_ptr<State> WeakFromThis() { return this->shared_from_this(); }
 
+    struct Watchdog {
+      std::mutex mu;
+      future<void> timer_chain;
+      bool cancelled = false;
+
+      void Cancel() {
+        {
+          std::lock_guard<std::mutex> lk(mu);
+          if (cancelled) return;
+          cancelled = true;
+        }
+        if (timer_chain.valid()) timer_chain.cancel();
+      }
+    };
+
+    void CancelWatchdogs() {
+      std::vector<std::shared_ptr<Watchdog>> to_cancel;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        cancelled = true;
+        for (auto const& w : active_watchdogs) {
+          if (auto wd = w.lock()) to_cancel.push_back(std::move(wd));
+        }
+        active_watchdogs.clear();
+      }
+      for (auto const& wd : to_cancel) wd->Cancel();
+    }
+
+    void Cancel() {
+      CancelWatchdogs();
+      child->Cancel();
+    }
+
     future<bool> Start() {
       auto watchdog = CreateWatchdog(start_timeout);
       return child->Start().then(
           [watchdog = std::move(watchdog), w = WeakFromThis()](auto f) mutable {
+            watchdog.cancel();
             if (auto self = w.lock()) {
               return self->OnStart(std::move(watchdog), f.get());
             }
@@ -117,6 +160,7 @@ class AsyncStreamingReadWriteRpcTimeout
       auto watchdog = CreateWatchdog(start_timeout);
       return child->StartWithCorkedInitialMetadata().then(
           [watchdog = std::move(watchdog), w = WeakFromThis()](auto f) mutable {
+            watchdog.cancel();
             if (auto self = w.lock()) {
               return self->OnStart(std::move(watchdog), f.get());
             }
@@ -136,6 +180,7 @@ class AsyncStreamingReadWriteRpcTimeout
       auto watchdog = CreateWatchdog(per_read_timeout);
       return child->Read().then(
           [wd = std::move(watchdog), w = WeakFromThis()](auto f) mutable {
+            wd.cancel();
             if (auto self = w.lock())
               return self->OnRead(std::move(wd), f.get());
             return make_ready_future(std::optional<Response>{});
@@ -157,6 +202,7 @@ class AsyncStreamingReadWriteRpcTimeout
       auto watchdog = CreateWatchdog(per_write_timeout);
       return child->Write(request, std::move(wo))
           .then([wd = std::move(watchdog), w = WeakFromThis()](auto f) mutable {
+            wd.cancel();
             if (auto self = w.lock()) {
               return self->OnWrite(std::move(wd), f.get());
             }
@@ -176,6 +222,7 @@ class AsyncStreamingReadWriteRpcTimeout
       auto watchdog = CreateWatchdog(per_write_timeout);
       return child->WritesDone().then(
           [wd = std::move(watchdog), w = WeakFromThis()](auto f) mutable {
+            wd.cancel();
             if (auto self = w.lock()) {
               return self->OnWritesDone(std::move(wd), f.get());
             }
@@ -196,10 +243,27 @@ class AsyncStreamingReadWriteRpcTimeout
         return make_ready_future(false);
       }
 
-      return cq.MakeRelativeTimer(timeout).then([w = WeakFromThis()](auto f) {
-        if (auto self = w.lock()) return self->OnTimer(f.get().ok());
-        return false;
-      });
+      auto wd = std::make_shared<Watchdog>();
+      promise<bool> done([wd] { wd->Cancel(); });
+      auto result = done.get_future();
+      wd->timer_chain = cq.MakeRelativeTimer(timeout).then(
+          [w = WeakFromThis(), p = std::move(done)](auto f) mutable {
+            bool expired = false;
+            if (auto self = w.lock()) expired = self->OnTimer(f.get().ok());
+            p.set_value(expired);
+          });
+      bool already_cancelled = false;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        active_watchdogs.erase(
+            std::remove_if(active_watchdogs.begin(), active_watchdogs.end(),
+                           [](auto const& entry) { return entry.expired(); }),
+            active_watchdogs.end());
+        already_cancelled = cancelled;
+        if (!already_cancelled) active_watchdogs.push_back(wd);
+      }
+      if (already_cancelled) wd->Cancel();
+      return result;
     }
 
     bool OnTimer(bool expired) {
@@ -212,6 +276,9 @@ class AsyncStreamingReadWriteRpcTimeout
     std::chrono::milliseconds per_read_timeout;
     std::chrono::milliseconds per_write_timeout;
     std::unique_ptr<AsyncStreamingReadWriteRpc<Request, Response>> child;
+    std::mutex mu;
+    bool cancelled = false;
+    std::vector<std::weak_ptr<Watchdog>> active_watchdogs;
   };
   std::shared_ptr<State> state_;
 };
