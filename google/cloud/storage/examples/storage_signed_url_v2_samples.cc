@@ -30,6 +30,9 @@ void CreateGetSignedUrlV2(google::cloud::storage::Client client,
   using ::google::cloud::StatusOr;
   [](gcs::Client client, std::string const& bucket_name,
      std::string const& object_name, std::string const& signing_account) {
+    // Warning: V2 signed URLs do not include query parameters in the signature,
+    // so query parameters can be added, removed, or altered after signing.
+    // Prefer `CreateV4SignedUrl` instead.
     StatusOr<std::string> signed_url = client.CreateV2SignedUrl(
         "GET", bucket_name, object_name,
         gcs::ExpirationTime(std::chrono::system_clock::now() +
@@ -52,6 +55,9 @@ void CreatePutSignedUrlV2(google::cloud::storage::Client client,
   using ::google::cloud::StatusOr;
   [](gcs::Client client, std::string const& bucket_name,
      std::string const& object_name, std::string const& signing_account) {
+    // Warning: V2 signed URLs do not include query parameters in the signature,
+    // so query parameters can be added, removed, or altered after signing.
+    // Prefer `CreateV4SignedUrl` instead.
     StatusOr<std::string> signed_url = client.CreateV2SignedUrl(
         "PUT", bucket_name, object_name,
         gcs::ExpirationTime(std::chrono::system_clock::now() +
