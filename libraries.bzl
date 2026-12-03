@@ -44,7 +44,6 @@ GOOGLE_CLOUD_CPP_GA_LIBRARIES = [
     "backupdr",
     "baremetalsolution",
     "batch",
-    "beyondcorp",
     "biglake",
     "bigquery",
     "bigquerycontrol",
