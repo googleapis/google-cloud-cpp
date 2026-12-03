@@ -1995,9 +1995,9 @@ TEST(AsyncWriterConnectionTest, FlushReturnsResource) {
   ASSERT_EQ(next.second, "Read");
   next.first.set_value(true);
   EXPECT_THAT(flush.get(), IsOk());
-  EXPECT_THAT(tested->PersistedState(),
-              VariantWith<google::storage::v2::Object>(
-                  IsProtoEqual(MakeTestObject())));
+  EXPECT_THAT(
+      tested->PersistedState(),
+      VariantWith<google::storage::v2::Object>(IsProtoEqual(MakeTestObject())));
 
   tested.reset();
   next = sequencer.PopFrontWithName();
