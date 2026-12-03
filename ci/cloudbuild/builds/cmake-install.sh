@@ -80,6 +80,8 @@ expected_dirs+=(
   ./include/google/cloud/bigquery/v2/minimal
   ./include/google/cloud/bigquery/v2/minimal/internal
   ./include/google/cloud/bigquery/v2/minimal/mocks
+  ./include/google/cloud/bigtable/internal/sessions
+  ./include/google/cloud/bigtable/internal/sessions/transport
   ./include/google/cloud/bigtable/mocks
   # no RPC services in google/cloud/certificatemanager/logging
   ./include/google/cloud/certificatemanager/logging
