@@ -595,6 +595,65 @@ INSTANTIATE_TEST_SUITE_P(
       return std::string{info.param.name};
     });
 
+/// @test Verify `UploadChunk` mismatch errors preserve an empty `session_id`.
+TEST(RetryClientTest, UploadChunkFormatsEmptySessionId) {
+  constexpr std::uint64_t kRollbackOffset = 1024;
+  constexpr std::uint64_t kRollbackCommitted = 512;
+  constexpr std::uint64_t kOvercommitCommitted = 1024;
+  std::string const payload =
+      "chunk-payload-marker-one" + std::string(200, 'A');
+
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, options);  // Required in StorageConnectionImpl::Create()
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(
+          QueryResumableUploadResponse{kRollbackCommitted, std::nullopt}))
+      .WillOnce(Return(
+          QueryResumableUploadResponse{kOvercommitCommitted, std::nullopt}));
+
+  std::shared_ptr<StorageConnectionImpl> client =
+      StorageConnectionImpl::Create(std::move(mock));
+  google::cloud::internal::OptionsSpan const span(
+      BasicTestPolicies().set<IdempotencyPolicyOption>(
+          StrictIdempotencyPolicy().clone()));
+
+  UploadChunkRequest const rollback_request(
+      "", kRollbackOffset, {{payload}}, CreateNullHashFunction(),
+      HashValues{"crc32c-val", "md5-val"});
+  StatusOr<QueryResumableUploadResponse> const rollback_response =
+      client->UploadChunk(rollback_request);
+  EXPECT_THAT(
+      rollback_response,
+      StatusIs(
+          StatusCode::kInternal,
+          AllOf(HasSubstr("session_id=, "
+                          "result=UploadChunkResponse={committed_size=512, "
+                          "payload={}}, offset=1024, "
+                          "range=<Content-Range: bytes 1024-1247/1248>, "
+                          "payload_size=224, "
+                          "known_object_hashes={crc32c=crc32c-val, "
+                          "md5=md5-val}"),
+                Not(HasSubstr("[censored]")))));
+
+  UploadChunkRequest const overcommit_request(
+      "", 0, {{payload}}, CreateNullHashFunction(),
+      HashValues{"crc32c-val", "md5-val"});
+  StatusOr<QueryResumableUploadResponse> const overcommit_response =
+      client->UploadChunk(overcommit_request);
+  EXPECT_THAT(
+      overcommit_response,
+      StatusIs(
+          StatusCode::kInternal,
+          AllOf(HasSubstr("session_id=, "
+                          "result=UploadChunkResponse={committed_size=1024, "
+                          "payload={}}, offset=0, "
+                          "range=<Content-Range: bytes 0-223/224>, "
+                          "payload_size=224, "
+                          "known_object_hashes={crc32c=crc32c-val, "
+                          "md5=md5-val}"),
+                Not(HasSubstr("[censored]")))));
+}
+
 /// @test Verify that retry exhaustion following a short write fails.
 TEST(RetryClientTest, UploadChunkExhausted) {
   auto const quantum = UploadChunkRequest::kChunkSizeQuantum;

@@ -58,7 +58,8 @@ using ::google::cloud::storage_internal::TrackedFeature;
 void AppendUploadChunkDiagnostics(
     std::ostream& os, UploadChunkRequest const& request,
     QueryResumableUploadResponse const& response) {
-  os << " session_id=[censored]"
+  os << " session_id="
+     << (request.upload_session_url().empty() ? "" : "[censored]")
      << ", result=" << response << ", offset=" << request.offset()
      << ", range=<" << request.RangeHeader() << ">"
      << ", payload_size=" << request.payload_size() << ", known_object_hashes={"
