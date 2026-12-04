@@ -28,6 +28,7 @@
 #include "google/cloud/storage/internal/rest/request_builder.h"
 #include "google/cloud/storage/internal/service_account_parser.h"
 #include "google/cloud/storage/version.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/internal/auth_header_error.h"
 #include "google/cloud/internal/curl_wrappers.h"
 #include "google/cloud/internal/getenv.h"
@@ -137,6 +138,13 @@ std::string IamEndpoint(Options const& options) {
   return options.get<IamEndpointOption>();
 }
 
+Options WithoutHttpLogging(Options options) {
+  if (options.has<LoggingComponentsOption>()) {
+    options.lookup<LoggingComponentsOption>().erase("http");
+  }
+  return options;
+}
+
 }  // namespace
 
 RestStub::RestStub(Options options)
@@ -144,7 +152,7 @@ RestStub::RestStub(Options options)
       storage_rest_client_(rest::MakePooledRestClient(
           RestEndpoint(options_), ResolveStorageAuthority(options_))),
       iam_rest_client_(rest::MakePooledRestClient(
-          IamEndpoint(options_), ResolveIamAuthority(options_))) {
+          IamEndpoint(options_), MakeIamRestClientOptions(options_))) {
   rest_internal::CurlInitializeOnce(options_);
 }
 
@@ -175,6 +183,10 @@ Options RestStub::ResolveIamAuthority(Options const& options) {
     return options;
   }
   return Options(options).set<AuthorityOption>("iamcredentials.googleapis.com");
+}
+
+Options RestStub::MakeIamRestClientOptions(Options const& options) {
+  return WithoutHttpLogging(ResolveIamAuthority(options));
 }
 
 Options RestStub::options() const { return options_; }
@@ -1216,8 +1228,10 @@ StatusOr<SignBlobResponse> RestStub::SignBlob(
   }
   builder.AddHeader("Content-Type", "application/json");
   auto payload = json_payload.dump();
+  rest_internal::RestContext iam_context(WithoutHttpLogging(context.options()),
+                                         context.headers());
   return ParseFromRestResponse<SignBlobResponse>(
-      iam_rest_client_->Post(context, std::move(builder).BuildRequest(),
+      iam_rest_client_->Post(iam_context, std::move(builder).BuildRequest(),
                              {absl::MakeConstSpan(payload)}));
 }
 

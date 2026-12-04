@@ -63,7 +63,6 @@ class LoggingCredentials : public Credentials {
 
  private:
   std::string phase_;
-  TracingOptions tracing_options_;
   std::shared_ptr<Credentials> impl_;
 };
 
