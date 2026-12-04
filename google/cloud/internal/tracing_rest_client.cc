@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/tracing_rest_client.h"
+#include "google/cloud/internal/http_header.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/internal/opentelemetry_semantic_convention_compatibility.h"
 #include "google/cloud/internal/rest_opentelemetry.h"
@@ -83,6 +84,10 @@ StatusOr<std::unique_ptr<RestResponse>> EndResponseSpan(
       span->SetAttribute(
           name,
           kv.second.values().front().substr(0, kApiKeyHintLength) + "...");
+      continue;
+    }
+    if (IsCensoredHeader(kv.first.name())) {
+      span->SetAttribute(name, "[censored]");
       continue;
     }
     span->SetAttribute(name, kv.second.values().front());
