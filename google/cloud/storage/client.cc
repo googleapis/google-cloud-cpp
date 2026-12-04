@@ -418,6 +418,8 @@ StatusOr<Client::SignBlobResponseRaw> Client::SignBlobImpl(
 
 StatusOr<std::string> Client::SignUrlV2(
     internal::V2SignUrlRequest const& request) {
+  Status status = request.Validate();
+  if (!status.ok()) return status;
   SigningAccount const& signing_account = request.signing_account();
   auto signed_blob = SignBlobImpl(signing_account, request.StringToSign());
   if (!signed_blob) return std::move(signed_blob).status();

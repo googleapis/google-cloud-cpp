@@ -17,6 +17,7 @@
 #include "google/cloud/internal/format_time_point.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/sha256_hash.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include <algorithm>
@@ -53,6 +54,26 @@ void SignUrlRequestCommon::SetOption(AddExtensionHeaderOption const& o) {
 
 std::vector<std::string> SignUrlRequestCommon::ObjectNameParts() const {
   return absl::StrSplit(object_name(), '/');
+}
+
+Status SignUrlRequestCommon::Validate(bool allow_empty_bucket) const {
+  if (bucket_name_.empty()) {
+    if (allow_empty_bucket) return Status();
+    return google::cloud::internal::InvalidArgumentError(
+        "bucket name cannot be empty", GCP_ERROR_INFO());
+  }
+  if (bucket_name_ == "." || bucket_name_ == "..") {
+    return google::cloud::internal::InvalidArgumentError(
+        "bucket name cannot be '.' or '..'", GCP_ERROR_INFO());
+  }
+  auto const is_valid_char = [](unsigned char c) {
+    return absl::ascii_isalnum(c) || c == '-' || c == '_' || c == '.';
+  };
+  if (!std::all_of(bucket_name_.begin(), bucket_name_.end(), is_valid_char)) {
+    return google::cloud::internal::InvalidArgumentError(
+        "bucket name contains invalid characters", GCP_ERROR_INFO());
+  }
+  return Status();
 }
 
 std::vector<std::string> V4SignUrlRequest::ObjectNameParts() const {
@@ -101,6 +122,10 @@ std::string V2SignUrlRequest::StringToSign() const {
   }
 
   return std::move(os).str();
+}
+
+Status V2SignUrlRequest::Validate() const {
+  return common_request_.Validate(/*allow_empty_bucket=*/false);
 }
 
 std::ostream& operator<<(std::ostream& os, V2SignUrlRequest const& r) {
@@ -210,6 +235,10 @@ std::string V4SignUrlRequest::StringToSign(std::string const& client_id) const {
 }
 
 Status V4SignUrlRequest::Validate() {
+  bool const allow_empty_bucket =
+      domain_named_bucket_.has_value() && !domain_named_bucket_->empty();
+  Status status = common_request_.Validate(allow_empty_bucket);
+  if (!status.ok()) return status;
   if (virtual_host_name_ && domain_named_bucket_) {
     return google::cloud::internal::InvalidArgumentError(
         "VirtualHostname and BucketBoundHostname cannot be specified "

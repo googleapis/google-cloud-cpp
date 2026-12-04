@@ -94,6 +94,13 @@ class SignUrlRequestCommon {
    */
   std::vector<std::string> ObjectNameParts() const;
 
+  /**
+   * Returns an error if the bucket name is empty (unless @p
+   * allow_empty_bucket), is "." or "..", or contains characters outside
+   * [A-Za-z0-9._-].
+   */
+  Status Validate(bool allow_empty_bucket) const;
+
  private:
   std::string verb_;
   std::string bucket_name_;
@@ -147,6 +154,8 @@ class V2SignUrlRequest {
 
   /// Creates the string to be signed.
   std::string StringToSign() const;
+
+  Status Validate() const;
 
   template <typename H, typename... T>
   V2SignUrlRequest& set_multiple_options(H&& h, T&&... tail) {
