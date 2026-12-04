@@ -100,7 +100,7 @@ Options MetricsExporterOptions(
 }
 
 Options MetricsExporterConnectionOptions(Options const& options) {
-  return otel_internal::MetricsExporterConnectionOptions(options, "storage");
+  return otel_internal::MetricsExporterConnectionOptions(options);
 }
 
 MetricsExportMode DetectMetricsExportMode(Options const& options) {

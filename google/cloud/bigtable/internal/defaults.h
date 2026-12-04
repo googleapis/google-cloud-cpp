@@ -109,14 +109,24 @@ Options DefaultInstanceAdminOptions(Options opts);
 Options DefaultTableAdminOptions(Options opts);
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
+/// How Cloud Monitoring metrics export should be configured for a Bigtable
+/// client.
+enum class MetricsExportMode {
+  /// Skip metrics export.
+  kDisabled,
+  /// Export metrics without host-detected monitored resource attributes.
+  kWithoutHostResource,
+  /// Export metrics using host-detected monitored resource attributes.
+  kWithHostResource,
+};
+
 /**
- * Returns true if the resolved Bigtable @p options are compatible with
- * exporting metrics to Cloud Monitoring.
+ * Determines the `MetricsExportMode` for the resolved Bigtable @p options.
  *
  * Delegates endpoint-vs-universe and credential validation to
  * `otel_internal::DetectMetricsExportMode()`.
  */
-bool ShouldExportMetrics(Options const& options);
+MetricsExportMode DetectMetricsExportMode(Options const& options);
 
 Options MetricsExporterConnectionOptions(Options const& options);
 #endif

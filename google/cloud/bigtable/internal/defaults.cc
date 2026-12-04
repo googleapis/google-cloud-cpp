@@ -125,11 +125,13 @@ Options DefaultConnectionRefreshOptions(Options opts) {
     opts.set<MinConnectionRefreshOption>(kDefaultMinRefreshPeriod);
     opts.set<MaxConnectionRefreshOption>(kDefaultMaxRefreshPeriod);
   } else if (has_min && !has_max) {
-    opts.set<MaxConnectionRefreshOption>((std::max)(
-        opts.get<MinConnectionRefreshOption>(), kDefaultMaxRefreshPeriod));
+    opts.set<MaxConnectionRefreshOption>(
+        (std::max)(opts.get<MinConnectionRefreshOption>(),
+                   kDefaultMaxRefreshPeriod));
   } else if (!has_min && has_max) {
-    opts.set<MinConnectionRefreshOption>((std::min)(
-        opts.get<MaxConnectionRefreshOption>(), kDefaultMinRefreshPeriod));
+    opts.set<MinConnectionRefreshOption>(
+        (std::min)(opts.get<MaxConnectionRefreshOption>(),
+                   kDefaultMinRefreshPeriod));
   } else {
     // If the range is invalid, use the greater value as both the min and max
     auto const p = opts.get<MinConnectionRefreshOption>();
@@ -460,22 +462,37 @@ Options DefaultTableAdminOptions(Options opts) {
 }
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-bool ShouldExportMetrics(Options const& options) {
+namespace {
+
+Options ResolveMetricsEndpointOption(Options const& options) {
   if (!options.has<EndpointOption>() &&
       options.has<::google::cloud::bigtable_internal::DataEndpointOption>()) {
     Options resolved = options;
     resolved.set<EndpointOption>(
         options.get<::google::cloud::bigtable_internal::DataEndpointOption>());
-    return otel_internal::DetectMetricsExportMode(resolved) !=
-           otel_internal::MetricsExportMode::kDisabled;
+    return resolved;
   }
-  return otel_internal::DetectMetricsExportMode(options) !=
-         otel_internal::MetricsExportMode::kDisabled;
+  return options;
+}
+
+}  // namespace
+
+MetricsExportMode DetectMetricsExportMode(Options const& options) {
+  switch (otel_internal::DetectMetricsExportMode(
+      ResolveMetricsEndpointOption(options))) {
+    case otel_internal::MetricsExportMode::kDisabled:
+      return MetricsExportMode::kDisabled;
+    case otel_internal::MetricsExportMode::kWithoutHostResource:
+      return MetricsExportMode::kWithoutHostResource;
+    case otel_internal::MetricsExportMode::kWithHostResource:
+      return MetricsExportMode::kWithHostResource;
+  }
+  return MetricsExportMode::kDisabled;
 }
 
 Options MetricsExporterConnectionOptions(Options const& options) {
-  Options result =
-      otel_internal::MetricsExporterConnectionOptions(options, "bigtable");
+  Options result = otel_internal::MetricsExporterConnectionOptions(
+      ResolveMetricsEndpointOption(options));
   std::optional<std::string> const collector = google::cloud::internal::GetEnv(
       "GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR");
   if (collector.has_value()) {

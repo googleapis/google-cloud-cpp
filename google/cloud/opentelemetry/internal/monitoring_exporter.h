@@ -27,7 +27,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -95,16 +94,13 @@ MetricsExportMode DetectMetricsExportMode(Options const& options);
  *
  * Propagates only the client's credentials, CA certificates file, proxy, and
  * universe domain options. Preserves `private.<ud>` and `restricted.<ud>` VIP
- * endpoints (stripping any `google-c2p:///` prefix), and leaves
- * `EndpointOption` and `AuthorityOption` unset otherwise so
- * `MakeMetricServiceConnection()` targets `monitoring.<ud>`.
+ * endpoints for the effective universe domain (normalizing `google-c2p`
+ * prefixes, ports, and case), and leaves `EndpointOption` and `AuthorityOption`
+ * unset otherwise so `MakeMetricServiceConnection()` targets `monitoring.<ud>`.
  *
  * @param options the client's resolved options.
- * @param canonical_service the client's canonical service subdomain prefix
- *     (for example, `"bigtable"` or `"storage"`).
  */
-Options MetricsExporterConnectionOptions(Options const& options,
-                                         std::string_view canonical_service);
+Options MetricsExporterConnectionOptions(Options const& options);
 
 class MonitoringExporter final
     : public opentelemetry::sdk::metrics::PushMetricExporter {

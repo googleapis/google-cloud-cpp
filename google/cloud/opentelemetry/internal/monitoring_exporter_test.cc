@@ -559,6 +559,7 @@ TEST_F(DetectMetricsExportModeTest, LogsDisableReasons) {
 }
 
 TEST(MetricsExporterConnectionOptionsTest, ForwardsAllowlistedOptions) {
+  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   std::shared_ptr<Credentials> const unified = AccessTokenCredentials();
   std::shared_ptr<grpc::ChannelCredentials> const channel =
       grpc::InsecureChannelCredentials();
@@ -577,8 +578,7 @@ TEST(MetricsExporterConnectionOptionsTest, ForwardsAllowlistedOptions) {
           .set<GrpcChannelArgumentsOption>({{"test-arg", "value"}})
           .set<GrpcNumChannelsOption>(8);
 
-  Options const actual =
-      MetricsExporterConnectionOptions(client_options, "bigtable");
+  Options const actual = MetricsExporterConnectionOptions(client_options);
   EXPECT_THAT(actual.get<UnifiedCredentialsOption>(), Eq(unified));
   EXPECT_THAT(actual.get<GrpcCredentialOption>(), Eq(channel));
   EXPECT_THAT(actual.get<CARootsFilePathOption>(), Eq("/test-only/ca.pem"));
@@ -595,30 +595,64 @@ TEST(MetricsExporterConnectionOptionsTest, ForwardsAllowlistedOptions) {
 }
 
 TEST(MetricsExporterConnectionOptionsTest, PreservesPrivateAndRestrictedVips) {
-  for (std::string_view const prefix : {"", "google-c2p:///"}) {
-    Options const private_gdu = MetricsExporterConnectionOptions(
-        Options{}.set<EndpointOption>(std::string(prefix) +
-                                      "private.googleapis.com"),
-        "bigtable");
-    EXPECT_THAT(private_gdu.get<EndpointOption>(),
-                Eq("private.googleapis.com"));
+  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  for (std::string_view const prefix :
+       {"", "google-c2p:///", "google-c2p-experimental:///"}) {
+    for (std::string_view const suffix : {"", ":443"}) {
+      Options const private_gdu =
+          MetricsExporterConnectionOptions(Options{}.set<EndpointOption>(
+              std::string(prefix) + "private.googleapis.com" +
+              std::string(suffix)));
+      EXPECT_THAT(private_gdu.get<EndpointOption>(),
+                  Eq("private.googleapis.com"));
 
-    Options const restricted_ud = MetricsExporterConnectionOptions(
-        Options{}
-            .set<EndpointOption>(std::string(prefix) + "restricted.tpc.invalid")
-            .set<internal::UniverseDomainOption>("tpc.invalid"),
-        "bigtable");
-    EXPECT_THAT(restricted_ud.get<EndpointOption>(),
-                Eq("restricted.tpc.invalid"));
-    EXPECT_THAT(restricted_ud.get<internal::UniverseDomainOption>(),
-                Eq("tpc.invalid"));
+      Options const restricted_gdu =
+          MetricsExporterConnectionOptions(Options{}.set<EndpointOption>(
+              std::string(prefix) + "RESTRICTED.GOOGLEAPIS.COM" +
+              std::string(suffix)));
+      EXPECT_THAT(restricted_gdu.get<EndpointOption>(),
+                  Eq("restricted.googleapis.com"));
 
-    Options const canonical = MetricsExporterConnectionOptions(
-        Options{}.set<EndpointOption>(std::string(prefix) +
-                                      "bigtable.googleapis.com"),
-        "bigtable");
-    EXPECT_FALSE(canonical.has<EndpointOption>());
+      Options const restricted_ud = MetricsExporterConnectionOptions(
+          Options{}
+              .set<EndpointOption>(std::string(prefix) +
+                                   "restricted.tpc.invalid" +
+                                   std::string(suffix))
+              .set<internal::UniverseDomainOption>("tpc.invalid"));
+      EXPECT_THAT(restricted_ud.get<EndpointOption>(),
+                  Eq("restricted.tpc.invalid"));
+      EXPECT_THAT(restricted_ud.get<internal::UniverseDomainOption>(),
+                  Eq("tpc.invalid"));
+
+      Options const canonical =
+          MetricsExporterConnectionOptions(Options{}.set<EndpointOption>(
+              std::string(prefix) + "bigtable.googleapis.com" +
+              std::string(suffix)));
+      EXPECT_FALSE(canonical.has<EndpointOption>());
+    }
   }
+}
+
+TEST(MetricsExporterConnectionOptionsTest,
+     VipMatchingRespectsUniverseDomainEnvPrecedence) {
+  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc.invalid");
+
+  Options const matching_env = MetricsExporterConnectionOptions(
+      Options{}.set<EndpointOption>("private.tpc.invalid:443"));
+  EXPECT_THAT(matching_env.get<EndpointOption>(), Eq("private.tpc.invalid"));
+
+  Options const env_overrides_option = MetricsExporterConnectionOptions(
+      Options{}
+          .set<internal::UniverseDomainOption>("googleapis.com")
+          .set<EndpointOption>("restricted.tpc.invalid:443"));
+  EXPECT_THAT(env_overrides_option.get<EndpointOption>(),
+              Eq("restricted.tpc.invalid"));
+
+  Options const mismatched_vip = MetricsExporterConnectionOptions(
+      Options{}
+          .set<internal::UniverseDomainOption>("googleapis.com")
+          .set<EndpointOption>("private.googleapis.com"));
+  EXPECT_FALSE(mismatched_vip.has<EndpointOption>());
 }
 
 }  // namespace

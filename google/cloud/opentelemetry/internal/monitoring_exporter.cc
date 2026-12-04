@@ -292,29 +292,25 @@ MetricsExportMode DetectMetricsExportMode(Options const& options) {
                            : MetricsExportMode::kWithoutHostResource;
 }
 
-Options MetricsExporterConnectionOptions(Options const& options,
-                                         std::string_view canonical_service) {
+Options MetricsExporterConnectionOptions(Options const& options) {
   Options result;
   Forward<UnifiedCredentialsOption>(options, result);
   Forward<GrpcCredentialOption>(options, result);
   Forward<CARootsFilePathOption>(options, result);
   Forward<ProxyOption>(options, result);
-  std::string ud = oauth2_internal::GoogleDefaultUniverseDomain();
-  if (options.has<internal::UniverseDomainOption>()) {
-    ud = options.get<internal::UniverseDomainOption>();
-    result.set<internal::UniverseDomainOption>(ud);
-  }
+  Forward<internal::UniverseDomainOption>(options, result);
   if (!options.has<EndpointOption>()) return result;
-  std::string const ep_canonical = absl::StrCat(canonical_service, ".", ud);
+  std::string const ud = EffectiveUniverseDomain(options);
+  if (ud.empty()) return result;
+  std::string_view const host = EndpointHost(options.get<EndpointOption>());
   std::string const ep_private = absl::StrCat("private.", ud);
+  if (absl::EqualsIgnoreCase(host, ep_private)) {
+    return result.set<EndpointOption>(ep_private);
+  }
   std::string const ep_restricted = absl::StrCat("restricted.", ud);
-  std::string const& ep = options.get<EndpointOption>();
-  auto matches = [&ep](std::string const& candidate) {
-    return ep == candidate || ep == absl::StrCat(kC2pPrefix, candidate);
-  };
-  if (matches(ep_canonical)) return result;
-  if (matches(ep_private)) result.set<EndpointOption>(ep_private);
-  if (matches(ep_restricted)) result.set<EndpointOption>(ep_restricted);
+  if (absl::EqualsIgnoreCase(host, ep_restricted)) {
+    return result.set<EndpointOption>(ep_restricted);
+  }
   return result;
 }
 

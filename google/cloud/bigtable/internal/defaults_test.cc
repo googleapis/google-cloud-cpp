@@ -1254,7 +1254,7 @@ class BigtableMetricsExportOptionsTest : public ::testing::Test {
                                 MissingAdcFile()};
 };
 
-TEST_F(BigtableMetricsExportOptionsTest, ShouldExportMetricsGduEndpoints) {
+TEST_F(BigtableMetricsExportOptionsTest, DetectMetricsExportModeGduEndpoints) {
   for (std::string_view const endpoint : {
            "bigtable.googleapis.com",
            "bigtable.googleapis.com:443",
@@ -1268,12 +1268,23 @@ TEST_F(BigtableMetricsExportOptionsTest, ShouldExportMetricsGduEndpoints) {
         Options{}
             .set<EndpointOption>(std::string(endpoint))
             .set<UnifiedCredentialsOption>(TestAccessTokenCredentials()));
-    EXPECT_TRUE(ShouldExportMetrics(opts));
+    EXPECT_THAT(DetectMetricsExportMode(opts),
+                Eq(MetricsExportMode::kWithoutHostResource));
   }
+
+  // Host-based credentials (metadata server / GCE) enable host resource
+  // detection.
+  Options const default_gdu = DefaultDataOptions(Options{});
+  EXPECT_THAT(DetectMetricsExportMode(default_gdu),
+              Eq(MetricsExportMode::kWithHostResource));
+  Options const gce_gdu = DefaultDataOptions(
+      Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()));
+  EXPECT_THAT(DetectMetricsExportMode(gce_gdu),
+              Eq(MetricsExportMode::kWithHostResource));
 }
 
 TEST_F(BigtableMetricsExportOptionsTest,
-       ShouldExportMetricsRejectsTpcEndpointWithoutUniverseDomain) {
+       DetectMetricsExportModeRejectsTpcEndpointWithoutUniverseDomain) {
   for (std::string_view const endpoint : {
            "bigtable.tpc.invalid",
            "bigtable.tpc.invalid:443",
@@ -1287,17 +1298,20 @@ TEST_F(BigtableMetricsExportOptionsTest,
             .set<EndpointOption>(std::string(endpoint))
             .set<UnifiedCredentialsOption>(
                 MakeServiceAccountCredentials(kTpcServiceAccountJson)));
-    EXPECT_FALSE(ShouldExportMetrics(unified));
+    EXPECT_THAT(DetectMetricsExportMode(unified),
+                Eq(MetricsExportMode::kDisabled));
 
     Options const grpc_creds = DefaultDataOptions(
         Options{}
             .set<EndpointOption>(std::string(endpoint))
             .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials()));
-    EXPECT_FALSE(ShouldExportMetrics(grpc_creds));
+    EXPECT_THAT(DetectMetricsExportMode(grpc_creds),
+                Eq(MetricsExportMode::kDisabled));
 
     Options const default_creds = DefaultDataOptions(
         Options{}.set<EndpointOption>(std::string(endpoint)));
-    EXPECT_FALSE(ShouldExportMetrics(default_creds));
+    EXPECT_THAT(DetectMetricsExportMode(default_creds),
+                Eq(MetricsExportMode::kDisabled));
   }
 
   // Also reject DataEndpointOption-only TPC endpoints even if called directly.
@@ -1306,11 +1320,12 @@ TEST_F(BigtableMetricsExportOptionsTest,
           .set<::google::cloud::bigtable_internal::DataEndpointOption>(
               "bigtable.tpc.invalid")
           .set<UnifiedCredentialsOption>(TestAccessTokenCredentials());
-  EXPECT_FALSE(ShouldExportMetrics(data_endpoint_only));
+  EXPECT_THAT(DetectMetricsExportMode(data_endpoint_only),
+              Eq(MetricsExportMode::kDisabled));
 }
 
 TEST_F(BigtableMetricsExportOptionsTest,
-       ShouldExportMetricsIgnoresMetricEndpointAndCollectorEnvVars) {
+       DetectMetricsExportModeIgnoresMetricEndpointAndCollectorEnvVars) {
   ScopedEnvironment const metric_endpoint(
       "GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT", "localhost:12345");
   ScopedEnvironment const testing_collector(
@@ -1320,21 +1335,24 @@ TEST_F(BigtableMetricsExportOptionsTest,
       Options{}
           .set<EndpointOption>("bigtable.tpc.invalid")
           .set<UnifiedCredentialsOption>(TestAccessTokenCredentials()));
-  EXPECT_FALSE(ShouldExportMetrics(tpc_without_ud));
+  EXPECT_THAT(DetectMetricsExportMode(tpc_without_ud),
+              Eq(MetricsExportMode::kDisabled));
 
   Options const gdu_valid = DefaultDataOptions(
       Options{}.set<UnifiedCredentialsOption>(TestAccessTokenCredentials()));
-  EXPECT_TRUE(ShouldExportMetrics(gdu_valid));
+  EXPECT_THAT(DetectMetricsExportMode(gdu_valid),
+              Eq(MetricsExportMode::kWithoutHostResource));
 }
 
 TEST_F(BigtableMetricsExportOptionsTest,
-       ShouldExportMetricsAllowsProperlyConfiguredTpc) {
+       DetectMetricsExportModeAllowsProperlyConfiguredTpc) {
   Options const via_option = DefaultDataOptions(
       Options{}
           .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
           .set<UnifiedCredentialsOption>(
               MakeServiceAccountCredentials(kTpcServiceAccountJson)));
-  EXPECT_TRUE(ShouldExportMetrics(via_option));
+  EXPECT_THAT(DetectMetricsExportMode(via_option),
+              Eq(MetricsExportMode::kWithoutHostResource));
 
   Options const via_private_vip = DefaultDataOptions(
       Options{}
@@ -1342,22 +1360,25 @@ TEST_F(BigtableMetricsExportOptionsTest,
           .set<EndpointOption>("private.tpc.invalid")
           .set<UnifiedCredentialsOption>(
               MakeServiceAccountCredentials(kTpcServiceAccountJson)));
-  EXPECT_TRUE(ShouldExportMetrics(via_private_vip));
+  EXPECT_THAT(DetectMetricsExportMode(via_private_vip),
+              Eq(MetricsExportMode::kWithoutHostResource));
 
   ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc.invalid");
   Options const via_env =
       DefaultDataOptions(Options{}.set<UnifiedCredentialsOption>(
           MakeServiceAccountCredentials(kTpcServiceAccountJson)));
-  EXPECT_TRUE(ShouldExportMetrics(via_env));
+  EXPECT_THAT(DetectMetricsExportMode(via_env),
+              Eq(MetricsExportMode::kWithoutHostResource));
 }
 
 TEST_F(BigtableMetricsExportOptionsTest,
-       ShouldExportMetricsRejectsCredentialUniverseMismatchAndUnsupported) {
+       DetectMetricsExportModeRejectsCredentialUniverseMismatchAndUnsupported) {
   // TPC service account against default GDU endpoint.
   Options const tpc_sa_in_gdu =
       DefaultDataOptions(Options{}.set<UnifiedCredentialsOption>(
           MakeServiceAccountCredentials(kTpcServiceAccountJson)));
-  EXPECT_FALSE(ShouldExportMetrics(tpc_sa_in_gdu));
+  EXPECT_THAT(DetectMetricsExportMode(tpc_sa_in_gdu),
+              Eq(MetricsExportMode::kDisabled));
 
   // GDU service account against TPC universe.
   Options const gdu_sa_in_tpc = DefaultDataOptions(
@@ -1365,7 +1386,8 @@ TEST_F(BigtableMetricsExportOptionsTest,
           .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
           .set<UnifiedCredentialsOption>(
               MakeServiceAccountCredentials(kGduServiceAccountJson)));
-  EXPECT_FALSE(ShouldExportMetrics(gdu_sa_in_tpc));
+  EXPECT_THAT(DetectMetricsExportMode(gdu_sa_in_tpc),
+              Eq(MetricsExportMode::kDisabled));
 
   // TPC ADC file with default DataConnection credentials.
   {
@@ -1373,12 +1395,14 @@ TEST_F(BigtableMetricsExportOptionsTest,
     ScopedEnvironment const adc("GOOGLE_APPLICATION_CREDENTIALS",
                                 adc_file.path());
     Options const default_gdu = DefaultDataOptions(Options{});
-    EXPECT_FALSE(ShouldExportMetrics(default_gdu));
+    EXPECT_THAT(DetectMetricsExportMode(default_gdu),
+                Eq(MetricsExportMode::kDisabled));
 
     Options const matching_tpc = DefaultDataOptions(
         Options{}.set<google::cloud::internal::UniverseDomainOption>(
             "tpc.invalid"));
-    EXPECT_TRUE(ShouldExportMetrics(matching_tpc));
+    EXPECT_THAT(DetectMetricsExportMode(matching_tpc),
+                Eq(MetricsExportMode::kWithoutHostResource));
   }
 
   // Empty universe domain fails closed.
@@ -1386,14 +1410,16 @@ TEST_F(BigtableMetricsExportOptionsTest,
       Options{}
           .set<google::cloud::internal::UniverseDomainOption>("")
           .set<UnifiedCredentialsOption>(TestAccessTokenCredentials()));
-  EXPECT_FALSE(ShouldExportMetrics(empty_ud));
+  EXPECT_THAT(DetectMetricsExportMode(empty_ud),
+              Eq(MetricsExportMode::kDisabled));
 
   // Emulator fails closed.
   {
     ScopedEnvironment const emulator("BIGTABLE_EMULATOR_HOST",
                                      "localhost:8086");
     Options const emu_opts = DefaultDataOptions(Options{});
-    EXPECT_FALSE(ShouldExportMetrics(emu_opts));
+    EXPECT_THAT(DetectMetricsExportMode(emu_opts),
+                Eq(MetricsExportMode::kDisabled));
   }
 
   // Insecure, API key, GDCH, and invalid JSON credentials fail closed.
@@ -1405,7 +1431,8 @@ TEST_F(BigtableMetricsExportOptionsTest,
        }) {
     Options const opts =
         DefaultDataOptions(Options{}.set<UnifiedCredentialsOption>(creds));
-    EXPECT_FALSE(ShouldExportMetrics(opts));
+    EXPECT_THAT(DetectMetricsExportMode(opts),
+                Eq(MetricsExportMode::kDisabled));
   }
 }
 
@@ -1457,12 +1484,20 @@ TEST_F(BigtableMetricsExportOptionsTest,
       MetricsExporterConnectionOptions(DefaultDataOptions(
           Options{}
               .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
-              .set<EndpointOption>("restricted.tpc.invalid")));
+              .set<EndpointOption>("restricted.tpc.invalid:443")));
   EXPECT_THAT(restricted_vip.get<EndpointOption>(),
               Eq("restricted.tpc.invalid"));
   EXPECT_THAT(
       restricted_vip.get<google::cloud::internal::UniverseDomainOption>(),
       Eq("tpc.invalid"));
+
+  // DataEndpointOption fallback works symmetrically when EndpointOption is
+  // unset.
+  Options const data_endpoint_vip = MetricsExporterConnectionOptions(
+      Options{}.set<::google::cloud::bigtable_internal::DataEndpointOption>(
+          "private.googleapis.com:443"));
+  EXPECT_THAT(data_endpoint_vip.get<EndpointOption>(),
+              Eq("private.googleapis.com"));
 }
 
 TEST_F(BigtableMetricsExportOptionsTest,
