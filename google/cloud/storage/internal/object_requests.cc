@@ -33,6 +33,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,6 +43,11 @@ namespace storage {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 namespace {
+std::string_view FormatSessionId(std::string_view session_id) {
+  if (session_id.empty()) return "";
+  return "[censored]";
+}
+
 void DiffMetadata(ObjectMetadata const& original, ObjectMetadata const& updated,
                   ObjectMetadataPatchBuilder& builder) {
   if (original.metadata() == updated.metadata()) return;
@@ -476,7 +482,7 @@ std::ostream& operator<<(std::ostream& os, ResumableUploadRequest const& r) {
 std::ostream& operator<<(std::ostream& os,
                          DeleteResumableUploadRequest const& r) {
   os << "DeleteResumableUploadRequest={upload_session_url="
-     << r.upload_session_url();
+     << FormatSessionId(r.upload_session_url());
   r.DumpOptions(os, ", ");
   return os << "}";
 }
@@ -498,8 +504,8 @@ bool operator==(CreateResumableUploadResponse const& lhs,
 
 std::ostream& operator<<(std::ostream& os,
                          CreateResumableUploadResponse const& r) {
-  return os << "CreateResumableUploadResponse={upload_id=" << r.upload_id
-            << "}";
+  return os << "CreateResumableUploadResponse={upload_id="
+            << FormatSessionId(r.upload_id) << "}";
 }
 
 UploadChunkRequest::UploadChunkRequest(
@@ -573,25 +579,18 @@ HashValues FinishHashes(UploadChunkRequest const& request) {
 }
 
 std::ostream& operator<<(std::ostream& os, UploadChunkRequest const& r) {
-  os << "UploadChunkRequest={upload_session_url=" << r.upload_session_url()
-     << ", range=<" << r.RangeHeader() << ">" << ", known_object_hashes={"
-     << Format(r.known_object_hashes()) << "}";
+  os << "UploadChunkRequest={upload_session_url="
+     << FormatSessionId(r.upload_session_url()) << ", range=<"
+     << r.RangeHeader() << ">"
+     << ", known_object_hashes={" << Format(r.known_object_hashes()) << "}";
   r.DumpOptions(os, ", ");
-  os << ", payload={";
-  auto constexpr kMaxOutputBytes = 128;
-  char const* sep = "";
-  for (auto const& b : r.payload()) {
-    os << sep << "{"
-       << BinaryDataAsDebugString(b.data(), b.size(), kMaxOutputBytes) << "}";
-    sep = ", ";
-  }
-  return os << "}}";
+  return os << ", payload_size=" << r.payload_size() << "}";
 }
 
 std::ostream& operator<<(std::ostream& os,
                          QueryResumableUploadRequest const& r) {
   os << "QueryResumableUploadRequest={upload_session_url="
-     << r.upload_session_url();
+     << FormatSessionId(r.upload_session_url());
   r.DumpOptions(os, ", ");
   return os << "}";
 }
