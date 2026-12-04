@@ -20,6 +20,7 @@
 #include "absl/time/civil_time.h"
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
+#include <google/protobuf/util/message_differencer.h>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -44,21 +45,26 @@ bool Equal(google::spanner::v1::Type const& pt1,  // NOLINT(misc-no-recursion)
   if (pt1.code() != pt2.code()) return false;
   if (pv1.kind_case() != pv2.kind_case()) return false;
   switch (pt1.code()) {
+    case google::spanner::v1::TypeCode::TYPE_CODE_UNSPECIFIED:
+      return true;
     case google::spanner::v1::TypeCode::BOOL:
       return pv1.bool_value() == pv2.bool_value();
     case google::spanner::v1::TypeCode::INT64:
       return pv1.string_value() == pv2.string_value();
+    case google::spanner::v1::TypeCode::FLOAT32:
     case google::spanner::v1::TypeCode::FLOAT64:
       if (pv1.kind_case() == google::protobuf::Value::kNumberValue) {
         return pv1.number_value() == pv2.number_value();
       }
-      // FLOAT64 NaN values are considered equal for sorting purposes.
+      // FLOAT32/FLOAT64 NaN values are considered equal for sorting purposes.
       return pv1.string_value() == pv2.string_value();
     case google::spanner::v1::TypeCode::STRING:
     case google::spanner::v1::TypeCode::BYTES:
     case google::spanner::v1::TypeCode::JSON:
     case google::spanner::v1::TypeCode::DATE:
     case google::spanner::v1::TypeCode::TIMESTAMP:
+    case google::spanner::v1::TypeCode::INTERVAL:
+    case google::spanner::v1::TypeCode::UUID:
       return pv1.string_value() == pv2.string_value();
     case google::spanner::v1::TypeCode::NUMERIC:
       if (pt1.type_annotation() != pt2.type_annotation()) return false;
@@ -99,7 +105,8 @@ bool Equal(google::spanner::v1::Type const& pt1,  // NOLINT(misc-no-recursion)
       return true;
     }
     default:
-      return true;
+      return google::protobuf::util::MessageDifferencer::Equals(pt1, pt2) &&
+             google::protobuf::util::MessageDifferencer::Equals(pv1, pv2);
   }
 }
 

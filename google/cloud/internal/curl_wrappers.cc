@@ -25,9 +25,11 @@
 #include <openssl/opensslv.h>
 #endif
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <csignal>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -188,7 +190,80 @@ std::string CleanupDebugData(char const* data, std::size_t size) {
   return text;
 }
 
+struct CensoredHeaderMatch {
+  std::size_t start;
+  std::size_t colon;
+};
+
+// Matches encryption key header names followed by ':' only at a header-name
+// boundary so sibling headers (-sha256, -algorithm) and prefixed names are
+// preserved verbatim.
+std::optional<CensoredHeaderMatch> FindCensoredHeader(std::string_view line) {
+  static std::array<std::string_view, 2> constexpr kCensoredHeaderPrefixes = {
+      "x-goog-encryption-key:",
+      "x-goog-copy-source-encryption-key:",
+  };
+  for (std::size_t pos = 0; pos < line.size(); ++pos) {
+    bool const at_boundary = pos == 0 || line[pos - 1] == '[' ||
+                             line[pos - 1] == ' ' || line[pos - 1] == '\t';
+    if (!at_boundary) continue;
+    std::string_view const suffix = line.substr(pos);
+    for (std::string_view prefix : kCensoredHeaderPrefixes) {
+      if (absl::StartsWithIgnoreCase(suffix, prefix)) {
+        return CensoredHeaderMatch{pos, pos + prefix.size() - 1};
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::string CensorEncryptionKeyHeaders(std::string_view payload) {
+  std::string out;
+  out.reserve(payload.size());
+  std::size_t pos = 0;
+  while (pos < payload.size()) {
+    std::size_t const nl_pos = payload.find('\n', pos);
+    std::size_t const line_end =
+        nl_pos == std::string_view::npos ? payload.size() : nl_pos;
+    std::string_view line = payload.substr(pos, line_end - pos);
+    std::string_view terminator;
+    if (nl_pos != std::string_view::npos) {
+      if (!line.empty() && line.back() == '\r') {
+        line.remove_suffix(1);
+        terminator = "\r\n";
+      } else {
+        terminator = "\n";
+      }
+    } else if (line.back() == '\r') {
+      line.remove_suffix(1);
+      terminator = "\r";
+    }
+    std::optional<CensoredHeaderMatch> const match = FindCensoredHeader(line);
+    if (match.has_value()) {
+      // libcurl formats HTTP/2 and HTTP/3 header traces inside brackets
+      // ("[header: value]"). Preserve only a final closing bracket so embedded
+      // ']' characters inside the value are still replaced.
+      bool const bracketed = match->start > 0 && line[match->start - 1] == '[';
+      std::string_view const closing =
+          (bracketed && line.back() == ']') ? "]" : "";
+      absl::StrAppend(&out, line.substr(0, match->colon + 1), " [censored]",
+                      closing, terminator);
+    } else {
+      absl::StrAppend(&out, line, terminator);
+    }
+    pos = nl_pos == std::string_view::npos ? payload.size() : nl_pos + 1;
+  }
+  return out;
+}
+
 std::string DebugCensored(std::string_view msg, std::string_view payload) {
+  // Censor encryption key headers before Bearer truncation so a key value
+  // beginning with "Bearer " is replaced in full rather than truncated.
+  std::optional<std::string> censored_payload;
+  if (absl::StrContainsIgnoreCase(payload, "encryption-key:")) {
+    censored_payload = CensorEncryptionKeyHeaders(payload);
+    payload = *censored_payload;
+  }
   // We want to truncate the portion of the payload following this ": Bearer" to
   // at most 32 characters, skipping everything else until any newline.
   auto const bearer = std::string_view{": Bearer "};

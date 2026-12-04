@@ -13,9 +13,12 @@
 // limitations under the License.
 
 #include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/internal/getenv.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
+#include <optional>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -24,11 +27,15 @@ namespace internal {
 
 std::string UniverseDomainEndpoint(std::string gdu_endpoint,
                                    Options const& options) {
-  if (!options.has<UniverseDomainOption>()) return gdu_endpoint;
+  std::optional<std::string> ud = GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (!ud || ud->empty()) {
+    if (!options.has<UniverseDomainOption>()) return gdu_endpoint;
+    ud = options.get<UniverseDomainOption>();
+  }
   // Support both "foo.googleapis.com" and "foo.googleapis.com."
   return absl::StrCat(absl::StripSuffix(absl::StripSuffix(gdu_endpoint, "."),
                                         ".googleapis.com"),
-                      ".", options.get<UniverseDomainOption>());
+                      ".", *ud);
 }
 
 }  // namespace internal
