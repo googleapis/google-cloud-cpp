@@ -1,0 +1,605 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "google/cloud/storage/internal/metrics_connection.h"
+#include "google/cloud/storage/internal/http_response.h"
+#include "google/cloud/storage/internal/metrics_error_type.h"
+#include "google/cloud/storage/internal/object_read_source.h"
+#include "google/cloud/storage/object_read_stream.h"
+#include "google/cloud/options.h"
+#include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
+#include <chrono>
+#include <cstddef>
+#include <iosfwd>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace google {
+namespace cloud {
+namespace storage_internal {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace {
+
+template <typename Fn>
+auto RecordCall(OperationMetrics const* metrics, std::string_view operation,
+                std::string_view client_method, std::string_view rpc_method,
+                Fn&& fn) {
+  if (!metrics) return std::forward<Fn>(fn)();
+  std::chrono::steady_clock::time_point const start =
+      std::chrono::steady_clock::now();
+  opentelemetry::context::Context const ctx =
+      opentelemetry::context::RuntimeContext::GetCurrent();
+  auto result = std::forward<Fn>(fn)();
+  std::chrono::steady_clock::duration const elapsed =
+      std::chrono::steady_clock::now() - start;
+  std::string const error_type = ComputeErrorType(result.status());
+  metrics->RecordOperation({operation, client_method, rpc_method, error_type},
+                           elapsed, ctx);
+  return result;
+}
+
+void RecordReadObject(OperationMetrics const& metrics,
+                      std::chrono::steady_clock::time_point start,
+                      opentelemetry::context::Context const& ctx,
+                      Status const& status) {
+  std::chrono::steady_clock::duration const elapsed =
+      std::chrono::steady_clock::now() - start;
+  std::string const error_type = ComputeErrorType(status);
+  metrics.RecordOperation({"ReadObject", "Client::ReadObject",
+                           "google.storage.v2.Storage/ReadObject", error_type},
+                          elapsed, ctx);
+}
+
+/// Wraps an `ObjectReadSource` so `ReadObject` operation metrics span the full
+/// download stream lifetime (until EOF, read error, `Close()`, or destruction)
+/// and are recorded at most once. Note that post-EOF checksum mismatches
+/// detected higher up in `ObjectReadStreambuf` occur after EOF is already
+/// recorded here (matching `TracingObjectReadSource`).
+class MetricsObjectReadSource : public storage::internal::ObjectReadSource {
+ public:
+  MetricsObjectReadSource(
+      std::shared_ptr<OperationMetrics> metrics,
+      std::chrono::steady_clock::time_point start,
+      opentelemetry::context::Context ctx,
+      std::unique_ptr<storage::internal::ObjectReadSource> child)
+      : metrics_(std::move(metrics)),
+        start_(start),
+        ctx_(std::move(ctx)),
+        child_(std::move(child)) {}
+
+  ~MetricsObjectReadSource() override { RecordOnce(Status{}); }
+
+  bool IsOpen() const override { return child_->IsOpen(); }
+
+  StatusOr<storage::internal::HttpResponse> Close() override {
+    StatusOr<storage::internal::HttpResponse> result = child_->Close();
+    RecordOnce(result.status());
+    return result;
+  }
+
+  StatusOr<storage::internal::ReadSourceResult> Read(char* buf,
+                                                     std::size_t n) override {
+    StatusOr<storage::internal::ReadSourceResult> result = child_->Read(buf, n);
+    if (!result) {
+      RecordOnce(result.status());
+    } else if (!child_->IsOpen()) {
+      RecordOnce(Status{});
+    }
+    return result;
+  }
+
+ private:
+  void RecordOnce(Status const& status) {
+    if (recorded_) return;
+    recorded_ = true;
+    RecordReadObject(*metrics_, start_, ctx_, status);
+  }
+
+  std::shared_ptr<OperationMetrics> metrics_;
+  std::chrono::steady_clock::time_point start_;
+  opentelemetry::context::Context ctx_;
+  std::unique_ptr<storage::internal::ObjectReadSource> child_;
+  bool recorded_ = false;
+};
+
+}  // namespace
+
+MetricsConnection::MetricsConnection(std::shared_ptr<StorageConnection> impl,
+                                     std::shared_ptr<OperationMetrics> metrics)
+    : impl_(std::move(impl)), metrics_(std::move(metrics)) {}
+
+Options MetricsConnection::options() const { return impl_->options(); }
+
+StatusOr<storage::internal::ListBucketsResponse> MetricsConnection::ListBuckets(
+    storage::internal::ListBucketsRequest const& request) {
+  return RecordCall(metrics_.get(), "ListBuckets", "Client::ListBuckets",
+                    "google.storage.v2.Storage/ListBuckets",
+                    [&] { return impl_->ListBuckets(request); });
+}
+
+StatusOr<storage::BucketMetadata> MetricsConnection::CreateBucket(
+    storage::internal::CreateBucketRequest const& request) {
+  return RecordCall(metrics_.get(), "CreateBucket", "Client::CreateBucket",
+                    "google.storage.v2.Storage/CreateBucket",
+                    [&] { return impl_->CreateBucket(request); });
+}
+
+StatusOr<storage::BucketMetadata> MetricsConnection::GetBucketMetadata(
+    storage::internal::GetBucketMetadataRequest const& request) {
+  return RecordCall(metrics_.get(), "GetBucket", "Client::GetBucketMetadata",
+                    "google.storage.v2.Storage/GetBucket",
+                    [&] { return impl_->GetBucketMetadata(request); });
+}
+
+StatusOr<storage::internal::EmptyResponse> MetricsConnection::DeleteBucket(
+    storage::internal::DeleteBucketRequest const& request) {
+  return RecordCall(metrics_.get(), "DeleteBucket", "Client::DeleteBucket",
+                    "google.storage.v2.Storage/DeleteBucket",
+                    [&] { return impl_->DeleteBucket(request); });
+}
+
+StatusOr<storage::BucketMetadata> MetricsConnection::UpdateBucket(
+    storage::internal::UpdateBucketRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateBucket", "Client::UpdateBucket",
+                    "google.storage.v2.Storage/UpdateBucket",
+                    [&] { return impl_->UpdateBucket(request); });
+}
+
+StatusOr<storage::BucketMetadata> MetricsConnection::PatchBucket(
+    storage::internal::PatchBucketRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateBucket", "Client::PatchBucket",
+                    "google.storage.v2.Storage/UpdateBucket",
+                    [&] { return impl_->PatchBucket(request); });
+}
+
+StatusOr<storage::NativeIamPolicy> MetricsConnection::GetNativeBucketIamPolicy(
+    storage::internal::GetBucketIamPolicyRequest const& request) {
+  return RecordCall(metrics_.get(), "GetIamPolicy",
+                    "Client::GetNativeBucketIamPolicy",
+                    "google.storage.v2.Storage/GetIamPolicy",
+                    [&] { return impl_->GetNativeBucketIamPolicy(request); });
+}
+
+StatusOr<storage::NativeIamPolicy> MetricsConnection::SetNativeBucketIamPolicy(
+    storage::internal::SetNativeBucketIamPolicyRequest const& request) {
+  return RecordCall(metrics_.get(), "SetIamPolicy",
+                    "Client::SetNativeBucketIamPolicy",
+                    "google.storage.v2.Storage/SetIamPolicy",
+                    [&] { return impl_->SetNativeBucketIamPolicy(request); });
+}
+
+StatusOr<storage::internal::TestBucketIamPermissionsResponse>
+MetricsConnection::TestBucketIamPermissions(
+    storage::internal::TestBucketIamPermissionsRequest const& request) {
+  return RecordCall(metrics_.get(), "TestIamPermissions",
+                    "Client::TestBucketIamPermissions",
+                    "google.storage.v2.Storage/TestIamPermissions",
+                    [&] { return impl_->TestBucketIamPermissions(request); });
+}
+
+StatusOr<storage::BucketMetadata> MetricsConnection::LockBucketRetentionPolicy(
+    storage::internal::LockBucketRetentionPolicyRequest const& request) {
+  return RecordCall(metrics_.get(), "LockBucketRetentionPolicy",
+                    "Client::LockBucketRetentionPolicy",
+                    "google.storage.v2.Storage/LockBucketRetentionPolicy",
+                    [&] { return impl_->LockBucketRetentionPolicy(request); });
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::InsertObjectMedia(
+    storage::internal::InsertObjectMediaRequest const& request) {
+  return RecordCall(metrics_.get(), "WriteObject", "Client::InsertObject",
+                    "google.storage.v2.Storage/WriteObject",
+                    [&] { return impl_->InsertObjectMedia(request); });
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::CopyObject(
+    storage::internal::CopyObjectRequest const& request) {
+  return RecordCall(metrics_.get(), "RewriteObject", "Client::CopyObject",
+                    "google.storage.v2.Storage/RewriteObject",
+                    [&] { return impl_->CopyObject(request); });
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::GetObjectMetadata(
+    storage::internal::GetObjectMetadataRequest const& request) {
+  return RecordCall(metrics_.get(), "GetObject", "Client::GetObjectMetadata",
+                    "google.storage.v2.Storage/GetObject",
+                    [&] { return impl_->GetObjectMetadata(request); });
+}
+
+StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>>
+MetricsConnection::ReadObject(
+    storage::internal::ReadObjectRangeRequest const& request) {
+  if (!metrics_) return impl_->ReadObject(request);
+  std::chrono::steady_clock::time_point const start =
+      std::chrono::steady_clock::now();
+  opentelemetry::context::Context const ctx =
+      opentelemetry::context::RuntimeContext::GetCurrent();
+  StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> reader =
+      impl_->ReadObject(request);
+  if (!reader) {
+    RecordReadObject(*metrics_, start, ctx, reader.status());
+    return reader;
+  }
+  return std::unique_ptr<storage::internal::ObjectReadSource>(
+      std::make_unique<MetricsObjectReadSource>(metrics_, start, ctx,
+                                                *std::move(reader)));
+}
+
+StatusOr<storage::internal::ListObjectsResponse> MetricsConnection::ListObjects(
+    storage::internal::ListObjectsRequest const& request) {
+  return RecordCall(metrics_.get(), "ListObjects", "Client::ListObjects",
+                    "google.storage.v2.Storage/ListObjects",
+                    [&] { return impl_->ListObjects(request); });
+}
+
+StatusOr<storage::internal::EmptyResponse> MetricsConnection::DeleteObject(
+    storage::internal::DeleteObjectRequest const& request) {
+  return RecordCall(metrics_.get(), "DeleteObject", "Client::DeleteObject",
+                    "google.storage.v2.Storage/DeleteObject",
+                    [&] { return impl_->DeleteObject(request); });
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::UpdateObject(
+    storage::internal::UpdateObjectRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateObject", "Client::UpdateObject",
+                    "google.storage.v2.Storage/UpdateObject",
+                    [&] { return impl_->UpdateObject(request); });
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::MoveObject(
+    storage::internal::MoveObjectRequest const& request) {
+  return RecordCall(metrics_.get(), "MoveObject", "Client::MoveObject",
+                    "google.storage.v2.Storage/MoveObject",
+                    [&] { return impl_->MoveObject(request); });
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::PatchObject(
+    storage::internal::PatchObjectRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateObject", "Client::PatchObject",
+                    "google.storage.v2.Storage/UpdateObject",
+                    [&] { return impl_->PatchObject(request); });
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::ComposeObject(
+    storage::internal::ComposeObjectRequest const& request) {
+  return RecordCall(metrics_.get(), "ComposeObject", "Client::ComposeObject",
+                    "google.storage.v2.Storage/ComposeObject",
+                    [&] { return impl_->ComposeObject(request); });
+}
+
+StatusOr<storage::internal::RewriteObjectResponse>
+MetricsConnection::RewriteObject(
+    storage::internal::RewriteObjectRequest const& request) {
+  return RecordCall(metrics_.get(), "RewriteObject", "Client::RewriteObject",
+                    "google.storage.v2.Storage/RewriteObject",
+                    [&] { return impl_->RewriteObject(request); });
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::RestoreObject(
+    storage::internal::RestoreObjectRequest const& request) {
+  return RecordCall(metrics_.get(), "RestoreObject", "Client::RestoreObject",
+                    "google.storage.v2.Storage/RestoreObject",
+                    [&] { return impl_->RestoreObject(request); });
+}
+
+// Chunk-level resumable upload RPCs and local file helpers are forwarded
+// without recording logical operation metrics here so multi-chunk uploads and
+// file wrappers do not double-count `gcp.storage.client.operations`.
+StatusOr<storage::internal::CreateResumableUploadResponse>
+MetricsConnection::CreateResumableUpload(
+    storage::internal::ResumableUploadRequest const& request) {
+  return impl_->CreateResumableUpload(request);
+}
+
+StatusOr<storage::internal::QueryResumableUploadResponse>
+MetricsConnection::QueryResumableUpload(
+    storage::internal::QueryResumableUploadRequest const& request) {
+  return impl_->QueryResumableUpload(request);
+}
+
+StatusOr<storage::internal::EmptyResponse>
+MetricsConnection::DeleteResumableUpload(
+    storage::internal::DeleteResumableUploadRequest const& request) {
+  return RecordCall(metrics_.get(), "CancelResumableWrite",
+                    "Client::DeleteResumableUpload",
+                    "google.storage.v2.Storage/CancelResumableWrite",
+                    [&] { return impl_->DeleteResumableUpload(request); });
+}
+
+StatusOr<storage::internal::QueryResumableUploadResponse>
+MetricsConnection::UploadChunk(
+    storage::internal::UploadChunkRequest const& request) {
+  return impl_->UploadChunk(request);
+}
+
+StatusOr<std::unique_ptr<std::string>> MetricsConnection::UploadFileSimple(
+    std::string const& file_name, std::size_t file_size,
+    storage::internal::InsertObjectMediaRequest& request) {
+  return impl_->UploadFileSimple(file_name, file_size, request);
+}
+
+StatusOr<std::unique_ptr<std::istream>> MetricsConnection::UploadFileResumable(
+    std::string const& file_name,
+    storage::internal::ResumableUploadRequest& request) {
+  return impl_->UploadFileResumable(file_name, request);
+}
+
+Status MetricsConnection::DownloadStreamToFile(
+    storage::ObjectReadStream&& stream, std::string const& file_name,
+    storage::internal::ReadObjectRangeRequest const& request) {
+  return impl_->DownloadStreamToFile(std::move(stream), file_name, request);
+}
+
+StatusOr<storage::ObjectMetadata> MetricsConnection::ExecuteParallelUploadFile(
+    std::vector<std::thread> threads,
+    std::vector<storage::internal::ParallelUploadFileShard> shards,
+    bool ignore_cleanup_failures) {
+  return impl_->ExecuteParallelUploadFile(std::move(threads), std::move(shards),
+                                          ignore_cleanup_failures);
+}
+
+StatusOr<storage::internal::ListBucketAclResponse>
+MetricsConnection::ListBucketAcl(
+    storage::internal::ListBucketAclRequest const& request) {
+  return RecordCall(metrics_.get(), "ListBucketAcl", "Client::ListBucketAcl",
+                    "google.storage.v2.Storage/ListBucketAcl",
+                    [&] { return impl_->ListBucketAcl(request); });
+}
+
+StatusOr<storage::BucketAccessControl> MetricsConnection::CreateBucketAcl(
+    storage::internal::CreateBucketAclRequest const& request) {
+  return RecordCall(metrics_.get(), "CreateBucketAcl",
+                    "Client::CreateBucketAcl",
+                    "google.storage.v2.Storage/CreateBucketAcl",
+                    [&] { return impl_->CreateBucketAcl(request); });
+}
+
+StatusOr<storage::internal::EmptyResponse> MetricsConnection::DeleteBucketAcl(
+    storage::internal::DeleteBucketAclRequest const& request) {
+  return RecordCall(metrics_.get(), "DeleteBucketAcl",
+                    "Client::DeleteBucketAcl",
+                    "google.storage.v2.Storage/DeleteBucketAcl",
+                    [&] { return impl_->DeleteBucketAcl(request); });
+}
+
+StatusOr<storage::BucketAccessControl> MetricsConnection::GetBucketAcl(
+    storage::internal::GetBucketAclRequest const& request) {
+  return RecordCall(metrics_.get(), "GetBucketAcl", "Client::GetBucketAcl",
+                    "google.storage.v2.Storage/GetBucketAcl",
+                    [&] { return impl_->GetBucketAcl(request); });
+}
+
+StatusOr<storage::BucketAccessControl> MetricsConnection::UpdateBucketAcl(
+    storage::internal::UpdateBucketAclRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateBucketAcl",
+                    "Client::UpdateBucketAcl",
+                    "google.storage.v2.Storage/UpdateBucketAcl",
+                    [&] { return impl_->UpdateBucketAcl(request); });
+}
+
+StatusOr<storage::BucketAccessControl> MetricsConnection::PatchBucketAcl(
+    storage::internal::PatchBucketAclRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateBucketAcl", "Client::PatchBucketAcl",
+                    "google.storage.v2.Storage/UpdateBucketAcl",
+                    [&] { return impl_->PatchBucketAcl(request); });
+}
+
+StatusOr<storage::internal::ListObjectAclResponse>
+MetricsConnection::ListObjectAcl(
+    storage::internal::ListObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "ListObjectAcl", "Client::ListObjectAcl",
+                    "google.storage.v2.Storage/ListObjectAcl",
+                    [&] { return impl_->ListObjectAcl(request); });
+}
+
+StatusOr<storage::ObjectAccessControl> MetricsConnection::CreateObjectAcl(
+    storage::internal::CreateObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "CreateObjectAcl",
+                    "Client::CreateObjectAcl",
+                    "google.storage.v2.Storage/CreateObjectAcl",
+                    [&] { return impl_->CreateObjectAcl(request); });
+}
+
+StatusOr<storage::internal::EmptyResponse> MetricsConnection::DeleteObjectAcl(
+    storage::internal::DeleteObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "DeleteObjectAcl",
+                    "Client::DeleteObjectAcl",
+                    "google.storage.v2.Storage/DeleteObjectAcl",
+                    [&] { return impl_->DeleteObjectAcl(request); });
+}
+
+StatusOr<storage::ObjectAccessControl> MetricsConnection::GetObjectAcl(
+    storage::internal::GetObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "GetObjectAcl", "Client::GetObjectAcl",
+                    "google.storage.v2.Storage/GetObjectAcl",
+                    [&] { return impl_->GetObjectAcl(request); });
+}
+
+StatusOr<storage::ObjectAccessControl> MetricsConnection::UpdateObjectAcl(
+    storage::internal::UpdateObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateObjectAcl",
+                    "Client::UpdateObjectAcl",
+                    "google.storage.v2.Storage/UpdateObjectAcl",
+                    [&] { return impl_->UpdateObjectAcl(request); });
+}
+
+StatusOr<storage::ObjectAccessControl> MetricsConnection::PatchObjectAcl(
+    storage::internal::PatchObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateObjectAcl", "Client::PatchObjectAcl",
+                    "google.storage.v2.Storage/UpdateObjectAcl",
+                    [&] { return impl_->PatchObjectAcl(request); });
+}
+
+StatusOr<storage::internal::ListDefaultObjectAclResponse>
+MetricsConnection::ListDefaultObjectAcl(
+    storage::internal::ListDefaultObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "ListDefaultObjectAcl",
+                    "Client::ListDefaultObjectAcl",
+                    "google.storage.v2.Storage/ListDefaultObjectAcl",
+                    [&] { return impl_->ListDefaultObjectAcl(request); });
+}
+
+StatusOr<storage::ObjectAccessControl>
+MetricsConnection::CreateDefaultObjectAcl(
+    storage::internal::CreateDefaultObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "CreateDefaultObjectAcl",
+                    "Client::CreateDefaultObjectAcl",
+                    "google.storage.v2.Storage/CreateDefaultObjectAcl",
+                    [&] { return impl_->CreateDefaultObjectAcl(request); });
+}
+
+StatusOr<storage::internal::EmptyResponse>
+MetricsConnection::DeleteDefaultObjectAcl(
+    storage::internal::DeleteDefaultObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "DeleteDefaultObjectAcl",
+                    "Client::DeleteDefaultObjectAcl",
+                    "google.storage.v2.Storage/DeleteDefaultObjectAcl",
+                    [&] { return impl_->DeleteDefaultObjectAcl(request); });
+}
+
+StatusOr<storage::ObjectAccessControl> MetricsConnection::GetDefaultObjectAcl(
+    storage::internal::GetDefaultObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "GetDefaultObjectAcl",
+                    "Client::GetDefaultObjectAcl",
+                    "google.storage.v2.Storage/GetDefaultObjectAcl",
+                    [&] { return impl_->GetDefaultObjectAcl(request); });
+}
+
+StatusOr<storage::ObjectAccessControl>
+MetricsConnection::UpdateDefaultObjectAcl(
+    storage::internal::UpdateDefaultObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateDefaultObjectAcl",
+                    "Client::UpdateDefaultObjectAcl",
+                    "google.storage.v2.Storage/UpdateDefaultObjectAcl",
+                    [&] { return impl_->UpdateDefaultObjectAcl(request); });
+}
+
+StatusOr<storage::ObjectAccessControl> MetricsConnection::PatchDefaultObjectAcl(
+    storage::internal::PatchDefaultObjectAclRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateDefaultObjectAcl",
+                    "Client::PatchDefaultObjectAcl",
+                    "google.storage.v2.Storage/UpdateDefaultObjectAcl",
+                    [&] { return impl_->PatchDefaultObjectAcl(request); });
+}
+
+StatusOr<storage::ServiceAccount> MetricsConnection::GetServiceAccount(
+    storage::internal::GetProjectServiceAccountRequest const& request) {
+  return RecordCall(metrics_.get(), "GetServiceAccount",
+                    "Client::GetServiceAccount",
+                    "google.storage.v2.Storage/GetServiceAccount",
+                    [&] { return impl_->GetServiceAccount(request); });
+}
+
+StatusOr<storage::internal::ListHmacKeysResponse>
+MetricsConnection::ListHmacKeys(
+    storage::internal::ListHmacKeysRequest const& request) {
+  return RecordCall(metrics_.get(), "ListHmacKeys", "Client::ListHmacKeys",
+                    "google.storage.v2.Storage/ListHmacKeys",
+                    [&] { return impl_->ListHmacKeys(request); });
+}
+
+StatusOr<storage::internal::CreateHmacKeyResponse>
+MetricsConnection::CreateHmacKey(
+    storage::internal::CreateHmacKeyRequest const& request) {
+  return RecordCall(metrics_.get(), "CreateHmacKey", "Client::CreateHmacKey",
+                    "google.storage.v2.Storage/CreateHmacKey",
+                    [&] { return impl_->CreateHmacKey(request); });
+}
+
+StatusOr<storage::internal::EmptyResponse> MetricsConnection::DeleteHmacKey(
+    storage::internal::DeleteHmacKeyRequest const& request) {
+  return RecordCall(metrics_.get(), "DeleteHmacKey", "Client::DeleteHmacKey",
+                    "google.storage.v2.Storage/DeleteHmacKey",
+                    [&] { return impl_->DeleteHmacKey(request); });
+}
+
+StatusOr<storage::HmacKeyMetadata> MetricsConnection::GetHmacKey(
+    storage::internal::GetHmacKeyRequest const& request) {
+  return RecordCall(metrics_.get(), "GetHmacKey", "Client::GetHmacKey",
+                    "google.storage.v2.Storage/GetHmacKey",
+                    [&] { return impl_->GetHmacKey(request); });
+}
+
+StatusOr<storage::HmacKeyMetadata> MetricsConnection::UpdateHmacKey(
+    storage::internal::UpdateHmacKeyRequest const& request) {
+  return RecordCall(metrics_.get(), "UpdateHmacKey", "Client::UpdateHmacKey",
+                    "google.storage.v2.Storage/UpdateHmacKey",
+                    [&] { return impl_->UpdateHmacKey(request); });
+}
+
+// `SignBlob` calls the IAM Credentials API rather than Cloud Storage.
+StatusOr<storage::internal::SignBlobResponse> MetricsConnection::SignBlob(
+    storage::internal::SignBlobRequest const& request) {
+  return impl_->SignBlob(request);
+}
+
+StatusOr<storage::internal::ListNotificationsResponse>
+MetricsConnection::ListNotifications(
+    storage::internal::ListNotificationsRequest const& request) {
+  return RecordCall(metrics_.get(), "ListNotifications",
+                    "Client::ListNotifications",
+                    "google.storage.v2.Storage/ListNotifications",
+                    [&] { return impl_->ListNotifications(request); });
+}
+
+StatusOr<storage::NotificationMetadata> MetricsConnection::CreateNotification(
+    storage::internal::CreateNotificationRequest const& request) {
+  return RecordCall(metrics_.get(), "CreateNotification",
+                    "Client::CreateNotification",
+                    "google.storage.v2.Storage/CreateNotification",
+                    [&] { return impl_->CreateNotification(request); });
+}
+
+StatusOr<storage::NotificationMetadata> MetricsConnection::GetNotification(
+    storage::internal::GetNotificationRequest const& request) {
+  return RecordCall(metrics_.get(), "GetNotification",
+                    "Client::GetNotification",
+                    "google.storage.v2.Storage/GetNotification",
+                    [&] { return impl_->GetNotification(request); });
+}
+
+StatusOr<storage::internal::EmptyResponse>
+MetricsConnection::DeleteNotification(
+    storage::internal::DeleteNotificationRequest const& request) {
+  return RecordCall(metrics_.get(), "DeleteNotification",
+                    "Client::DeleteNotification",
+                    "google.storage.v2.Storage/DeleteNotification",
+                    [&] { return impl_->DeleteNotification(request); });
+}
+
+std::vector<std::string> MetricsConnection::InspectStackStructure() const {
+  std::vector<std::string> stack = impl_->InspectStackStructure();
+  stack.emplace_back("MetricsConnection");
+  return stack;
+}
+
+std::shared_ptr<storage::internal::StorageConnection> MakeMetricsConnection(
+    std::shared_ptr<storage::internal::StorageConnection> impl,
+    std::shared_ptr<OperationMetrics> metrics) {
+  if (!metrics) return impl;
+  return std::make_shared<MetricsConnection>(std::move(impl),
+                                             std::move(metrics));
+}
+
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage_internal
+}  // namespace cloud
+}  // namespace google
