@@ -27,7 +27,7 @@
 #include "google/cloud/options.h"
 #include "google/cloud/universe_domain_options.h"
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-#include "google/cloud/opentelemetry/internal/monitoring_exporter.h"
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
 #endif
 #include "absl/algorithm/container.h"
 #include "absl/strings/match.h"
@@ -125,13 +125,11 @@ Options DefaultConnectionRefreshOptions(Options opts) {
     opts.set<MinConnectionRefreshOption>(kDefaultMinRefreshPeriod);
     opts.set<MaxConnectionRefreshOption>(kDefaultMaxRefreshPeriod);
   } else if (has_min && !has_max) {
-    opts.set<MaxConnectionRefreshOption>(
-        (std::max)(opts.get<MinConnectionRefreshOption>(),
-                   kDefaultMaxRefreshPeriod));
+    opts.set<MaxConnectionRefreshOption>((std::max)(
+        opts.get<MinConnectionRefreshOption>(), kDefaultMaxRefreshPeriod));
   } else if (!has_min && has_max) {
-    opts.set<MinConnectionRefreshOption>(
-        (std::min)(opts.get<MaxConnectionRefreshOption>(),
-                   kDefaultMinRefreshPeriod));
+    opts.set<MinConnectionRefreshOption>((std::min)(
+        opts.get<MaxConnectionRefreshOption>(), kDefaultMinRefreshPeriod));
   } else {
     // If the range is invalid, use the greater value as both the min and max
     auto const p = opts.get<MinConnectionRefreshOption>();
@@ -478,16 +476,8 @@ Options ResolveMetricsEndpointOption(Options const& options) {
 }  // namespace
 
 MetricsExportMode DetectMetricsExportMode(Options const& options) {
-  switch (otel_internal::DetectMetricsExportMode(
-      ResolveMetricsEndpointOption(options))) {
-    case otel_internal::MetricsExportMode::kDisabled:
-      return MetricsExportMode::kDisabled;
-    case otel_internal::MetricsExportMode::kWithoutHostResource:
-      return MetricsExportMode::kWithoutHostResource;
-    case otel_internal::MetricsExportMode::kWithHostResource:
-      return MetricsExportMode::kWithHostResource;
-  }
-  return MetricsExportMode::kDisabled;
+  return otel_internal::DetectMetricsExportMode(
+      ResolveMetricsEndpointOption(options));
 }
 
 Options MetricsExporterConnectionOptions(Options const& options) {

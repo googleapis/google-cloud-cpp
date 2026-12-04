@@ -18,6 +18,9 @@
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/bigtable/version.h"
 #include "google/cloud/options.h"
+#ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
+#endif
 #include <chrono>
 #include <string>
 
@@ -111,14 +114,7 @@ Options DefaultTableAdminOptions(Options opts);
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 /// How Cloud Monitoring metrics export should be configured for a Bigtable
 /// client.
-enum class MetricsExportMode {
-  /// Skip metrics export.
-  kDisabled,
-  /// Export metrics without host-detected monitored resource attributes.
-  kWithoutHostResource,
-  /// Export metrics using host-detected monitored resource attributes.
-  kWithHostResource,
-};
+using ::google::cloud::otel_internal::MetricsExportMode;
 
 /**
  * Determines the `MetricsExportMode` for the resolved Bigtable @p options.

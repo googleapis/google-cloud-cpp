@@ -15,7 +15,7 @@
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 #include "google/cloud/storage/internal/grpc/metrics_exporter_options.h"
-#include "google/cloud/opentelemetry/internal/monitoring_exporter.h"
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
 #include "google/cloud/opentelemetry/monitoring_exporter.h"
 #include "google/cloud/storage/internal/metrics_constants.h"
 #include "google/cloud/internal/invocation_id_generator.h"
@@ -104,15 +104,7 @@ Options MetricsExporterConnectionOptions(Options const& options) {
 }
 
 MetricsExportMode DetectMetricsExportMode(Options const& options) {
-  switch (otel_internal::DetectMetricsExportMode(options)) {
-    case otel_internal::MetricsExportMode::kDisabled:
-      return MetricsExportMode::kDisabled;
-    case otel_internal::MetricsExportMode::kWithoutHostResource:
-      return MetricsExportMode::kWithoutHostResource;
-    case otel_internal::MetricsExportMode::kWithHostResource:
-      return MetricsExportMode::kWithHostResource;
-  }
-  return MetricsExportMode::kDisabled;
+  return otel_internal::DetectMetricsExportMode(options);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
