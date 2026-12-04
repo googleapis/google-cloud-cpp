@@ -24,6 +24,7 @@
 #include "google/cloud/internal/grpc_impersonate_service_account.h"
 #include "google/cloud/internal/grpc_service_account_authentication.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/log.h"
 #include "absl/strings/str_cat.h"
 #include <grpcpp/security/credentials.h>
 #if __has_include(<grpcpp/version_info.h>)
@@ -96,10 +97,10 @@ std::string AdcFilePathFromEnvVarOrEmpty() {
   return GetEnv("GOOGLE_APPLICATION_CREDENTIALS").value_or("");
 }
 
-std::string AdcFilePathFromWellKnownPathOrEmpty() {
-  std::optional<std::string> const override_path =
-      GetEnv("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE");
-  if (override_path.has_value()) return *override_path;
+// The path of the gcloud file in its well-known location, which is the only
+// gcloud location gRPC's Google Default credentials read. Returns an empty
+// string if the environment does not name a home directory.
+std::string AdcFilePathFromHomeOrEmpty() {
 #ifdef _WIN32
   std::optional<std::string> const root = GetEnv("APPDATA");
   constexpr std::string_view kSuffix =
@@ -111,6 +112,13 @@ std::string AdcFilePathFromWellKnownPathOrEmpty() {
 #endif
   if (!root.has_value()) return "";
   return absl::StrCat(*root, kSuffix);
+}
+
+std::string AdcFilePathFromWellKnownPathOrEmpty() {
+  std::optional<std::string> const override_path =
+      GetEnv("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE");
+  if (override_path.has_value()) return *override_path;
+  return AdcFilePathFromHomeOrEmpty();
 }
 
 // gRPC's Google Default credentials accept a fixed set of `type` values; each
@@ -219,6 +227,78 @@ std::shared_ptr<GrpcAuthenticationStrategy> MakeTlsGoogleDefaultStrategy(
       GCP_ERROR_INFO()));
 }
 
+// Returns a diagnostic reason if gRPC's Google Default credentials may load
+// an Application Default Credentials file instead of using the metadata
+// server, or `std::nullopt` if no such file can be loaded.
+std::optional<std::string> AmbientGrpcAdcFileReason() {
+  // gRPC skips a `GOOGLE_APPLICATION_CREDENTIALS` file it cannot load. Treat
+  // any value as a file anyway, so the result does not depend on how gRPC
+  // validates the file.
+  if (!AdcFilePathFromEnvVarOrEmpty().empty()) {
+    return "GOOGLE_APPLICATION_CREDENTIALS is set";
+  }
+  std::string const path = AdcFilePathFromHomeOrEmpty();
+  if (path.empty()) return std::nullopt;
+  std::error_code ec;
+  file_status const gcloud_file_status = status(path, ec);
+  // A home directory that is not a directory, such as `HOME=/dev/null`, cannot
+  // hold the file. After any other error the file may still be there.
+  if (ec) {
+    if (ec == std::errc::not_a_directory) return std::nullopt;
+    return absl::StrCat(
+        "cannot inspect the well-known gcloud Application Default Credentials "
+        "path (",
+        ec.message(), ")");
+  }
+  // `status()` reports a path under a directory the process cannot search as
+  // `file_type::unknown`, which `exists()` counts as present.
+  if (gcloud_file_status.type() == file_type::unknown) {
+    return "cannot determine whether the well-known gcloud Application "
+           "Default Credentials file exists";
+  }
+  if (exists(gcloud_file_status)) {
+#ifdef _WIN32
+    return "the well-known gcloud Application Default Credentials file exists "
+           "under %APPDATA%/gcloud";
+#else
+    return "the well-known gcloud Application Default Credentials file exists "
+           "under $HOME/.config/gcloud";
+#endif
+  }
+  return std::nullopt;
+}
+
+std::shared_ptr<GrpcAuthenticationStrategy>
+MakeComputeEngineAuthenticationStrategy(Options const& options) {
+  if (!options.get<GrpcComputeEngineUseGoogleDefaultOption>()) {
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  if (std::optional<std::string> const reason =
+          ComputeEngineGoogleDefaultFallbackReason(options)) {
+    GCP_LOG(WARNING) << "Compute Engine credentials cannot use "
+                        "grpc::GoogleDefaultCredentials() for ALTS; falling "
+                        "back to TLS-only: "
+                     << *reason;
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  // gRPC returns null when it finds no credentials, for example if the
+  // metadata server is unreachable.
+  std::shared_ptr<grpc::ChannelCredentials> credentials =
+      grpc::GoogleDefaultCredentials();
+  if (!credentials) {
+    GCP_LOG(WARNING)
+        << "Compute Engine credentials cannot use "
+           "grpc::GoogleDefaultCredentials() for ALTS; falling back to "
+           "TLS-only: grpc::GoogleDefaultCredentials() returned null";
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  GCP_LOG(INFO) << "Compute Engine credentials using "
+                   "grpc::GoogleDefaultCredentials() for ALTS-capable channel "
+                   "credentials";
+  return std::make_shared<GrpcChannelCredentialsAuthentication>(
+      std::move(credentials));
+}
+
 }  // namespace
 
 StatusOr<AdcLookup> LookupApplicationDefaultCredentials() {
@@ -237,6 +317,20 @@ StatusOr<AdcLookup> LookupApplicationDefaultCredentials() {
   }
   std::string contents(std::istreambuf_iterator<char>{is}, {});
   return ClassifyAdcFile(std::move(path), std::move(contents));
+}
+
+std::optional<std::string> ComputeEngineGoogleDefaultFallbackReason(
+    Options const& options) {
+  if (options.get<GrpcGoogleDefaultTlsOnlyOption>()) {
+    return "GrpcGoogleDefaultTlsOnlyOption is enabled";
+  }
+  // Like `LoadCAInfo()`, treat any `CARootsFilePathOption` as a request for
+  // custom roots.
+  if (options.has<CARootsFilePathOption>()) {
+    return "CARootsFilePathOption is set";
+  }
+  // Check the filesystem last because it is the only guard that does I/O.
+  return AmbientGrpcAdcFileReason();
 }
 
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
@@ -324,7 +418,7 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
       result = std::make_unique<GrpcApiKeyAuthentication>(cfg.api_key());
     }
     void visit(ComputeEngineCredentialsConfig const&) override {
-      result = std::make_unique<GrpcComputeEngineAuthentication>(options);
+      result = MakeComputeEngineAuthenticationStrategy(options);
     }
     void visit(AuthorizedUserConfig const&) override {
       result = std::make_unique<GrpcErrorCredentialsAuthentication>(

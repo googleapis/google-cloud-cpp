@@ -21,13 +21,18 @@
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/minimal_iam_credentials_stub.h"
+#include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include "google/cloud/testing_util/validate_propagator.h"
+#include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -40,6 +45,7 @@ namespace {
 using ::google::cloud::storage::testing::MockAsyncInsertStream;
 using ::google::cloud::storage::testing::MockObjectMediaStream;
 using ::google::cloud::storage::testing::MockStorageStub;
+using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ValidateMetadataFixture;
@@ -284,6 +290,39 @@ TEST_F(StorageStubFactory, LogsChannelConfiguration) {
   EXPECT_THAT(log.ExtractLines(),
               Contains(AllOf(HasSubstr("DirectPath over Interconnect"),
                              HasSubstr("endpoint=localhost:1"))));
+}
+
+/// @test Verify `CreateStorageIamStub()` creates its authentication strategy
+/// from the options for the IAM Credentials channel, which drop
+/// `GrpcComputeEngineUseGoogleDefaultOption`: Compute Engine credentials attach
+/// per-call credentials to the IAM RPC, as they do without the option. If the
+/// option reached the strategy then, with no credentials file in the
+/// environment, a Compute Engine host would use the channel credentials of
+/// `grpc::GoogleDefaultCredentials()`, which leave the context without
+/// credentials. Only such a host shows the difference: elsewhere gRPC returns
+/// no credentials and the strategy is the same either way. The RPC is canceled
+/// before it starts, and its endpoint cannot resolve, so the test needs no
+/// network.
+TEST_F(StorageStubFactory, IamStubIgnoresComputeEngineUseGoogleDefaultOption) {
+  ScopedEnvironment adc("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
+  ScopedEnvironment home("HOME", std::nullopt);
+  ScopedEnvironment appdata("APPDATA", std::nullopt);
+  internal::AutomaticallyCreatedBackgroundThreads pool;
+  std::shared_ptr<internal::MinimalIamCredentialsStub> const stub =
+      CreateStorageIamStub(
+          pool.cq(),
+          Options{}
+              .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+              .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
+              .set<internal::UniverseDomainOption>("test-only.invalid"));
+  ASSERT_THAT(stub, NotNull());
+
+  grpc::ClientContext context;
+  context.TryCancel();
+  StatusOr<google::iam::credentials::v1::SignBlobResponse> const response =
+      stub->SignBlob(context, google::iam::credentials::v1::SignBlobRequest{});
+  EXPECT_THAT(response, StatusIs(StatusCode::kCancelled));
+  EXPECT_THAT(context.credentials(), NotNull());
 }
 
 using ::google::cloud::testing_util::DisableTracing;
