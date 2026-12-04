@@ -16,10 +16,18 @@
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/internal/api_client_header.h"
+#include "google/cloud/testing_util/mock_http_payload.h"
 #include "google/cloud/testing_util/mock_rest_client.h"
+#include "google/cloud/testing_util/mock_rest_response.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -29,10 +37,14 @@ namespace internal {
 namespace {
 
 using ::google::cloud::internal::HandCraftedLibClientHeader;
+using ::google::cloud::rest_internal::HttpStatusCode;
 using ::google::cloud::rest_internal::RestContext;
 using ::google::cloud::rest_internal::RestRequest;
 using ::google::cloud::storage::testing::canonical_errors::PermanentError;
+using ::google::cloud::testing_util::IsOkAndHolds;
+using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
 using ::google::cloud::testing_util::MockRestClient;
+using ::google::cloud::testing_util::MockRestResponse;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::AllOf;
@@ -1027,6 +1039,479 @@ TEST(RestStubTest, UploadChunkIntermediate) {
                          std::make_shared<NoOpHashFunction>()));
   EXPECT_THAT(status,
               StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+struct UploadSessionUrlEnvScope {
+  testing_util::ScopedEnvironment emulator_env{
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt};
+  testing_util::ScopedEnvironment testbench_env{
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt};
+};
+
+std::unique_ptr<rest_internal::RestResponse> MakeLocationResponse(
+    std::string location) {
+  auto mock_response = std::make_unique<MockRestResponse>();
+  EXPECT_CALL(*mock_response, StatusCode)
+      .WillRepeatedly(Return(HttpStatusCode::kOk));
+  EXPECT_CALL(*mock_response, Headers)
+      .WillOnce(Return(std::multimap<std::string, std::string>{
+          {"location", std::move(location)}}));
+  EXPECT_CALL(std::move(*mock_response), ExtractPayload).WillOnce([] {
+    return MakeMockHttpPayloadSuccess(std::string{});
+  });
+  return mock_response;
+}
+
+struct RejectSessionUrlCase {
+  std::string case_name;
+  Options options;
+  std::string url;
+  std::string expected_message;
+};
+
+class MismatchedSessionUrlOriginTest
+    : public ::testing::TestWithParam<RejectSessionUrlCase> {
+ private:
+  UploadSessionUrlEnvScope env_scope_;
+};
+
+TEST_P(MismatchedSessionUrlOriginTest,
+       ResumableUploadRejectsMismatchedSessionUrlOrigin) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put).Times(0);
+  EXPECT_CALL(*mock, Delete).Times(0);
+  auto tested = std::make_unique<RestStub>(GetParam().options, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      tested->QueryResumableUpload(context, TestOptions(),
+                                   QueryResumableUploadRequest(GetParam().url)),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr(GetParam().expected_message)));
+  EXPECT_THAT(tested->UploadChunk(
+                  context, TestOptions(),
+                  UploadChunkRequest(GetParam().url, 0, {},
+                                     std::make_shared<NoOpHashFunction>())),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr(GetParam().expected_message)));
+  EXPECT_THAT(
+      tested->DeleteResumableUpload(
+          context, TestOptions(), DeleteResumableUploadRequest(GetParam().url)),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr(GetParam().expected_message)));
+}
+
+std::string MakeNulSessionUrl() {
+  static constexpr char kNulUrl[] =
+      "https://storage.googleapis.com/upload\0extra";
+  return std::string(kNulUrl, sizeof(kNulUrl) - 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubTest, MismatchedSessionUrlOriginTest,
+    ::testing::Values(
+        RejectSessionUrlCase{
+            "DifferentHost",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://other.example/upload/storage/v1/b/bucket/o?upload_id=abc",
+            "does not match"},
+        RejectSessionUrlCase{
+            "HttpSchemeOnHttpsEndpoint",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "http://storage.googleapis.com/upload/storage/v1/b/bucket/"
+            "o?upload_id=1",
+            "does not match"},
+        RejectSessionUrlCase{
+            "UppercaseHttpScheme",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "HTTP://storage.googleapis.com/upload/storage/v1/b/bucket/"
+            "o?upload_id=1",
+            "does not match"},
+        RejectSessionUrlCase{
+            "HttpSchemeWithHttpsPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "http://storage.googleapis.com:443/upload", "does not match"},
+        RejectSessionUrlCase{
+            "DifferentPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:8443/upload/storage/v1/b/bucket/o",
+            "does not match"},
+        RejectSessionUrlCase{
+            "SubdomainPrefixHost",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com.other.example/upload",
+            "does not match"},
+        RejectSessionUrlCase{
+            "PortZero",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:0/upload", "malformed"},
+        RejectSessionUrlCase{
+            "PortOutOfRange",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:65979/upload", "malformed"},
+        RejectSessionUrlCase{
+            "NonNumericPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:abc/upload", "malformed"},
+        RejectSessionUrlCase{
+            "EmptyPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:/upload", "malformed"},
+        RejectSessionUrlCase{
+            "MissingHostWithPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://:443/upload", "malformed"},
+        RejectSessionUrlCase{
+            "EmptyAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https:///upload", "malformed"},
+        RejectSessionUrlCase{
+            "UserinfoAtSign",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com@other.example/upload", "malformed"},
+        RejectSessionUrlCase{
+            "BackslashWithoutAtSign",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            R"(https://storage.googleapis.com\other.example/upload)",
+            "malformed"},
+        RejectSessionUrlCase{
+            "BackslashAndAtSign",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            R"(https://storage.googleapis.com\@other.example/upload)",
+            "malformed"},
+        RejectSessionUrlCase{
+            "UnclosedIpv6Bracket",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://[::1:8080/upload", "malformed"},
+        RejectSessionUrlCase{
+            "DoubleOpenIpv6Bracket",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://[[::1]/upload", "malformed"},
+        RejectSessionUrlCase{
+            "TrailingCharsAfterIpv6Bracket",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://[::1]extra/upload", "malformed"},
+        RejectSessionUrlCase{
+            "InvalidIpv6Port",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://[::1]:abc/upload", "malformed"},
+        RejectSessionUrlCase{
+            "StrayCloseBracket",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com]/upload", "malformed"},
+        RejectSessionUrlCase{
+            "ProtocolRelativeAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "//other.example/upload", "protocol-relative"},
+        RejectSessionUrlCase{
+            "UnsupportedFtpScheme",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "ftp://other.example/upload", "unsupported scheme"},
+        RejectSessionUrlCase{
+            "LineBreakInPath",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com/upload\r\n", "line break"},
+        RejectSessionUrlCase{
+            "NulByteInPath",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            MakeNulSessionUrl(), "line break"},
+        RejectSessionUrlCase{
+            "UnconfiguredEndpoint", Options{},
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o",
+            "without a valid REST endpoint"},
+        RejectSessionUrlCase{"RestrictedEndpointHttpScheme",
+                             Options{}.set<RestEndpointOption>(
+                                 "https://restricted.googleapis.com"),
+                             "http://storage.googleapis.com/upload",
+                             "does not match"},
+        RejectSessionUrlCase{"RestrictedEndpointDifferentHost",
+                             Options{}.set<RestEndpointOption>(
+                                 "https://restricted.googleapis.com"),
+                             "https://other.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "ExplicitAuthorityHttpScheme",
+            Options{}
+                .set<RestEndpointOption>("https://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "http://storage.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "ExplicitAuthorityDifferentHost",
+            Options{}
+                .set<RestEndpointOption>("https://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "https://other.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "CustomEndpointWithoutAuthorityDifferentHost",
+            Options{}.set<RestEndpointOption>("https://storage.my-ud.net"),
+            "https://other.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "CustomEndpointRejectsDefaultStorageAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.my-ud.net"),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o",
+            "does not match"}),
+    [](::testing::TestParamInfo<RejectSessionUrlCase> const& info) {
+      return info.param.case_name;
+    });
+
+TEST(RestStubTest, CreateResumableUploadRejectsMismatchedSessionUrlOrigin) {
+  UploadSessionUrlEnvScope env_scope;
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Post(ExpectedContext(), _, ExpectedPayload()))
+      .WillOnce([] {
+        return MakeLocationResponse(
+            "https://other.example/upload/storage/v1/b/bucket/o?upload_id=abc");
+      })
+      .WillOnce([] {
+        return MakeLocationResponse(
+            "http://storage.googleapis.com/upload/storage/v1/b/bucket/o");
+      });
+  Options const stub_options =
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com");
+  auto tested = std::make_unique<RestStub>(stub_options, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      tested->CreateResumableUpload(context, TestOptions(),
+                                    ResumableUploadRequest("bucket", "object")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+  EXPECT_THAT(
+      tested->CreateResumableUpload(context, TestOptions(),
+                                    ResumableUploadRequest("bucket", "object")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+}
+
+struct AcceptSessionUrlCase {
+  std::string case_name;
+  Options options;
+  std::string session_url;
+};
+
+class MatchingSessionUrlOriginTest
+    : public ::testing::TestWithParam<AcceptSessionUrlCase> {
+ private:
+  UploadSessionUrlEnvScope env_scope_;
+};
+
+TEST_P(MatchingSessionUrlOriginTest,
+       ResumableUploadAcceptsMatchingSessionUrlOrigins) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Post(ExpectedContext(), _, ExpectedPayload()))
+      .WillOnce([&] { return MakeLocationResponse(GetParam().session_url); });
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Delete(ExpectedContext(), _))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(GetParam().options, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      tested->CreateResumableUpload(context, TestOptions(),
+                                    ResumableUploadRequest("bucket", "object")),
+      IsOkAndHolds(CreateResumableUploadResponse{GetParam().session_url}));
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(GetParam().session_url)),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(tested->UploadChunk(
+                  context, TestOptions(),
+                  UploadChunkRequest(GetParam().session_url, 0, {},
+                                     std::make_shared<NoOpHashFunction>())),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(tested->DeleteResumableUpload(
+                  context, TestOptions(),
+                  DeleteResumableUploadRequest(GetParam().session_url)),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubTest, MatchingSessionUrlOriginTest,
+    ::testing::Values(
+        AcceptSessionUrlCase{
+            "ExactHttpsOrigin",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "UppercaseSchemeAndHost",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "HTTPS://STORAGE.GOOGLEAPIS.COM/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ImplicitToExplicitHttpsPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:443/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ExplicitToImplicitHttpsPort",
+            Options{}.set<RestEndpointOption>(
+                "https://storage.googleapis.com:443"),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "HttpLocalhostWithPort",
+            Options{}.set<RestEndpointOption>("http://localhost:8080"),
+            "http://localhost:8080/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ImplicitToExplicitHttpPort",
+            Options{}.set<RestEndpointOption>("http://localhost"),
+            "http://localhost:80/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ExplicitToImplicitHttpPort",
+            Options{}.set<RestEndpointOption>("http://localhost:80"),
+            "http://localhost/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "Ipv6WithPort",
+            Options{}.set<RestEndpointOption>("http://[::1]:8080"),
+            "http://[::1]:8080/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{"Ipv6DefaultPort",
+                             Options{}.set<RestEndpointOption>("http://[::1]"),
+                             "http://[::1]/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "CustomNonGoogleEndpoint",
+            Options{}.set<RestEndpointOption>("https://storage.my-ud.net"),
+            "https://storage.my-ud.net/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "RestrictedEndpointAllowsResolvedAuthority",
+            Options{}.set<RestEndpointOption>(
+                "https://restricted.googleapis.com"),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ExplicitAuthorityOption",
+            Options{}
+                .set<RestEndpointOption>("https://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "https://storage.example/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "RelativeRootPath",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "RelativeSegmentPath",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "test-url"},
+        AcceptSessionUrlCase{
+            "EmptySessionUrl",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            ""},
+        AcceptSessionUrlCase{
+            "RelativeRootPathWithSchemeInQuery",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "/upload/storage/v1/b/bucket/o?next=https://other.example"},
+        AcceptSessionUrlCase{
+            "RelativeSegmentWithSchemeInQuery",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "upload?next=https://other.example"},
+        AcceptSessionUrlCase{
+            "RelativeSegmentWithSchemeInFragment",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "upload#https://other.example"}),
+    [](::testing::TestParamInfo<AcceptSessionUrlCase> const& info) {
+      return info.param.case_name;
+    });
+
+TEST(RestStubTest, EmulatorEndpointOverridesRestEndpointForUploadValidation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "http://localhost:9000");
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com"), mock,
+      mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9000/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "https://storage.googleapis.com/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "http://localhost:9001/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+
+  testing_util::ScopedEnvironment updated_emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "http://localhost:9090");
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9000/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "http://localhost:9090/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+}
+
+TEST(RestStubTest, TestbenchEndpointOverridesRestEndpointForUploadValidation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt);
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", "http://localhost:9100");
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com"), mock,
+      mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9100/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "https://storage.googleapis.com/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+
+  testing_util::ScopedEnvironment cleared_testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9100/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "https://storage.googleapis.com/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+}
+
+TEST(RestStubTest, EmulatorTakesPrecedenceOverTestbenchForUploadValidation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "http://localhost:9000");
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", "http://localhost:9100");
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com"), mock,
+      mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9000/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "http://localhost:9100/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
 }
 
 }  // namespace
