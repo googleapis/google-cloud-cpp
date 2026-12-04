@@ -468,10 +468,10 @@ TEST(AsyncConnectionImplTest, OpenFeatureHeaderWithoutMultiStream) {
 }
 
 // The header is not something only the first stream carries. With the
-// multi-stream optimization on, the descriptor opens an extra stream in the
-// background as soon as the first one is up, and later re-opens streams on
-// resume. All of them go through the same factory, so this test opens a
-// descriptor and checks every `AsyncBidiReadObject()` call it triggers.
+// multi-stream optimization on, the descriptor opens subsequent streams on
+// demand via `MakeSubsequentStream()`, and later re-opens streams on resume.
+// All of them go through the same factory, so this test opens a descriptor,
+// triggers a subsequent stream, and checks every `AsyncBidiReadObject()` call.
 TEST(AsyncConnectionImplTest, OpenFeatureHeaderOnEveryDescriptorStream) {
   auto constexpr kExpectedRequest = R"pb(
     bucket: "test-only-invalid"
@@ -558,6 +558,9 @@ TEST(AsyncConnectionImplTest, OpenFeatureHeaderOnEveryDescriptorStream) {
   auto p = connection->Open({std::move(request), connection->options()}).get();
   ASSERT_THAT(p, IsOkAndHolds(NotNull()));
   auto descriptor = *std::move(p);
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      descriptor->Read({0, 100});
+  descriptor->MakeSubsequentStream();
   descriptor.reset();
 
   // Release the parked read so the stream can wind down.

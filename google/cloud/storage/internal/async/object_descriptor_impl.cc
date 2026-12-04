@@ -165,12 +165,6 @@ void ObjectDescriptorImpl::Start(
   std::shared_ptr<OpenStream> current_stream = read_stream->stream;
   lk.unlock();
   OnRead(read_stream, current_stream, std::move(first_response));
-  // Acquire lock and queue the background stream if multi-stream optimization
-  // is enabled.
-  if (options_.get<storage::EnableMultiStreamOptimizationOption>()) {
-    lk.lock();
-    AssurePendingStreamQueued(lk);
-  }
 }
 
 bool ObjectDescriptorImpl::IsOpen() const {
@@ -187,14 +181,11 @@ void ObjectDescriptorImpl::Cancel() {
   if (cancelled_) return;
   cancelled_ = true;
   if (stream_manager_) stream_manager_->CancelAll();
-  future<StatusOr<OpenStreamResult>> pending_stream =
-      std::move(pending_stream_);
   std::unordered_map<std::int64_t, future<void>> pending_opens;
   pending_opens.swap(pending_opens_);
   // Cancelling a future may run its continuation inline, and the continuations
   // acquire `mu_`.
   lk.unlock();
-  CancelUnusedOpen(std::move(pending_stream));
   for (auto& [id, open] : pending_opens) {
     if (open.valid()) open.cancel();
   }
@@ -204,21 +195,6 @@ std::optional<google::storage::v2::Object> ObjectDescriptorImpl::metadata()
     const {
   std::unique_lock<std::mutex> lk(mu_);
   return metadata_;
-}
-
-void ObjectDescriptorImpl::AssurePendingStreamQueued(
-    std::unique_lock<std::mutex> const&) {
-  // Only `MakeSubsequentStream()` uses the background stream. Without the
-  // multi-stream optimization, or after `Cancel()`, nothing would.
-  if (cancelled_ ||
-      !options_.get<storage::EnableMultiStreamOptimizationOption>()) {
-    return;
-  }
-  if (pending_stream_.valid()) return;
-  auto request = google::storage::v2::BidiReadObjectRequest{};
-
-  *request.mutable_read_object_spec() = read_object_spec_;
-  pending_stream_ = make_stream_(std::move(request));
 }
 
 void ObjectDescriptorImpl::TrackPendingOpen(
@@ -268,6 +244,7 @@ void ObjectDescriptorImpl::MakeSubsequentStream() {
   }
 
   std::unique_lock<std::mutex> lk(mu_);
+  if (cancelled_) return;
   // Reuse an idle stream if possible. A stream undergoing reconnection
   // (resuming == true) must not be treated as idle, as it cannot accept new
   // read ranges immediately.
@@ -279,24 +256,26 @@ void ObjectDescriptorImpl::MakeSubsequentStream() {
           })) {
     return;
   }
-  // Proactively create a new stream if needed.
-  AssurePendingStreamQueued(lk);
-  if (!pending_stream_.valid()) return;
-  future<StatusOr<OpenStreamResult>> stream_future = std::move(pending_stream_);
+  // Open a subsequent stream lazily on demand rather than eagerly pre-opening
+  // speculative streams on `Start()`, completion, or `OnFinish()`.
+  google::storage::v2::BidiReadObjectRequest request;
+  *request.mutable_read_object_spec() = read_object_spec_;
+  // Keep `*this` alive across `make_stream_()` in case an inline callback drops
+  // the caller's last reference before `TrackPendingOpen()` runs.
+  std::shared_ptr<ObjectDescriptorImpl> self = shared_from_this();
   lk.unlock();
 
-  TrackPendingOpen(
-      std::move(stream_future),
-      [](ObjectDescriptorImpl& self, StatusOr<OpenStreamResult> stream_result) {
-        self.OnSubsequentStream(std::move(stream_result));
-      });
+  TrackPendingOpen(make_stream_(std::move(request)),
+                   [](ObjectDescriptorImpl& descriptor,
+                      StatusOr<OpenStreamResult> stream_result) {
+                     descriptor.OnSubsequentStream(std::move(stream_result));
+                   });
 }
 
 void ObjectDescriptorImpl::OnSubsequentStream(
     StatusOr<OpenStreamResult> stream_result) {
   if (!stream_result) {
-    // Stream creation failed.
-    // The next call to AssurePendingStreamQueued will retry creation.
+    // Stream creation failed; the next `MakeSubsequentStream()` call may retry.
     return;
   }
 
@@ -312,9 +291,6 @@ void ObjectDescriptorImpl::OnSubsequentStream(
   read_stream->resume_policy->OnStartSuccess();
 
   stream_manager_->AddStream(read_stream);
-
-  // Now that we consumed pending_stream_, queue the next one immediately.
-  AssurePendingStreamQueued(lk);
 
   std::shared_ptr<OpenStream> new_stream = read_stream->stream;
   lk.unlock();
@@ -736,8 +712,6 @@ void ObjectDescriptorImpl::OnFinish(
     return;
   }
   stream_manager_->RemoveStreamAndNotifyRanges(it, status);
-  // Since a stream died, we might want to ensure a replacement is queued.
-  AssurePendingStreamQueued(lk);
 }
 
 void ObjectDescriptorImpl::Resume(

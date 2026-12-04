@@ -141,9 +141,7 @@ TEST(ObjectDescriptorImpl, LifecycleNoRead) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
                            google::storage::v2::BidiReadObjectSpec{},
                            std::make_shared<OpenStream>(std::move(stream)));
@@ -465,9 +463,7 @@ TEST(ObjectDescriptorImpl, LifecycleCancelRacesWithFinish) {
   EXPECT_CALL(*stream, Cancel).Times(1);
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
                            google::storage::v2::BidiReadObjectSpec{},
                            std::make_shared<OpenStream>(std::move(stream)));
@@ -553,9 +549,7 @@ TEST(ObjectDescriptorImpl, ReadSingleRange) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
                            google::storage::v2::BidiReadObjectSpec{},
                            std::make_shared<OpenStream>(std::move(stream)));
@@ -670,9 +664,7 @@ TEST(ObjectDescriptorImpl, ReadMultipleRanges) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
                            google::storage::v2::BidiReadObjectSpec{},
                            std::make_shared<OpenStream>(std::move(stream)));
@@ -817,9 +809,7 @@ TEST(ObjectDescriptorImpl, ReadSingleRangeManyMessages) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
                            google::storage::v2::BidiReadObjectSpec{},
                            std::make_shared<OpenStream>(std::move(stream)));
@@ -928,9 +918,7 @@ TEST(ObjectDescriptorImpl, AllRangesFailOnUnrecoverableError) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
                            google::storage::v2::BidiReadObjectSpec{},
                            std::make_shared<OpenStream>(std::move(stream)));
@@ -1095,18 +1083,13 @@ TEST(ObjectDescriptorImpl, ResumeRangesOnRecoverableError) {
       TextFormat::ParseFromString(kResumeRequest, &expected_resume_request));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([](Request const& request) {
-        EXPECT_TRUE(request.read_ranges().empty());
-        return make_ready_future(StatusOr<OpenStreamResult>(TransientError()));
-      })
-      .WillOnce([&](Request const& request) {
-        EXPECT_THAT(request, IsProtoEqualModuloRepeatedFieldOrdering(
-                                 expected_resume_request));
-        // Resume with an unrecoverable failure to simplify the test.
-        return sequencer.PushBack("Factory").then(
-            [](auto) { return StatusOr<OpenStreamResult>(PermanentError()); });
-      });
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const& request) {
+    EXPECT_THAT(request, IsProtoEqualModuloRepeatedFieldOrdering(
+                             expected_resume_request));
+    // Resume with an unrecoverable failure to simplify the test.
+    return sequencer.PushBack("Factory").then(
+        [](auto) { return StatusOr<OpenStreamResult>(PermanentError()); });
+  });
 
   auto spec = google::storage::v2::BidiReadObjectSpec{};
   ASSERT_TRUE(TextFormat::ParseFromString(kReadSpecText, &spec));
@@ -1274,9 +1257,7 @@ TEST(ObjectDescriptorImpl, PendingFinish) {
   )pb";
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   auto spec = google::storage::v2::BidiReadObjectSpec{};
   ASSERT_TRUE(TextFormat::ParseFromString(kReadSpecText, &spec));
@@ -1383,18 +1364,13 @@ TEST(ObjectDescriptorImpl, ResumeUsesRouting) {
       TextFormat::ParseFromString(kResumeRequest, &expected_resume_request));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([](Request const& request) {
-        EXPECT_TRUE(request.read_ranges().empty());
-        return make_ready_future(StatusOr<OpenStreamResult>(TransientError()));
-      })
-      .WillOnce([&](Request const& request) {
-        EXPECT_THAT(request, IsProtoEqualModuloRepeatedFieldOrdering(
-                                 expected_resume_request));
-        // Resume with an unrecoverable failure to simplify the test.
-        return sequencer.PushBack("Factory").then(
-            [](auto) { return StatusOr<OpenStreamResult>(PermanentError()); });
-      });
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const& request) {
+    EXPECT_THAT(request, IsProtoEqualModuloRepeatedFieldOrdering(
+                             expected_resume_request));
+    // Resume with an unrecoverable failure to simplify the test.
+    return sequencer.PushBack("Factory").then(
+        [](auto) { return StatusOr<OpenStreamResult>(PermanentError()); });
+  });
 
   auto spec = google::storage::v2::BidiReadObjectSpec{};
   ASSERT_TRUE(TextFormat::ParseFromString(kReadSpecText, &spec));
@@ -1524,18 +1500,13 @@ TEST(ObjectDescriptorImpl, RecoverFromPartialFailure) {
   ASSERT_TRUE(
       TextFormat::ParseFromString(kResumeRequest, &expected_resume_request));
   MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([](Request const& request) {
-        EXPECT_TRUE(request.read_ranges().empty());
-        return make_ready_future(StatusOr<OpenStreamResult>(TransientError()));
-      })
-      .WillOnce([&](Request const& request) {
-        EXPECT_THAT(request, IsProtoEqualModuloRepeatedFieldOrdering(
-                                 expected_resume_request));
-        // Resume with an unrecoverable failure to simplify the test.
-        return sequencer.PushBack("Factory").then(
-            [](auto) { return StatusOr<OpenStreamResult>(PermanentError()); });
-      });
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const& request) {
+    EXPECT_THAT(request, IsProtoEqualModuloRepeatedFieldOrdering(
+                             expected_resume_request));
+    // Resume with an unrecoverable failure to simplify the test.
+    return sequencer.PushBack("Factory").then(
+        [](auto) { return StatusOr<OpenStreamResult>(PermanentError()); });
+  });
 
   auto spec = google::storage::v2::BidiReadObjectSpec{};
   EXPECT_TRUE(TextFormat::ParseFromString(kReadSpecText, &spec));
@@ -1604,10 +1575,14 @@ TEST(ObjectDescriptorImpl, RecoverFromPartialFailure) {
   EXPECT_THAT(log.ExtractLines(), Not(Contains(HasSubstr("[gcs-retry]"))));
 }
 
-/// @test Verify that a background stream is created proactively.
-TEST(ObjectDescriptorImpl, ProactiveStreamCreation) {
+/// @test Verify that subsequent streams are created lazily on demand rather
+/// than proactively on Start().
+TEST(ObjectDescriptorImpl, LazyStreamCreation) {
   AsyncSequencer<bool> sequencer;
   auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write(_, _)).WillOnce([](Request const&, auto) {
+    return make_ready_future(true);
+  });
   EXPECT_CALL(*stream, Read).WillOnce([&] {
     return sequencer.PushBack("Read").then(
         [](auto) { return std::optional<Response>(); });
@@ -1615,15 +1590,24 @@ TEST(ObjectDescriptorImpl, ProactiveStreamCreation) {
   EXPECT_CALL(*stream, Finish).WillOnce(Return(make_ready_future(Status{})));
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));  // Always called by OpenStream
 
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).WillOnce([&] {
+    return sequencer.PushBack("Read2").then(
+        [](auto) { return std::optional<Response>(); });
+  });
+  EXPECT_CALL(*stream2, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
   MockFactory factory;
-  // This is the proactive stream creation. The implementation is designed to
-  // always keep a pending stream in flight, so it may call the factory more
-  // than once if a pending stream is consumed or fails. We use WillRepeatedly
-  // to make the test robust to this behavior.
-  EXPECT_CALL(factory, Call).WillRepeatedly([&](Request const& request) {
+  // Calling MakeSubsequentStream() once must invoke the factory exactly once
+  // (no speculative pre-opening on Start() and no extra N+1 stream queued after
+  // stream2 opens).
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const& request) {
     EXPECT_TRUE(request.read_ranges().empty());
-    return sequencer.PushBack("Factory").then(
-        [](auto) { return StatusOr<OpenStreamResult>(PermanentError()); });
+    return sequencer.PushBack("Factory").then([&](auto) {
+      return StatusOr<OpenStreamResult>(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
   });
 
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
@@ -1632,16 +1616,25 @@ TEST(ObjectDescriptorImpl, ProactiveStreamCreation) {
 
   tested->Start(Response{});
 
-  // In the implementation, the Read() is started before the factory call.
   auto read_called = sequencer.PopFrontWithName();
   EXPECT_EQ(read_called.second, "Read");
+  EXPECT_TRUE(sequencer.empty());
+
+  // Make stream1 busy, then request a subsequent stream on demand.
+  auto reader = tested->Read({0, 100});
+  tested->MakeSubsequentStream();
 
   auto factory_called = sequencer.PopFrontWithName();
   EXPECT_EQ(factory_called.second, "Factory");
-
-  // Allow the events to complete.
-  read_called.first.set_value(true);
   factory_called.first.set_value(true);
+
+  auto read2_called = sequencer.PopFrontWithName();
+  EXPECT_EQ(read2_called.second, "Read2");
+  EXPECT_TRUE(sequencer.empty());
+
+  tested->Cancel();
+  read_called.first.set_value(false);
+  read2_called.first.set_value(false);
 }
 
 /// @test Verify a new stream is used if all existing streams are busy.
@@ -1676,7 +1669,8 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamCreatesNewWhenAllBusy) {
   });
   EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
 
-  // First call is proactive for stream2. It may be called more than once.
+  // Factory is called on demand by MakeSubsequentStream() for stream2 (and may
+  // also be invoked on clean-close resume when ready EOF futures drain).
   MockFactory factory;
   EXPECT_CALL(factory, Call)
       .WillOnce([&](Request const&) {
@@ -1751,13 +1745,9 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamReusesIdleStreamAlreadyLast) {
       .Times(AtMost(1));  // Always called by OpenStream
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([](Request const&) {
-        return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-      })
-      .WillRepeatedly([](Request const&) {
-        return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-      });
+  EXPECT_CALL(factory, Call).WillRepeatedly([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  });
 
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
                            google::storage::v2::BidiReadObjectSpec{},
@@ -1842,27 +1832,11 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamReusesAndMovesIdleStream) {
   EXPECT_CALL(*stream2, Finish).WillOnce(Return(make_ready_future(Status{})));
   EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
 
-  // Third stream setup
-  auto stream3 = std::make_unique<MockStream>();
-  // stream3 sits in pending_stream_ and may become active; provide ready
-  // defaults.
-  EXPECT_CALL(*stream3, Write(_, _)).WillRepeatedly([](auto const&, auto) {
-    return make_ready_future(true);
-  });
-  EXPECT_CALL(*stream3, Read).WillRepeatedly([] {
-    return make_ready_future(std::optional<Response>{});
-  });
-  // stream3 sits in pending_stream_ and is destroyed when the test ends.
-  // It is never "started", so Finish() is never called.
-  EXPECT_CALL(*stream3, Finish).Times(AtMost(1)).WillRepeatedly([] {
-    return make_ready_future(Status{});
-  });
-  EXPECT_CALL(*stream3, Cancel).Times(AtMost(1));
-
-  // Mock factory for subsequent streams
+  // Mock factory for subsequent streams: called for stream2 on the first
+  // MakeSubsequentStream(); clean-close resumes fall back to PermanentError.
   MockFactory factory;
   EXPECT_CALL(factory, Call)
-      .WillOnce([&] {  // For stream2 (Triggered by Start)
+      .WillOnce([&] {
         auto resp = Response{};
         EXPECT_TRUE(
             TextFormat::ParseFromString(
@@ -1874,11 +1848,7 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamReusesAndMovesIdleStream) {
             OpenStreamResult{std::make_shared<OpenStream>(std::move(stream2)),
                              std::move(resp)}));
       })
-      .WillOnce([&] {  // For stream3 (Triggered by MakeSubsequentStream)
-        return make_ready_future(StatusOr<OpenStreamResult>(OpenStreamResult{
-            std::make_shared<OpenStream>(std::move(stream3)), Response{}}));
-      })
-      .WillRepeatedly([&](Request const&) {
+      .WillRepeatedly([](Request const&) {
         return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
       });
 
@@ -1931,19 +1901,6 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamReusesAndMovesIdleStream) {
 TEST(ObjectDescriptorImpl, OnResumeSuccessful) {
   AsyncSequencer<bool> sequencer;
 
-  auto expect_startup_events = [&](AsyncSequencer<bool>& seq) {
-    auto e1 = seq.PopFrontWithName();
-    auto e2 = seq.PopFrontWithName();
-    std::set<std::string> names = {e1.second, e2.second};
-    if (names.count("Read[1]") != 0 && names.count("ProactiveFactory") != 0) {
-      e1.first.set_value(true);
-      e2.first.set_value(true);
-    } else {
-      ADD_FAILURE() << "Got unexpected events: " << e1.second << ", "
-                    << e2.second;
-    }
-  };
-
   auto stream1 = std::make_unique<MockStream>();
   // To keep Stream 1 alive during startup, the first Read returns a valid
   // (empty) response. Subsequent reads return nullopt to trigger the
@@ -1982,18 +1939,12 @@ TEST(ObjectDescriptorImpl, OnResumeSuccessful) {
   EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([&](auto) {
-        return sequencer.PushBack("ProactiveFactory").then([](auto) {
-          return StatusOr<OpenStreamResult>(TransientError());
-        });
-      })
-      .WillOnce([&](auto) {
-        return sequencer.PushBack("ResumeFactory").then([&](auto) {
-          return StatusOr<OpenStreamResult>(OpenStreamResult{
-              std::make_shared<OpenStream>(std::move(stream2)), Response{}});
-        });
-      });
+  EXPECT_CALL(factory, Call).WillOnce([&](auto) {
+    return sequencer.PushBack("ResumeFactory").then([&](auto) {
+      return StatusOr<OpenStreamResult>(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
 
   auto tested = MakeTested(storage::LimitedErrorCountResumePolicy(1)(),
                            factory.AsStdFunction(),
@@ -2001,7 +1952,9 @@ TEST(ObjectDescriptorImpl, OnResumeSuccessful) {
                            std::make_shared<OpenStream>(std::move(stream1)));
 
   tested->Start(Response{});
-  expect_startup_events(sequencer);
+  auto r1 = sequencer.PopFrontWithName();
+  ASSERT_EQ(r1.second, "Read[1]");
+  r1.first.set_value(true);
 
   // Register the read range.
   auto reader = tested->Read({0, 100});
@@ -2062,11 +2015,7 @@ TEST(ObjectDescriptorImpl, ReadFailsWhenAllStreamsAreDead) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([&](auto) {
-    return sequencer.PushBack("ProactiveFactory").then([](auto) {
-      return StatusOr<OpenStreamResult>(PermanentError());
-    });
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   auto tested = MakeTested(NoResume(), factory.AsStdFunction(),
                            google::storage::v2::BidiReadObjectSpec{},
@@ -2075,14 +2024,8 @@ TEST(ObjectDescriptorImpl, ReadFailsWhenAllStreamsAreDead) {
   tested->Start(Response{});
 
   auto e1 = sequencer.PopFrontWithName();
-  auto e2 = sequencer.PopFrontWithName();
-
-  std::set<std::string> names = {e1.second, e2.second};
-  ASSERT_EQ(names.count("Read[1]"), 1);
-  ASSERT_EQ(names.count("ProactiveFactory"), 1);
-
+  ASSERT_EQ(e1.second, "Read[1]");
   e1.first.set_value(true);
-  e2.first.set_value(true);
 
   auto finish = sequencer.PopFrontWithName();
   EXPECT_EQ(finish.second, "Finish");
@@ -2892,9 +2835,7 @@ TEST(ObjectDescriptorImpl, PrewarmedCacheHit) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
@@ -2991,9 +2932,7 @@ TEST(ObjectDescriptorImpl, PrewarmedCacheMiss) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
@@ -3095,9 +3034,7 @@ TEST(ObjectDescriptorImpl, PrewarmedPacingEviction) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
@@ -3175,9 +3112,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesExactRangeCacheHit) {
   });
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
@@ -3273,9 +3208,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesSubRangeCacheMiss) {
   });
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
@@ -3376,9 +3309,7 @@ TEST(ObjectDescriptorImpl, PreWarmBufferLimitEvictionTombstone) {
   });
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
@@ -3443,9 +3374,7 @@ TEST(ObjectDescriptorImpl, DuplicateInitialRangesDeduplication) {
   });
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
   options.set<ReadRangesOption>({{0, 1024}, {0, 1024}});
@@ -3995,18 +3924,18 @@ TEST(ObjectDescriptorImpl, ResumingStreamIsNotReusedAsIdleStream) {
   });
   EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
 
-  // The first factory call is the proactive background stream queued by
-  // `Start()`; it produces stream 2. Any later call (including the
-  // reconnection attempt for stream 1) fails, and the reconnection is left
-  // in flight for most of the test.
+  // The first factory call is the reconnection attempt for stream 1 (left in
+  // flight while we verify MakeSubsequentStream()). The second call is the
+  // on-demand subsequent stream triggered by MakeSubsequentStream(), which
+  // produces stream 2.
   int factory_calls = 0;
   MockFactory factory;
   EXPECT_CALL(factory, Call).WillRepeatedly([&](Request const&) {
     int const call = ++factory_calls;
-    char const* name = call == 1 ? "Factory[background]" : "Factory[resume]";
+    char const* name = call == 1 ? "Factory[resume]" : "Factory[subsequent]";
     return factory_sequencer.PushBack(name).then(
         [&stream2, call](auto f) -> StatusOr<OpenStreamResult> {
-          if (call != 1 || !f.get()) return TransientError();
+          if (call != 2 || !f.get()) return TransientError();
           return make_status_or(OpenStreamResult{
               std::make_shared<OpenStream>(std::move(stream2)), Response{}});
         });
@@ -4021,8 +3950,6 @@ TEST(ObjectDescriptorImpl, ResumingStreamIsNotReusedAsIdleStream) {
 
   auto read1 = sequencer.PopFrontWithName();
   EXPECT_THAT(read1.second, Eq("Read[1]"));
-  auto background = factory_sequencer.PopFrontWithName();
-  EXPECT_THAT(background.second, Eq("Factory[background]"));
 
   // Stream 1 fails while it has no active ranges, e.g. the stall watchdog
   // cancelled an idle stream. The descriptor starts a reconnection which does
@@ -4035,10 +3962,12 @@ TEST(ObjectDescriptorImpl, ResumingStreamIsNotReusedAsIdleStream) {
   EXPECT_THAT(reconnect.second, Eq("Factory[resume]"));
 
   // The application asks for an additional stream. The only entry is waiting
-  // to reconnect, so the descriptor must consume the background stream
-  // instead of reporting that it reused an idle one.
+  // to reconnect, so the descriptor must open a new subsequent stream instead
+  // of reporting that it reused an idle one.
   tested->MakeSubsequentStream();
-  background.first.set_value(true);
+  auto subsequent = factory_sequencer.PopFrontWithName();
+  EXPECT_THAT(subsequent.second, Eq("Factory[subsequent]"));
+  subsequent.first.set_value(true);
   EXPECT_THAT(tested->StreamSize(), Eq(std::size_t{2}));
 
   // The new read must go to the healthy stream. If it is queued on the
@@ -4440,123 +4369,6 @@ TEST(ObjectDescriptorImpl, ConcurrentMultiStreamReadAndStreamSize) {
   while (!sequencer.empty()) sequencer.PopFront().set_value(false);
 }
 
-/// @test A background stream that opened before the descriptor is destroyed
-/// must be closed, not dropped.
-TEST(ObjectDescriptorImpl, DestructorClosesReadyPendingStream) {
-  AsyncSequencer<bool> sequencer;
-  auto stream1 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
-    return sequencer.PushBack("Read[1]").then(
-        [](future<bool>) { return std::optional<Response>{}; });
-  });
-  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
-  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
-
-  auto stream2 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream2, Read).Times(0);
-  EXPECT_CALL(*stream2, Write).Times(0);
-  {
-    ::testing::InSequence seq;
-    EXPECT_CALL(*stream2, Cancel).Times(1);
-    EXPECT_CALL(*stream2, Finish)
-        .WillOnce(Return(make_ready_future(
-            Status(StatusCode::kCancelled, "cancelled by test"))));
-  }
-
-  MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([&stream2](Request const&) {
-    return make_ready_future(make_status_or(OpenStreamResult{
-        std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
-  });
-
-  std::shared_ptr<ObjectDescriptorImpl> tested =
-      MakeTested(NoResume(), factory.AsStdFunction(),
-                 google::storage::v2::BidiReadObjectSpec{},
-                 std::make_shared<OpenStream>(std::move(stream1)));
-  tested->Start(Response{});
-  auto read1 = sequencer.PopFrontWithName();
-  EXPECT_EQ(read1.second, "Read[1]");
-
-  tested.reset();
-  read1.first.set_value(true);
-}
-
-/// @test A background stream that fails to open is discarded cleanly.
-TEST(ObjectDescriptorImpl, DestructorDiscardsFailedPendingStream) {
-  AsyncSequencer<bool> sequencer;
-  auto stream1 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
-    return sequencer.PushBack("Read[1]").then(
-        [](future<bool>) { return std::optional<Response>{}; });
-  });
-  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
-  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
-
-  MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
-
-  std::shared_ptr<ObjectDescriptorImpl> tested =
-      MakeTested(NoResume(), factory.AsStdFunction(),
-                 google::storage::v2::BidiReadObjectSpec{},
-                 std::make_shared<OpenStream>(std::move(stream1)));
-  tested->Start(Response{});
-  auto read1 = sequencer.PopFrontWithName();
-  EXPECT_EQ(read1.second, "Read[1]");
-
-  tested.reset();
-  read1.first.set_value(true);
-}
-
-/// @test A background stream that is still opening when the descriptor is
-/// destroyed is cancelled, and closed if it opens anyway.
-TEST(ObjectDescriptorImpl, DestructorClosesPendingStreamThatOpensLater) {
-  AsyncSequencer<bool> sequencer;
-  auto stream1 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
-    return sequencer.PushBack("Read[1]").then(
-        [](future<bool>) { return std::optional<Response>{}; });
-  });
-  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
-  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
-
-  auto stream2 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream2, Read).Times(0);
-  EXPECT_CALL(*stream2, Write).Times(0);
-  {
-    ::testing::InSequence seq;
-    EXPECT_CALL(*stream2, Cancel).Times(1);
-    EXPECT_CALL(*stream2, Finish)
-        .WillOnce(Return(make_ready_future(
-            Status(StatusCode::kCancelled, "cancelled by test"))));
-  }
-
-  MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
-    return sequencer.PushBack("Factory").then([&stream2](future<bool>) {
-      return make_status_or(OpenStreamResult{
-          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
-    });
-  });
-
-  std::shared_ptr<ObjectDescriptorImpl> tested =
-      MakeTested(NoResume(), factory.AsStdFunction(),
-                 google::storage::v2::BidiReadObjectSpec{},
-                 std::make_shared<OpenStream>(std::move(stream1)));
-  tested->Start(Response{});
-  auto read1 = sequencer.PopFrontWithName();
-  EXPECT_EQ(read1.second, "Read[1]");
-  auto opening = sequencer.PopFrontWithName();
-  EXPECT_EQ(opening.second, "Factory");
-
-  tested.reset();
-  EXPECT_EQ(sequencer.CancelCount("Factory"), 1);
-  // The open ignores the cancellation and succeeds.
-  opening.first.set_value(true);
-  read1.first.set_value(true);
-}
-
 /// @test A subsequent stream that opens after the descriptor is destroyed is
 /// closed, and the open is cancelled when the descriptor is destroyed.
 TEST(ObjectDescriptorImpl, SubsequentStreamOpenedAfterDestructionIsClosed) {
@@ -4598,14 +4410,14 @@ TEST(ObjectDescriptorImpl, SubsequentStreamOpenedAfterDestructionIsClosed) {
   tested->Start(Response{});
   auto read1 = sequencer.PopFrontWithName();
   EXPECT_EQ(read1.second, "Read[1]");
-  auto opening = sequencer.PopFrontWithName();
-  EXPECT_EQ(opening.second, "Factory");
 
-  // Make stream1 busy, so `MakeSubsequentStream()` claims the stream that is
-  // still opening.
+  // Make stream1 busy, so `MakeSubsequentStream()` starts a new stream on
+  // demand.
   std::unique_ptr<storage::AsyncReaderConnection> reader =
       tested->Read({0, 100});
   tested->MakeSubsequentStream();
+  auto opening = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening.second, "Factory");
 
   tested.reset();
   EXPECT_EQ(sequencer.CancelCount("Factory"), 1);
@@ -4655,12 +4467,12 @@ TEST(ObjectDescriptorImpl, SubsequentStreamOpenedAfterCancelIsClosed) {
   tested->Start(Response{});
   auto read1 = sequencer.PopFrontWithName();
   EXPECT_EQ(read1.second, "Read[1]");
-  auto opening = sequencer.PopFrontWithName();
-  EXPECT_EQ(opening.second, "Factory");
 
   std::unique_ptr<storage::AsyncReaderConnection> reader =
       tested->Read({0, 100});
   tested->MakeSubsequentStream();
+  auto opening = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening.second, "Factory");
 
   // Unlike the destructor, an explicit `Cancel()` leaves the descriptor alive
   // when the open completes.
@@ -4781,13 +4593,13 @@ TEST(ObjectDescriptorImpl, CancelCancelsAllPendingOpens) {
   tested->Start(Response{});
   auto read1 = sequencer.PopFrontWithName();
   EXPECT_EQ(read1.second, "Read[1]");
-  auto opening1 = sequencer.PopFrontWithName();
-  EXPECT_EQ(opening1.second, "Factory[1]");
 
-  // Keep stream1 busy, so each `MakeSubsequentStream()` claims a new open.
+  // Keep stream1 busy, so each `MakeSubsequentStream()` starts a new open.
   std::unique_ptr<storage::AsyncReaderConnection> reader =
       tested->Read({0, 100});
   tested->MakeSubsequentStream();
+  auto opening1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening1.second, "Factory[1]");
   tested->MakeSubsequentStream();
   auto opening2 = sequencer.PopFrontWithName();
   EXPECT_EQ(opening2.second, "Factory[2]");
@@ -4840,15 +4652,10 @@ TEST(ObjectDescriptorImpl, InlineSubsequentStreamCancelsDescriptor) {
   }
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([&stream2](Request const&) {
-        return make_ready_future(make_status_or(OpenStreamResult{
-            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
-      })
-      // The replacement background stream, queued once stream2 is adopted.
-      .WillOnce([](Request const&) {
-        return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-      });
+  EXPECT_CALL(factory, Call).WillOnce([&stream2](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+  });
 
   std::shared_ptr<ObjectDescriptorImpl> tested =
       MakeTested(NoResume(), factory.AsStdFunction(),
@@ -5166,11 +4973,8 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
   EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
   EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
 
-  // Only the background stream queued by `Start()` is opened.
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  EXPECT_CALL(factory, Call).Times(0);
 
   std::shared_ptr<ObjectDescriptorImpl> tested =
       MakeTested(NoResume(), factory.AsStdFunction(),
@@ -5185,6 +4989,167 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
       tested->Read({0, 100});
   tested->Cancel();
   tested->MakeSubsequentStream();
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, StartDoesNotEagerlyOpenPendingStream) {
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then(
+        [](auto) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  // Even with EnableMultiStreamOptimizationOption(true) (the default), Start()
+  // must NOT eagerly open a speculative second stream before
+  // MakeSubsequentStream() is requested.
+  EXPECT_CALL(factory, Call).Times(0);
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream)));
+  tested->Start(Response{});
+
+  auto [read_p, read_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(read_name, "Read");
+  tested->Cancel();
+  read_p.set_value(false);
+}
+
+TEST(ObjectDescriptorImpl, OnFinishDoesNotOpenPendingStreamOnPermanentFailure) {
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then(
+        [](auto) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then(
+        [](auto) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  // Even when multi-stream optimization is enabled, OnFinish() on permanent
+  // failure must NOT open an unconsumed pending stream.
+  EXPECT_CALL(factory, Call).Times(0);
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream)));
+  tested->Start(Response{});
+
+  auto [read_p, read_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(read_name, "Read");
+  read_p.set_value(true);
+
+  auto [finish_p, finish_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(finish_name, "Finish");
+  finish_p.set_value(true);
+
+  EXPECT_FALSE(tested->IsOpen());
+}
+
+/// @test A subsequent stream open that fails permanently is discarded cleanly
+/// without disturbing the existing stream.
+TEST(ObjectDescriptorImpl, SubsequentStreamFailureDoesNotLeak) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 100});
+  tested->MakeSubsequentStream();
+  EXPECT_TRUE(tested->IsOpen());
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+/// @test A subsequent stream open that starts while `Cancel()` runs is
+/// cancelled without deadlocking, and the stream it opens is closed.
+TEST(ObjectDescriptorImpl, SubsequentStreamCancelledDuringFactoryCallIsClosed) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  // The descriptor is cancelled after `MakeSubsequentStream()` releases its
+  // lock, but before `TrackPendingOpen()` tracks the returned future.
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    tested->Cancel();
+    return sequencer.PushBack("Factory").then([&stream2](future<bool>) {
+      return make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
+
+  tested = MakeTested(NoResume(), factory.AsStdFunction(),
+                      google::storage::v2::BidiReadObjectSpec{},
+                      std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 100});
+  tested->MakeSubsequentStream();
+  auto opening = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening.second, "Factory");
+  EXPECT_EQ(sequencer.CancelCount("Factory"), 1);
+
+  // The open ignores the cancellation and succeeds.
+  opening.first.set_value(true);
   EXPECT_EQ(tested->StreamSize(), std::size_t{1});
 
   tested.reset();
