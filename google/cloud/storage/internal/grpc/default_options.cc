@@ -74,7 +74,8 @@ int DefaultGrpcNumChannels(std::string const& endpoint) {
 // DirectPath ALTS:
 // - `kOpaqueGrpc`: `GrpcCredentialOption` without `UnifiedCredentialsOption`,
 //   opaque here and kept on existing behavior.
-// - `kGoogleDefault`: always builds ALTS-capable channel credentials.
+// - `kGoogleDefault`: builds ALTS-capable channel credentials unless
+//   `GrpcGoogleDefaultTlsOnlyOption` is set.
 // - `kComputeEngine`: builds ALTS-capable channel credentials only when
 //   `GrpcComputeEngineUseGoogleDefaultOption` is set.
 // - `kOther`: TLS-only, null, or error credentials.
@@ -267,9 +268,10 @@ Options DefaultOptionsGrpc(
   // `AuthorityOption` explicitly here because `MergeOptions()` below would
   // otherwise default it to `storage.googleapis.com`.
   std::string const& endpoint = options.get<EndpointOption>();
+  TransportType const transport_type = DetectTransportType(endpoint);
   bool const interconnect_endpoint =
       grpc_supports_force_xds &&
-      DetectTransportType(endpoint) == TransportType::kDirectPathInterconnect;
+      transport_type == TransportType::kDirectPathInterconnect;
   std::string_view const target_host = C2pTargetHost(endpoint);
   if (!options.has<AuthorityOption>() && interconnect_endpoint &&
       IsDirectPathInterconnectHost(target_host)) {
@@ -286,14 +288,18 @@ Options DefaultOptionsGrpc(
       interconnect_endpoint);
 
   // Compute Engine credentials keep the CloudPath default, but an application
-  // may still configure a regular DirectPath endpoint. With TLS-only channel
-  // credentials that endpoint falls back to the front-end cluster over its
-  // single channel (see `MaySupportDirectPathAlts()`), so let these
-  // credentials negotiate ALTS there. Limit this to hosts with a Google Cloud
-  // BIOS: anywhere else gRPC's `google-c2p` resolver uses DNS. The detector is
-  // queried last because it is the only condition that reads the BIOS.
+  // may still configure a DirectPath endpoint. With TLS-only channel
+  // credentials a non-Interconnect DirectPath endpoint falls back to the
+  // front-end cluster over its single channel (see
+  // `MaySupportDirectPathAlts()`), so let these credentials negotiate ALTS
+  // there. Keying on `!interconnect_endpoint` matches
+  // `GrpcGoogleDefaultTlsOnlyOption` above when gRPC ignores `force-xds` and
+  // treats the target as regular DirectPath. Limit this to hosts with a Google
+  // Cloud BIOS: anywhere else gRPC's `google-c2p` resolver uses DNS. The
+  // detector is queried last because it is the only condition that reads the
+  // BIOS.
   options.set<google::cloud::internal::GrpcComputeEngineUseGoogleDefaultOption>(
-      DetectTransportType(endpoint) == TransportType::kDirectPath &&
+      transport_type != TransportType::kCloudPath && !interconnect_endpoint &&
       UsesComputeEngineCredentials(options) &&
       gcp_detector->IsGoogleCloudBios());
 

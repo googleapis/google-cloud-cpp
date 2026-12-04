@@ -55,6 +55,7 @@ using ::google::cloud::internal::GrpcComputeEngineUseGoogleDefaultOption;
 using ::google::cloud::internal::GrpcGoogleDefaultTlsOnlyOption;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::testing::ElementsAre;
+using ::testing::Eq;
 using ::testing::Return;
 using ::testing::UnorderedElementsAre;
 
@@ -614,8 +615,8 @@ class ComputeEngineUseGoogleDefaultTest
     : public ::testing::TestWithParam<ComputeEngineUseGoogleDefaultTestCase> {};
 
 /// @test Verify `DefaultOptionsGrpc()` lets Compute Engine credentials use
-/// `grpc::GoogleDefaultCredentials()` only on a regular DirectPath endpoint,
-/// and only on a host with a Google Cloud BIOS. The endpoint and the
+/// `grpc::GoogleDefaultCredentials()` only on a non-Interconnect DirectPath
+/// endpoint, and only on a host with a Google Cloud BIOS. The endpoint and the
 /// credential type are checked first, so the detector is not queried when they
 /// already rule the option out. The option is recomputed from those inputs, so
 /// a value carried over from the options of another client has no effect.
@@ -709,8 +710,7 @@ INSTANTIATE_TEST_SUITE_P(
             "CloudPathEndpoint",
             [] { return ComputeEngineOptions("storage.googleapis.com"); }, true,
             std::nullopt, false},
-        // DirectPath over Interconnect uses TLS, with or without a gRPC that
-        // honors `force-xds`.
+        // DirectPath over Interconnect uses TLS when gRPC honors `force-xds`.
         ComputeEngineUseGoogleDefaultTestCase{
             "ForceXdsEndpoint",
             [] {
@@ -718,13 +718,34 @@ INSTANTIATE_TEST_SUITE_P(
                   "google-c2p:///storage-direct.googleapis.com?force-xds");
             },
             true, std::nullopt, false},
+        // When gRPC ignores `force-xds`, the channel behaves as regular
+        // DirectPath (see `SelectedTransportType()` and
+        // `DirectPathOverInterconnectExplicitEndpointUnsupportedGrpc`), so
+        // Compute Engine credentials follow the Google Cloud BIOS check.
         ComputeEngineUseGoogleDefaultTestCase{
-            "ForceXdsEndpointGrpcWithoutForceXds",
+            "ForceXdsEndpointGrpcWithoutForceXdsOnGce",
             [] {
               return ComputeEngineOptions(
                   "google-c2p:///storage-direct.googleapis.com?force-xds");
             },
-            false, std::nullopt, false},
+            false, true, true},
+        ComputeEngineUseGoogleDefaultTestCase{
+            "ForceXdsEndpointGrpcWithoutForceXdsOffGce",
+            [] {
+              return ComputeEngineOptions(
+                  "google-c2p:///storage-direct.googleapis.com?force-xds");
+            },
+            false, false, false},
+        // An explicit `EndpointOption` takes precedence over
+        // `UniverseDomainOption`, matching `MakeGoogleDefaultCredentials()`
+        // and `DirectPathOverInterconnectAuthorityTest`.
+        ComputeEngineUseGoogleDefaultTestCase{
+            "UniverseDomainExplicitEndpoint",
+            [] {
+              return ComputeEngineOptions("google-c2p:///storage.my-ud.net")
+                  .set<internal::UniverseDomainOption>("my-ud.net");
+            },
+            true, true, true},
         ComputeEngineUseGoogleDefaultTestCase{
             "OptionSetByCaller",
             [] {
@@ -796,8 +817,52 @@ TEST(DefaultOptionsGrpc,
   Options const options = DefaultOptionsGrpc(
       ComputeEngineOptions("google-c2p:///storage.googleapis.com"),
       mock_detector);
-  EXPECT_TRUE(
-      google::cloud::internal::ComputeEngineMayUseGoogleDefault(options));
+  EXPECT_TRUE(options.get<GrpcComputeEngineUseGoogleDefaultOption>());
+  EXPECT_THAT(google::cloud::internal::ComputeEngineGoogleDefaultFallbackReason(
+                  options),
+              Eq(std::nullopt));
+}
+
+/// @test Verify Compute Engine credentials stay on CloudPath with
+/// `GrpcComputeEngineUseGoogleDefaultOption` disabled when a universe domain is
+/// configured without an explicit endpoint (via option or environment
+/// variable).
+TEST(DefaultOptionsGrpc, ComputeEngineCredentialsUniverseDomainUsesCloudPath) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", {});
+  ScopedEnvironment interconnect(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", {});
+  {
+    ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN", {});
+    auto mock_detector = std::make_shared<MockGcpDetector>();
+    EXPECT_CALL(*mock_detector, IsGoogleCloudBios()).Times(0);
+    EXPECT_CALL(*mock_detector, IsGoogleCloudServerless()).Times(0);
+
+    Options const options = DefaultOptionsGrpc(
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+            .set<internal::UniverseDomainOption>("my-ud.net"),
+        mock_detector);
+    EXPECT_EQ(options.get<EndpointOption>(), "storage.my-ud.net");
+    EXPECT_EQ(options.get<AuthorityOption>(), "storage.my-ud.net");
+    EXPECT_GE(options.get<GrpcNumChannelsOption>(), 4);
+    EXPECT_FALSE(options.get<GrpcComputeEngineUseGoogleDefaultOption>());
+  }
+  {
+    ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                      "my-ud.net");
+    auto mock_detector = std::make_shared<MockGcpDetector>();
+    EXPECT_CALL(*mock_detector, IsGoogleCloudBios()).Times(0);
+    EXPECT_CALL(*mock_detector, IsGoogleCloudServerless()).Times(0);
+
+    Options const options = DefaultOptionsGrpc(
+        Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
+        mock_detector);
+    EXPECT_EQ(options.get<EndpointOption>(), "storage.my-ud.net");
+    EXPECT_EQ(options.get<AuthorityOption>(), "storage.my-ud.net");
+    EXPECT_GE(options.get<GrpcNumChannelsOption>(), 4);
+    EXPECT_FALSE(options.get<GrpcComputeEngineUseGoogleDefaultOption>());
+  }
 }
 
 /// @test Verify non-ALTS credentials remain on CloudPath off GCP.

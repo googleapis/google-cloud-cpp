@@ -1185,11 +1185,11 @@ TEST(UnifiedGrpcCredentialsTest,
                        HasSubstr("Cannot open credentials file")));
 }
 
-// Pins every location `HasAmbientGrpcAdcFile()` and gRPC's Google Default
-// credentials read, so a developer's own credentials cannot change the outcome
-// of a test. `HOME` and `APPDATA` both name @p home_dir, which keeps the tests
-// hermetic on every platform. The gcloud override is unset; the tests that
-// need it set it afterwards.
+// Pins every location `ComputeEngineGoogleDefaultFallbackReason()` and gRPC's
+// Google Default credentials read, so a developer's own credentials cannot
+// change the outcome of a test. `HOME` and `APPDATA` both name @p home_dir,
+// which keeps the tests hermetic on every platform. The gcloud override is
+// unset; the tests that need it set it afterwards.
 struct GrpcAdcEnvironment {
   GrpcAdcEnvironment(std::optional<std::string> const& adc_file,
                      std::optional<std::string> const& home_dir)
@@ -1252,59 +1252,69 @@ class TemporaryHome {
   std::optional<std::string> gcloud_file_;
 };
 
-/// @test Verify any `GOOGLE_APPLICATION_CREDENTIALS` value counts as a file,
+/// @test Verify any `GOOGLE_APPLICATION_CREDENTIALS` value blocks delegation,
 /// even a path that does not exist. gRPC would skip such a file, but the check
 /// must not depend on how gRPC validates it.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileEnvVarMissingFile) {
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonEnvVarMissingFile) {
   GrpcAdcEnvironment adc(CreateRandomFileName(), CreateRandomFileName());
-  EXPECT_TRUE(HasAmbientGrpcAdcFile());
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Optional(HasSubstr("GOOGLE_APPLICATION_CREDENTIALS is set")));
 }
 
 /// @test Verify an empty `GOOGLE_APPLICATION_CREDENTIALS` is treated as unset,
 /// as gRPC does. The home directory does not exist, so there is no gcloud file
 /// either.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileEmptyEnvVar) {
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonEmptyEnvVar) {
   GrpcAdcEnvironment adc("", CreateRandomFileName());
-  EXPECT_FALSE(HasAmbientGrpcAdcFile());
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Eq(std::nullopt));
 }
 
 /// @test Verify there is no file to find when the environment names no home
 /// directory, which is where gRPC looks for the gcloud file.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileNoHome) {
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonNoHome) {
   GrpcAdcEnvironment adc(std::nullopt, std::nullopt);
-  EXPECT_FALSE(HasAmbientGrpcAdcFile());
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Eq(std::nullopt));
 }
 
-/// @test Verify a home directory without the gcloud file reports no file.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileNoGcloudFileInHome) {
+/// @test Verify a home directory without the gcloud file reports no fallback
+/// reason.
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonNoGcloudFile) {
   TemporaryHome home;
   GrpcAdcEnvironment adc(std::nullopt, home.path());
-  EXPECT_FALSE(HasAmbientGrpcAdcFile());
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Eq(std::nullopt));
 }
 
 /// @test Verify the gcloud file in the home directory is reported. The gcloud
 /// override names a file that does not exist: honoring it, which gRPC does
 /// not, would hide the file gRPC is about to load.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileGcloudFileInHome) {
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonGcloudFileInHome) {
   TemporaryHome home;
   home.CreateGcloudAdcFile();
   GrpcAdcEnvironment adc(std::nullopt, home.path());
   ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
                            CreateRandomFileName());
-  EXPECT_TRUE(HasAmbientGrpcAdcFile());
+  EXPECT_THAT(
+      ComputeEngineGoogleDefaultFallbackReason(Options{}),
+      Optional(HasSubstr(
+          "well-known gcloud Application Default Credentials file exists")));
 }
 
 /// @test Verify a file named only by the gcloud override is not reported:
 /// gRPC does not read the override, so that file cannot change the identity
 /// gRPC uses.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileIgnoresGcloudOverride) {
+TEST(UnifiedGrpcCredentialsTest,
+     ComputeEngineFallbackReasonIgnoresGcloudOverride) {
   std::string const filename = WriteTempFile(kAuthorizedUserContents);
   TemporaryHome home;
   GrpcAdcEnvironment adc(std::nullopt, home.path());
   ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", filename);
-  bool const has_adc_file = HasAmbientGrpcAdcFile();
+  std::optional<std::string> const reason =
+      ComputeEngineGoogleDefaultFallbackReason(Options{});
   (void)std::remove(filename.c_str());
-  EXPECT_FALSE(has_adc_file);
+  EXPECT_THAT(reason, Eq(std::nullopt));
 }
 
 // The next three tests depend on POSIX error codes, permissions and path
@@ -1312,35 +1322,42 @@ TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileIgnoresGcloudOverride) {
 #ifndef _WIN32
 
 /// @test Verify a home directory that is not a directory, as with
-/// `HOME=/dev/null` in some containers, reports no file: nothing can exist
-/// below it.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileHomeIsNotADirectory) {
+/// `HOME=/dev/null` in some containers, reports no fallback reason: nothing can
+/// exist below it.
+TEST(UnifiedGrpcCredentialsTest,
+     ComputeEngineFallbackReasonHomeIsNotADirectory) {
   std::string const filename = WriteTempFile("not a directory");
   GrpcAdcEnvironment adc(std::nullopt, filename);
-  bool const has_adc_file = HasAmbientGrpcAdcFile();
+  std::optional<std::string> const reason =
+      ComputeEngineGoogleDefaultFallbackReason(Options{});
   (void)std::remove(filename.c_str());
-  EXPECT_FALSE(has_adc_file);
+  EXPECT_THAT(reason, Eq(std::nullopt));
 }
 
 /// @test Verify the check assumes the gcloud file is there when it cannot look
 /// inside the home directory, for example when a service runs with the home
 /// directory of another user.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileUnsearchableHome) {
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonUnsearchableHome) {
   if (::geteuid() == 0) GTEST_SKIP() << "root can search any directory";
   TemporaryHome home;
   ASSERT_EQ(0, ::chmod(home.path().c_str(), 0));
   GrpcAdcEnvironment adc(std::nullopt, home.path());
-  EXPECT_TRUE(HasAmbientGrpcAdcFile());
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Optional(HasSubstr(
+                  "cannot determine whether the well-known gcloud Application "
+                  "Default Credentials file exists")));
 }
 
 /// @test Verify the check assumes the gcloud file is there when querying it
 /// fails for a reason other than a missing path. The home directory is longer
 /// than any path the system accepts.
-TEST(UnifiedGrpcCredentialsTest, HasAmbientGrpcAdcFileStatusError) {
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonStatusError) {
   std::string const home_dir =
       PathAppend(::testing::TempDir(), std::string(8192, 'a'));
   GrpcAdcEnvironment adc(std::nullopt, home_dir);
-  EXPECT_TRUE(HasAmbientGrpcAdcFile());
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Optional(HasSubstr("cannot inspect the well-known gcloud "
+                                 "Application Default Credentials path")));
 }
 
 #endif  // _WIN32
@@ -1349,68 +1366,62 @@ Options ComputeEngineUseGoogleDefaultOptions() {
   return Options{}.set<GrpcComputeEngineUseGoogleDefaultOption>(true);
 }
 
-struct ComputeEngineMayUseGoogleDefaultTestCase {
+struct ComputeEngineFallbackReasonTestCase {
   std::string test_name;
   bool has_adc_file;  // Whether `GOOGLE_APPLICATION_CREDENTIALS` names a file.
   Options options;
-  bool expected;
+  std::optional<std::string> expected_reason;
 };
 
 class UnifiedGrpcCredentialsComputeEngineOptionsTest
-    : public ::testing::TestWithParam<
-          ComputeEngineMayUseGoogleDefaultTestCase> {};
+    : public ::testing::TestWithParam<ComputeEngineFallbackReasonTestCase> {};
 
-/// @test Verify Compute Engine credentials may use
-/// `grpc::GoogleDefaultCredentials()` only with
-/// `GrpcComputeEngineUseGoogleDefaultOption`, and only if those credentials
-/// would behave like the default strategy: no credentials file, which would
-/// change the identity; no `CARootsFilePathOption`, which gRPC's credentials
-/// cannot honor (an empty path counts, as it does for `LoadCAInfo()`); and no
+/// @test Verify `ComputeEngineGoogleDefaultFallbackReason()` returns
+/// `std::nullopt` only when `grpc::GoogleDefaultCredentials()` would behave
+/// like the default strategy: no credentials file, which would change the
+/// identity; no `CARootsFilePathOption`, which gRPC's credentials cannot honor
+/// (an empty path counts, as it does for `LoadCAInfo()`); and no
 /// `GrpcGoogleDefaultTlsOnlyOption`. This does not depend on gRPC or on the
-/// host, so every condition is verified on every platform.
+/// host, so every option guard is verified on every platform.
 TEST_P(UnifiedGrpcCredentialsComputeEngineOptionsTest,
-       ComputeEngineMayUseGoogleDefault) {
+       ComputeEngineGoogleDefaultFallbackReason) {
   std::optional<std::string> adc_file;
   if (GetParam().has_adc_file) adc_file = CreateRandomFileName();
   GrpcAdcEnvironment adc(adc_file, CreateRandomFileName());
-  EXPECT_EQ(ComputeEngineMayUseGoogleDefault(GetParam().options),
-            GetParam().expected);
+  std::optional<std::string> const reason =
+      ComputeEngineGoogleDefaultFallbackReason(GetParam().options);
+  if (GetParam().expected_reason) {
+    EXPECT_THAT(reason, Optional(HasSubstr(*GetParam().expected_reason)));
+  } else {
+    EXPECT_THAT(reason, Eq(std::nullopt));
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(
     UnifiedGrpcCredentialsTest, UnifiedGrpcCredentialsComputeEngineOptionsTest,
     ::testing::Values(
-        ComputeEngineMayUseGoogleDefaultTestCase{
-            "OptionTrue", false, ComputeEngineUseGoogleDefaultOptions(), true},
-        ComputeEngineMayUseGoogleDefaultTestCase{"OptionUnset", false,
-                                                 Options{}, false},
-        ComputeEngineMayUseGoogleDefaultTestCase{
-            "OptionFalse", false,
-            Options{}.set<GrpcComputeEngineUseGoogleDefaultOption>(false),
-            false},
-        ComputeEngineMayUseGoogleDefaultTestCase{
-            "AdcFile", true, ComputeEngineUseGoogleDefaultOptions(), false},
-        ComputeEngineMayUseGoogleDefaultTestCase{
+        ComputeEngineFallbackReasonTestCase{"Clean", false, Options{},
+                                            std::nullopt},
+        ComputeEngineFallbackReasonTestCase{
+            "AdcFile", true, Options{},
+            "GOOGLE_APPLICATION_CREDENTIALS is set"},
+        ComputeEngineFallbackReasonTestCase{
             "CARootsFilePath", false,
-            ComputeEngineUseGoogleDefaultOptions().set<CARootsFilePathOption>(
-                "test-only-roots.pem"),
-            false},
-        ComputeEngineMayUseGoogleDefaultTestCase{
+            Options{}.set<CARootsFilePathOption>("test-only-roots.pem"),
+            "CARootsFilePathOption is set"},
+        ComputeEngineFallbackReasonTestCase{
             "EmptyCARootsFilePath", false,
-            ComputeEngineUseGoogleDefaultOptions().set<CARootsFilePathOption>(
-                ""),
-            false},
-        ComputeEngineMayUseGoogleDefaultTestCase{
+            Options{}.set<CARootsFilePathOption>(""),
+            "CARootsFilePathOption is set"},
+        ComputeEngineFallbackReasonTestCase{
             "GoogleDefaultTlsOnly", false,
-            ComputeEngineUseGoogleDefaultOptions()
-                .set<GrpcGoogleDefaultTlsOnlyOption>(true),
-            false},
-        ComputeEngineMayUseGoogleDefaultTestCase{
+            Options{}.set<GrpcGoogleDefaultTlsOnlyOption>(true),
+            "GrpcGoogleDefaultTlsOnlyOption is enabled"},
+        ComputeEngineFallbackReasonTestCase{
             "GoogleDefaultTlsOnlyFalse", false,
-            ComputeEngineUseGoogleDefaultOptions()
-                .set<GrpcGoogleDefaultTlsOnlyOption>(false),
-            true}),
-    [](::testing::TestParamInfo<ComputeEngineMayUseGoogleDefaultTestCase> const&
+            Options{}.set<GrpcGoogleDefaultTlsOnlyOption>(false),
+            std::nullopt}),
+    [](::testing::TestParamInfo<ComputeEngineFallbackReasonTestCase> const&
            info) { return info.param.test_name; });
 
 // Captures log records with their severity, unlike `testing_util::ScopedLog`
@@ -1455,22 +1466,37 @@ class ScopedLogRecords {
 
 /// @test Verify Compute Engine credentials attach the metadata server's
 /// credentials to each RPC by default and emit no diagnostic log when the
-/// opt-in option is unset. The environment has no credentials file, so only
-/// the missing option keeps `grpc::GoogleDefaultCredentials()` out of the
-/// strategy.
+/// opt-in option is unset or explicitly false. The environment has no
+/// credentials file, so only the disabled option keeps
+/// `grpc::GoogleDefaultCredentials()` out of the strategy.
 TEST(UnifiedGrpcCredentialsTest, WithComputeEngineCredentials) {
   GrpcAdcEnvironment adc(std::nullopt, CreateRandomFileName());
   CompletionQueue cq;
-  ScopedLogRecords log;
-  std::shared_ptr<GrpcAuthenticationStrategy> auth =
-      CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
-                                   Options{});
-  ASSERT_THAT(auth, NotNull());
-  EXPECT_TRUE(auth->RequiresConfigureContext());
-  grpc::ClientContext context;
-  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
-  EXPECT_THAT(context.credentials(), NotNull());
-  EXPECT_THAT(log.ExtractRecords(), IsEmpty());
+  {
+    ScopedLogRecords log;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
+                                     Options{});
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+    EXPECT_THAT(log.ExtractRecords(), IsEmpty());
+  }
+  {
+    ScopedLogRecords log;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(), cq,
+            Options{}.set<GrpcComputeEngineUseGoogleDefaultOption>(false));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+    EXPECT_THAT(log.ExtractRecords(), IsEmpty());
+  }
 }
 
 /// @test Verify `GrpcComputeEngineUseGoogleDefaultOption` selects the channel

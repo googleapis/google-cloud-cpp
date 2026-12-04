@@ -140,8 +140,9 @@ CreateStorageIamStub(google::cloud::CompletionQueue cq,
   // apply to the Cloud Storage endpoint.
   Options const iam_options =
       google::cloud::internal::MakeMinimalIamCredentialsOptions(options);
-  auto auth = google::cloud::internal::CreateAuthenticationStrategy(
-      std::move(cq), iam_options);
+  std::shared_ptr<google::cloud::internal::GrpcAuthenticationStrategy> auth =
+      google::cloud::internal::CreateAuthenticationStrategy(std::move(cq),
+                                                            iam_options);
   return google::cloud::internal::MakeMinimalIamCredentialsStub(std::move(auth),
                                                                 iam_options);
 }

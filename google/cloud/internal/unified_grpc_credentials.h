@@ -57,11 +57,12 @@ struct GrpcGoogleDefaultTlsOnlyOption {
  * channels and attaches the metadata server's tokens to each RPC. DirectPath
  * backends require ALTS, and the channel credentials from
  * `grpc::GoogleDefaultCredentials()` negotiate it with them. With this option
- * the strategy uses those channel credentials when all of the following hold:
+ * the strategy uses those channel credentials when
+ * `ComputeEngineGoogleDefaultFallbackReason()` returns `std::nullopt`:
  *
- * - `HasAmbientGrpcAdcFile()` is false, so gRPC's own lookup of Application
- *   Default Credentials ends at the metadata server and the identity does not
- *   change,
+ * - neither `GOOGLE_APPLICATION_CREDENTIALS` nor the well-known gcloud
+ *   Application Default Credentials file can be loaded by gRPC, so gRPC's
+ *   lookup ends at the metadata server and the identity does not change,
  * - `CARootsFilePathOption` is not set, because
  *   `grpc::GoogleDefaultCredentials()` cannot use custom roots, and
  * - `GrpcGoogleDefaultTlsOnlyOption` is not enabled, because it requires TLS.
@@ -110,33 +111,25 @@ struct AdcLookup {
 StatusOr<AdcLookup> LookupApplicationDefaultCredentials();
 
 /**
- * Returns true if gRPC's Google Default credentials may load an Application
- * Default Credentials file instead of using the metadata server.
+ * Returns a diagnostic reason if @p options or the environment prevent Compute
+ * Engine credentials from using `grpc::GoogleDefaultCredentials()`, or
+ * `std::nullopt` if all guards pass.
  *
- * `grpc::GoogleDefaultCredentials()` tries `GOOGLE_APPLICATION_CREDENTIALS`,
- * then the gcloud file in its well-known location, and only then the metadata
- * server. A false return means that, at the time of the call,
- * `GOOGLE_APPLICATION_CREDENTIALS` is unset or empty and the gcloud file does
- * not exist. The check is conservative: it also returns true for a
- * `GOOGLE_APPLICATION_CREDENTIALS` path that does not exist, for a file gRPC
- * would reject, and when it cannot tell whether the gcloud file exists. It
- * does not open either file.
+ * Checks the conditions listed for `GrpcComputeEngineUseGoogleDefaultOption`
+ * (assuming that option is enabled): `GrpcGoogleDefaultTlsOnlyOption`,
+ * `CARootsFilePathOption`, and whether gRPC's Google Default credentials may
+ * load an Application Default Credentials file from
+ * `GOOGLE_APPLICATION_CREDENTIALS` or the well-known gcloud location instead
+ * of the metadata server. The file check is conservative: it treats any
+ * non-empty `GOOGLE_APPLICATION_CREDENTIALS` value (even a missing path) and
+ * any inconclusive filesystem check as present, does not open either file,
+ * and ignores `GOOGLE_GCLOUD_ADC_PATH_OVERRIDE`, as gRPC does.
  *
- * Unlike `LookupApplicationDefaultCredentials()`, this ignores
- * `GOOGLE_GCLOUD_ADC_PATH_OVERRIDE`, as gRPC does.
+ * Even when this returns `std::nullopt`, the authentication strategy still
+ * falls back to its default if gRPC cannot create the credentials.
  */
-bool HasAmbientGrpcAdcFile();
-
-/**
- * Returns true if @p options and the environment allow the authentication
- * strategy for Compute Engine credentials to use
- * `grpc::GoogleDefaultCredentials()`.
- *
- * This checks the conditions listed for
- * `GrpcComputeEngineUseGoogleDefaultOption`. The strategy still falls back to
- * its default if gRPC cannot create the credentials.
- */
-bool ComputeEngineMayUseGoogleDefault(Options const& options);
+std::optional<std::string> ComputeEngineGoogleDefaultFallbackReason(
+    Options const& options);
 
 class GrpcAuthenticationStrategy {
  public:

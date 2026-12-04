@@ -268,24 +268,6 @@ std::optional<std::string> AmbientGrpcAdcFileReason() {
   return std::nullopt;
 }
 
-// Returns a diagnostic reason if @p options or the environment prevent Compute
-// Engine credentials from using `grpc::GoogleDefaultCredentials()`, or
-// `std::nullopt` if all guards pass. Assumes
-// `GrpcComputeEngineUseGoogleDefaultOption` is enabled.
-std::optional<std::string> ComputeEngineGoogleDefaultFallbackReason(
-    Options const& options) {
-  if (options.get<GrpcGoogleDefaultTlsOnlyOption>()) {
-    return "GrpcGoogleDefaultTlsOnlyOption is enabled";
-  }
-  // Like `LoadCAInfo()`, treat any `CARootsFilePathOption` as a request for
-  // custom roots.
-  if (options.has<CARootsFilePathOption>()) {
-    return "CARootsFilePathOption is set";
-  }
-  // Check the filesystem last because it is the only guard that does I/O.
-  return AmbientGrpcAdcFileReason();
-}
-
 std::shared_ptr<GrpcAuthenticationStrategy>
 MakeComputeEngineAuthenticationStrategy(Options const& options) {
   if (!options.get<GrpcComputeEngineUseGoogleDefaultOption>()) {
@@ -337,11 +319,18 @@ StatusOr<AdcLookup> LookupApplicationDefaultCredentials() {
   return ClassifyAdcFile(std::move(path), std::move(contents));
 }
 
-bool HasAmbientGrpcAdcFile() { return AmbientGrpcAdcFileReason().has_value(); }
-
-bool ComputeEngineMayUseGoogleDefault(Options const& options) {
-  return options.get<GrpcComputeEngineUseGoogleDefaultOption>() &&
-         !ComputeEngineGoogleDefaultFallbackReason(options).has_value();
+std::optional<std::string> ComputeEngineGoogleDefaultFallbackReason(
+    Options const& options) {
+  if (options.get<GrpcGoogleDefaultTlsOnlyOption>()) {
+    return "GrpcGoogleDefaultTlsOnlyOption is enabled";
+  }
+  // Like `LoadCAInfo()`, treat any `CARootsFilePathOption` as a request for
+  // custom roots.
+  if (options.has<CARootsFilePathOption>()) {
+    return "CARootsFilePathOption is set";
+  }
+  // Check the filesystem last because it is the only guard that does I/O.
+  return AmbientGrpcAdcFileReason();
 }
 
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
