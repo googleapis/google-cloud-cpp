@@ -335,49 +335,50 @@ class DynamicChannelPool
                      std::make_move_iterator(new_stubs.end()));
   }
 
-  // Calls CompletionQueuer::MakeRelativeTimer using
+  // Calls CompletionQueue::MakeRelativeTimer using
   // remove_channel_polling_interval with a callback that executes
   // RemoveChannels.
   void ScheduleRemoveChannels(std::scoped_lock<std::mutex> const&) {
     if (remove_channel_poll_timer_.valid()) return;
-    std::weak_ptr<DynamicChannelPool<T>> foo = this->shared_from_this();
+    std::weak_ptr<DynamicChannelPool<T>> weak_self = this->shared_from_this();
     remove_channel_poll_timer_ =
         cq_.MakeRelativeTimer(sizing_policy_.remove_channel_polling_interval)
             .then(
-                [weak = std::move(foo)](
+                [weak = std::move(weak_self)](
                     future<StatusOr<std::chrono::system_clock::time_point>> f) {
-                  if (f.get().ok()) {
-                    if (auto self = weak.lock()) {
-                      self->RemoveChannels();
-                    }
+                  bool const ok = f.get().ok();
+                  if (std::shared_ptr<DynamicChannelPool<T>> self =
+                          weak.lock()) {
+                    self->OnRemoveChannelsTimer(ok);
                   }
                 });
   }
 
-  // Locks the mutex, reverse sorts draining_channels_, calling pop_back until
-  // either draining_channels_ is empty or a channel with outstanding_rpcs is
-  // encountered. Calls ScheduleRemoveChannels if draining_channels_ is
-  // non-empty.
+  void OnRemoveChannelsTimer(bool ok) {
+    std::scoped_lock lk(mu_);
+    remove_channel_poll_timer_ = {};
+    if (ok) {
+      RemoveChannels(lk);
+    }
+  }
+
+  // Locks the mutex and removes any channels in draining_channels_ that have
+  // no outstanding RPCs. Calls ScheduleRemoveChannels if draining_channels_
+  // remains non-empty.
   void RemoveChannels() {
     std::scoped_lock lk(mu_);
-    std::sort(draining_channels_.begin(), draining_channels_.end(),
-              [](std::shared_ptr<ChannelUsage<T>> const& a,
-                 std::shared_ptr<ChannelUsage<T>> const& b) {
-                auto rpcs_a = a->instant_outstanding_rpcs();
-                auto rpcs_b = b->instant_outstanding_rpcs();
-                if (!rpcs_a.ok()) return false;
-                if (!rpcs_b.ok()) return true;
-                return *rpcs_a > *rpcs_b;
-              });
-    while (!draining_channels_.empty()) {
-      auto outstanding_rpcs =
-          draining_channels_.back()->instant_outstanding_rpcs();
-      if (outstanding_rpcs.ok() && *outstanding_rpcs > 0) {
-        ScheduleRemoveChannels(lk);
-        return;
-      }
+    RemoveChannels(lk);
+  }
 
-      draining_channels_.pop_back();
+  void RemoveChannels(std::scoped_lock<std::mutex> const& lk) {
+    draining_channels_.erase(
+        std::remove_if(draining_channels_.begin(), draining_channels_.end(),
+                       [](std::shared_ptr<ChannelUsage<T>> const& ch) {
+                         return ch->outstanding_rpcs() <= 0;
+                       }),
+        draining_channels_.end());
+    if (!draining_channels_.empty()) {
+      ScheduleRemoveChannels(lk);
     }
   }
 
