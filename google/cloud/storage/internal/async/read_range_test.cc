@@ -143,6 +143,18 @@ TEST(ReadRange, Error) {
               VariantWith<Status>(StatusIs(PermanentError().code())));
 }
 
+/// @test Verify `ReadRange::OnFinish()` keeps the first terminal status, so a
+/// range that already finished before descriptor cancellation is not
+/// overwritten with `StatusCode::kCancelled`.
+TEST(ReadRange, FinishKeepsFirstStatus) {
+  ReadRange actual(10000, 40);
+  actual.OnFinish(PermanentError());
+  actual.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<Status>(StatusIs(PermanentError().code())));
+}
+
 TEST(ReadRange, Queue) {
   ReadRange actual(10000, 40);
 

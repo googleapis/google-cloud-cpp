@@ -344,34 +344,36 @@ AsyncConnectionImpl::Open(OpenParams p) {
 
   auto pending = factory(std::move(initial_request));
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
-  return pending.then([rp = std::move(resume_policy), fa = std::move(factory),
-                       qfa = std::move(clean_resume_factory),
-                       rs = std::move(p.read_spec),
-                       options = std::move(p.options), refresh = refresh_](
-                          auto f) mutable -> StatusOr<ReturnType> {
-    auto result = f.get();
-    if (!result) return std::move(result).status();
+  return pending.then(
+      [cq = cq_, rp = std::move(resume_policy), fa = std::move(factory),
+       qfa = std::move(clean_resume_factory), rs = std::move(p.read_spec),
+       options = std::move(p.options),
+       refresh = refresh_](auto f) mutable -> StatusOr<ReturnType> {
+        auto result = f.get();
+        if (!result) return std::move(result).status();
 
-    // The descriptor remains open if at least one gRPC channel is in a
-    // functional state. We consider READY, IDLE, and CONNECTING to be
-    // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
-    // they indicate a definitive loss of connectivity or terminal closure.
-    auto transport_ok = [refresh] {
-      if (!refresh) return true;
-      auto const& channels = refresh->channels();
-      return std::any_of(
-          channels.begin(), channels.end(), [](auto const& channel) {
-            auto state = channel->GetState(false);
-            return state == GRPC_CHANNEL_READY || state == GRPC_CHANNEL_IDLE ||
-                   state == GRPC_CHANNEL_CONNECTING;
-          });
-    };
-    auto impl = std::make_shared<ObjectDescriptorImpl>(
-        std::move(rp), std::move(fa), std::move(qfa), std::move(rs),
-        std::move(result->stream), std::move(options), std::move(transport_ok));
-    impl->Start(std::move(result->first_response));
-    return ReturnType(impl);
-  });
+        // The descriptor remains open if at least one gRPC channel is in a
+        // functional state. We consider READY, IDLE, and CONNECTING to be
+        // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
+        // they indicate a definitive loss of connectivity or terminal closure.
+        auto transport_ok = [refresh] {
+          if (!refresh) return true;
+          auto const& channels = refresh->channels();
+          return std::any_of(channels.begin(), channels.end(),
+                             [](auto const& channel) {
+                               auto state = channel->GetState(false);
+                               return state == GRPC_CHANNEL_READY ||
+                                      state == GRPC_CHANNEL_IDLE ||
+                                      state == GRPC_CHANNEL_CONNECTING;
+                             });
+        };
+        auto impl = std::make_shared<ObjectDescriptorImpl>(
+            std::move(cq), std::move(rp), std::move(fa), std::move(qfa),
+            std::move(rs), std::move(result->stream), std::move(options),
+            std::move(transport_ok));
+        impl->Start(std::move(result->first_response));
+        return ReturnType(impl);
+      });
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>

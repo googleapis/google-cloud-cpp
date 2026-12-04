@@ -22,6 +22,7 @@
 #include "google/cloud/storage/internal/async/open_stream.h"
 #include "google/cloud/storage/internal/async/read_range.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/completion_queue.h"
 #include "google/cloud/status.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
@@ -69,7 +70,10 @@ class ObjectDescriptorImpl
     : public storage::ObjectDescriptorConnection,
       public std::enable_shared_from_this<ObjectDescriptorImpl> {
  public:
-  ObjectDescriptorImpl(std::unique_ptr<storage::ResumePolicy> resume_policy,
+  /// @p cq schedules cancellation notifications for active ranges; see
+  /// `Cancel()`.
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
                        OpenStreamFactory make_stream,
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
                        std::shared_ptr<OpenStream> stream, Options options = {},
@@ -92,7 +96,8 @@ class ObjectDescriptorImpl
    * @p make_clean_resume_stream may be empty, in which case @p make_stream is
    * used for those re-opens as well.
    */
-  ObjectDescriptorImpl(std::unique_ptr<storage::ResumePolicy> resume_policy,
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
                        OpenStreamFactory make_stream,
                        OpenStreamFactory make_clean_resume_stream,
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
@@ -105,6 +110,13 @@ class ObjectDescriptorImpl
   void Start(google::storage::v2::BidiReadObjectResponse first_response);
 
   // Cancel the underlying RPC and stop the resume loop.
+  //
+  // Any unfinished ranges active when `Cancel()` runs complete with
+  // `StatusCode::kCancelled`. Notifications are scheduled on the completion
+  // queue rather than invoked inline because callers may destroy the descriptor
+  // while holding locks needed by their continuations. Only when the completion
+  // queue is already shut down are ranges notified before this function
+  // returns.
   void Cancel();
 
   Options options() const override { return options_; }
@@ -185,6 +197,8 @@ class ObjectDescriptorImpl
   std::unique_ptr<storage::internal::HashValidator> CreateHashValidator(
       bool is_full_read, std::unique_lock<std::mutex> const&) const;
 
+  // Schedules cancellation notifications for active ranges in `Cancel()`.
+  CompletionQueue cq_;
   std::unique_ptr<storage::ResumePolicy> resume_policy_prototype_;
   OpenStreamFactory make_stream_;
   // Used only to re-open a stream that ended cleanly. See the constructor.

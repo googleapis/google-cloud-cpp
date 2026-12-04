@@ -30,13 +30,16 @@
 #include "google/cloud/storage/internal/retry_logging.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/grpc_error_delegate.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/rpc/status.pb.h"
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -69,7 +72,7 @@ std::string_view CacheStatusToString(InitialReadRangesCacheStatus status) {
 }  // namespace
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
-    std::unique_ptr<storage::ResumePolicy> resume_policy,
+    CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
     OpenStreamFactory make_stream,
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
@@ -77,18 +80,19 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     // An empty clean-resume factory means "use `make_stream` for those
     // re-opens too", i.e. every re-open behaves the same way, including
     // whether it reports its retries.
-    : ObjectDescriptorImpl(std::move(resume_policy), std::move(make_stream),
-                           OpenStreamFactory{}, std::move(read_object_spec),
-                           std::move(stream), std::move(options),
-                           std::move(transport_ok)) {}
+    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
+                           std::move(make_stream), OpenStreamFactory{},
+                           std::move(read_object_spec), std::move(stream),
+                           std::move(options), std::move(transport_ok)) {}
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
-    std::unique_ptr<storage::ResumePolicy> resume_policy,
+    CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
     OpenStreamFactory make_stream, OpenStreamFactory make_clean_resume_stream,
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
-    : resume_policy_prototype_(std::move(resume_policy)),
+    : cq_(std::move(cq)),
+      resume_policy_prototype_(std::move(resume_policy)),
       make_stream_(std::move(make_stream)),
       make_clean_resume_stream_(std::move(make_clean_resume_stream)),
       read_object_spec_(std::move(read_object_spec)),
@@ -169,8 +173,31 @@ void ObjectDescriptorImpl::Cancel() {
   std::unique_lock<std::mutex> lk(mu_);
   if (cancelled_) return;
   cancelled_ = true;
-  if (stream_manager_) stream_manager_->CancelAll();
+  std::vector<std::shared_ptr<ReadRange>> active_ranges;
+  if (stream_manager_) {
+    stream_manager_->CancelAll();
+    active_ranges = stream_manager_->TakeActiveRanges();
+  }
   if (pending_stream_.valid()) pending_stream_.cancel();
+  lk.unlock();
+  if (active_ranges.empty()) return;
+  // Stream callbacks become no-ops once `cancelled_` is set or this object is
+  // destroyed, so `Cancel()` must complete all detached ranges or readers will
+  // wait forever.
+  //
+  // Schedule via a zero-delay timer (ignoring its status) rather than
+  // `RunAsync()`: unlike `RunAsync()`, a timer still runs its continuation
+  // inline when the completion queue is already shut down.
+  Status status = internal::CancelledError(
+      "the ObjectDescriptor was destroyed before the read completed",
+      GCP_ERROR_INFO());
+  cq_.MakeRelativeTimer(std::chrono::nanoseconds(0))
+      .then([ranges = std::move(active_ranges),
+             status = std::move(status)](auto) {
+        for (std::shared_ptr<ReadRange> const& range : ranges) {
+          range->OnFinish(status);
+        }
+      });
 }
 
 std::optional<google::storage::v2::Object> ObjectDescriptorImpl::metadata()
