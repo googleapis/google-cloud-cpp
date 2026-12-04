@@ -135,11 +135,15 @@ CreateStorageStub(google::cloud::CompletionQueue cq, Options const& options) {
 std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub>
 CreateStorageIamStub(google::cloud::CompletionQueue cq,
                      Options const& options) {
+  // Create the authentication strategy from the IAM options as well. They
+  // omit settings, such as `GrpcComputeEngineUseGoogleDefaultOption`, that only
+  // apply to the Cloud Storage endpoint.
+  Options const iam_options =
+      google::cloud::internal::MakeMinimalIamCredentialsOptions(options);
   auto auth = google::cloud::internal::CreateAuthenticationStrategy(
-      std::move(cq), options);
-  return google::cloud::internal::MakeMinimalIamCredentialsStub(
-      std::move(auth),
-      google::cloud::internal::MakeMinimalIamCredentialsOptions(options));
+      std::move(cq), iam_options);
+  return google::cloud::internal::MakeMinimalIamCredentialsStub(std::move(auth),
+                                                                iam_options);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
