@@ -145,6 +145,11 @@ StatusOr<AccessToken> AuthorizedUserCredentials::GetToken(
 }
 
 StatusOr<std::string> AuthorizedUserCredentials::universe_domain() const {
+  if (info_.universe_domain.empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain field in AuthorizedUserCredentials cannot be empty",
+        GCP_ERROR_INFO());
+  }
   return info_.universe_domain;
 }
 

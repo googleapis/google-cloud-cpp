@@ -30,6 +30,7 @@
 #include <nlohmann/json.hpp>
 #include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <random>
 
 namespace google {
@@ -454,6 +455,7 @@ TEST(UnifiedRestCredentialsTest, AccessToken) {
 }
 
 TEST(UnifiedRestCredentialsTest, ImpersonateServiceAccount) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   // We will simply simulate a failure.
   MockClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).WillOnce([] {
@@ -476,8 +478,7 @@ TEST(UnifiedRestCredentialsTest, ImpersonateServiceAccount) {
   std::chrono::system_clock::time_point const now =
       std::chrono::system_clock::now();
   auto base = std::make_shared<internal::AccessTokenConfig>(
-      "base-access-token", now + std::chrono::seconds(1800),
-      Options{}.set<internal::UniverseDomainOption>("googleapis.com"));
+      "base-access-token", now + std::chrono::seconds(1800), Options{});
   internal::ImpersonateServiceAccountConfig const config(
       base, kServiceAccountEmail, Options{});
   std::shared_ptr<oauth2_internal::Credentials> credentials =
@@ -488,10 +489,25 @@ TEST(UnifiedRestCredentialsTest, ImpersonateServiceAccount) {
 }
 
 TEST(UnifiedRestCredentialsTest,
-     ImpersonateServiceAccountAccessTokenWithoutUniverseDomainFailsClosed) {
+     ImpersonateServiceAccountAccessTokenUsesUniverseDomainEnvVar) {
   ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-ud.net");
   MockClientFactory client_factory;
-  EXPECT_CALL(client_factory, Call).Times(0);
+  EXPECT_CALL(client_factory, Call).WillOnce([] {
+    auto client = std::make_unique<MockRestClient>();
+    auto expected_request = AllOf(
+        Property(&RestRequest::path,
+                 absl::StrCat("https://iamcredentials.my-ud.net/v1/",
+                              "projects/-/serviceAccounts/",
+                              kServiceAccountEmail, ":generateAccessToken")),
+        Property(&RestRequest::headers,
+                 Contains(Pair("authorization",
+                               Contains("Bearer base-access-token")))));
+    using PayloadType = std::vector<absl::Span<char const>>;
+    EXPECT_CALL(*client, Post(_, expected_request, A<PayloadType const&>()))
+        .WillOnce(Return(Status{StatusCode::kPermissionDenied,
+                                "uh-oh - cannot impersonate"}));
+    return client;
+  });
 
   std::chrono::system_clock::time_point const now =
       std::chrono::system_clock::now();
@@ -501,14 +517,17 @@ TEST(UnifiedRestCredentialsTest,
       base, kServiceAccountEmail, Options{});
   std::shared_ptr<oauth2_internal::Credentials> credentials =
       MapCredentials(config, client_factory.AsStdFunction());
-  EXPECT_THAT(credentials->universe_domain(), StatusIs(StatusCode::kNotFound));
+  EXPECT_THAT(credentials->universe_domain(), IsOkAndHolds("my-ud.net"));
   EXPECT_THAT(credentials->universe_domain(Options{}),
-              StatusIs(StatusCode::kNotFound));
-  EXPECT_THAT(credentials->GetToken(now), StatusIs(StatusCode::kNotFound));
+              IsOkAndHolds("my-ud.net"));
+  StatusOr<AccessToken> access_token = credentials->GetToken(now);
+  EXPECT_THAT(access_token, StatusIs(StatusCode::kPermissionDenied,
+                                     HasSubstr("uh-oh - cannot impersonate")));
 }
 
 TEST(UnifiedRestCredentialsTest,
      ImpersonateServiceAccountAccessTokenWithCustomUniverseDomain) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   MockClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).WillOnce([] {
     auto client = std::make_unique<MockRestClient>();

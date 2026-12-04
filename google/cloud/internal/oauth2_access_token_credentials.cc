@@ -13,8 +13,11 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_access_token_credentials.h"
+#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/universe_domain_options.h"
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -27,7 +30,13 @@ AccessTokenCredentials::AccessTokenCredentials(
 
 AccessTokenCredentials::AccessTokenCredentials(
     google::cloud::AccessToken access_token, Options options)
-    : access_token_(std::move(access_token)), options_(std::move(options)) {}
+    : access_token_(std::move(access_token)), options_(std::move(options)) {
+  std::optional<std::string> env_ud =
+      internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) {
+    options_.set<internal::UniverseDomainOption>(*std::move(env_ud));
+  }
+}
 
 StatusOr<AccessToken> AccessTokenCredentials::GetToken(
     std::chrono::system_clock::time_point /*tp*/) {
@@ -35,18 +44,16 @@ StatusOr<AccessToken> AccessTokenCredentials::GetToken(
 }
 
 StatusOr<std::string> AccessTokenCredentials::universe_domain() const {
-  if (!options_.has<internal::UniverseDomainOption>()) {
-    return internal::NotFoundError(
-        "universe_domain is not present in AccessTokenCredentials",
-        GCP_ERROR_INFO());
+  if (options_.has<internal::UniverseDomainOption>()) {
+    std::string const& ud = options_.get<internal::UniverseDomainOption>();
+    if (ud.empty()) {
+      return internal::InvalidArgumentError(
+          "universe_domain option in AccessTokenCredentials cannot be empty",
+          GCP_ERROR_INFO());
+    }
+    return ud;
   }
-  std::string const& ud = options_.get<internal::UniverseDomainOption>();
-  if (ud.empty()) {
-    return internal::InvalidArgumentError(
-        "universe_domain option in AccessTokenCredentials cannot be empty",
-        GCP_ERROR_INFO());
-  }
-  return ud;
+  return GoogleDefaultUniverseDomain();
 }
 
 StatusOr<std::string> AccessTokenCredentials::universe_domain(

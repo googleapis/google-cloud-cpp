@@ -25,6 +25,7 @@
 #include <gmock/gmock.h>
 #include <chrono>
 #include <fstream>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -174,15 +175,37 @@ TEST(AddUniverseDomainOption,
               Eq("test-ud.net"));
 }
 
-TEST(AddUniverseDomainOption, AccessTokenCredentialsWithoutUniverseDomain) {
+TEST(AddUniverseDomainOption, AccessTokenCredentialsDefaultUniverse) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
       "test-token", std::chrono::system_clock::now() + std::chrono::hours(1));
   StatusOr<Options> result_options = AddUniverseDomainOption(
       Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
-  EXPECT_THAT(result_options, StatusIs(StatusCode::kNotFound));
+
+  ASSERT_STATUS_OK(result_options);
+  EXPECT_THAT(result_options->get<internal::UniverseDomainOption>(),
+              Eq("googleapis.com"));
+}
+
+TEST(AddUniverseDomainOption, AccessTokenCredentialsWithUniverseDomainEnvVar) {
+  std::shared_ptr<Credentials> creds;
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+    creds = MakeAccessTokenCredentials(
+        "test-token", std::chrono::system_clock::now() + std::chrono::hours(1));
+  }
+  ScopedEnvironment const unset_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  StatusOr<Options> result_options = AddUniverseDomainOption(
+      Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+
+  ASSERT_STATUS_OK(result_options);
+  EXPECT_THAT(result_options->get<internal::UniverseDomainOption>(),
+              Eq("env-ud.net"));
 }
 
 TEST(AddUniverseDomainOption, AccessTokenCredentialsWithUniverseDomain) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
       "test-token", std::chrono::system_clock::now() + std::chrono::hours(1),
       Options{}.set<internal::UniverseDomainOption>("test-ud.net"));
