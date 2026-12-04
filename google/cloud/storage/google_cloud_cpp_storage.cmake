@@ -128,6 +128,8 @@ add_library(
     internal/hmac_key_metadata_parser.h
     internal/hmac_key_requests.cc
     internal/hmac_key_requests.h
+    internal/http_attempt_timing_metrics.cc
+    internal/http_attempt_timing_metrics.h
     internal/http_response.cc
     internal/http_response.h
     internal/lifecycle_rule_parser.cc
@@ -469,6 +471,7 @@ if (BUILD_TESTING)
         internal/hedged_read_metrics_test.cc
         internal/hedging_thread_pool_test.cc
         internal/hmac_key_requests_test.cc
+        internal/http_attempt_timing_metrics_test.cc
         internal/http_response_test.cc
         internal/logging_stub_test.cc
         internal/make_jwt_assertion_test.cc
