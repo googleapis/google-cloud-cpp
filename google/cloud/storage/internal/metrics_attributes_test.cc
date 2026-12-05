@@ -13,8 +13,16 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
+#include "google/cloud/version.h"
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <opentelemetry/common/key_value_iterable_view.h>
+#include <opentelemetry/nostd/string_view.h>
+#include <array>
+#include <cstdint>
 #include <ostream>
+#include <string>
 #include <string_view>
 
 namespace google {
@@ -149,6 +157,61 @@ INSTANTIATE_TEST_SUITE_P(
         StringCase{"1:2:3:4:5:6:7:8:9", "unknown"},
         StringCase{"1:2:3:4::5:6:7:8", "unknown"},
         StringCase{"2001::4860::1", "unknown"}, StringCase{":::", "unknown"}));
+
+TEST(MetricsAttributesHelperTest, ToNostdPreservesSliceBounds) {
+  std::string const backing = "prefix_middle_suffix";
+  std::string_view const slice(backing.data() + 7, 6);
+  opentelemetry::nostd::string_view const result = ToNostd(slice);
+  EXPECT_EQ(result.data(), slice.data());
+  EXPECT_EQ(result.size(), 6U);
+  EXPECT_EQ(std::string(result.data(), result.size()), "middle");
+
+  opentelemetry::nostd::string_view const empty = ToNostd(std::string_view{});
+  EXPECT_EQ(empty.size(), 0U);
+}
+
+TEST(MetricsAttributesHelperTest, SemanticVersionStringFormatsMajorMinorPatch) {
+  std::string const expected =
+      std::to_string(google::cloud::version_major()) + "." +
+      std::to_string(google::cloud::version_minor()) + "." +
+      std::to_string(google::cloud::version_patch());
+  EXPECT_EQ(SemanticVersionString(), expected);
+}
+
+TEST(MetricsAttributesHelperTest, MakeStorageMetricAttributesBaseAndExtra) {
+  std::array<MetricAttribute, 5> const base_only =
+      MakeStorageMetricAttributes("3.15.0", "storage.googleapis.com", "grpc");
+  storage::testing::CapturedMetricAttrs const base_captured =
+      storage::testing::ExtractMetricAttrs(
+          opentelemetry::common::MakeKeyValueIterableView(base_only));
+  EXPECT_THAT(base_captured.strings,
+              ::testing::UnorderedElementsAre(
+                  ::testing::Pair("gcp.client.version", "3.15.0"),
+                  ::testing::Pair("gcp.client.artifact", "google-cloud-cpp"),
+                  ::testing::Pair("gcp.client.service", "storage"),
+                  ::testing::Pair("server.address", "storage.googleapis.com"),
+                  ::testing::Pair("rpc.system.name", "grpc")));
+  EXPECT_THAT(base_captured.ints, ::testing::IsEmpty());
+
+  std::array<MetricAttribute, 7> const with_extra = MakeStorageMetricAttributes(
+      "3.15.0", "private.googleapis.com", "http",
+      MetricAttribute{"gcp.storage.operation", ToNostd("ReadObject")},
+      MetricAttribute{"http.response.status_code", std::int64_t{206}});
+  storage::testing::CapturedMetricAttrs const extra_captured =
+      storage::testing::ExtractMetricAttrs(
+          opentelemetry::common::MakeKeyValueIterableView(with_extra));
+  EXPECT_THAT(extra_captured.strings,
+              ::testing::UnorderedElementsAre(
+                  ::testing::Pair("gcp.client.version", "3.15.0"),
+                  ::testing::Pair("gcp.client.artifact", "google-cloud-cpp"),
+                  ::testing::Pair("gcp.client.service", "storage"),
+                  ::testing::Pair("server.address", "private.googleapis.com"),
+                  ::testing::Pair("rpc.system.name", "http"),
+                  ::testing::Pair("gcp.storage.operation", "ReadObject")));
+  EXPECT_THAT(extra_captured.ints,
+              ::testing::UnorderedElementsAre(
+                  ::testing::Pair("http.response.status_code", 206)));
+}
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
