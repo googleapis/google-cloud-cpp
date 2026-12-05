@@ -110,14 +110,19 @@ class AsyncWriterConnectionImpl::State
 
   future<Status> Write(storage::WritePayload const& payload) {
     std::unique_lock<std::mutex> lk(mu_);
-    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
+    std::optional<google::storage::v2::BidiWriteObjectRequest> write =
+        MakeRequestLocked();
+    if (!write) {
+      return make_ready_future(
+          internal::CancelledError("already finished", GCP_ERROR_INFO()));
+    }
     ++in_flight_;
     lk.unlock();
 
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
     std::shared_ptr<PartialUpload> coro =
-        PartialUpload::Call(impl_, hash_function_, std::move(write),
+        PartialUpload::Call(impl_, hash_function_, *std::move(write),
                             std::move(p), PartialUpload::kNone);
 
     return coro->Start().then([coro, size, self = shared_from_this()](
@@ -130,11 +135,16 @@ class AsyncWriterConnectionImpl::State
   future<StatusOr<google::storage::v2::Object>> Finalize(
       storage::WritePayload const& payload) {
     std::unique_lock<std::mutex> lk(mu_);
-    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
+    std::optional<google::storage::v2::BidiWriteObjectRequest> write =
+        MakeRequestLocked();
+    if (!write) {
+      return make_ready_future(StatusOr<google::storage::v2::Object>(
+          internal::CancelledError("already finished", GCP_ERROR_INFO())));
+    }
     ++in_flight_;
     lk.unlock();
 
-    write.set_finish_write(true);
+    write->set_finish_write(true);
 
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
@@ -154,7 +164,7 @@ class AsyncWriterConnectionImpl::State
       // uploaded in this stream, not the full object. We use `kFinalize` to
       // avoid sending this partial hash, which would otherwise fail validation.
       if (merged.has<google::cloud::storage::UseCrc32cValueOption>()) {
-        write.mutable_object_checksums()->set_crc32c(
+        write->mutable_object_checksums()->set_crc32c(
             merged.get<google::cloud::storage::UseCrc32cValueOption>());
       }
       action = PartialUpload::kFinalize;
@@ -167,19 +177,19 @@ class AsyncWriterConnectionImpl::State
       // `kFinalize` so the internal hash function doesn't overwrite it with its
       // own computed hash.
       if (current_options.has<google::cloud::storage::UseCrc32cValueOption>()) {
-        write.mutable_object_checksums()->set_crc32c(
+        write->mutable_object_checksums()->set_crc32c(
             current_options
                 .get<google::cloud::storage::UseCrc32cValueOption>());
       }
       if (current_options.has<google::cloud::storage::UseMD5ValueOption>()) {
-        write.mutable_object_checksums()->set_md5_hash(
+        write->mutable_object_checksums()->set_md5_hash(
             current_options.get<google::cloud::storage::UseMD5ValueOption>());
       }
       action = PartialUpload::kFinalize;
     }
 
     std::shared_ptr<PartialUpload> coro = PartialUpload::Call(
-        impl_, hash_function_, std::move(write), std::move(p), action);
+        impl_, hash_function_, *std::move(write), std::move(p), action);
     return coro->Start().then([coro, size, self = shared_from_this()](
                                   future<StatusOr<bool>> f) mutable {
       coro.reset();  // breaks the cycle between the completion queue and coro
@@ -189,14 +199,19 @@ class AsyncWriterConnectionImpl::State
 
   future<Status> Flush(storage::WritePayload const& payload) {
     std::unique_lock<std::mutex> lk(mu_);
-    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
+    std::optional<google::storage::v2::BidiWriteObjectRequest> write =
+        MakeRequestLocked();
+    if (!write) {
+      return make_ready_future(
+          internal::CancelledError("already finished", GCP_ERROR_INFO()));
+    }
     ++in_flight_;
     lk.unlock();
 
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
     std::shared_ptr<PartialUpload> coro =
-        PartialUpload::Call(impl_, hash_function_, std::move(write),
+        PartialUpload::Call(impl_, hash_function_, *std::move(write),
                             std::move(p), PartialUpload::kFlush);
 
     return coro->Start().then([coro, size, self = shared_from_this()](
@@ -208,14 +223,19 @@ class AsyncWriterConnectionImpl::State
 
   future<Status> Close(storage::WritePayload const& payload) {
     std::unique_lock<std::mutex> lk(mu_);
-    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
+    std::optional<google::storage::v2::BidiWriteObjectRequest> write =
+        MakeRequestLocked();
+    if (!write) {
+      return make_ready_future(
+          internal::CancelledError("already finished", GCP_ERROR_INFO()));
+    }
     ++in_flight_;
     lk.unlock();
 
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
     std::shared_ptr<PartialUpload> coro =
-        PartialUpload::Call(impl_, hash_function_, std::move(write),
+        PartialUpload::Call(impl_, hash_function_, *std::move(write),
                             std::move(p), PartialUpload::kFlushAndClose);
 
     return coro->Start().then([coro, size, self = shared_from_this()](
@@ -241,7 +261,26 @@ class AsyncWriterConnectionImpl::State
   RpcMetadata GetRequestMetadata() { return impl_->GetRequestMetadata(); }
 
  private:
-  google::storage::v2::BidiWriteObjectRequest MakeRequestLocked() {
+  bool UpdateFromResponseLocked(
+      google::storage::v2::BidiWriteObjectResponse response) {
+    if (response.has_write_handle()) {
+      latest_write_handle_ = std::move(*response.mutable_write_handle());
+    }
+    bool has_state = false;
+    if (response.has_persisted_size()) {
+      persisted_state_ = response.persisted_size();
+      has_state = true;
+    }
+    if (response.has_resource()) {
+      persisted_state_ = std::move(*response.mutable_resource());
+      has_state = true;
+    }
+    return has_state;
+  }
+
+  std::optional<google::storage::v2::BidiWriteObjectRequest>
+  MakeRequestLocked() {
+    if (finish_called_) return std::nullopt;
     google::storage::v2::BidiWriteObjectRequest request = request_;
     if (first_request_) {
       first_request_ = false;
@@ -312,16 +351,7 @@ class AsyncWriterConnectionImpl::State
               "Expected error in Finish() after non-ok Read()"));
         }
         std::unique_lock<std::mutex> lk(self->mu_);
-        if (response->has_write_handle()) {
-          self->latest_write_handle_ = response->write_handle();
-        }
-        if (response->has_persisted_size()) {
-          self->persisted_state_ = response->persisted_size();
-          self->CompleteOpLocked(std::move(lk));
-          return make_ready_future(Status{});
-        }
-        if (response->has_resource()) {
-          self->persisted_state_ = response->resource();
+        if (self->UpdateFromResponseLocked(std::move(*response))) {
           self->CompleteOpLocked(std::move(lk));
           return make_ready_future(Status{});
         }
@@ -353,7 +383,7 @@ class AsyncWriterConnectionImpl::State
     lk.unlock();
 
     struct ConsumeLoop {
-      std::shared_ptr<StreamingRpc> impl;
+      std::shared_ptr<State> self;
 
       future<void> operator()(
           future<std::optional<google::storage::v2::BidiWriteObjectResponse>>
@@ -361,12 +391,17 @@ class AsyncWriterConnectionImpl::State
         std::optional<google::storage::v2::BidiWriteObjectResponse> response =
             std::move(f).get();
         if (!response.has_value()) return make_ready_future();
-        return impl->Read().then(*this);
+        {
+          std::unique_lock<std::mutex> lk(self->mu_);
+          (void)self->UpdateFromResponseLocked(std::move(*response));
+        }
+        std::shared_ptr<StreamingRpc> impl = self->impl_;
+        return impl->Read().then(std::move(*this));
       }
     };
 
     return impl_->Read()
-        .then(ConsumeLoop{impl_})
+        .then(ConsumeLoop{shared_from_this()})
         .then([self = shared_from_this()](future<void> f) {
           f.get();
           return self->FinishAndCompleteOp();
@@ -407,15 +442,7 @@ class AsyncWriterConnectionImpl::State
         if (!response.has_value()) return make_ready_future();
         {
           std::unique_lock<std::mutex> lk(self->mu_);
-          if (response->has_write_handle()) {
-            self->latest_write_handle_ = response->write_handle();
-          }
-          if (response->has_persisted_size()) {
-            self->persisted_state_ = response->persisted_size();
-          }
-          if (response->has_resource()) {
-            self->persisted_state_ = response->resource();
-          }
+          (void)self->UpdateFromResponseLocked(std::move(*response));
         }
         std::shared_ptr<StreamingRpc> impl = self->impl_;
         return impl->Read().then(std::move(*this));
