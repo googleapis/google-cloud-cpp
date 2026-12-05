@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/unified_rest_credentials.h"
+#include "google/cloud/internal/base64_transforms.h"
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
@@ -43,6 +44,8 @@ using ::google::cloud::MakeAccessTokenCredentials;
 using ::google::cloud::MakeApiKeyCredentials;
 using ::google::cloud::MakeGoogleDefaultCredentials;
 using ::google::cloud::MakeInsecureCredentials;
+using ::google::cloud::MakeServiceAccountCredentials;
+using ::google::cloud::MakeServiceAccountCredentialsFromFile;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
@@ -52,6 +55,7 @@ using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::A;
+using ::testing::AllOf;
 using ::testing::AtMost;
 using ::testing::ByMove;
 using ::testing::Contains;
@@ -919,6 +923,119 @@ TEST(UnifiedRestCredentialsTest, LoadSuccess) {
   EXPECT_EQ(kServiceAccountKeyId, credentials->KeyId());
 
   std::remove(filename.c_str());
+}
+
+constexpr char kP12KeyFileBase64[] =
+    "MIIJaQIBAzCCCScGCSqGSIb3DQEHAaCCCRgEggkUMIIJEDCCA8cGCSqGSIb3DQEH"
+    "BqCCA7gwggO0AgEAMIIDrQYJKoZIhvcNAQcBMBwGCiqGSIb3DQEMAQMwDgQI60uQ"
+    "81Ex/M8CAggAgIIDgEgTHwz0eDLtanhZtU0OX50cJo5e0Pn6vvyGpc2z2k7PmEl0"
+    "wd2EdDg2jS5oQDeJuTh4QPpVufQCSlvEOfxh8tpwZLeQvVlxtF3jCmHr87OTm/vC"
+    "q+4zkxaYLlhgd6j7dvAFHfA8OS88Zp4LOjuNimBKnIxo5xidW24IBaM4uIKJCPnM"
+    "rFsD4v5EPwEfA5i2KxKnG01i5P2WX9Y2nTtCsQuc8/DIHk8QeJ8MX2+8fMZOY6Cm"
+    "bDTH+7bCLGEQjQWrvyKagRnugoyQml3McblRy5SSqWgYqA2ESsu+txGVtMw+kdSk"
+    "AVn/BVXPis9ftLLDuOjYFehaCsXJcPq9X/uRloWmTmvalxmK/YHJOl6WkJrIBuof"
+    "e6kC/2D16hrvGWuPRpKh4dkAN3nGqAnM1YzVSZYt58Qr/tQobJfpAniT3Ub7C6IL"
+    "XfPujB/C347+nssfVy+yB5U5UfgTCr8Opc889OeMHwtEHS6y0uKsWaK1JBFz1Wyk"
+    "5yJP24Ut24MIp33HtATAtPjrlY9mHbdnZ++ki4bAFhUL7+zdS+MqxBBVFQSU1P3h"
+    "9QkW5v+BJnwpXZhewQ950SljG/1BgiDbtR4Gk+K18VLqUuELj+b/eu6C68KhaFHm"
+    "0qwDctg/t7L/L6ogbqfKV3kuOKRs1stw+MjLfgwR9n5nTs7QvOCi7+4P9iCTpQCA"
+    "QZWOhCHNV5WI8Od9a4FNwhEtqiXji/CQ5pkHrlXVpTRpSg3YWlJ6fbSH1Qa5MNBe"
+    "ONRV/CL1XKDbIdbLywda8b8JziH9pzkqapXctlhz4LJ5VlAZt88MIbTI9J4+L0t5"
+    "a0Ex+rybJ8yKVyY7J9ZyVnD2PnlBH/WRslc/TsXWIr+MejRepkuaLcURl5aZOtxg"
+    "aK73Y5pbPcd1aScr6aGy39zcgp8fKJBPho897ZhN56l1Z9Rc7dpo1LvF4v8V5Leo"
+    "uDbylOTbmJZFK/arQL0itUOiCYscVASgShUGzkCa6Yl4euKmZYtYiCvEXYOZN1d4"
+    "JexZ7YJqosjQ4Rwz2PSxuG01qDAubNP4Vb3kiKslXznReHjNavMF/PQwUT9l6WOT"
+    "Csud7AouXoVQ9jVTWn0r7zuQ0DgNGOcwXlf+C702BputnR1lwQkVt5SH1PBHP3a8"
+    "fJzNYkbcmDYlRPHyJ7NMLBcEcJvpa6VmR8G6KQnQ6diurmYLtetCCg9kO+jmMIIF"
+    "QQYJKoZIhvcNAQcBoIIFMgSCBS4wggUqMIIFJgYLKoZIhvcNAQwKAQKgggTuMIIE"
+    "6jAcBgoqhkiG9w0BDAEDMA4ECPs2yxN6NK2QAgIIAASCBMjBpti2MOrAXyM9t6t0"
+    "Wpw2a6cHApTgdkshaXlf/plG/gsKUvCbvs1kGwFFIyDYcv/pspgEyqaO+WeK4Hxj"
+    "9KjfiBANuIoezeVc/RydqV4WKwNZrs3AScOMNWeKKlQDDOIPUbddOkpoDxCtpfae"
+    "HJSJVZRJIQ63Eix/0rNLgqKG4OcvqWWWKQIeSbYD6Ycck9YZ+B29+k/ExtjCd84z"
+    "+YT7rfrEod975rpwBmDNlcPuW3R6iKZxgwGMTZ4qFxjuYJoVGopA2MNyyRIPtzaa"
+    "GIbkFdo+Jxht9bDYIuedjZEHuanRTlHLy64vekYO5EqefEufYFNoAuBLzPLuRRmL"
+    "6lJ5PbARf42bpNOZAu9SEB6FdBluD46u3zMEuLDVfLjWkhN6X8Unih0eMrsMB6mR"
+    "3Nc05WfNT4f00w/ZAb+2o8lf96OcIkWrppMjFOQHTNM9l4ns0ufJ8iPjblwf3MQi"
+    "xakq3WbnolVbNu097CgjRWL++lA/2POe1iFQhOWeTAxFiqHJG82EJ0zXfGcw5uaw"
+    "JkXFuaFJB+sL0PooJAvTErZ3mb0An7Pjss4qxt6O46DzO0wnGMeVrv1aAUzW2/D4"
+    "OqvAOimli1P8MhiOSuVM6DaK+azHtWFE4I0ct3WPtW5itbIUq7ZPsZlTxDq0ksFe"
+    "YEpt1cRRlbY5HTTw9Kaf83idHUehXwMefE2/LACesR5KjvdOD6fGQ45m2lpGlhzc"
+    "F7q8rbpAsMnUq0FO3IrliVbN1pOZy/vj0feoADJYSoVMs1lIWQQxi1LFG99f66E8"
+    "eRoXlYgEtEA9GJTDrhfHOtHe6kt0Pvdl5QtPe5Nd7RyH6kYQGJNSwlkBaFK1+bbc"
+    "3gtCFCunc2+F6UMC9vqoVrgVRJ4lLgtM7x2xzc4/AqqhUHhFI1BLlzqq0WPtAgxR"
+    "mv2hEO52OBHNvgHVzlXKtaxb8yi89/0J8ZXvj7ySFCwo2hKWgpA9QA1STRIJ4y7s"
+    "xNFTX3l1+/nif7qqhBfQArWDF35XARx8gIzjWr4pRtvk3YCc82ilLagih+VfEzK7"
+    "tgmYgloG3VP5n+wCytiPjc2KwQ+nnIbb9qmD0OxMyjqmh7vgFFlkek70nVd01iW6"
+    "aRkLV0jQNOP3uhnXE+Wow4as/b3ztTRcyHd7kzHXHG9tYudSbSY4aBrs6EUP6QLK"
+    "QwmEwt3jIgGre0OW8gDqTwMQ0TKRZaIa9E4JxzGpia4oWC3eGVKQKUxrlhkGwovz"
+    "kPiSSJe30KtKUfPncrTVE//JZfwagu3sMtccsZIhBvhiI117ikMiZhgFNksLwZKi"
+    "myxjKxa0ytK5s5CNV/ZjA6KjoetWF7+zAlEYWyuy8aoG83AiOc47WaeJJ2F/dTUK"
+    "BY2iJJPsbsTqBJZuLZ7TGiBrbo2NIPnvmZcCgx3SecgnFMKn4mlIshnE9JNZgfeo"
+    "BKCGXgfkupUOf+XOe2+qyrSKpVvXbZxlvP77yA8DNLPGVznOqEOQcpkEzKXEK2fA"
+    "o7rfs5moVvZad+9orWDRJo4aGpw1vF6P1p2bB6453kNUeJNPUPMLXTi/n6UG+m1b"
+    "fTk4Fbsdq8OfaIJx07oXlibH81+01+mb17eEGh5eMpc5WZUu18kxxjUnLvOapKNn"
+    "RIE3yPaOQ9bVzzkxJTAjBgkqhkiG9w0BCRUxFgQUmwxPSles9AQICQ3YowOuuji3"
+    "OI0wOTAhMAkGBSsOAwIaBQAEFMEt0/CjwC4mBiyxJIeQDpBjhY5cBBAFwvJBIrJb"
+    "OHKtH9wCa2HvAgIIAA==";
+
+TEST(UnifiedRestCredentialsTest,
+     ServiceAccountP12FileRejectedInNonDefaultUniverse) {
+  std::string const filename = TempKeyFileName();
+  StatusOr<std::vector<std::uint8_t>> bytes =
+      internal::Base64DecodeToBytes(kP12KeyFileBase64);
+  ASSERT_THAT(bytes, IsOk());
+  {
+    std::ofstream ofs(filename, std::ios::binary);
+    ofs.write(reinterpret_cast<char const*>(bytes->data()),
+              static_cast<std::streamsize>(bytes->size()));
+  }
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-ud.net");
+    std::shared_ptr<Credentials> creds =
+        MakeServiceAccountCredentialsFromFile(filename);
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(*creds, client_factory.AsStdFunction());
+    EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+  }
+
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    std::shared_ptr<Credentials> creds = MakeServiceAccountCredentialsFromFile(
+        filename, Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(*creds, client_factory.AsStdFunction());
+    EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+  }
+
+  (void)std::remove(filename.c_str());
+}
+
+TEST(UnifiedRestCredentialsTest,
+     ServiceAccountCustomUniverseUsesSelfSignedJwtEvenWithDisableJwtOption) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  nlohmann::json contents = MakeServiceAccountContents();
+  contents["universe_domain"] = "my-ud.net";
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  std::shared_ptr<Credentials> creds = MakeServiceAccountCredentials(
+      contents.dump(),
+      Options{}.set<oauth2_internal::DisableSelfSignedJWTOption>({}));
+  std::shared_ptr<oauth2_internal::Credentials> mapped =
+      MapCredentials(*creds, client_factory.AsStdFunction());
+  EXPECT_THAT(mapped->universe_domain(), IsOkAndHolds(Eq("my-ud.net")));
+  StatusOr<AccessToken> token =
+      mapped->GetToken(std::chrono::system_clock::now());
+  EXPECT_THAT(token, IsOk());
 }
 
 }  // namespace

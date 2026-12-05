@@ -146,7 +146,8 @@ StatusOr<std::unique_ptr<Credentials>> LoadCredsFromPath(
   auto cred_json = nlohmann::json::parse(contents, nullptr, false);
   if (!cred_json.is_object()) {
     // This is not a JSON file, try to load it as a P12 service account.
-    auto info = ParseServiceAccountP12File(path);
+    StatusOr<ServiceAccountCredentialsInfo> info =
+        ParseServiceAccountP12File(path, options);
     if (!info) {
       return internal::InvalidArgumentError(
           "Cannot open credentials file " + path +
