@@ -5191,6 +5191,55 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
   read1.first.set_value(true);
 }
 
+TEST(ObjectDescriptorImpl, OnFinishReleasesMutexBeforeNotifyingRanges) {
+  bool callback_ran = false;
+  bool got_metadata = false;
+  Status observed_status;
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+
+  auto mock = std::make_unique<MockStream>();
+  promise<std::optional<Response>> read_promise;
+  promise<Status> finish_promise;
+  EXPECT_CALL(*mock, Write).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*mock, Read).WillOnce([&] { return read_promise.get_future(); });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return finish_promise.get_future();
+  });
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+
+  tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(mock)), options);
+
+  tested->Start(MakeMetadataUpdateResponse(0));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 43});
+  future<void> read_done = reader->Read().then([&](auto f) {
+    callback_ran = true;
+    // Re-entering ObjectDescriptorImpl (acquiring `mu_`) inside the ReadRange
+    // completion callback deadlocks if OnFinish() still holds `mu_`.
+    got_metadata = tested->metadata().has_value();
+    auto resp = f.get();
+    ASSERT_TRUE(std::holds_alternative<Status>(resp));
+    observed_status = std::get<Status>(std::move(resp));
+  });
+
+  read_promise.set_value(std::nullopt);
+  finish_promise.set_value(PermanentError());
+
+  read_done.get();
+  EXPECT_TRUE(callback_ran);
+  EXPECT_TRUE(got_metadata);
+  EXPECT_THAT(observed_status, StatusIs(PermanentError().code()));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
