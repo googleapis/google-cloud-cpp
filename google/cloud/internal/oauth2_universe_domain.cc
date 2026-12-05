@@ -13,8 +13,14 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_universe_domain.h"
+#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/universe_domain_options.h"
+#include "absl/strings/match.h"
 #include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -25,6 +31,25 @@ auto constexpr kGoogleDefaultUniverse = "googleapis.com";
 }  // namespace
 
 std::string GoogleDefaultUniverseDomain() { return kGoogleDefaultUniverse; }
+
+bool IsGoogleDefaultUniverseDomain(std::string_view universe_domain) {
+  return absl::EqualsIgnoreCase(universe_domain, kGoogleDefaultUniverse);
+}
+
+StatusOr<std::string> ResolveConfiguredUniverseDomain(Options const& options) {
+  std::optional<std::string> env_ud =
+      internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) return *std::move(env_ud);
+  if (options.has<internal::UniverseDomainOption>()) {
+    std::string const& ud = options.get<internal::UniverseDomainOption>();
+    if (ud.empty()) {
+      return internal::InvalidArgumentError(
+          "universe_domain option cannot be empty", GCP_ERROR_INFO());
+    }
+    return ud;
+  }
+  return GoogleDefaultUniverseDomain();
+}
 
 StatusOr<std::string> GetUniverseDomainFromCredentialsJson(
     nlohmann::json const& credentials) {
