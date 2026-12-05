@@ -52,19 +52,20 @@ fi
 # are not there.
 cp ci/showcase/BUILD.bazel.in ci/showcase/BUILD.bazel
 
-bazel_output_base="$(bazel info output_base)"
-protobuf_proto_path="${bazel_output_base}/external/protobuf+/src"
-googleapis_proto_path="${bazel_output_base}/external/googleapis+"
+LIBRARIAN="${LIBRARIAN:-librarian}"
+if ! librarian_bin="$(command -v "${LIBRARIAN}")"; then
+  io::log_red "error: librarian executable not found: ${LIBRARIAN}"
+  exit 1
+fi
+if [[ "${librarian_bin}" != /* ]]; then
+  librarian_bin="${PWD}/${librarian_bin}"
+fi
 
-io::log_h2 "Running C++ codegen generator for gapic-showcase echo.proto"
-bazel run --action_env=GOOGLE_CLOUD_CPP_ENABLE_CLOG=yes \
-  //generator:google-cloud-cpp-codegen -- \
-  --protobuf_proto_path="${protobuf_proto_path}" \
-  --googleapis_proto_path="${googleapis_proto_path}" \
-  --golden_proto_path="${PROJECT_ROOT}/${SHOWCASE_DIR}/schema" \
-  --output_path="${PROJECT_ROOT}/ci/showcase" \
-  --check_comment_substitutions=false \
-  --config_file="${PROJECT_ROOT}/ci/showcase/showcase_config.textproto"
+io::log_h2 "Running librarian C++ generator for gapic-showcase echo.proto"
+(
+  cd "${PROJECT_ROOT}/ci/showcase"
+  "${librarian_bin}" generate echo
+)
 
 io::log_h2 "Building gapic-showcase server binary"
 mkdir -p "${PROJECT_ROOT}/ci/showcase/bin"

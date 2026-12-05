@@ -346,23 +346,17 @@ function integration::bazel_generator_with_emulators() {
     --test_tag_filters="${production_tests_tag_filters}" \
     "generator/..."
 
-  local bazel_output_base
   if echo "${args[@]}" | grep -w -q -- "--config=msan"; then
     io::log_h2 "Skipping generator integration test"
   else
     io::log_h2 "Running generator integration test"
-    bazel_output_base="$(bazel info output_base)"
-    protobuf_proto_path="${bazel_output_base}/external/protobuf+/src"
-    googleapis_proto_path="${bazel_output_base}/external/googleapis+"
-
-    bazel run --action_env=GOOGLE_CLOUD_CPP_ENABLE_CLOG=yes \
-      //generator:google-cloud-cpp-codegen -- \
-      --protobuf_proto_path="${protobuf_proto_path}" \
-      --googleapis_proto_path="${googleapis_proto_path}" \
-      --golden_proto_path="${PWD}" \
-      --output_path="${PWD}" \
-      --update_ci=false \
-      --config_file="${PWD}/generator/integration_tests/golden_config.textproto"
+    local librarian="${LIBRARIAN:-librarian}"
+    local librarian_bin
+    if ! librarian_bin="$(command -v "${librarian}")"; then
+      io::log_red "error: librarian executable not found: ${librarian}"
+      return 1
+    fi
+    "${librarian_bin}" generate golden
     git diff --exit-code \
       generator/integration_tests/golden/ \
       ':(exclude)generator/integration_tests/golden/tests/' \
