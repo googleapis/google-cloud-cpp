@@ -2060,11 +2060,6 @@ libraries:
           copyright_year: "2023"
           retryable_status_codes:
             - kUnavailable
-        - service_proto_path: google/cloud/datacatalog/lineage/v1/lineage.proto
-          product_path: google/cloud/datacatalog/lineage/v1
-          copyright_year: "2023"
-          retryable_status_codes:
-            - kUnavailable
         - service_proto_path: google/cloud/datacatalog/lineage/configmanagement/v1/configmanagement.proto
           product_path: google/cloud/datacatalog/lineage/configmanagement/v1
           copyright_year: "2026"
@@ -2776,6 +2771,7 @@ libraries:
     output: generator/integration_tests/golden
     cpp:
       local_proto_path: "."
+      namespace_root: generator/integration_tests
       omit_install_directories: true
       services:
         - service_proto_path: generator/integration_tests/test.proto

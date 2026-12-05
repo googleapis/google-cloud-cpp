@@ -22,6 +22,7 @@ source module ci/cloudbuild/builds/lib/git.sh
 source module ci/lib/io.sh
 
 if [[ -n "${UPDATED_DISCOVERY_DOCUMENT:-}" ]]; then
+  cd "${PROJECT_ROOT}"
   source module ci/cloudbuild/builds/lib/bazel.sh
 
   bazel_output_base="$(bazel info output_base)"
@@ -34,7 +35,7 @@ if [[ -n "${UPDATED_DISCOVERY_DOCUMENT:-}" ]]; then
     //generator:google-cloud-cpp-codegen -- \
     --protobuf_proto_path="${protobuf_proto_path}" \
     --googleapis_proto_path="${googleapis_proto_path}" \
-    --discovery_proto_path="${PWD}/protos" \
+    --discovery_proto_path="${PROJECT_ROOT}/protos" \
     --output_path="${PROJECT_ROOT}/protos" \
     --export_output_path="${PROJECT_ROOT}" \
     --check_comment_substitutions=true \

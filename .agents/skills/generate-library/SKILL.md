@@ -150,7 +150,7 @@ git checkout -b feat-<library>-generate-library
 
 1. **Edit
    [generator/generator_config.textproto](../../../generator/generator_config.textproto)**
-   *(when using `--scaffold` in Step 3.4)*: Add the matching `service`
+   _(when using `--scaffold` in Step 3.4)_: Add the matching `service`
    configuration block in alphabetical order so the scaffold generator can emit
    initial `BUILD.bazel`, `CMakeLists.txt`, `README.md`, `doc/main.dox`, and
    `quickstart/*` files:
@@ -379,8 +379,12 @@ ______________________________________________________________________
    ci/cloudbuild/build.sh -t generate-libraries-pr
    ```
 
-   _(Or natively on the host with a local `librarian` binary:
-   `LIBRARIAN=/path/to/librarian TRIGGER_TYPE=manual ci/cloudbuild/builds/generate-libraries.sh`.)_
+   _(Or run natively on the host with a local `librarian` binary:)_
+
+   ```bash
+   LIBRARIAN=/path/to/librarian TRIGGER_TYPE=manual \
+     ci/cloudbuild/builds/generate-libraries.sh
+   ```
 
 ______________________________________________________________________
 
