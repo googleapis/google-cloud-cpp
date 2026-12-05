@@ -23,12 +23,19 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc)
     : rpc_(std::move(rpc)) {}
 
+OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
+                       std::chrono::milliseconds read_timeout)
+    : cq_(std::move(cq)), read_timeout_(read_timeout), rpc_(std::move(rpc)) {}
+
 void OpenStream::Cancel() {
   std::shared_ptr<OpenStream> self = shared_from_this();
+  future<void> timer;
   {
     std::lock_guard<std::mutex> lk(mu_);
     if (cancel_) return;
     cancel_ = true;
+    ++read_epoch_;
+    timer = std::move(read_timer_);
     ++pending_ops_;
     if (!finish_issued_) {
       finish_issued_ = true;
@@ -37,6 +44,7 @@ void OpenStream::Cancel() {
       finish_ = finish_promise_.get_future();
     }
   }
+  if (timer.valid()) timer.cancel();
   rpc_->Cancel();
   EndOp();
 }
@@ -64,15 +72,129 @@ future<bool> OpenStream::Write(
 }
 
 future<OpenStream::ReadType> OpenStream::Read() {
-  if (!BeginOp()) return make_ready_future(ReadType(std::nullopt));
+  bool should_arm = false;
+  std::uint64_t epoch = 0;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (cancel_ || finish_issued_) {
+      return make_ready_future(ReadType(std::nullopt));
+    }
+    ++pending_ops_;
+    read_in_flight_ = true;
+    epoch = ++read_epoch_;
+    should_arm = read_active_ && HasReadTimeout();
+  }
+  if (should_arm) {
+    ArmReadTimer(epoch);
+    bool cancelled_before_read = false;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (cancel_) {
+        read_in_flight_ = false;
+        ++read_epoch_;
+        cancelled_before_read = true;
+      }
+    }
+    if (cancelled_before_read) {
+      EndOp();
+      return make_ready_future(ReadType(std::nullopt));
+    }
+  }
   return rpc_->Read().then(
       [s = shared_from_this()](future<ReadType> f) mutable {
         std::shared_ptr<OpenStream> self = std::move(s);
+        future<void> timer;
+        {
+          std::lock_guard<std::mutex> lk(self->mu_);
+          self->read_in_flight_ = false;
+          ++self->read_epoch_;
+          timer = std::move(self->read_timer_);
+        }
+        if (timer.valid()) timer.cancel();
         bool const cancelled = self->EndOp();
         ReadType result = f.get();
         if (cancelled) return ReadType(std::nullopt);
         return result;
       });
+}
+
+void OpenStream::SetReadActive(bool active) {
+  future<void> old_timer;
+  bool should_arm = false;
+  std::uint64_t epoch = 0;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    SetReadActiveLocked(active, old_timer, should_arm, epoch);
+  }
+  if (old_timer.valid()) old_timer.cancel();
+  if (should_arm) ArmReadTimer(epoch);
+}
+
+void OpenStream::SetReadActive(bool active, std::uint64_t sequence) {
+  future<void> old_timer;
+  bool should_arm = false;
+  std::uint64_t epoch = 0;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (sequence <= read_activity_seq_) return;
+    read_activity_seq_ = sequence;
+    SetReadActiveLocked(active, old_timer, should_arm, epoch);
+  }
+  if (old_timer.valid()) old_timer.cancel();
+  if (should_arm) ArmReadTimer(epoch);
+}
+
+bool OpenStream::HasReadTimeout() const {
+  return cq_.has_value() && read_timeout_ > std::chrono::milliseconds(0);
+}
+
+void OpenStream::SetReadActiveLocked(bool active, future<void>& old_timer,
+                                     bool& should_arm, std::uint64_t& epoch) {
+  if (read_active_ == active) return;
+  read_active_ = active;
+  if (!active) {
+    ++read_epoch_;
+    old_timer = std::move(read_timer_);
+    return;
+  }
+  if (cancel_ || finish_issued_ || !read_in_flight_ || !HasReadTimeout()) {
+    return;
+  }
+  epoch = ++read_epoch_;
+  old_timer = std::move(read_timer_);
+  should_arm = true;
+}
+
+void OpenStream::ArmReadTimer(std::uint64_t epoch) {
+  std::weak_ptr<OpenStream> w = shared_from_this();
+  future<void> timer =
+      cq_->MakeRelativeTimer(read_timeout_)
+          .then([w, epoch](
+                    future<StatusOr<std::chrono::system_clock::time_point>> f) {
+            if (!f.get().ok()) return;
+            auto self = w.lock();
+            if (!self) return;
+            bool should_cancel = false;
+            {
+              std::lock_guard<std::mutex> lk(self->mu_);
+              if (!self->cancel_ && !self->finish_issued_ &&
+                  self->read_in_flight_ && self->read_active_ &&
+                  self->read_epoch_ == epoch) {
+                self->read_timer_ = future<void>{};
+                should_cancel = true;
+              }
+            }
+            if (should_cancel) self->Cancel();
+          });
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!cancel_ && !finish_issued_ && read_in_flight_ && read_active_ &&
+        read_epoch_ == epoch && !read_timer_.valid()) {
+      read_timer_ = std::move(timer);
+      return;
+    }
+  }
+  if (timer.valid()) timer.cancel();
 }
 
 future<Status> OpenStream::Finish() {

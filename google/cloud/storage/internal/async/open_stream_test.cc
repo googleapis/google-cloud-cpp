@@ -16,9 +16,12 @@
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/testing_util/async_sequencer.h"
+#include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/storage/v2/storage.pb.h"
 #include <gmock/gmock.h>
+#include <atomic>
+#include <chrono>
 
 namespace google {
 namespace cloud {
@@ -370,6 +373,145 @@ TEST(OpenStream, CancelDuringWriteReturnsFalseAndDefersFinish) {
   EXPECT_EQ(finish_name, "Finish");
   pending_finish.set_value(true);
   EXPECT_THAT(actual->Finish().get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(OpenStream, IdleReadDoesNotArmTimeoutUntilActivated) {
+  AsyncSequencer<bool> sequencer;
+  std::atomic<int> timer_calls{0};
+  auto mock_cq =
+      std::make_shared<google::cloud::testing_util::MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillRepeatedly([&sequencer, &timer_calls](auto) {
+        ++timer_calls;
+        return sequencer.PushBack("Timer").then(
+            [](future<bool> f)
+                -> StatusOr<std::chrono::system_clock::time_point> {
+              if (!f.get()) {
+                return internal::CancelledError("test-only", GCP_ERROR_INFO());
+              }
+              return std::chrono::system_clock::now();
+            });
+      });
+
+  auto mock = std::make_unique<MockStream>();
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+      return sequencer.PushBack("Read").then(
+          [](future<bool>) { return ReadType(std::nullopt); });
+    });
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+      return sequencer.PushBack("Finish").then([](future<bool>) {
+        return internal::CancelledError("stall-timeout", GCP_ERROR_INFO());
+      });
+    });
+  }
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(mock_cq), std::chrono::seconds(5));
+  actual->SetReadActive(false);
+
+  future<ReadType> read = actual->Read();
+  EXPECT_EQ(timer_calls.load(), 0);
+  auto [pending_read, read_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(read_name, "Read");
+
+  // Activating while a Read() is parked must arm the stall timer immediately.
+  actual->SetReadActive(true);
+  EXPECT_EQ(timer_calls.load(), 1);
+  auto [pending_timer, timer_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(timer_name, "Timer");
+
+  // Firing the timer cancels the stalled stream.
+  pending_timer.set_value(true);
+  pending_read.set_value(false);
+  EXPECT_FALSE(read.get().has_value());
+
+  auto [pending_finish, finish_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(finish_name, "Finish");
+  pending_finish.set_value(true);
+  EXPECT_THAT(actual->Finish().get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(OpenStream, DeactivatingReadCancelsArmedTimeout) {
+  AsyncSequencer<bool> sequencer;
+  bool timer_cancelled = false;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise(
+      [&timer_cancelled] { timer_cancelled = true; });
+  auto mock_cq =
+      std::make_shared<google::cloud::testing_util::MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([&](auto) {
+    return timer_promise.get_future();
+  });
+
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read").then([](future<bool>) {
+      return ReadType(google::storage::v2::BidiReadObjectResponse{});
+    });
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(mock_cq), std::chrono::seconds(5));
+  future<ReadType> read = actual->Read();
+  auto [pending_read, read_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(read_name, "Read");
+
+  actual->SetReadActive(false);
+  EXPECT_TRUE(timer_cancelled);
+
+  // Even if the cancelled timer races and reports expiry, it must not cancel
+  // the stream because the read epoch advanced.
+  timer_promise.set_value(std::chrono::system_clock::now());
+  pending_read.set_value(true);
+  EXPECT_TRUE(read.get().has_value());
+}
+
+TEST(OpenStream, StaleSequenceUpdateIsIgnored) {
+  AsyncSequencer<bool> sequencer;
+  std::atomic<int> timer_calls{0};
+  auto mock_cq =
+      std::make_shared<google::cloud::testing_util::MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillRepeatedly([&sequencer, &timer_calls](auto) {
+        ++timer_calls;
+        return sequencer.PushBack("Timer").then(
+            [](future<bool> f)
+                -> StatusOr<std::chrono::system_clock::time_point> {
+              if (!f.get()) {
+                return internal::CancelledError("test-only", GCP_ERROR_INFO());
+              }
+              return std::chrono::system_clock::now();
+            });
+      });
+
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read").then([](future<bool>) {
+      return ReadType(google::storage::v2::BidiReadObjectResponse{});
+    });
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(mock_cq), std::chrono::seconds(5));
+  actual->SetReadActive(false, /*sequence=*/1);
+  actual->SetReadActive(true, /*sequence=*/3);
+  // Stale out-of-order deactivation (sequence 2 < 3) must be ignored.
+  actual->SetReadActive(false, /*sequence=*/2);
+
+  future<ReadType> read = actual->Read();
+  EXPECT_EQ(timer_calls.load(), 1);
+  auto [pending_timer, timer_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(timer_name, "Timer");
+  auto [pending_read, read_name] = sequencer.PopFrontWithName();
+  EXPECT_EQ(read_name, "Read");
+
+  pending_read.set_value(true);
+  pending_timer.set_value(false);
+  EXPECT_TRUE(read.get().has_value());
 }
 
 }  // namespace
