@@ -181,7 +181,11 @@ function (google_cloud_cpp_add_gapic_library library display_name)
         set(DOXYGEN_PROJECT_NUMBER "${PROJECT_VERSION} (Experimental)")
     endif ()
     set(DOXYGEN_EXCLUDE_SYMBOLS "internal")
-    set(DOXYGEN_EXAMPLE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/quickstart")
+    unset(DOXYGEN_EXAMPLE_PATH)
+    if (IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/quickstart")
+        list(APPEND DOXYGEN_EXAMPLE_PATH
+             "${CMAKE_CURRENT_SOURCE_DIR}/quickstart")
+    endif ()
     set(GOOGLE_CLOUD_CPP_DOXYGEN_EXTRA_INCLUDES "${_opt_CROSS_LIB_DEPS}")
     list(TRANSFORM GOOGLE_CLOUD_CPP_DOXYGEN_EXTRA_INCLUDES
          PREPEND "${PROJECT_BINARY_DIR}/google/cloud/")

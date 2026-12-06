@@ -27,6 +27,11 @@ fi
 cd "${PROJECT_ROOT}"
 readonly LIBRARY=$1
 
+if [[ ! -r "google/cloud/${LIBRARY}/quickstart/quickstart.cc" ]] ||
+  ! grep -q '<!-- inject-quickstart-start -->' "google/cloud/${LIBRARY}/README.md"; then
+  exit 0
+fi
+
 (
   sed '/<!-- inject-quickstart-start -->/q' "google/cloud/${LIBRARY}/README.md"
   echo ''

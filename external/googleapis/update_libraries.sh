@@ -15,6 +15,8 @@
 
 set -euo pipefail
 
+readonly BAZEL="${BAZEL:-bazelisk}"
+
 declare -A -r LIBRARIES=(
   ["accessapproval"]="@googleapis//google/cloud/accessapproval/v1:accessapproval_cc_grpc"
   ["agentidentity"]="@googleapis//google/cloud/agentidentity/v1:agentidentity_cc_grpc"
@@ -361,14 +363,53 @@ declare -A -r LIBRARIES=(
   )"
 )
 
+function discover_bazel_rules() {
+  local -r library="$1"
+  local -r build_file="google/cloud/${library}/BUILD.bazel"
+  if [[ ! -r "${build_file}" ]]; then
+    return 0
+  fi
+  awk '
+    /^[[:space:]]*googleapis_deps[[:space:]]*=[[:space:]]*\[/ { in_deps = 1 }
+    in_deps {
+      line = $0
+      while (match(line, /"@googleapis\/\/[^"]+"/)) {
+        target = substr(line, RSTART + 1, RLENGTH - 2)
+        printf ",%s", target
+        line = substr(line, RSTART + RLENGTH)
+      }
+      if (index($0, "]") > 0) {
+        in_deps = 0
+      }
+    }
+  ' "${build_file}"
+}
+
 if [[ $# -eq 0 ]]; then
   keys=("${!LIBRARIES[@]}")
+  while IFS= read -r feature; do
+    if [[ -z "${feature}" ]] || [[ -n "${LIBRARIES[$feature]+x}" ]]; then
+      continue
+    fi
+    if [[ -n "$(discover_bazel_rules "${feature}")" ]]; then
+      keys+=("${feature}")
+    fi
+  done < <(cmake -P cmake/print-all-features.cmake 2>&1)
 else
   keys=("$@")
 fi
 
 for library in "${keys[@]}"; do
-  IFS=',' read -r -a rules <<<"${LIBRARIES[$library]}"
+  if [[ -n "${LIBRARIES[$library]+x}" ]]; then
+    rule_list="${LIBRARIES[$library]}"
+  else
+    rule_list="$(discover_bazel_rules "${library}")"
+  fi
+  if [[ -z "${rule_list}" ]]; then
+    echo "error: no googleapis rules found for library '${library}'" >&2
+    exit 1
+  fi
+  IFS=',' read -r -a rules <<<"${rule_list}"
   files=(
     "external/googleapis/protolists/${library}.list"
     "external/googleapis/protodeps/${library}.deps"
@@ -380,12 +421,12 @@ for library in "${keys[@]}"; do
     if [[ -z "${rule}" ]]; then continue; fi
     path="${rule%:*}"
     echo "=== $library $rule $path"
-    bazelisk query --noshow_progress --noshow_loading_progress \
+    "${BAZEL}" query --noshow_progress --noshow_loading_progress \
       "deps(${rule})" |
       grep "${path}" |
       grep -E '\.proto$' \
         >>"external/googleapis/protolists/${library}.list" || true
-    bazelisk query --noshow_progress --noshow_loading_progress \
+    "${BAZEL}" query --noshow_progress --noshow_loading_progress \
       "deps(${rule})" |
       grep "@googleapis//" | grep _proto |
       grep -v "${path}" \

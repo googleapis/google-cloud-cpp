@@ -43,7 +43,9 @@ file="README.md"
       description="$(sed -n '1 s/# \(.*\) C++ Client Library/\1/p' "google/cloud/${feature}/README.md")"
     fi
     printf -- '- [%s](google/cloud/%s/README.md)\n' "${description}" "${feature}"
-    printf -- '  [[quickstart]](google/cloud/%s/quickstart/README.md)\n' "${feature}"
+    if [[ -r "google/cloud/${feature}/quickstart/README.md" ]]; then
+      printf -- '  [[quickstart]](google/cloud/%s/quickstart/README.md)\n' "${feature}"
+    fi
     printf -- '  [[reference]](https://cloud.google.com/cpp/docs/reference/%s/latest)\n' "${feature}"
   done
   sed -n '/<!-- inject-GA-features-end -->/,$p' "${file}"

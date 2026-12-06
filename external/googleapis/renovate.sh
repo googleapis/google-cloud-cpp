@@ -78,9 +78,21 @@ sed -i -f - cmake/GoogleapisConfig.cmake <<EOT
     s/".*"/"${SHA256}"/
   }
 EOT
+if [[ -f librarian.yaml ]]; then
+  sed -i -E -f - librarian.yaml <<EOT
+  /^  googleapis:$/,/^([^ ]|  [^ ])/ {
+    s/^    commit: [0-9a-f]*$/    commit: ${COMMIT}/
+    s/^    sha256: [0-9a-f]*$/    sha256: ${SHA256}/
+  }
+EOT
+fi
 
-if git diff --quiet bazel/workspace0.bzl \
-  cmake/GoogleapisConfig.cmake MODULE.bazel; then
+updated_files=(bazel/workspace0.bzl cmake/GoogleapisConfig.cmake MODULE.bazel)
+if [[ -f librarian.yaml ]]; then
+  updated_files+=(librarian.yaml)
+fi
+
+if git diff --quiet "${updated_files[@]}"; then
   echo "No updates"
   exit 0
 fi
@@ -93,7 +105,7 @@ TRIGGER_TYPE='pr' ci/cloudbuild/build.sh \
 banner "Creating commits"
 git commit -m"chore: update googleapis SHA circa ${COMMIT_DATE}" \
   ${PIPERORIGIN_REVID:+-m "${PIPERORIGIN_REVID}"} \
-  bazel/workspace0.bzl cmake/GoogleapisConfig.cmake MODULE.bazel
+  "${updated_files[@]}"
 if ! git diff --quiet external/googleapis/protodeps \
   external/googleapis/protolists; then
   git commit -m"Update the protodeps/protolists" \
