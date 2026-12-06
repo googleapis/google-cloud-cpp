@@ -16,7 +16,7 @@
 
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
-def cc_gapic_library(name, service_dirs = [], googleapis_deps = [], additional_deps = []):
+def cc_gapic_library(name, service_dirs = [], googleapis_deps = [], additional_deps = [], experimental = False):
     """Defines targets for the typical fully generated GAPIC library
 
     Args:
@@ -26,6 +26,9 @@ def cc_gapic_library(name, service_dirs = [], googleapis_deps = [], additional_d
 
         googlapis_deps: The googleapis-defined cc_grpc_library definitions that
             this library depends on.
+
+        experimental: Whether the library is experimental. If True, sample
+            tests depend on `//:experimental-<name>` instead of `//:<name>`.
     """
 
     code_glob = [d + i + f for d in service_dirs for i in [
@@ -81,7 +84,7 @@ def cc_gapic_library(name, service_dirs = [], googleapis_deps = [], additional_d
         srcs = [sample],
         tags = ["integration-test"],
         deps = [
-            "//:" + name,
+            ("//:experimental-" + name) if experimental else ("//:" + name),
             "//:universe_domain",
             "//google/cloud/testing_util:google_cloud_cpp_testing_private",
         ],
