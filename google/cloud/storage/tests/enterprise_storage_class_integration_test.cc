@@ -20,7 +20,6 @@
 #include "google/cloud/storage/async/bucket_name.h"
 #include "google/cloud/storage/async/client.h"
 #include "google/cloud/storage/async/options.h"
-#include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/grpc_options.h"
 #endif  // GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
 #include "google/cloud/internal/getenv.h"
@@ -63,21 +62,6 @@ bool IsEnterpriseTestEnabled() {
 }
 
 #if GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
-Options MakeAsyncTestOptions() {
-  Options opts = Options{}
-                     .set<storage_experimental::EnableGrpcMetricsOption>(false)
-                     .set<GrpcNumChannelsOption>(1);
-  if (std::optional<std::string> v =
-          GetEnv("GOOGLE_CLOUD_CPP_STORAGE_TEST_GRPC_ENDPOINT")) {
-    opts.set<EndpointOption>(*std::move(v));
-  }
-  if (std::optional<std::string> v =
-          GetEnv("GOOGLE_CLOUD_CPP_STORAGE_TEST_AUTHORITY")) {
-    opts.set<AuthorityOption>(*std::move(v));
-  }
-  return opts;
-}
-
 std::string CollectPayload(ReadPayload const& payload) {
   std::string result;
   for (std::string_view chunk : payload.contents()) {
@@ -409,7 +393,7 @@ TEST_F(EnterpriseStorageClassIntegrationTest, HnsBucketWithStandardEnterprise) {
 
 #if GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
   if (UsingGrpc()) {
-    AsyncClient async(MakeAsyncTestOptions());
+    AsyncClient async(MakeTestOptions(Options{}.set<GrpcNumChannelsOption>(1)));
     google::storage::v2::BidiReadObjectSpec spec;
     spec.set_bucket(BucketName(bucket_name).FullName());
     spec.set_object(dst_name);
@@ -444,7 +428,7 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
   Client client = MakeBucketIntegrationTestClient();
   std::string const bucket_name = MakeRandomBucketName();
 
-  std::vector<LifecycleRule> const rules = {
+  std::vector<LifecycleRule> rules = {
       LifecycleRule(LifecycleRule::ConditionConjunction(
                         LifecycleRule::MaxAge(10),
                         LifecycleRule::MatchesStorageClassStandard()),
@@ -452,7 +436,7 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
       LifecycleRule(LifecycleRule::ConditionConjunction(
                         LifecycleRule::MaxAge(20),
                         LifecycleRule::MatchesStorageClasses(
-                            {storage_class::Standard(), "LR_STANDARD",
+                            {storage_class::Standard(),
                              storage_class::StandardEnterprise()})),
                     LifecycleRule::SetStorageClassLrStandardEnterprise()),
       LifecycleRule(LifecycleRule::ConditionConjunction(
@@ -467,7 +451,7 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
       BucketMetadata{}
           .set_location(kRegionalLocation)
           .set_storage_class(storage_class::StandardEnterprise())
-          .set_lifecycle(BucketLifecycle{rules});
+          .set_lifecycle(BucketLifecycle{std::move(rules)});
   StatusOr<BucketMetadata> created = client.CreateBucketForProject(
       bucket_name, project_id(), request_metadata, Projection::Full());
   ASSERT_THAT(created, IsOk());
@@ -485,7 +469,7 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
   EXPECT_THAT(remote_rules[1].action(),
               Eq(LifecycleRule::SetStorageClassLrStandardEnterprise()));
   EXPECT_THAT(remote_rules[1].condition().matches_storage_class,
-              Optional(ElementsAre(storage_class::Standard(), "LR_STANDARD",
+              Optional(ElementsAre(storage_class::Standard(),
                                    storage_class::StandardEnterprise())));
 
   EXPECT_THAT(remote_rules[2].action(), Eq(LifecycleRule::Delete()));
@@ -527,7 +511,7 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
   ASSERT_THAT(created, IsOk());
   ScheduleForDelete(*created);
 
-  AsyncClient async(MakeAsyncTestOptions());
+  AsyncClient async(MakeTestOptions(Options{}.set<GrpcNumChannelsOption>(1)));
   BucketName const bucket_resource(bucket_name);
 
   StatusOr<google::storage::v2::Bucket> fetched_bucket =

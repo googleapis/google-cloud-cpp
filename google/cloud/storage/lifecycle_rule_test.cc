@@ -94,9 +94,6 @@ TEST(LifecycleRuleTest, SetStorageClass) {
   EXPECT_EQ(
       LifecycleRule::SetStorageClass(storage_class::LrStandardEnterprise()),
       LifecycleRule::SetStorageClassLrStandardEnterprise());
-  EXPECT_EQ(LifecycleRule::SetStorageClass(
-                storage_class::StandardFlexbackupEnterprise()),
-            LifecycleRule::SetStorageClassStandardFlexbackupEnterprise());
 }
 
 /// @test Verify that LifecycleRuleCondition comparisons work as expected.
@@ -270,15 +267,6 @@ TEST(LifecycleRuleTest, MatchesStorageClassLrStandardEnterprise) {
   ASSERT_TRUE(condition.matches_storage_class.has_value());
   EXPECT_THAT(*condition.matches_storage_class,
               ElementsAre(storage_class::LrStandardEnterprise()));
-}
-
-/// @test LifecycleRule::MatchesStorageClassStandardFlexbackupEnterprise.
-TEST(LifecycleRuleTest, MatchesStorageClassStandardFlexbackupEnterprise) {
-  LifecycleRuleCondition const condition =
-      LifecycleRule::MatchesStorageClassStandardFlexbackupEnterprise();
-  ASSERT_TRUE(condition.matches_storage_class.has_value());
-  EXPECT_THAT(*condition.matches_storage_class,
-              ElementsAre(storage_class::StandardFlexbackupEnterprise()));
 }
 
 /// @test Verify that LifecycleRule::NumNewerVersions() works as expected.

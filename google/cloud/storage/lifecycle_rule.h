@@ -148,7 +148,6 @@ class LifecycleRule {
   static LifecycleRuleAction SetStorageClassArchive();
   static LifecycleRuleAction SetStorageClassStandardEnterprise();
   static LifecycleRuleAction SetStorageClassLrStandardEnterprise();
-  static LifecycleRuleAction SetStorageClassStandardFlexbackupEnterprise();
   static LifecycleRuleAction SetStorageClass(std::string storage_class);
   ///@}
 
@@ -234,11 +233,6 @@ class LifecycleRule {
 
   static LifecycleRuleCondition MatchesStorageClassLrStandardEnterprise() {
     return MatchesStorageClass(storage_class::LrStandardEnterprise());
-  }
-
-  static LifecycleRuleCondition
-  MatchesStorageClassStandardFlexbackupEnterprise() {
-    return MatchesStorageClass(storage_class::StandardFlexbackupEnterprise());
   }
 
   static LifecycleRuleCondition NumNewerVersions(std::int32_t days) {
