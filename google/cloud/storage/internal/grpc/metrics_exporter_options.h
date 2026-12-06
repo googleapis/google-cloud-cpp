@@ -17,6 +17,7 @@
 
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/project.h"
 #include "google/cloud/version.h"
@@ -54,14 +55,7 @@ Options MetricsExporterOptions(
 Options MetricsExporterConnectionOptions(Options const& options);
 
 /// How metrics export should be configured for a Storage client.
-enum class MetricsExportMode {
-  /// Skip metrics export.
-  kDisabled,
-  /// Export metrics using default monitored resource attributes.
-  kWithoutHostResource,
-  /// Export metrics using the detected host resource attributes.
-  kWithHostResource,
-};
+using ::google::cloud::otel_internal::MetricsExportMode;
 
 /**
  * Determines the `MetricsExportMode` for the resolved @p options.

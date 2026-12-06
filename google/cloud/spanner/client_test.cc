@@ -23,16 +23,30 @@
 #include "google/cloud/spanner/testing/status_utils.h"
 #include "google/cloud/spanner/timestamp.h"
 #include "google/cloud/spanner/value.h"
+#include "google/cloud/common_options.h"
+#include "google/cloud/credentials.h"
+#include "google/cloud/grpc_options.h"
+#include "google/cloud/internal/filesystem.h"
+#include "google/cloud/internal/random.h"
+#include "google/cloud/testing_util/credentials.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/spanner/v1/spanner.grpc.pb.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <grpcpp/grpcpp.h>
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -48,6 +62,7 @@ using ::google::cloud::spanner_testing::SessionNotFoundError;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
+using ::google::cloud::testing_util::TestCredentialsVisitor;
 using ::google::protobuf::TextFormat;
 using ::testing::AllOf;
 using ::testing::ByMove;
@@ -56,6 +71,8 @@ using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Field;
 using ::testing::HasSubstr;
+using ::testing::NotNull;
+using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::Property;
 using ::testing::Return;
@@ -1332,6 +1349,413 @@ TEST(ClientTest, UsesOperationOptions) {
   auto rollback =
       client.Rollback(txn, Options{}.set<StringOption>("operation"));
   EXPECT_STATUS_OK(rollback);
+}
+
+// A throwaway certificate chain for the loopback TLS server below: a CA and a
+// leaf for `localhost`, both EC P-256, valid for 100 years so the test does not
+// rot. Copied from `google/cloud/internal/unified_grpc_credentials_test.cc`,
+// where it was generated with:
+//   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes
+//     -keyout ca.key -out ca.pem -days 36500 -subj "/CN=Test-Only Invalid CA"
+//     -addext "basicConstraints=critical,CA:TRUE"
+//   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes
+//     -keyout server.key -out server.csr -subj "/CN=localhost"
+//   openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial
+//     -out server.pem -days 36500
+//     -extfile <(echo "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1")
+// The keys were created for loopback unit tests and are used nowhere else.
+constexpr std::string_view kTestCACertificate = R"""(-----BEGIN CERTIFICATE-----
+MIIB3jCCAYOgAwIBAgIUGgdWlyrdqVC6SB7IqHHL4f/EHGcwCgYIKoZIzj0EAwIw
+OzEaMBgGA1UECgwRVGVzdC1Pbmx5IEludmFsaWQxHTAbBgNVBAMMFFRlc3QtT25s
+eSBJbnZhbGlkIENBMCAXDTI2MTAyODA5MjkwNFoYDzIxMjYxMDA0MDkyOTA0WjA7
+MRowGAYDVQQKDBFUZXN0LU9ubHkgSW52YWxpZDEdMBsGA1UEAwwUVGVzdC1Pbmx5
+IEludmFsaWQgQ0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATWO1bj6lDqEdh8
+9PlqSV7bMKm3P4ixev/nfnumdwn2lQhx/Nckk+94jKXEOMUBv0Ilvo2sNgVmOcUZ
+vqICpJeio2MwYTAdBgNVHQ4EFgQU0AIjsZUDLU/twvWi/omRpZyaCa8wHwYDVR0j
+BBgwFoAU0AIjsZUDLU/twvWi/omRpZyaCa8wDwYDVR0TAQH/BAUwAwEB/zAOBgNV
+HQ8BAf8EBAMCAQYwCgYIKoZIzj0EAwIDSQAwRgIhAI3eAc1hdKSyMr0HIeFXCQA5
++GRlfoR87VmVxat53/MwAiEAq5V/wLaYb6DCprrb2K4+lcCb28hWfeCyq8ui8Coq
++D4=
+-----END CERTIFICATE-----
+)""";
+
+constexpr std::string_view kTestServerCertificate =
+    R"""(-----BEGIN CERTIFICATE-----
+MIICFTCCAbqgAwIBAgIUGr/yJFruXynjDkWbnUnnjA+A454wCgYIKoZIzj0EAwIw
+OzEaMBgGA1UECgwRVGVzdC1Pbmx5IEludmFsaWQxHTAbBgNVBAMMFFRlc3QtT25s
+eSBJbnZhbGlkIENBMCAXDTI2MTAyODA5MjkwNFoYDzIxMjYxMDA0MDkyOTA0WjAw
+MRowGAYDVQQKDBFUZXN0LU9ubHkgSW52YWxpZDESMBAGA1UEAwwJbG9jYWxob3N0
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGTEMyVXEeMa0qGVchcNT1OhG62AG
+bUZuZzCY9UjCIUurZ6UhyWUCcgsygBQRgtqYqF+2ym51wChnxjyaMgY1+qOBpDCB
+oTAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEF
+BQcDATAsBgNVHREEJTAjgglsb2NhbGhvc3SHBH8AAAGHEAAAAAAAAAAAAAAAAAAA
+AAEwHQYDVR0OBBYEFMHpLnTOgcbHS4L3lhwvtg3pCOv+MB8GA1UdIwQYMBaAFNAC
+I7GVAy1P7cL1ov6JkaWcmgmvMAoGCCqGSM49BAMCA0kAMEYCIQDui5YFlxXHmreM
+IEQ0ff+Evhh2GfW1GYN3xi6P6v1cmwIhAO9Konn0DUEQ4BfOUn6sz9VI4NSbS3Al
+2tCUCwuh8AbG
+-----END CERTIFICATE-----
+)""";
+
+constexpr std::string_view kTestServerKey = R"""(-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg4q4eba/bxYvpXw3S
+oWV15dRs6eZBBi5mWfwgFC8f8jmhRANCAAQZMQzJVcR4xrSoZVyFw1PU6EbrYAZt
+Rm5nMJj1SMIhS6tnpSHJZQJyCzKAFBGC2pioX7bKbnXAKGfGPJoyBjX6
+-----END PRIVATE KEY-----
+)""";
+
+// The private key in this JSON object was invalidated (deleted) a long time
+// ago. The service account and key it was created for were deleted too, and do
+// not match the attributes listed here. gRPC parses the key when creating
+// `ServiceAccountJWTAccessCredentials`, so it must be well-formed. Copied from
+// `google/cloud/internal/unified_grpc_credentials_test.cc`.
+constexpr std::string_view kAmbientServiceAccountAdc = R"""({
+      "type": "service_account",
+      "project_id": "foo-project",
+      "private_key_id": "a1a111aa1111a11a11a11aa111a111a1a1111111",
+      "private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCltiF2oP3KJJ+S\ntTc1McylY+TuAi3AdohX7mmqIjd8a3eBYDHs7FlnUrFC4CRijCr0rUqYfg2pmk4a\n6TaKbQRAhWDJ7XD931g7EBvCtd8+JQBNWVKnP9ByJUaO0hWVniM50KTsWtyX3up/\nfS0W2R8Cyx4yvasE8QHH8gnNGtr94iiORDC7De2BwHi/iU8FxMVJAIyDLNfyk0hN\neheYKfIDBgJV2v6VaCOGWaZyEuD0FJ6wFeLybFBwibrLIBE5Y/StCrZoVZ5LocFP\nT4o8kT7bU6yonudSCyNMedYmqHj/iF8B2UN1WrYx8zvoDqZk0nxIglmEYKn/6U7U\ngyETGcW9AgMBAAECggEAC231vmkpwA7JG9UYbviVmSW79UecsLzsOAZnbtbn1VLT\nPg7sup7tprD/LXHoyIxK7S/jqINvPU65iuUhgCg3Rhz8+UiBhd0pCH/arlIdiPuD\n2xHpX8RIxAq6pGCsoPJ0kwkHSw8UTnxPV8ZCPSRyHV71oQHQgSl/WjNhRi6PQroB\nSqc/pS1m09cTwyKQIopBBVayRzmI2BtBxyhQp9I8t5b7PYkEZDQlbdq0j5Xipoov\n9EW0+Zvkh1FGNig8IJ9Wp+SZi3rd7KLpkyKPY7BK/g0nXBkDxn019cET0SdJOHQG\nDiHiv4yTRsDCHZhtEbAMKZEpku4WxtQ+JjR31l8ueQKBgQDkO2oC8gi6vQDcx/CX\nZ23x2ZUyar6i0BQ8eJFAEN+IiUapEeCVazuxJSt4RjYfwSa/p117jdZGEWD0GxMC\n+iAXlc5LlrrWs4MWUc0AHTgXna28/vii3ltcsI0AjWMqaybhBTTNbMFa2/fV2OX2\nUimuFyBWbzVc3Zb9KAG4Y7OmJQKBgQC5324IjXPq5oH8UWZTdJPuO2cgRsvKmR/r\n9zl4loRjkS7FiOMfzAgUiXfH9XCnvwXMqJpuMw2PEUjUT+OyWjJONEK4qGFJkbN5\n3ykc7p5V7iPPc7Zxj4mFvJ1xjkcj+i5LY8Me+gL5mGIrJ2j8hbuv7f+PWIauyjnp\nNx/0GVFRuQKBgGNT4D1L7LSokPmFIpYh811wHliE0Fa3TDdNGZnSPhaD9/aYyy78\nLkxYKuT7WY7UVvLN+gdNoVV5NsLGDa4cAV+CWPfYr5PFKGXMT/Wewcy1WOmJ5des\nAgMC6zq0TdYmMBN6WpKUpEnQtbmh3eMnuvADLJWxbH3wCkg+4xDGg2bpAoGAYRNk\nMGtQQzqoYNNSkfus1xuHPMA8508Z8O9pwKU795R3zQs1NAInpjI1sOVrNPD7Ymwc\nW7mmNzZbxycCUL/yzg1VW4P1a6sBBYGbw1SMtWxun4ZbnuvMc2CTCh+43/1l+FHe\nMmt46kq/2rH2jwx5feTbOE6P6PINVNRJh/9BDWECgYEAsCWcH9D3cI/QDeLG1ao7\nrE2NcknP8N783edM07Z/zxWsIsXhBPY3gjHVz2LDl+QHgPWhGML62M0ja/6SsJW3\nYvLLIc82V7eqcVJTZtaFkuht68qu/Jn1ezbzJMJ4YXDYo1+KFi+2CAGR06QILb+I\nlUtj+/nH3HDQjM4ltYfTPUg=\n-----END PRIVATE KEY-----\n",
+      "client_email": "foo-email@foo-project.iam.gserviceaccount.com",
+      "client_id": "100000000000000000001",
+      "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+      "token_uri": "https://oauth2.googleapis.com/token",
+      "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+      "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/foo-email%40foo-project.iam.gserviceaccount.com"
+})""";
+
+class ScopedTempFile {
+ public:
+  explicit ScopedTempFile(std::string_view contents) {
+    static internal::DefaultPRNG generator = internal::MakeDefaultPRNG();
+    path_ = internal::PathAppend(
+        ::testing::TempDir(),
+        internal::Sample(generator, 12,
+                         "abcdefghijklmnopqrstuvwxyz0123456789"));
+    std::ofstream os(path_);
+    os << contents;
+    os.close();
+    ok_ = os.good();
+  }
+  ~ScopedTempFile() { (void)std::remove(path_.c_str()); }
+
+  ScopedTempFile(ScopedTempFile const&) = delete;
+  ScopedTempFile& operator=(ScopedTempFile const&) = delete;
+  ScopedTempFile(ScopedTempFile&&) = delete;
+  ScopedTempFile& operator=(ScopedTempFile&&) = delete;
+
+  bool ok() const { return ok_; }
+  std::string const& path() const { return path_; }
+
+ private:
+  std::string path_;
+  bool ok_ = false;
+};
+
+std::shared_ptr<grpc::ServerCredentials> MakeTlsServerCredentials() {
+  grpc::SslServerCredentialsOptions ssl_options;
+  ssl_options.pem_key_cert_pairs.push_back(
+      {std::string(kTestServerKey), std::string(kTestServerCertificate)});
+  return grpc::SslServerCredentials(ssl_options);
+}
+
+std::shared_ptr<grpc::ChannelCredentials> MakeExplicitTlsCredentials(
+    std::string const& access_token) {
+  grpc::SslCredentialsOptions ssl_options;
+  ssl_options.pem_root_certs = std::string(kTestCACertificate);
+  return grpc::CompositeChannelCredentials(
+      grpc::SslCredentials(ssl_options),
+      grpc::AccessTokenCredentials(access_token));
+}
+
+class FakeSpannerService final : public google::spanner::v1::Spanner::Service {
+ public:
+  grpc::Status CreateSession(
+      grpc::ServerContext* context,
+      google::spanner::v1::CreateSessionRequest const* request,
+      google::spanner::v1::Session* response) override {
+    std::multimap<grpc::string_ref, grpc::string_ref> const& metadata =
+        context->client_metadata();
+    auto const auth_it = metadata.find("authorization");
+    std::scoped_lock<std::mutex> lk(mu_);
+    ++create_session_calls_;
+    if (auth_it == metadata.end()) {
+      last_authorization_ = std::nullopt;
+    } else {
+      last_authorization_.emplace(auth_it->second.data(),
+                                  auth_it->second.size());
+    }
+    last_labels_.clear();
+    for (auto const& [k, v] : request->session().labels()) {
+      last_labels_.emplace(k, v);
+    }
+    response->set_name(request->database() + "/sessions/test-session");
+    return grpc::Status::OK;
+  }
+
+  int create_session_calls() const {
+    std::scoped_lock<std::mutex> lk(mu_);
+    return create_session_calls_;
+  }
+
+  std::optional<std::string> last_authorization() const {
+    std::scoped_lock<std::mutex> lk(mu_);
+    return last_authorization_;
+  }
+
+  std::map<std::string, std::string> last_labels() const {
+    std::scoped_lock<std::mutex> lk(mu_);
+    return last_labels_;
+  }
+
+ private:
+  mutable std::mutex mu_;
+  int create_session_calls_ = 0;
+  std::optional<std::string> last_authorization_;
+  std::map<std::string, std::string> last_labels_;
+};
+
+class LoopbackSpannerServer {
+ public:
+  LoopbackSpannerServer()
+      : LoopbackSpannerServer(grpc::InsecureServerCredentials()) {}
+
+  explicit LoopbackSpannerServer(
+      std::shared_ptr<grpc::ServerCredentials> credentials) {
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort("localhost:0", std::move(credentials), &port_);
+    builder.RegisterService(&service_);
+    server_ = builder.BuildAndStart();
+  }
+  ~LoopbackSpannerServer() {
+    if (server_) server_->Shutdown();
+  }
+
+  LoopbackSpannerServer(LoopbackSpannerServer const&) = delete;
+  LoopbackSpannerServer& operator=(LoopbackSpannerServer const&) = delete;
+  LoopbackSpannerServer(LoopbackSpannerServer&&) = delete;
+  LoopbackSpannerServer& operator=(LoopbackSpannerServer&&) = delete;
+
+  bool started() const { return server_ != nullptr && port_ > 0; }
+  std::string endpoint() const { return "localhost:" + std::to_string(port_); }
+  FakeSpannerService const& service() const { return service_; }
+
+ private:
+  FakeSpannerService service_;
+  int port_ = 0;
+  std::unique_ptr<grpc::Server> server_;
+};
+
+TEST(ClientTest, LegacyMakeConnection2ArgPreservesGrpcCredentialOption) {
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               std::nullopt);
+  testing_util::ScopedEnvironment endpoint_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_ENDPOINT", std::nullopt);
+  testing_util::ScopedEnvironment authority_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", std::nullopt);
+
+  LoopbackSpannerServer server;
+  ASSERT_TRUE(server.started());
+  std::shared_ptr<grpc::ChannelCredentials> const creds =
+      grpc::InsecureChannelCredentials();
+  ConnectionOptions conn_opts(creds);
+  conn_opts.set_endpoint(server.endpoint()).set_num_channels(1);
+
+  std::shared_ptr<Connection> const conn =
+      MakeConnection(Database("p", "i", "d"), conn_opts);
+  ASSERT_THAT(conn, NotNull());
+
+  Options const opts = conn->options();
+  EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+  EXPECT_TRUE(opts.has<GrpcCredentialOption>());
+  EXPECT_THAT(opts.get<GrpcCredentialOption>(), Eq(creds));
+  EXPECT_THAT(server.service().create_session_calls(), Eq(1));
+}
+
+TEST(ClientTest, LegacyMakeConnection3ArgPreservesGrpcCredentialOption) {
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               std::nullopt);
+  testing_util::ScopedEnvironment endpoint_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_ENDPOINT", std::nullopt);
+  testing_util::ScopedEnvironment authority_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", std::nullopt);
+
+  LoopbackSpannerServer server;
+  ASSERT_TRUE(server.started());
+  std::shared_ptr<grpc::ChannelCredentials> const creds =
+      grpc::InsecureChannelCredentials();
+  ConnectionOptions conn_opts(creds);
+  conn_opts.set_endpoint(server.endpoint()).set_num_channels(1);
+
+  SessionPoolOptions pool_opts;
+  pool_opts.set_labels({{"env", "test3"}});
+
+  std::shared_ptr<Connection> const conn =
+      MakeConnection(Database("p", "i", "d"), conn_opts, pool_opts);
+  ASSERT_THAT(conn, NotNull());
+
+  Options const opts = conn->options();
+  EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+  EXPECT_TRUE(opts.has<GrpcCredentialOption>());
+  EXPECT_THAT(opts.get<GrpcCredentialOption>(), Eq(creds));
+  EXPECT_THAT(opts.get<SessionPoolLabelsOption>(),
+              UnorderedElementsAre(Pair("env", "test3")));
+  EXPECT_THAT(server.service().create_session_calls(), Eq(1));
+  EXPECT_THAT(server.service().last_labels(),
+              UnorderedElementsAre(Pair("env", "test3")));
+}
+
+TEST(ClientTest, LegacyMakeConnection5ArgPreservesGrpcCredentialOption) {
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               std::nullopt);
+  testing_util::ScopedEnvironment endpoint_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_ENDPOINT", std::nullopt);
+  testing_util::ScopedEnvironment authority_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", std::nullopt);
+
+  LoopbackSpannerServer server;
+  ASSERT_TRUE(server.started());
+  std::shared_ptr<grpc::ChannelCredentials> const creds =
+      grpc::InsecureChannelCredentials();
+  ConnectionOptions conn_opts(creds);
+  conn_opts.set_endpoint(server.endpoint()).set_num_channels(1);
+
+  SessionPoolOptions pool_opts;
+  pool_opts.set_labels({{"env", "test5"}});
+
+  std::shared_ptr<Connection> const conn = MakeConnection(
+      Database("p", "i", "d"), conn_opts, pool_opts,
+      LimitedErrorCountRetryPolicy(3).clone(),
+      ExponentialBackoffPolicy(std::chrono::milliseconds(1),
+                               std::chrono::milliseconds(10), 2.0)
+          .clone());
+  ASSERT_THAT(conn, NotNull());
+
+  Options const opts = conn->options();
+  EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+  EXPECT_TRUE(opts.has<GrpcCredentialOption>());
+  EXPECT_THAT(opts.get<GrpcCredentialOption>(), Eq(creds));
+  EXPECT_THAT(opts.get<SessionPoolLabelsOption>(),
+              UnorderedElementsAre(Pair("env", "test5")));
+  EXPECT_THAT(server.service().create_session_calls(), Eq(1));
+  EXPECT_THAT(server.service().last_labels(),
+              UnorderedElementsAre(Pair("env", "test5")));
+}
+
+TEST(ClientTest,
+     LegacyMakeConnectionSendsExplicitCredentialsOverTlsInsteadOfAdc) {
+  ScopedTempFile const adc_file(kAmbientServiceAccountAdc);
+  ASSERT_TRUE(adc_file.ok());
+  testing_util::ScopedEnvironment adc_env("GOOGLE_APPLICATION_CREDENTIALS",
+                                          adc_file.path());
+  testing_util::ScopedEnvironment gcloud_adc_env(
+      "GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", adc_file.path() + ".missing");
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               std::nullopt);
+  testing_util::ScopedEnvironment endpoint_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_ENDPOINT", std::nullopt);
+  testing_util::ScopedEnvironment authority_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", "localhost");
+
+  LoopbackSpannerServer server(MakeTlsServerCredentials());
+  ASSERT_TRUE(server.started());
+
+  {
+    std::shared_ptr<grpc::ChannelCredentials> const creds =
+        MakeExplicitTlsCredentials("explicit-token-2arg");
+    ConnectionOptions conn_opts(creds);
+    conn_opts.set_endpoint(server.endpoint()).set_num_channels(1);
+
+    std::shared_ptr<Connection> const conn =
+        MakeConnection(Database("p", "i", "d"), conn_opts);
+    ASSERT_THAT(conn, NotNull());
+    Options const opts = conn->options();
+    EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+    EXPECT_THAT(opts.get<GrpcCredentialOption>(), Eq(creds));
+    EXPECT_THAT(server.service().create_session_calls(), Eq(1));
+    EXPECT_THAT(server.service().last_authorization(),
+                Optional(Eq("Bearer explicit-token-2arg")));
+  }
+
+  {
+    std::shared_ptr<grpc::ChannelCredentials> const creds =
+        MakeExplicitTlsCredentials("explicit-token-3arg");
+    ConnectionOptions conn_opts(creds);
+    conn_opts.set_endpoint(server.endpoint()).set_num_channels(1);
+
+    std::shared_ptr<Connection> const conn = MakeConnection(
+        Database("p", "i", "d"), conn_opts, SessionPoolOptions());
+    ASSERT_THAT(conn, NotNull());
+    Options const opts = conn->options();
+    EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+    EXPECT_THAT(opts.get<GrpcCredentialOption>(), Eq(creds));
+    EXPECT_THAT(server.service().create_session_calls(), Eq(2));
+    EXPECT_THAT(server.service().last_authorization(),
+                Optional(Eq("Bearer explicit-token-3arg")));
+  }
+
+  {
+    std::shared_ptr<grpc::ChannelCredentials> const creds =
+        MakeExplicitTlsCredentials("explicit-token-set-creds");
+    ConnectionOptions conn_opts;
+    conn_opts.set_credentials(creds)
+        .set_endpoint(server.endpoint())
+        .set_num_channels(1);
+
+    std::shared_ptr<Connection> const conn = MakeConnection(
+        Database("p", "i", "d"), conn_opts, SessionPoolOptions());
+    ASSERT_THAT(conn, NotNull());
+    Options const opts = conn->options();
+    EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+    EXPECT_THAT(opts.get<GrpcCredentialOption>(), Eq(creds));
+    EXPECT_THAT(server.service().create_session_calls(), Eq(3));
+    EXPECT_THAT(server.service().last_authorization(),
+                Optional(Eq("Bearer explicit-token-set-creds")));
+  }
+
+  {
+    std::shared_ptr<grpc::ChannelCredentials> const creds =
+        MakeExplicitTlsCredentials("explicit-token-5arg");
+    ConnectionOptions conn_opts(creds);
+    conn_opts.set_endpoint(server.endpoint()).set_num_channels(1);
+
+    std::shared_ptr<Connection> const conn = MakeConnection(
+        Database("p", "i", "d"), conn_opts, SessionPoolOptions(),
+        LimitedErrorCountRetryPolicy(3).clone(),
+        ExponentialBackoffPolicy(std::chrono::milliseconds(1),
+                                 std::chrono::milliseconds(10), 2.0)
+            .clone());
+    ASSERT_THAT(conn, NotNull());
+    Options const opts = conn->options();
+    EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+    EXPECT_THAT(opts.get<GrpcCredentialOption>(), Eq(creds));
+    EXPECT_THAT(server.service().create_session_calls(), Eq(4));
+    EXPECT_THAT(server.service().last_authorization(),
+                Optional(Eq("Bearer explicit-token-5arg")));
+  }
+}
+
+TEST(ClientTest, LegacyMakeConnectionEmulatorHostOverridesCredentials) {
+  LoopbackSpannerServer server;
+  ASSERT_TRUE(server.started());
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               server.endpoint());
+  testing_util::ScopedEnvironment endpoint_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_ENDPOINT", std::nullopt);
+
+  ConnectionOptions conn_opts(MakeExplicitTlsCredentials("ignored-token"));
+  conn_opts.set_endpoint("invalid.invalid:1").set_num_channels(1);
+
+  std::shared_ptr<Connection> const conn =
+      MakeConnection(Database("p", "i", "d"), conn_opts);
+  ASSERT_THAT(conn, NotNull());
+
+  Options const opts = conn->options();
+  EXPECT_THAT(opts.get<EndpointOption>(), Eq(server.endpoint()));
+  ASSERT_TRUE(opts.has<UnifiedCredentialsOption>());
+  TestCredentialsVisitor v;
+  internal::CredentialsVisitor::dispatch(*opts.get<UnifiedCredentialsOption>(),
+                                         v);
+  EXPECT_THAT(v.name, Eq("InsecureCredentialsConfig"));
+  EXPECT_THAT(server.service().create_session_calls(), Eq(1));
+  EXPECT_THAT(server.service().last_authorization(), Eq(std::nullopt));
 }
 
 }  // namespace

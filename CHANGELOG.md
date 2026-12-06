@@ -9,6 +9,10 @@ for details on updating existing applications using v1.x.y or v2.x.y.
 
 ## v3.15.0 - TBD
 
+### Removed Libraries
+
+- The `beyondcorp` client library has been removed because the BeyondCorp AppConnections, AppConnectors, and AppGateways services have been turned down.
+
 ## v3.14.2 - 2026-11
 
 ### [Bigtable](/google/cloud/bigtable/README.md)

@@ -25,7 +25,9 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::testing_util::IsOkAndHolds;
+using ::google::cloud::testing_util::StatusIs;
 using ::testing::Contains;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 
 TEST(ApiKeyCredentials, EmptyToken) {
@@ -42,6 +44,16 @@ TEST(ApiKeyCredentials, SetsXGoogApiKeyHeader) {
   EXPECT_THAT(creds.AuthenticationHeaders(now, ""),
               IsOkAndHolds(Contains(
                   rest_internal::HttpHeader("x-goog-api-key", "api-key"))));
+}
+
+TEST(ApiKeyCredentials, UniverseDomainUnsupported) {
+  ApiKeyCredentials creds("api-key");
+  EXPECT_THAT(
+      creds.universe_domain(),
+      StatusIs(StatusCode::kUnimplemented, HasSubstr("ApiKeyCredentials")));
+  EXPECT_THAT(
+      creds.universe_domain(Options{}),
+      StatusIs(StatusCode::kUnimplemented, HasSubstr("ApiKeyCredentials")));
 }
 
 }  // namespace

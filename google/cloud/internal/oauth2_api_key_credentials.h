@@ -17,6 +17,7 @@
 
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/oauth2_credentials.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <string>
@@ -39,6 +40,9 @@ class ApiKeyCredentials : public oauth2_internal::Credentials {
 
   StatusOr<rest_internal::HttpHeader> Authorization(
       std::chrono::system_clock::time_point tp) override;
+
+  StatusOr<std::string> universe_domain() const override;
+  StatusOr<std::string> universe_domain(Options const& options) const override;
 
  private:
   std::string api_key_;

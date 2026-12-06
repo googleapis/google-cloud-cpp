@@ -388,28 +388,6 @@ service {
   retryable_status_codes: ["kUnavailable"]
 }
 
-# BeyondCorp
-service {
-  service_proto_path: "google/cloud/beyondcorp/appconnectors/v1/app_connectors_service.proto"
-  product_path: "google/cloud/beyondcorp/appconnectors/v1"
-  initial_copyright_year: "2022"
-  retryable_status_codes: ["kUnavailable"]
-}
-
-service {
-  service_proto_path: "google/cloud/beyondcorp/appgateways/v1/app_gateways_service.proto"
-  product_path: "google/cloud/beyondcorp/appgateways/v1"
-  initial_copyright_year: "2022"
-  retryable_status_codes: ["kUnavailable"]
-}
-
-service {
-  service_proto_path: "google/cloud/beyondcorp/appconnections/v1/app_connections_service.proto"
-  product_path: "google/cloud/beyondcorp/appconnections/v1"
-  initial_copyright_year: "2022"
-  retryable_status_codes: ["kUnavailable"]
-}
-
 # BigLake
 service {
   service_proto_path: "google/cloud/biglake/hive/v1/hive_metastore.proto"
@@ -574,6 +552,7 @@ service {
   ]
   gen_async_rpcs: [
     "CheckAndMutateRow",
+    "GetClientConfiguration",
     "MutateRow",
     "MutateRows",
     "ReadModifyWriteRow",

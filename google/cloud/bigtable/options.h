@@ -292,6 +292,18 @@ struct DirectPathInitializationModeOption {
   using Type = DirectPathInitializationMode;
 };
 
+/**
+ * Option to control whether `DataConnection` polls `GetClientConfiguration`
+ * in the background per `(instance, app_profile_id)` pair.
+ *
+ * Enabled by default unless connecting to the Cloud Bigtable emulator.
+ *
+ * @ingroup google-cloud-bigtable-options
+ */
+struct EnableClientConfigurationPollingOption {
+  using Type = bool;
+};
+
 }  // namespace experimental
 
 /// The complete list of options accepted by `bigtable::*Client`
@@ -357,9 +369,22 @@ struct IdempotentMutationPolicyOption {
  * CPU (a single RPC every few minutes) or memory (a few KiB to batch the
  * telemetry).
  *
+ * The exporter connects to Cloud Monitoring using the client's credentials, CA
+ * certificates file, and proxy configuration. Telemetry is exported only when
+ * the client's endpoint host belongs to the client's universe domain, the
+ * client does not use `google::cloud::MakeInsecureCredentials()`,
+ * `google::cloud::MakeApiKeyCredentials()`, or
+ * `google::cloud::MakeGDCHServiceAccountCredentials()`, and any credentials
+ * file's universe domain matches the client's universe domain. A credentials
+ * file without a `universe_domain` field defaults to `googleapis.com`; export
+ * is disabled if the file's universe domain cannot be determined. Credential
+ * types without a file (such as access tokens, metadata-server credentials, or
+ * `google::cloud::GrpcCredentialOption`) skip the universe-domain check.
+ * Setting `EnableMetricsOption` to `true` does not override these requirements.
+ *
  * [client-side metrics]:
- * https://cloud.google.com/bigtable/docs/client-side-metrics [Google Cloud
- * Monitoring]: https://cloud.google.com/monitoring/docs
+ * https://cloud.google.com/bigtable/docs/client-side-metrics
+ * [Google Cloud Monitoring]: https://cloud.google.com/monitoring/docs
  */
 struct EnableMetricsOption {
   using Type = bool;
@@ -383,7 +408,8 @@ using DataPolicyOptionList =
                IdempotentMutationPolicyOption, EnableMetricsOption,
                MetricsPeriodOption,
                experimental::DynamicChannelPoolSizingPolicyOption,
-               experimental::DirectPathInitializationModeOption>;
+               experimental::DirectPathInitializationModeOption,
+               experimental::EnableClientConfigurationPollingOption>;
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable
