@@ -55,9 +55,7 @@ Options TraceServiceDefaultOptions(Options options) {
     options.set<trace_v2::TraceServiceConnectionIdempotencyPolicyOption>(
         trace_v2::MakeDefaultTraceServiceConnectionIdempotencyPolicy());
   }
-  // Explicitly disable tracing for the Cloud Trace client which implements the
-  // Cloud Trace Exporter. Otherwise, we can end up with an infinite loop where
-  // the export creates spans, which requires another export.
+  // Explicitly disable tracing when configured to avoid recursive span exports.
   options.set<OpenTelemetryTracingOption>(false);
 
   return options;

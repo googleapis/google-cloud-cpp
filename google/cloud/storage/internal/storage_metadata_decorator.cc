@@ -464,14 +464,14 @@ StatusOr<google::storage::v2::RewriteResponse> StorageMetadata::RewriteObject(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.source_bucket().empty()) {
-    params.push_back(absl::StrCat(
-        "source_bucket=", internal::UrlEncode(request.source_bucket())));
-  }
-
   if (!request.destination_bucket().empty()) {
     params.push_back(absl::StrCat(
         "bucket=", internal::UrlEncode(request.destination_bucket())));
+  }
+
+  if (!request.source_bucket().empty()) {
+    params.push_back(absl::StrCat(
+        "source_bucket=", internal::UrlEncode(request.source_bucket())));
   }
 
   if (params.empty()) {
@@ -661,14 +661,14 @@ StorageMetadata::AsyncRewriteObject(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.source_bucket().empty()) {
-    params.push_back(absl::StrCat(
-        "source_bucket=", internal::UrlEncode(request.source_bucket())));
-  }
-
   if (!request.destination_bucket().empty()) {
     params.push_back(absl::StrCat(
         "bucket=", internal::UrlEncode(request.destination_bucket())));
+  }
+
+  if (!request.source_bucket().empty()) {
+    params.push_back(absl::StrCat(
+        "source_bucket=", internal::UrlEncode(request.source_bucket())));
   }
 
   if (params.empty()) {

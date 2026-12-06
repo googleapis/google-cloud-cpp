@@ -540,6 +540,8 @@ libraries:
   - name: bigquery
     output: google/cloud/bigquery
     cpp:
+      acronyms:
+        - BigQuery
       services:
         - service_proto_path: google/cloud/bigquery/analyticshub/v1/analyticshub.proto
           product_path: google/cloud/bigquery/analyticshub/v1
@@ -600,6 +602,17 @@ libraries:
   - name: bigquerycontrol
     output: google/cloud/bigquerycontrol
     cpp:
+      pagination_overrides:
+        - field_name: datasets
+          message_type: google.cloud.bigquery.v2.ListFormatDataset
+        - field_name: jobs
+          message_type: google.cloud.bigquery.v2.ListFormatJob
+        - field_name: models
+          message_type: google.cloud.bigquery.v2.Model
+        - field_name: rows
+          message_type: google.protobuf.Struct
+        - field_name: tables
+          message_type: google.cloud.bigquery.v2.ListFormatTable
       services:
         - service_proto_path: google/cloud/bigquery/v2/dataset.proto
           product_path: google/cloud/bigquerycontrol/v2
@@ -931,6 +944,31 @@ libraries:
     cpp:
       omit_doc_dir: true
       omit_mocks_install_directory: true
+      http_operation_services:
+        - service: GlobalOperations
+          include_header: google/cloud/compute/global_operations/v1/global_operations.pb.h
+          get_operation_request_type: google::cloud::cpp::compute::global_operations::v1::GetOperationRequest
+          cancel_operation_request_type: google::cloud::cpp::compute::global_operations::v1::DeleteOperationRequest
+          operation_path_template: /compute/v1/projects/{project}/global/operations/{operation}
+          documentation_url: http://cloud/compute/docs/api/how-tos/api-requests-responses#handling_api_responses
+        - service: GlobalOrganizationOperations
+          include_header: google/cloud/compute/global_organization_operations/v1/global_organization_operations.pb.h
+          get_operation_request_type: google::cloud::cpp::compute::global_organization_operations::v1::GetOperationRequest
+          cancel_operation_request_type: google::cloud::cpp::compute::global_organization_operations::v1::DeleteOperationRequest
+          operation_path_template: /compute/v1/locations/global/operations/{operation}
+          documentation_url: http://cloud/compute/docs/api/how-tos/api-requests-responses#handling_api_responses
+        - service: RegionOperations
+          include_header: google/cloud/compute/region_operations/v1/region_operations.pb.h
+          get_operation_request_type: google::cloud::cpp::compute::region_operations::v1::GetOperationRequest
+          cancel_operation_request_type: google::cloud::cpp::compute::region_operations::v1::DeleteOperationRequest
+          operation_path_template: /compute/v1/projects/{project}/regions/{region}/operations/{operation}
+          documentation_url: http://cloud/compute/docs/api/how-tos/api-requests-responses#handling_api_responses
+        - service: ZoneOperations
+          include_header: google/cloud/compute/zone_operations/v1/zone_operations.pb.h
+          get_operation_request_type: google::cloud::cpp::compute::zone_operations::v1::GetOperationRequest
+          cancel_operation_request_type: google::cloud::cpp::compute::zone_operations::v1::DeleteOperationRequest
+          operation_path_template: /compute/v1/projects/{project}/zones/{zone}/operations/{operation}
+          documentation_url: http://cloud/compute/docs/api/how-tos/api-requests-responses#handling_api_responses
       services:
         - service_proto_path: google/cloud/compute/accelerator_types/v1/accelerator_types.proto
           product_path: google/cloud/compute/accelerator_types/v1

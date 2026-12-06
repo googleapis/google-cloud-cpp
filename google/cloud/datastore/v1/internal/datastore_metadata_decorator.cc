@@ -55,14 +55,14 @@ StatusOr<google::datastore::v1::LookupResponse> DatastoreMetadata::Lookup(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.project_id().empty()) {
-    params.push_back(
-        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
-  }
-
   if (!request.database_id().empty()) {
     params.push_back(absl::StrCat("database_id=",
                                   internal::UrlEncode(request.database_id())));
+  }
+
+  if (!request.project_id().empty()) {
+    params.push_back(
+        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
   }
 
   if (params.empty()) {
@@ -79,14 +79,14 @@ StatusOr<google::datastore::v1::RunQueryResponse> DatastoreMetadata::RunQuery(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.project_id().empty()) {
-    params.push_back(
-        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
-  }
-
   if (!request.database_id().empty()) {
     params.push_back(absl::StrCat("database_id=",
                                   internal::UrlEncode(request.database_id())));
+  }
+
+  if (!request.project_id().empty()) {
+    params.push_back(
+        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
   }
 
   if (params.empty()) {
@@ -104,14 +104,14 @@ DatastoreMetadata::RunAggregationQuery(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.project_id().empty()) {
-    params.push_back(
-        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
-  }
-
   if (!request.database_id().empty()) {
     params.push_back(absl::StrCat("database_id=",
                                   internal::UrlEncode(request.database_id())));
+  }
+
+  if (!request.project_id().empty()) {
+    params.push_back(
+        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
   }
 
   if (params.empty()) {
@@ -129,14 +129,14 @@ DatastoreMetadata::BeginTransaction(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.project_id().empty()) {
-    params.push_back(
-        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
-  }
-
   if (!request.database_id().empty()) {
     params.push_back(absl::StrCat("database_id=",
                                   internal::UrlEncode(request.database_id())));
+  }
+
+  if (!request.project_id().empty()) {
+    params.push_back(
+        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
   }
 
   if (params.empty()) {
@@ -153,14 +153,14 @@ StatusOr<google::datastore::v1::CommitResponse> DatastoreMetadata::Commit(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.project_id().empty()) {
-    params.push_back(
-        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
-  }
-
   if (!request.database_id().empty()) {
     params.push_back(absl::StrCat("database_id=",
                                   internal::UrlEncode(request.database_id())));
+  }
+
+  if (!request.project_id().empty()) {
+    params.push_back(
+        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
   }
 
   if (params.empty()) {
@@ -177,14 +177,14 @@ StatusOr<google::datastore::v1::RollbackResponse> DatastoreMetadata::Rollback(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.project_id().empty()) {
-    params.push_back(
-        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
-  }
-
   if (!request.database_id().empty()) {
     params.push_back(absl::StrCat("database_id=",
                                   internal::UrlEncode(request.database_id())));
+  }
+
+  if (!request.project_id().empty()) {
+    params.push_back(
+        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
   }
 
   if (params.empty()) {
@@ -202,14 +202,14 @@ DatastoreMetadata::AllocateIds(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.project_id().empty()) {
-    params.push_back(
-        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
-  }
-
   if (!request.database_id().empty()) {
     params.push_back(absl::StrCat("database_id=",
                                   internal::UrlEncode(request.database_id())));
+  }
+
+  if (!request.project_id().empty()) {
+    params.push_back(
+        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
   }
 
   if (params.empty()) {
@@ -227,14 +227,14 @@ DatastoreMetadata::ReserveIds(
   std::vector<std::string> params;
   params.reserve(2);
 
-  if (!request.project_id().empty()) {
-    params.push_back(
-        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
-  }
-
   if (!request.database_id().empty()) {
     params.push_back(absl::StrCat("database_id=",
                                   internal::UrlEncode(request.database_id())));
+  }
+
+  if (!request.project_id().empty()) {
+    params.push_back(
+        absl::StrCat("project_id=", internal::UrlEncode(request.project_id())));
   }
 
   if (params.empty()) {

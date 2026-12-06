@@ -150,21 +150,6 @@ GoldenKitchenSinkMetadata::ExplicitRouting1(
   std::vector<std::string> params;
   params.reserve(2);
 
-  static auto* table_location_matcher = []{
-    return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::ExplicitRoutingRequest>{
-      "table_location=", {
-      {[](google::test::admin::database::v1::ExplicitRoutingRequest const& request) -> std::string const& {
-        return request.table_name();
-      },
-      std::regex{"(regions/[^/]+/zones/[^/]+)/tables/[^/]+", std::regex::optimize}},
-      {[](google::test::admin::database::v1::ExplicitRoutingRequest const& request) -> std::string const& {
-        return request.table_name();
-      },
-      std::regex{"projects/[^/]+/(instances/[^/]+)/tables/[^/]+", std::regex::optimize}},
-      }};
-  }();
-  table_location_matcher->AppendParam(request, params);
-
   static auto* routing_id_matcher = []{
     return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::ExplicitRoutingRequest>{
       "routing_id=", {
@@ -183,6 +168,21 @@ GoldenKitchenSinkMetadata::ExplicitRouting1(
       }};
   }();
   routing_id_matcher->AppendParam(request, params);
+
+  static auto* table_location_matcher = []{
+    return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::ExplicitRoutingRequest>{
+      "table_location=", {
+      {[](google::test::admin::database::v1::ExplicitRoutingRequest const& request) -> std::string const& {
+        return request.table_name();
+      },
+      std::regex{"(regions/[^/]+/zones/[^/]+)/tables/[^/]+", std::regex::optimize}},
+      {[](google::test::admin::database::v1::ExplicitRoutingRequest const& request) -> std::string const& {
+        return request.table_name();
+      },
+      std::regex{"projects/[^/]+/(instances/[^/]+)/tables/[^/]+", std::regex::optimize}},
+      }};
+  }();
+  table_location_matcher->AppendParam(request, params);
 
   if (params.empty()) {
     SetMetadata(context, options);
