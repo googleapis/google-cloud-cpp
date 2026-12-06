@@ -37,91 +37,150 @@ default:
     discovery_proto_path: protos
     update_install_directories: true
     class_comment_substitutions:
-      - target: "[groups](#google.monitoring.v3.Group)"
-        replacement: "[groups][google.monitoring.v3.Group]"
+      - target: '[groups](#google.monitoring.v3.Group)'
+        replacement: '[groups][google.monitoring.v3.Group]'
     method_comment_substitutions:
-      - target: "Gets a view on a log bucket.."
-        replacement: "Gets a view on a log bucket."
-      - target: "Lists the cloud conrol deployments"
-        replacement: "Lists the cloud control deployments"
+      - target: Gets a view on a log bucket..
+        replacement: Gets a view on a log bucket.
+      - target: Lists the cloud conrol deployments
+        replacement: Lists the cloud control deployments
       - target: "\n `create_time_epoch_microseconds >\n [first item's create_time of previous request]` and empty page_token."
         replacement: "\n `create_time_epoch_microseconds > [first item's create_time of previous request]`\n and empty page_token."
-      - target: "---"
-        replacement: "-"
-      - target: "\\\n"
+      - target: '---'
+        replacement: '-'
+      - target: |
+          \
         replacement: "\n"
     parameter_comment_substitutions:
-      - target: "<Conversation\n ID>"
-        replacement: "<Conversation ID>"
-      - target: "<Conversation Model\n ID>"
-        replacement: "<Conversation Model ID>"
-      - target: "<Entity Type Display\n Name>"
-        replacement: "<Entity Type Display Name>"
-      - target: "<Entity Type\n Display Name>"
-        replacement: "<Entity Type Display Name>"
-      - target: "<Environment\n ID>"
-        replacement: "<Environment ID>"
-      - target: "<Location\n ID>"
-        replacement: "<Location ID>"
-      - target: "<Project\n ID>"
-        replacement: "<Project ID>"
-      - target: "<Project\n Number>"
-        replacement: "<Project Number>"
-      - target: "<Session\n ID>"
-        replacement: "<Session ID>"
-      - target: "<User\n ID>"
-        replacement: "<User ID>"
-      - target: "<User ID>/\n sessions/"
-        replacement: "<User ID>/sessions/"
-      - target: " The resource name of the link:\n\n   \"projects/[PROJECT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]\"\n   \"organizations/[ORGANIZATION_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]\"\n   \"billingAccounts/[BILLING_ACCOUNT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]\"\n   \"folders/[FOLDER_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]"
-        replacement: " The resource name of the link:\n\n   \"projects/[PROJECT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]\"\n   \"organizations/[ORGANIZATION_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]\"\n   \"billingAccounts/[BILLING_ACCOUNT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]\"\n   \"folders/[FOLDER_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]\""
-      - target: " The parent resource whose links are to be listed:\n\n   \"projects/[PROJECT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/\"\n   \"organizations/[ORGANIZATION_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/\"\n   \"billingAccounts/[BILLING_ACCOUNT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/\"\n   \"folders/[FOLDER_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/"
-        replacement: " The parent resource whose links are to be listed:\n\n   \"projects/[PROJECT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]\"\n   \"organizations/[ORGANIZATION_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]\"\n   \"billingAccounts/[BILLING_ACCOUNT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]\"\n   \"folders/[FOLDER_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]\""
-      - target: "\"projects/p1/locations/us-central1/repositories/repo1"
-        replacement: "\"projects/p1/locations/us-central1/repositories/repo1\""
-      - target: " <parent>/instanceConfigs/us-east1,"
-        replacement: " `<parent>/instanceConfigs/us-east1`,"
-      - target: " <parent>/instanceConfigs/nam3."
-        replacement: " `<parent>/instanceConfigs/nam3`."
-      - target: " projects/<project>/instances/<instance>/databases/<database>"
-        replacement: " `projects/<project>/instances/<instance>/databases/<database>`"
-      - target: " \"folders/12345\")\", or a "
-        replacement: " \"folders/12345\"), or a "
-      - target: "`FieldMask is used"
-        replacement: "`FieldMask` is used"
-      - target: "`{instance} = '-'`"
-        replacement: "`{instance} = \"-\"`"
-      - target: "`{cluster} = '-'`"
-        replacement: "`{cluster} = \"-\"`"
-      - target: "`projects/<Project ID or '-'>`"
-        replacement: "`projects/<Project ID or \"-\">`"
-      - target: "`filter='status=SUCCESS'`"
-        replacement: "`filter=\"status=SUCCESS\"`"
-      - target: "`filter='strategy=TrafficPercentStrategy'`"
-        replacement: "`filter=\"strategy=TrafficPercentStrategy\"`"
-      - target: "backticks (`` ` ``)."
-        replacement: "backticks."
-      - target: " The included patch\n environment would specify the scikit-learn version as follows:"
+      - target: |-
+          <Conversation
+           ID>
+        replacement: <Conversation ID>
+      - target: |-
+          <Conversation Model
+           ID>
+        replacement: <Conversation Model ID>
+      - target: |-
+          <Entity Type Display
+           Name>
+        replacement: <Entity Type Display Name>
+      - target: |-
+          <Entity Type
+           Display Name>
+        replacement: <Entity Type Display Name>
+      - target: |-
+          <Environment
+           ID>
+        replacement: <Environment ID>
+      - target: |-
+          <Location
+           ID>
+        replacement: <Location ID>
+      - target: |-
+          <Project
+           ID>
+        replacement: <Project ID>
+      - target: |-
+          <Project
+           Number>
+        replacement: <Project Number>
+      - target: |-
+          <Session
+           ID>
+        replacement: <Session ID>
+      - target: |-
+          <User
+           ID>
+        replacement: <User ID>
+      - target: |-
+          <User ID>/
+           sessions/
+        replacement: <User ID>/sessions/
+      - target: |2-
+           The resource name of the link:
+
+             "projects/[PROJECT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]"
+             "organizations/[ORGANIZATION_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]"
+             "billingAccounts/[BILLING_ACCOUNT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]"
+             "folders/[FOLDER_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]
+        replacement: |2-
+           The resource name of the link:
+
+             "projects/[PROJECT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]"
+             "organizations/[ORGANIZATION_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]"
+             "billingAccounts/[BILLING_ACCOUNT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]"
+             "folders/[FOLDER_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/[LINK_ID]"
+      - target: |2-
+           The parent resource whose links are to be listed:
+
+             "projects/[PROJECT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/links/"
+             "organizations/[ORGANIZATION_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/"
+             "billingAccounts/[BILLING_ACCOUNT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/"
+             "folders/[FOLDER_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]/
+        replacement: |2-
+           The parent resource whose links are to be listed:
+
+             "projects/[PROJECT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]"
+             "organizations/[ORGANIZATION_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]"
+             "billingAccounts/[BILLING_ACCOUNT_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]"
+             "folders/[FOLDER_ID]/locations/[LOCATION_ID]/buckets/[BUCKET_ID]"
+      - target: '"projects/p1/locations/us-central1/repositories/repo1'
+        replacement: '"projects/p1/locations/us-central1/repositories/repo1"'
+      - target: ' <parent>/instanceConfigs/us-east1,'
+        replacement: ' `<parent>/instanceConfigs/us-east1`,'
+      - target: ' <parent>/instanceConfigs/nam3.'
+        replacement: ' `<parent>/instanceConfigs/nam3`.'
+      - target: ' projects/<project>/instances/<instance>/databases/<database>'
+        replacement: ' `projects/<project>/instances/<instance>/databases/<database>`'
+      - target: ' "folders/12345")", or a '
+        replacement: ' "folders/12345"), or a '
+      - target: '`FieldMask is used'
+        replacement: '`FieldMask` is used'
+      - target: '`{instance} = ''-''`'
+        replacement: '`{instance} = "-"`'
+      - target: '`{cluster} = ''-''`'
+        replacement: '`{cluster} = "-"`'
+      - target: '`projects/<Project ID or ''-''>`'
+        replacement: '`projects/<Project ID or "-">`'
+      - target: '`filter=''status=SUCCESS''`'
+        replacement: '`filter="status=SUCCESS"`'
+      - target: '`filter=''strategy=TrafficPercentStrategy''`'
+        replacement: '`filter="strategy=TrafficPercentStrategy"`'
+      - target: backticks (`` ` ``).
+        replacement: backticks.
+      - target: |2-
+           The included patch
+           environment would specify the scikit-learn version as follows:
         replacement: ""
-      - target: " The elements of the repeated paths field can only include these\n fields from [AwsCluster][google.cloud.gkemulticloud.v1.AwsCluster]:"
+      - target: |2-
+           The elements of the repeated paths field can only include these
+           fields from [AwsCluster][google.cloud.gkemulticloud.v1.AwsCluster]:
         replacement: ""
-      - target: " The elements of the repeated paths field can only include these\n fields from [AwsNodePool][google.cloud.gkemulticloud.v1.AwsNodePool]:"
+      - target: |2-
+           The elements of the repeated paths field can only include these
+           fields from [AwsNodePool][google.cloud.gkemulticloud.v1.AwsNodePool]:
         replacement: ""
-      - target: " For more information, see the\n [LogEntry][google.logging.v2.LogEntry] type."
+      - target: |2-
+           For more information, see the
+           [LogEntry][google.logging.v2.LogEntry] type.
         replacement: ""
-      - target: "and the `PATCH` request body would specify the new value, as follows:"
-        replacement: "and the `PATCH` request body would specify the new value."
-      - target: "fields. Some eligible fields are:"
-        replacement: "fields."
-      - target: " The allowable fields to\n update are:"
+      - target: 'and the `PATCH` request body would specify the new value, as follows:'
+        replacement: and the `PATCH` request body would specify the new value.
+      - target: 'fields. Some eligible fields are:'
+        replacement: fields.
+      - target: |2-
+           The allowable fields to
+           update are:
         replacement: ""
-      - target: "conversionWorkspace/123/mappingRules/rule123@c7cfa2a8c7cfa2a8c7cfa2a8c7cfa2a8"
-        replacement: "`conversionWorkspace/123/mappingRules/rule123@c7cfa2a8c7cfa2a8c7cfa2a8c7cfa2a8`"
-      - target: " projects/<project-id>/locations/<region>/azureClusters/<cluster-id>"
-        replacement: " `projects/<project-id>/locations/<region>/azureClusters/<cluster-id>`"
-      - target: "`projects/<ProjectID>/locations/<LocationID>/agents/<AgentID>."
-        replacement: "`projects/<ProjectID>/locations/<LocationID>/agents/<AgentID>`."
-      - target: "Given 'updated'\n prefix to follow go/proto-best-practices-checkers#keyword_conflict"
+      - target: conversionWorkspace/123/mappingRules/rule123@c7cfa2a8c7cfa2a8c7cfa2a8c7cfa2a8
+        replacement: '`conversionWorkspace/123/mappingRules/rule123@c7cfa2a8c7cfa2a8c7cfa2a8c7cfa2a8`'
+      - target: ' projects/<project-id>/locations/<region>/azureClusters/<cluster-id>'
+        replacement: ' `projects/<project-id>/locations/<region>/azureClusters/<cluster-id>`'
+      - target: '`projects/<ProjectID>/locations/<LocationID>/agents/<AgentID>.'
+        replacement: '`projects/<ProjectID>/locations/<LocationID>/agents/<AgentID>`.'
+      - target: |-
+          Given 'updated'
+           prefix to follow go/proto-best-practices-checkers#keyword_conflict
         replacement: ""
 libraries:
   - name: accessapproval
@@ -653,8 +712,8 @@ libraries:
               idempotency: IDEMPOTENT
           bespoke_methods:
             - name: WaitForConsistency
-              return_type: "future<StatusOr<google::bigtable::admin::v2::CheckConsistencyResponse>>"
-              parameters: "(google::bigtable::admin::v2::CheckConsistencyRequest const& request, Options opts = {})"
+              return_type: future<StatusOr<google::bigtable::admin::v2::CheckConsistencyResponse>>
+              parameters: (google::bigtable::admin::v2::CheckConsistencyRequest const& request, Options opts = {})
               comment: |
                 Polls a table until it is consistent or the RetryPolicy is exhausted based
                 on a consistency token, that is, if replication has caught up based on the
@@ -1973,7 +2032,7 @@ libraries:
             - SetLoggingService(std::string const&, std::string const&, std::string const&, std::string const&)
             - SetMonitoringService(std::string const&, std::string const&, std::string const&, std::string const&)
             - SetAddonsConfig(std::string const&, std::string const&, std::string const&, google::container::v1::AddonsConfig const&)
-            - "SetLocations(std::string const&, std::string const&, std::string const&, std::vector<std::string> const&)"
+            - SetLocations(std::string const&, std::string const&, std::string const&, std::vector<std::string> const&)
             - UpdateMaster(std::string const&, std::string const&, std::string const&, std::string const&)
             - DeleteCluster(std::string const&, std::string const&, std::string const&)
             - ListOperations(std::string const&, std::string const&)
@@ -2770,7 +2829,7 @@ libraries:
   - name: golden
     output: generator/integration_tests/golden
     cpp:
-      local_proto_path: "."
+      local_proto_path: .
       namespace_root: generator/integration_tests
       omit_install_directories: true
       services:
@@ -2817,8 +2876,8 @@ libraries:
           service_config_yaml: generator/integration_tests/test2.yaml
           bespoke_methods:
             - name: WaitForConsistency
-              return_type: "StatusOr<google::protobuf::Empty>"
-              parameters: "(google::protobuf::Empty const& request, Options opts = {})"
+              return_type: StatusOr<google::protobuf::Empty>
+              parameters: (google::protobuf::Empty const& request, Options opts = {})
               comment: |
                 Polls a table until it is consistent or the RetryPolicy is exhausted based
                 on a consistency token, that is, if replication has caught up based on the
@@ -3482,8 +3541,8 @@ libraries:
             Publisher: TopicAdmin
             Subscriber: SubscriptionAdmin
           service_name_to_comment:
-            SubscriptionAdmin: " A service to manipulate subscriptions."
-            TopicAdmin: " A service to manipulate topics."
+            SubscriptionAdmin: ' A service to manipulate subscriptions.'
+            TopicAdmin: ' A service to manipulate topics.'
         - service_proto_path: google/pubsub/v1/schema.proto
           product_path: google/cloud/pubsub
           copyright_year: "2023"
