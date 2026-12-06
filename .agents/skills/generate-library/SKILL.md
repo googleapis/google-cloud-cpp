@@ -11,6 +11,8 @@ client library in `google-cloud-cpp` from a Buganizer generation request
 
 > **Reference Documentation**:
 >
+> - [How-To Guide: Generated Code Maintenance](../../../doc/contributor/howto-guide-generated-code-maintenance.md)
+>   (standard `librarian`-based workflow for adding and maintaining libraries)
 > - [How-to Guide: Adding generated libraries](../../../doc/contributor/howto-guide-adding-generated-libraries.md)
 > - [How-to Guide: Updating googleapis SHA](../../../doc/contributor/howto-guide-update-googleapis-sha.md)
 >   (if the proto dependency is not yet available at the pinned googleapis SHA)

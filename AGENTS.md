@@ -69,17 +69,22 @@ directory-specific `AGENTS.md` files.
     `ci/generate-markdown/`).
   - For generated GAPIC libraries,
     `doc/{environment-variables,options,override-*}.dox` and
-    `<service_dir>/.repo-metadata.json` are overwritten on generator runs; only
-    `BUILD.bazel`, `CMakeLists.txt`, `quickstart/*`, and `README.md` /
-    `doc/main.dox` outside injection markers are hand-maintained.
+    `<service_dir>/.repo-metadata.json` are overwritten on generator runs. For
+    pre-existing libraries, `BUILD.bazel`, `CMakeLists.txt`, `quickstart/*`,
+    and `README.md` / `doc/main.dox` outside injection markers are
+    hand-maintained; for new libraries with `cpp.generate_scaffold: true`,
+    `BUILD.bazel`, `CMakeLists.txt`, `README.md`, and `doc/main.dox` are also
+    generated automatically without a `quickstart/` directory.
 - **GAPIC Unity Builds & Samples:**
   - `bazel/gapic.bzl` and `cmake/GoogleCloudCppLibrary.cmake` compile **only**
     `internal/*_sources.cc` amalgamation translation units for generated
     services. Handwritten samples added under `<service_dir>/samples/` must end
     in `*_samples.cc` to be picked up by both build systems.
-  - When scaffolding or expanding a generated library, follow
-    `.agents/skills/generate-library/SKILL.md` and
-    `doc/contributor/howto-guide-adding-generated-libraries.md`.
+  - When adding or maintaining a generated library with `librarian`, follow
+    `doc/contributor/howto-guide-generated-code-maintenance.md` (and see
+    `.agents/skills/generate-library/SKILL.md` or
+    `doc/contributor/howto-guide-adding-generated-libraries.md` for legacy
+    quickstart/Buganizer workflows).
 
 ## C++17 Style and Language Guidelines
 

@@ -17,6 +17,8 @@ surprising (or wrong! We need to improve these documents too).
 
 - [Forks and Pull Requests](/doc/contributor/howto-guide-forks-and-pull-requests.md):
   the basic workflows for GitHub projects.
+- [Generated Code Maintenance](/doc/contributor/howto-guide-generated-code-maintenance.md):
+  how to add, update, and refresh generated libraries using `librarian`.
 - [Running CI builds locally](/doc/contributor/howto-guide-running-ci-builds-locally.md):
   how to reproduce CI results locally, for faster edit -> build -> test cycles.
 - [Set up a development workstation](/doc/contributor/howto-guide-setup-development-workstation.md):

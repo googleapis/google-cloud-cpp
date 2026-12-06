@@ -1,5 +1,11 @@
 # How-to Guide: Adding generated libraries
 
+> **Note:** For new quickstart-free libraries managed with `librarian` (`add`,
+> `update`, `generate`, `tidy`), see the
+> [How-To Guide: Generated Code Maintenance](/doc/contributor/howto-guide-generated-code-maintenance.md).
+> Keep reading below for manual scaffold instructions used when expanding legacy
+> libraries with hand-maintained build files or quickstarts.
+
 This document describes the steps required to add a new library to
 `google-cloud-cpp`. It is intended for contributors, and assumes you are
 familiar with the existing libraries, the build systems used in those libraries,
