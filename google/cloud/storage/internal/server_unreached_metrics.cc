@@ -59,8 +59,9 @@ ServerUnreachedMetrics::ServerUnreachedMetrics(
   server_unreached_ = meter_->CreateUInt64Counter(
       ToNostd(kServerUnreachedMetric),
       "Number of failed attempts proven not to have reached Google Cloud "
-      "Storage (pre-response failures such as DNS, TLS, connection, or auth "
-      "errors; excludes ambiguous aborts like timeouts or cancellations).",
+      "Storage (responses lacking Cloud Storage server headers, or "
+      "pre-response failures such as DNS, TLS, connection, or auth errors; "
+      "excludes ambiguous aborts like timeouts or cancellations).",
       "{request}");
 }
 

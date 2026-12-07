@@ -63,12 +63,13 @@ class ServerUnreachedMetrics {
       opentelemetry::context::Context const& ctx) const;
 
   /// Records a failed HTTP attempt (`rpc.system.name = "http"`) that is
-  /// positively proven not to have reached Google Cloud Storage (no server
-  /// response headers were received and the failure is a proven pre-response
+  /// positively proven not to have reached Google Cloud Storage: either an
+  /// HTTP response arrived without Cloud Storage server headers (such as a
+  /// proxy 504 missing `X-GUploader-UploadID` and `X-Goog-Gfe-Service-Time`),
+  /// or no HTTP response was received and the failure is a proven pre-response
   /// error such as `DNS_FAILURE`, `TLS_FAILURE`, `CONNECTION_ERROR`, or
-  /// `AUTHENTICATION_ERROR`). Callers must not invoke this for ambiguous
-  /// client-side aborts such as `TIMEOUT`, `DEADLINE_EXCEEDED`, or
-  /// `CANCELLED`.
+  /// `AUTHENTICATION_ERROR`. Callers must not invoke this for ambiguous
+  /// client-side aborts such as `TIMEOUT`, `DEADLINE_EXCEEDED`, or `CANCELLED`.
   void RecordHttpServerUnreached(
       ServerUnreachedLabels const& labels,
       opentelemetry::context::Context const& ctx) const;
