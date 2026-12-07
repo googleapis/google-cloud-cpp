@@ -110,6 +110,43 @@ class AsyncTimerFuture : public AsyncGrpcOperation {
   grpc::Alarm alarm_;
 };
 
+/**
+ * Run a function whenever the operation is notified, regardless of `ok`.
+ *
+ * On a live queue, `Run()` notifies the operation when the alarm armed by
+ * `Set()` fires. On a shut-down queue, `StartOperation()` notifies it with
+ * `ok == false` without arming the alarm.
+ */
+class AsyncFunction : public AsyncGrpcOperation {
+ public:
+  explicit AsyncFunction(std::unique_ptr<RunAsyncBase> function)
+      : function_(std::move(function)) {}
+
+  void Set(grpc::CompletionQueue& cq, void* tag) {
+    alarm_.Set(&cq, std::chrono::system_clock::now(), tag);
+  }
+
+  // The function must run, so there is nothing to cancel. Leaving `alarm_`
+  // alone also ensures no other thread touches it while `Set()` runs;
+  // `grpc::Alarm` is not thread-safe.
+  void Cancel() override {}
+
+ private:
+  bool Notify(bool /*ok*/) override {
+    ScopedCallContext scope(call_context_);
+    // Move the function out before running it so it is destroyed on the thread
+    // that ran it (matching `RunAsync()`), even if the scheduling thread still
+    // holds a `shared_ptr` to `*this`.
+    std::unique_ptr<RunAsyncBase> function = std::move(function_);
+    function->exec();
+    return true;
+  }
+
+  std::unique_ptr<RunAsyncBase> function_;
+  CallContext call_context_;
+  grpc::Alarm alarm_;
+};
+
 }  // namespace
 
 // A helper class to wake up the asynchronous thread and drain the RunAsync()
@@ -250,6 +287,15 @@ void DefaultCompletionQueueImpl::RunAsync(
   std::unique_lock<std::mutex> lk(mu_);
   run_async_queue_.push_back(std::move(function));
   WakeUpRunAsyncThread(std::move(lk));
+}
+
+void DefaultCompletionQueueImpl::RunAsyncOrInline(
+    std::unique_ptr<internal::RunAsyncBase> function) {
+  // `op` owns `function` before the alarm is armed, so on a live queue it can
+  // only run from `Run()`, however fast the alarm fires. On a shut-down queue,
+  // `StartOperation()` notifies `op` inline without arming the alarm.
+  auto op = std::make_shared<AsyncFunction>(std::move(function));
+  StartOperation(op, [&](void* tag) { op->Set(*cq(), tag); });
 }
 
 void DefaultCompletionQueueImpl::StartOperation(

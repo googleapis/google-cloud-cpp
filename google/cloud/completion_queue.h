@@ -307,6 +307,29 @@ future<StatusOr<Response>> MakeUnaryRpcImpl(
   return op->GetFuture();
 }
 
+/**
+ * Run @p functor exactly once, even if @p cq is shut down.
+ *
+ * See `CompletionQueueImpl::RunAsyncOrInline()` for the thread that runs it.
+ *
+ * @tparam Functor the type of @p functor. It must satisfy
+ *     `std::is_invocable<Functor>`.
+ */
+template <typename Functor>
+void RunAsyncOrInline(CompletionQueue const& cq, Functor&& functor) {
+  class Wrapper : public RunAsyncBase {
+   public:
+    explicit Wrapper(Functor&& f) : fun_(std::forward<Functor>(f)) {}
+    ~Wrapper() override = default;
+    void exec() override { fun_(); }
+
+   private:
+    std::decay_t<Functor> fun_;
+  };
+  GetCompletionQueueImpl(cq)->RunAsyncOrInline(
+      std::make_unique<Wrapper>(std::forward<Functor>(functor)));
+}
+
 }  // namespace internal
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

@@ -21,6 +21,7 @@
 #include <deque>
 #include <memory>
 #include <thread>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -29,6 +30,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::testing::Contains;
+using ::testing::ElementsAre;
 using ::testing::Eq;
 
 TEST(RestCompletionQueueImplTest, TimerSmokeTest) {
@@ -204,6 +206,64 @@ TEST(RestCompletionQueueImplTest, RunAsyncSingleRunner) {
   t.join();
   EXPECT_THAT(impl->run_async_counter(), Eq(kIterations));
   EXPECT_THAT(threads_joined, Eq(kIterations));
+}
+
+/// @test Verify `RunAsyncOrInline()` on a live queue runs its function on the
+/// thread running the queue.
+TEST(RestCompletionQueueImplTest, RunAsyncOrInlineThread) {
+  CompletionQueue cq(std::make_shared<RestCompletionQueueImpl>());
+  std::thread runner([&cq] { cq.Run(); });
+
+  promise<std::thread::id> ran_on;
+  internal::RunAsyncOrInline(
+      cq, [&ran_on] { ran_on.set_value(std::this_thread::get_id()); });
+
+  EXPECT_THAT(ran_on.get_future().get(), Eq(runner.get_id()));
+  cq.Shutdown();
+  runner.join();
+}
+
+/// @test Verify `RunAsyncOrInline()` on a shut-down queue runs its function
+/// inside the call.
+TEST(RestCompletionQueueImplTest, RunAsyncOrInlineRunsInlineAfterShutdown) {
+  CompletionQueue cq(std::make_shared<RestCompletionQueueImpl>());
+  std::thread runner([&cq] { cq.Run(); });
+  cq.Shutdown();
+  runner.join();
+
+  std::vector<std::thread::id> ran_on;
+  internal::RunAsyncOrInline(
+      cq, [&ran_on] { ran_on.push_back(std::this_thread::get_id()); });
+  EXPECT_THAT(ran_on, ElementsAre(std::this_thread::get_id()));
+}
+
+/// @test Verify a function still pending when `Shutdown()` is called runs on
+/// the thread running the queue.
+TEST(RestCompletionQueueImplTest, RunAsyncOrInlineRunsPendingOnShutdown) {
+  CompletionQueue cq(std::make_shared<RestCompletionQueueImpl>());
+  std::thread runner([&cq] { cq.Run(); });
+  std::thread::id const runner_id = runner.get_id();
+
+  // Park the queue thread so the function scheduled below cannot run before
+  // `Shutdown()` is called.
+  promise<void> parked;
+  promise<void> release;
+  internal::RunAsyncOrInline(
+      cq, [&parked, released = release.get_future()]() mutable {
+        parked.set_value();
+        released.get();
+      });
+  parked.get_future().get();
+
+  // Written by the queue thread and read only after it exits.
+  std::vector<std::thread::id> ran_on;
+  internal::RunAsyncOrInline(
+      cq, [&ran_on] { ran_on.push_back(std::this_thread::get_id()); });
+  cq.Shutdown();
+  release.set_value();
+  runner.join();
+
+  EXPECT_THAT(ran_on, ElementsAre(runner_id));
 }
 
 }  // namespace

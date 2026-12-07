@@ -63,6 +63,21 @@ class CompletionQueueImpl {
   /// Enqueue a new asynchronous function.
   virtual void RunAsync(std::unique_ptr<RunAsyncBase> function) = 0;
 
+  /**
+   * Run @p function exactly once.
+   *
+   * While the queue is live, @p function runs on a thread running the queue,
+   * never inside this call. If `Shutdown()` is called before @p function runs,
+   * it still runs on a thread running the queue. Both cases require a thread to
+   * run the queue. If `Shutdown()` was already called, @p function runs inside
+   * this call, on the calling thread.
+   *
+   * Prefer `RunAsync()` unless @p function must run even if the queue shuts
+   * down, for example, because it satisfies a promise. Callers must not hold a
+   * lock that @p function acquires.
+   */
+  virtual void RunAsyncOrInline(std::unique_ptr<RunAsyncBase> function) = 0;
+
   /// Atomically add a new operation to the completion queue and start it.
   virtual void StartOperation(std::shared_ptr<AsyncGrpcOperation> op,
                               absl::FunctionRef<void(void*)> start) = 0;

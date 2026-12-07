@@ -44,6 +44,15 @@ void RestCompletionQueueImpl::RunAsync(
   impl_->RunAsync(std::move(function));
 }
 
+// `RestPureCompletionQueueImpl::RunAsync()` already satisfies the
+// `RunAsyncOrInline()` contract: `TimerQueue::Schedule(Functor&&)` attaches
+// the function before inserting the timer, runs it inline if the queue is
+// already shut down, and drains pending timers on shutdown.
+void RestCompletionQueueImpl::RunAsyncOrInline(
+    std::unique_ptr<internal::RunAsyncBase> function) {
+  impl_->RunAsync(std::move(function));
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal
 }  // namespace cloud
