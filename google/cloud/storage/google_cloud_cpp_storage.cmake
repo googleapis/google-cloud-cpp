@@ -67,6 +67,8 @@ add_library(
     idempotency_policy.cc
     idempotency_policy.h
     include_folders_as_prefixes.h
+    internal/attempt_metrics.cc
+    internal/attempt_metrics.h
     internal/base64.cc
     internal/base64.h
     internal/binary_data_as_debug_string.h
@@ -167,6 +169,8 @@ add_library(
     internal/patch_builder.h
     internal/patch_builder_details.cc
     internal/patch_builder_details.h
+    internal/payload_metrics.cc
+    internal/payload_metrics.h
     internal/policy_document_request.cc
     internal/policy_document_request.h
     internal/request_project_id.cc
@@ -366,6 +370,7 @@ if (BUILD_TESTING)
         testing/client_unit_test.h
         testing/constants.h
         testing/detect_sanitizers.h
+        testing/metrics_test_utils.h
         testing/mock_client.h
         testing/mock_generic_stub.h
         testing/mock_hash_function.h
@@ -436,6 +441,7 @@ if (BUILD_TESTING)
         hashing_options_test.cc
         hmac_key_metadata_test.cc
         idempotency_policy_test.cc
+        internal/attempt_metrics_test.cc
         internal/base64_test.cc
         internal/bucket_acl_requests_test.cc
         internal/bucket_metadata_cache_test.cc
@@ -480,6 +486,7 @@ if (BUILD_TESTING)
         internal/object_write_streambuf_test.cc
         internal/operation_metrics_test.cc
         internal/patch_builder_test.cc
+        internal/payload_metrics_test.cc
         internal/policy_document_request_test.cc
         internal/request_project_id_test.cc
         internal/rest/object_read_source_test.cc

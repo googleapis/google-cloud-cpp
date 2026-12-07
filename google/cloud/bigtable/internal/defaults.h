@@ -18,7 +18,11 @@
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/bigtable/version.h"
 #include "google/cloud/options.h"
+#ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
+#endif
 #include <chrono>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -28,13 +32,9 @@ namespace internal {
 
 int DefaultConnectionPoolSize();
 
-constexpr char const* DefaultDirectPathDataEndpoint() {
-  return "google-c2p:///bigtable.googleapis.com";
-}
+std::string DefaultDirectPathDataEndpoint(Options const& opts);
 
-constexpr char const* DefaultDirectPathAuthority() {
-  return "bigtable.googleapis.com";
-}
+std::string DefaultDirectPathAuthority(Options const& opts);
 
 constexpr experimental::DirectPathMode DefaultDirectPathMode() {
   return experimental::DirectPathMode::kDisabled;
@@ -58,9 +58,37 @@ DefaultDirectPathInitializationMode() {
 }
 
 /**
+ * Returns true if Direct Path is permitted by the environment and @p options.
+ *
+ * Direct Path is only supported in the Google Default Universe
+ * (`"googleapis.com"`). Returns false when `UniverseDomainOption` or
+ * `GOOGLE_CLOUD_UNIVERSE_DOMAIN` specifies a non-default universe domain, when
+ * `BIGTABLE_EMULATOR_HOST` is set, or when a custom `EndpointOption` or
+ * `DataEndpointOption` is configured.
+ */
+bool IsDirectPathAllowed(Options const& options);
+
+/**
  * Returns true if Direct Path is enabled for Bigtable.
+ *
+ * Returns false whenever `IsDirectPathAllowed(options)` is false.
  */
 bool IsDirectPath(Options const& options);
+
+/**
+ * Returns a copy of @p opts configured for DirectPath data connections,
+ * respecting `UniverseDomainOption`, `GOOGLE_CLOUD_UNIVERSE_DOMAIN`, and any
+ * explicit `AuthorityOption`.
+ */
+Options MakeDirectPathOptions(Options opts);
+
+/**
+ * Returns a copy of @p opts configured for CloudPath data connections,
+ * respecting `UniverseDomainOption`, `GOOGLE_CLOUD_UNIVERSE_DOMAIN`,
+ * `BIGTABLE_EMULATOR_HOST`, and any explicit non-DirectPath `EndpointOption`,
+ * `DataEndpointOption`, or `AuthorityOption`.
+ */
+Options MakeCloudPathOptions(Options opts);
 
 /**
  * Returns an `Options` with the appropriate defaults for Bigtable.
@@ -84,7 +112,19 @@ Options DefaultInstanceAdminOptions(Options opts);
 Options DefaultTableAdminOptions(Options opts);
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-Options MetricsExporterConnectionOptions(Options options);
+/// How Cloud Monitoring metrics export should be configured for a Bigtable
+/// client.
+using ::google::cloud::otel_internal::MetricsExportMode;
+
+/**
+ * Determines the `MetricsExportMode` for the resolved Bigtable @p options.
+ *
+ * Delegates endpoint-vs-universe and credential validation to
+ * `otel_internal::DetectMetricsExportMode()`.
+ */
+MetricsExportMode DetectMetricsExportMode(Options const& options);
+
+Options MetricsExporterConnectionOptions(Options const& options);
 #endif
 
 }  // namespace internal

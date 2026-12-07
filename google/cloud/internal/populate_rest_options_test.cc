@@ -88,6 +88,7 @@ TEST(PopulateRestOptions, CustomCredentials) {
 
 TEST(PopulateRestOptions, LongrunningEndpointOption) {
   using ::google::cloud::rest_internal::LongrunningEndpointOption;
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
   Options options = PopulateRestOptions(Options{});
   EXPECT_THAT(options.get<LongrunningEndpointOption>(),
@@ -114,6 +115,11 @@ TEST(PopulateRestOptions, LongrunningEndpointOption) {
           .set<UniverseDomainOption>("my-ud.net"));
   EXPECT_THAT(options.get<LongrunningEndpointOption>(),
               Eq("https://foo.googleapis.com"));
+
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+  options = PopulateRestOptions(Options{});
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://longrunning.env-ud.net"));
 }
 
 TEST(PopulateRestOptions, TracingOptions) {

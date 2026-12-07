@@ -115,6 +115,10 @@ class ExternalAccountCredentials : public oauth2_internal::Credentials {
   StatusOr<AccessToken> GetToken(
       std::chrono::system_clock::time_point tp) override;
 
+  StatusOr<std::string> universe_domain() const override {
+    return info_.universe_domain;
+  }
+
   StatusOr<std::string> universe_domain(Options const&) const override {
     return info_.universe_domain;
   }

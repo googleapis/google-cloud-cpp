@@ -13,9 +13,11 @@
 // limitations under the License.
 
 #include "google/cloud/internal/http_header.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/strip.h"
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -64,6 +66,9 @@ HttpHeader::operator std::string() const {
 std::string HttpHeader::DebugString() const {
   if (name_.empty()) return {};
   if (values_.empty()) return absl::StrCat(name_.name(), ":");
+  if (IsCensoredHeader(name_.name())) {
+    return absl::StrCat(name_.name(), ": [censored]");
+  }
   return absl::StrCat(
       name_.name(), ": ",
       absl::StrJoin(values_, ",", [](std::string* out, std::string const& v) {
@@ -82,6 +87,14 @@ HttpHeader& HttpHeader::MergeHeader(HttpHeader&& other) {
   values_.insert(values_.end(), std::make_move_iterator(other.values_.begin()),
                  std::make_move_iterator(other.values_.end()));
   return *this;
+}
+
+bool IsCensoredHeader(std::string_view name) {
+  std::string_view constexpr kEncryptionKeyHeader = "x-goog-encryption-key";
+  std::string_view constexpr kCopySourceEncryptionKeyHeader =
+      "x-goog-copy-source-encryption-key";
+  return absl::EqualsIgnoreCase(name, kEncryptionKeyHeader) ||
+         absl::EqualsIgnoreCase(name, kCopySourceEncryptionKeyHeader);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

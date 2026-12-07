@@ -15,18 +15,18 @@
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 #include "google/cloud/storage/internal/grpc/metrics_exporter_options.h"
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
 #include "google/cloud/opentelemetry/monitoring_exporter.h"
 #include "google/cloud/storage/internal/metrics_constants.h"
-#include "google/cloud/common_options.h"
 #include "google/cloud/internal/invocation_id_generator.h"
-#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
 #include "google/api/monitored_resource.pb.h"
 #include <opentelemetry/semconv/incubating/cloud_attributes.h>
 #include <opentelemetry/semconv/incubating/host_attributes.h>
 #include <algorithm>
+#include <string>
 #include <string_view>
-#include <type_traits>
+#include <utility>
 #include <variant>
 
 namespace google {
@@ -100,26 +100,11 @@ Options MetricsExporterOptions(
 }
 
 Options MetricsExporterConnectionOptions(Options const& options) {
-  auto result = Options{};
-  auto ep_canonical = std::string{"storage.googleapis.com"};
-  auto ep_private = std::string{"private.googleapis.com"};
-  auto ep_restricted = std::string{"restricted.googleapis.com"};
-  if (options.has<internal::UniverseDomainOption>()) {
-    auto const& ud = options.get<internal::UniverseDomainOption>();
-    result.set<internal::UniverseDomainOption>(ud);
-    ep_canonical = std::string{"storage."} + ud;
-    ep_private = std::string{"private."} + ud;
-    ep_restricted = std::string{"restricted."} + ud;
-  }
-  if (!options.has<EndpointOption>()) return result;
-  auto const& ep = options.get<EndpointOption>();
-  auto matches = [&ep](auto const& candidate) {
-    return ep == candidate || ep == (std::string{"google-c2p:///"} + candidate);
-  };
-  if (matches(ep_canonical)) return result;
-  if (matches(ep_private)) result.set<EndpointOption>(ep_private);
-  if (matches(ep_restricted)) result.set<EndpointOption>(ep_restricted);
-  return result;
+  return otel_internal::MetricsExporterConnectionOptions(options);
+}
+
+MetricsExportMode DetectMetricsExportMode(Options const& options) {
+  return otel_internal::DetectMetricsExportMode(options);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

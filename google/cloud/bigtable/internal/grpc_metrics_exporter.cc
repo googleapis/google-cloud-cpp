@@ -407,12 +407,14 @@ GrpcMetricsPluginConfig MakeGrpcMetricsPluginConfig(
 }
 
 void EnableGrpcMetrics(
+    opentelemetry::sdk::resource::Resource const& detected_resource,
     std::shared_ptr<monitoring_v3::MetricServiceConnection> const& conn,
     Options const& options, std::string const& client_uid) {
   auto const& authority = options.get<AuthorityOption>();
   if (!GrpcMetricsExporterRegistry::Singleton().Register(authority)) return;
 
-  auto config = MakeGrpcMetricsPluginConfig(conn, options, client_uid);
+  auto config =
+      MakeGrpcMetricsPluginConfig(detected_resource, conn, options, client_uid);
   auto status =
       grpc::OpenTelemetryPluginBuilder()
           .SetMeterProvider(config.meter_provider)

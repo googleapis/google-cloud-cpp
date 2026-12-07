@@ -17,6 +17,7 @@
 
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
+#include "google/cloud/storage/internal/grpc/metrics_exporter_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/project.h"
 #include "google/cloud/version.h"
@@ -46,9 +47,27 @@ struct ExporterConfig {
 /// Returns true if any gRPC or OpenTelemetry storage metrics option is enabled.
 bool AnyMetricsEnabled(Options const& options);
 
+/**
+ * Returns the exporter configuration for the resolved @p options, or
+ * `std::nullopt` when metrics export is disabled or no monitoring project can
+ * be determined.
+ *
+ * Uses the host @p resource for the monitoring project and resource labels only
+ * when `DetectMetricsExportMode()` returns
+ * `MetricsExportMode::kWithHostResource`.
+ */
 std::optional<ExporterConfig> MakeMeterProviderConfig(
     opentelemetry::sdk::resource::Resource const& resource,
     Options const& options);
+
+/**
+ * Overload of `MakeMeterProviderConfig` that accepts a precomputed
+ * `MetricsExportMode` so callers that already inspected @p options do not call
+ * `DetectMetricsExportMode()` a second time.
+ */
+std::optional<ExporterConfig> MakeMeterProviderConfig(
+    opentelemetry::sdk::resource::Resource const& resource,
+    Options const& options, MetricsExportMode mode);
 
 void EnableGrpcMetricsImpl(ExporterConfig config);
 
