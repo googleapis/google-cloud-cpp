@@ -16,6 +16,7 @@
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/version.h"
 #include <gmock/gmock.h>
+#include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 #include <opentelemetry/common/key_value_iterable_view.h>
 #include <opentelemetry/nostd/string_view.h>
@@ -211,6 +212,26 @@ TEST(MetricsAttributesHelperTest, MakeStorageMetricAttributesBaseAndExtra) {
   EXPECT_THAT(extra_captured.ints,
               ::testing::UnorderedElementsAre(
                   ::testing::Pair("http.response.status_code", 206)));
+}
+
+TEST(MetricsAttributesHelperTest, ExtractorsFailOnDuplicateKeys) {
+  std::array<MetricAttribute, 2> const dup_mixed{{
+      {"dup.key", ToNostd("first")},
+      {"dup.key", std::int64_t{42}},
+  }};
+  EXPECT_NONFATAL_FAILURE(
+      (void)storage::testing::ExtractMetricAttrs(
+          opentelemetry::common::MakeKeyValueIterableView(dup_mixed)),
+      "Duplicate attribute key: dup.key");
+
+  std::array<MetricAttribute, 2> const dup_strings{{
+      {"dup.str", ToNostd("first")},
+      {"dup.str", ToNostd("second")},
+  }};
+  EXPECT_NONFATAL_FAILURE(
+      (void)storage::testing::ExtractStringMetricAttrs(
+          opentelemetry::common::MakeKeyValueIterableView(dup_strings)),
+      "Duplicate attribute key: dup.str");
 }
 
 }  // namespace
