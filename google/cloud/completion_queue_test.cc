@@ -1054,8 +1054,9 @@ TEST(CompletionQueueTest, RunAsyncOrInlineRunsPendingOnShutdown) {
 /// another thread calls `Shutdown()` concurrently.
 TEST(CompletionQueueTest, RunAsyncOrInlineRacingShutdown) {
   int constexpr kIterations = 64;
-  // Increase the yield count before `Shutdown()` on each iteration to vary
-  // whether shutdown occurs before, during, or after `RunAsyncOrInline()`.
+  // With no delay, `Shutdown()` can take effect before `RunAsyncOrInline()`
+  // schedules the function. Delay it by more yields on each iteration so the
+  // iterations cover shutdown before, during, and after the call.
   int constexpr kYieldStep = 64;
   std::vector<int> run_counts(kIterations, 0);
   for (int i = 0; i != kIterations; ++i) {
@@ -1191,6 +1192,22 @@ TEST(CompletionQueueTest, RunAsyncOrInlineFakeRunsOnShutdown) {
   EXPECT_THAT(run_count, Eq(0));
 
   cq.Shutdown();
+  EXPECT_THAT(run_count, Eq(1));
+}
+
+/// @test Verify `CancelAll()` on a `FakeCompletionQueueImpl` does not drop a
+/// pending function scheduled with `RunAsyncOrInline()`.
+TEST(CompletionQueueTest, RunAsyncOrInlineFakeIgnoresCancelAll) {
+  auto fake = std::make_shared<FakeCompletionQueueImpl>();
+  CompletionQueue cq(fake);
+  int run_count = 0;
+  internal::RunAsyncOrInline(cq, [&run_count] { ++run_count; });
+
+  cq.CancelAll();
+  EXPECT_THAT(run_count, Eq(0));
+  EXPECT_THAT(fake->size(), Eq(1U));
+
+  fake->SimulateCompletion(/*ok=*/true);
   EXPECT_THAT(run_count, Eq(1));
 }
 
