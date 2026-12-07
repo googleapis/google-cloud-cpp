@@ -1002,9 +1002,11 @@ TEST_F(GoogleCredentialsTest,
   StatusOr<std::shared_ptr<Credentials>> creds =
       GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
   (void)std::remove(filename.c_str());
-  EXPECT_THAT(creds, StatusIs(StatusCode::kInvalidArgument,
-                              AllOf(HasSubstr("PKCS#12"),
-                                    HasSubstr("my-tpc-universe.com"))));
+  EXPECT_THAT(
+      creds,
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("PKCS#12"), HasSubstr("my-tpc-universe.com"),
+                     Not(HasSubstr("nor can be parsed as a PKCS#12 file")))));
 }
 
 TEST_F(GoogleCredentialsTest,
@@ -1018,10 +1020,41 @@ TEST_F(GoogleCredentialsTest,
   StatusOr<std::shared_ptr<Credentials>> creds = GoogleDefaultCredentials(
       Options{}.set<internal::UniverseDomainOption>("my-tpc-universe.com"),
       client_factory.AsStdFunction());
+  EXPECT_THAT(
+      creds,
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("PKCS#12"), HasSubstr("my-tpc-universe.com"),
+                     Not(HasSubstr("nor can be parsed as a PKCS#12 file")))));
+
+  StatusOr<std::shared_ptr<Credentials>> empty_ud_creds =
+      GoogleDefaultCredentials(
+          Options{}.set<internal::UniverseDomainOption>(""),
+          client_factory.AsStdFunction());
   (void)std::remove(filename.c_str());
-  EXPECT_THAT(creds, StatusIs(StatusCode::kInvalidArgument,
-                              AllOf(HasSubstr("PKCS#12"),
-                                    HasSubstr("my-tpc-universe.com"))));
+  EXPECT_THAT(
+      empty_ud_creds,
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("universe_domain option cannot be empty"),
+                     Not(HasSubstr("nor can be parsed as a PKCS#12 file")))));
+}
+
+TEST_F(GoogleCredentialsTest,
+       LoadInvalidFileInNonDefaultUniverseReportsParseError) {
+  std::string const filename = TempFileName();
+  std::ofstream(filename) << "not-a-valid-p12-or-json";
+  ScopedEnvironment const adc_env(GoogleAdcEnvVar(), filename.c_str());
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                 "my-tpc-universe.com");
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+  StatusOr<std::shared_ptr<Credentials>> creds =
+      GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
+  (void)std::remove(filename.c_str());
+  EXPECT_THAT(creds,
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("nor can be parsed as a PKCS#12 file"),
+                             Not(HasSubstr("non-default universe domain")))));
 }
 
 }  // namespace

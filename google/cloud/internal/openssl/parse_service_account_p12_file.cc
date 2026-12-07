@@ -16,7 +16,6 @@
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
-#include "absl/strings/str_cat.h"
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/pkcs12.h>
@@ -75,17 +74,8 @@ StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
                                                            &EVP_PKEY_free);
   std::unique_ptr<X509, decltype(&X509_free)> cert(cert_raw, &X509_free);
 
-  StatusOr<std::string> configured_ud =
-      ResolveConfiguredUniverseDomain(options);
-  if (!configured_ud) return std::move(configured_ud).status();
-  if (!IsGoogleDefaultUniverseDomain(*configured_ud)) {
-    return internal::InvalidArgumentError(
-        absl::StrCat("PKCS#12 (.p12) service account credentials (", source,
-                     ") are not supported for non-default universe domain (",
-                     *configured_ud,
-                     "). Use JSON service account credentials instead."),
-        GCP_ERROR_INFO());
-  }
+  Status ud_status = ValidateP12UniverseDomain(source, options);
+  if (!ud_status.ok()) return ud_status;
 
   if (pkey_raw == nullptr) {
     return internal::InvalidArgumentError(

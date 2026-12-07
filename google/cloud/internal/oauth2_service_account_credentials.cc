@@ -342,6 +342,11 @@ ServiceAccountCredentials::ServiceAccountCredentials(
 
 StatusOr<AccessToken> ServiceAccountCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
+  if (info_.universe_domain.has_value() && info_.universe_domain->empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain field in ServiceAccountCredentials cannot be empty",
+        GCP_ERROR_INFO());
+  }
   if (UseOAuth()) return GetTokenOAuth(tp);
   return GetTokenSelfSigned(tp);
 }
@@ -429,14 +434,10 @@ bool ServiceAccountCredentials::UseOAuth() {
 
 StatusOr<AccessToken> ServiceAccountCredentials::GetTokenOAuth(
     std::chrono::system_clock::time_point tp) const {
-  if (info_.universe_domain.has_value() &&
-      !IsGoogleDefaultUniverseDomain(*info_.universe_domain)) {
-    return internal::InvalidArgumentError(
-        absl::StrCat("OAuth2 token exchange is not supported for non-default "
-                     "universe domain (",
-                     *info_.universe_domain, ")"),
-        GCP_ERROR_INFO());
-  }
+  // GetToken() rejects an empty info_.universe_domain and UseOAuth() only
+  // routes here when info_.universe_domain is unset or GDU. Still validate
+  // the configured environment/option universe domain so OAuth2 token
+  // exchange fails closed in non-default universes.
   StatusOr<std::string> configured_ud =
       ResolveConfiguredUniverseDomain(options_);
   if (!configured_ud) return std::move(configured_ud).status();

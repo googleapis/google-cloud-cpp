@@ -47,6 +47,19 @@ bool IsGoogleDefaultUniverseDomain(std::string_view universe_domain);
 /// 3. `GoogleDefaultUniverseDomain()` (`"googleapis.com"`).
 StatusOr<std::string> ResolveConfiguredUniverseDomain(Options const& options);
 
+/// `ErrorInfo::reason()` set when a valid PKCS#12 key file is rejected due to
+/// the configured universe domain rather than failing to open or parse.
+inline constexpr std::string_view kP12UniverseDomainErrorReason =
+    "P12_UNIVERSE_DOMAIN_ERROR";
+
+/// Validates that the configured universe domain permits legacy PKCS#12
+/// (`.p12`) service account credentials (Google Default Universe only).
+/// Returns an `InvalidArgumentError` tagged with
+/// `kP12UniverseDomainErrorReason` if the configured universe domain is empty
+/// or non-default.
+Status ValidateP12UniverseDomain(std::string_view source,
+                                 Options const& options);
+
 /// Retrieves the value of "universe_domain" field from the json file, if it
 /// exists. If the "universe_domain" field does not exist, the GDU is assumed.
 /// If the "universe_domain" field exists, but is empty, an error is returned.

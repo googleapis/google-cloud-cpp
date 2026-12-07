@@ -1266,6 +1266,40 @@ TEST(ServiceAccountCredentialsTest,
                      HasSubstr(kUniverseDomain))));
 }
 
+TEST(ServiceAccountCredentialsTest, GetTokenOAuthRejectsEmptyTokenUri) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  MockHttpClientFactory mock_client_factory;
+  EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+  {
+    StatusOr<ServiceAccountCredentialsInfo> info =
+        ParseServiceAccountCredentials(MakeTestContents(), "test");
+    ASSERT_THAT(info, IsOk());
+    info->token_uri.clear();
+    ServiceAccountCredentials credentials(
+        *info, Options{}.set<DisableSelfSignedJWTOption>({}),
+        mock_client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("token_uri cannot be empty")));
+  }
+
+  {
+    StatusOr<ServiceAccountCredentialsInfo> info =
+        ParseServiceAccountCredentials(MakeTestContents(), "test");
+    ASSERT_THAT(info, IsOk());
+    ServiceAccountCredentials credentials(
+        *info,
+        Options{}
+            .set<DisableSelfSignedJWTOption>({})
+            .set<ServiceAccountCredentialsTokenUriOption>(""),
+        mock_client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("token_uri cannot be empty")));
+  }
+}
+
 TEST(ServiceAccountCredentialsTest, UniverseDomainAccessorEmptyFails) {
   StatusOr<ServiceAccountCredentialsInfo> info =
       ParseServiceAccountCredentials(MakeTestContents(), "test");
@@ -1277,6 +1311,11 @@ TEST(ServiceAccountCredentialsTest, UniverseDomainAccessorEmptyFails) {
       *info, Options{}, mock_http_client_factory.AsStdFunction());
   EXPECT_THAT(
       credentials.universe_domain(),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr("universe_domain field in ServiceAccountCredentials "
+                         "cannot be empty")));
+  EXPECT_THAT(
+      credentials.GetToken(std::chrono::system_clock::now()),
       StatusIs(StatusCode::kInvalidArgument,
                HasSubstr("universe_domain field in ServiceAccountCredentials "
                          "cannot be empty")));

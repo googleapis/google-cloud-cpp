@@ -264,17 +264,8 @@ StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
   auto certstore = OpenP12File(source);
   if (!certstore) return std::move(certstore).status();
 
-  StatusOr<std::string> configured_ud =
-      ResolveConfiguredUniverseDomain(options);
-  if (!configured_ud) return std::move(configured_ud).status();
-  if (!IsGoogleDefaultUniverseDomain(*configured_ud)) {
-    return InvalidArgumentError(
-        absl::StrCat("PKCS#12 (.p12) service account credentials (", source,
-                     ") are not supported for non-default universe domain (",
-                     *configured_ud,
-                     "). Use JSON service account credentials instead."),
-        GCP_ERROR_INFO());
-  }
+  Status ud_status = ValidateP12UniverseDomain(source, options);
+  if (!ud_status.ok()) return ud_status;
 
   // Get the certificate from the store.
   auto cert = GetCertificate(certstore->get(), source);

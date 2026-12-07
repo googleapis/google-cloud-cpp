@@ -17,6 +17,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
@@ -49,6 +50,28 @@ StatusOr<std::string> ResolveConfiguredUniverseDomain(Options const& options) {
     return ud;
   }
   return GoogleDefaultUniverseDomain();
+}
+
+Status ValidateP12UniverseDomain(std::string_view source,
+                                 Options const& options) {
+  StatusOr<std::string> configured_ud =
+      ResolveConfiguredUniverseDomain(options);
+  if (!configured_ud) {
+    return internal::InvalidArgumentError(
+        configured_ud.status().message(),
+        GCP_ERROR_INFO().WithReason(
+            std::string(kP12UniverseDomainErrorReason)));
+  }
+  if (!IsGoogleDefaultUniverseDomain(*configured_ud)) {
+    return internal::InvalidArgumentError(
+        absl::StrCat("PKCS#12 (.p12) service account credentials (", source,
+                     ") are not supported for non-default universe domain (",
+                     *configured_ud,
+                     "). Use JSON service account credentials instead."),
+        GCP_ERROR_INFO().WithReason(
+            std::string(kP12UniverseDomainErrorReason)));
+  }
+  return Status{};
 }
 
 StatusOr<std::string> GetUniverseDomainFromCredentialsJson(

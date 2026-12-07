@@ -26,9 +26,11 @@ namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::AllOf;
 using ::testing::Eq;
 using ::testing::HasSubstr;
 
@@ -75,6 +77,36 @@ TEST(ResolveConfiguredUniverseDomain, RejectsEmptyOption) {
                   Options{}.set<internal::UniverseDomainOption>("")),
               StatusIs(StatusCode::kInvalidArgument,
                        HasSubstr("universe_domain option cannot be empty")));
+}
+
+TEST(ValidateP12UniverseDomain, AllowsGduAndRejectsNonGduWithReason) {
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    EXPECT_THAT(ValidateP12UniverseDomain("key.p12", Options{}), IsOk());
+  }
+
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    Status const status = ValidateP12UniverseDomain(
+        "key.p12", Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+    EXPECT_THAT(status,
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("key.p12"),
+                               HasSubstr("my-ud.net"))));
+    EXPECT_THAT(status.error_info().reason(),
+                Eq(kP12UniverseDomainErrorReason));
+  }
+
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    Status const status = ValidateP12UniverseDomain(
+        "key.p12", Options{}.set<internal::UniverseDomainOption>(""));
+    EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument,
+                                 HasSubstr("universe_domain option cannot be "
+                                           "empty")));
+    EXPECT_THAT(status.error_info().reason(),
+                Eq(kP12UniverseDomainErrorReason));
+  }
 }
 
 TEST(GetUniverseDomainFromCredentialsJson, NoUniverseDomainField) {

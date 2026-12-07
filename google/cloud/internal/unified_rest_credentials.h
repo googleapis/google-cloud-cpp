@@ -39,6 +39,11 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
  * `google::cloud::oauth2_internal::Credentials` type, using @p options as a
  * fallback source of `internal::UniverseDomainOption` when unset on
  * @p credentials.
+ *
+ * Only `GoogleDefaultCredentialsConfig`, `ServiceAccountConfig`, and
+ * `ImpersonateServiceAccountConfig` inherit caller `UniverseDomainOption`;
+ * `AccessTokenConfig` intentionally does not because raw access tokens define
+ * their own universe domain.
  */
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials, Options const& options);
