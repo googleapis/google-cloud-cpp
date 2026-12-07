@@ -154,6 +154,11 @@ TEST(RestStubTest, MakeIamRestClientOptionsRetainsPresentEmptySet) {
   EXPECT_THAT(result.get<LoggingComponentsOption>(), IsEmpty());
 }
 
+TEST(RestStubTest, MakeIamRestClientOptionsLeavesUnsetLoggingComponentsAbsent) {
+  Options const result = RestStub::MakeIamRestClientOptions(Options{});
+  EXPECT_FALSE(result.has<LoggingComponentsOption>());
+}
+
 Options TestOptions() {
   return Options{}
       .set<UserAgentProductsOption>({"p1/v1", "p2/v2"})
@@ -909,7 +914,16 @@ TEST(RestStubTest, UpdateHmacKey) {
 
 TEST(RestStubTest, SignBlob) {
   auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Post(ExpectedContext(), _, ExpectedPayload()))
+  EXPECT_CALL(
+      *mock,
+      Post(AllOf(ExpectedContext(),
+                 ResultOf(
+                     "context leaves unset LoggingComponentsOption absent",
+                     [](RestContext& context) {
+                       return context.options().has<LoggingComponentsOption>();
+                     },
+                     Eq(false))),
+           _, ExpectedPayload()))
       .WillOnce(Return(PermanentError()));
   auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
   auto context = TestContext();

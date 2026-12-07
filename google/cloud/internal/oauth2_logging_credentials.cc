@@ -22,7 +22,6 @@ namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 LoggingCredentials::LoggingCredentials(std::string phase,
-                                       TracingOptions /*tracing_options*/,
                                        std::shared_ptr<Credentials> impl)
     : phase_(std::move(phase)), impl_(std::move(impl)) {}
 

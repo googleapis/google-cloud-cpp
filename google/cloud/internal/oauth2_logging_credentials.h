@@ -16,7 +16,6 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_OAUTH2_LOGGING_CREDENTIALS_H
 
 #include "google/cloud/internal/oauth2_credentials.h"
-#include "google/cloud/tracing_options.h"
 #include "google/cloud/version.h"
 #include <memory>
 #include <string>
@@ -43,8 +42,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  */
 class LoggingCredentials : public Credentials {
  public:
-  LoggingCredentials(std::string phase, TracingOptions tracing_options,
-                     std::shared_ptr<Credentials> impl);
+  LoggingCredentials(std::string phase, std::shared_ptr<Credentials> impl);
   ~LoggingCredentials() override;
 
   StatusOr<AccessToken> GetToken(
