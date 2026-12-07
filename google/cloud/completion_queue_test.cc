@@ -1119,23 +1119,49 @@ struct RunAsyncOrInlineTestOption {
   using Type = std::string;
 };
 
-/// @test Verify a function scheduled with `RunAsyncOrInline()` runs with the
-/// options that were in effect when it was scheduled.
+// Reports the `RunAsyncOrInlineTestOption` value in effect when the owning
+// function runs, and when it is destroyed.
+class OptionReporter {
+ public:
+  OptionReporter(promise<std::string> ran, promise<std::string> destroyed)
+      : ran_(std::move(ran)), destroyed_(std::move(destroyed)) {}
+  ~OptionReporter() { destroyed_.set_value(CurrentValue()); }
+
+  void ReportRun() { ran_.set_value(CurrentValue()); }
+
+ private:
+  static std::string CurrentValue() {
+    return internal::CurrentOptions().get<RunAsyncOrInlineTestOption>();
+  }
+
+  promise<std::string> ran_;
+  promise<std::string> destroyed_;
+};
+
+/// @test Verify a function scheduled with `RunAsyncOrInline()` runs, and is
+/// destroyed, with the options that were in effect when it was scheduled.
 TEST(CompletionQueueTest, RunAsyncOrInlineRestoresOptions) {
   CompletionQueue cq;
   std::thread runner([&cq] { cq.Run(); });
 
-  promise<std::string> option_value;
+  promise<std::string> ran_promise;
+  promise<std::string> destroyed_promise;
+  future<std::string> ran_with = ran_promise.get_future();
+  future<std::string> destroyed_with = destroyed_promise.get_future();
   {
     internal::OptionsSpan span(
         Options{}.set<RunAsyncOrInlineTestOption>("test-value"));
-    internal::RunAsyncOrInline(cq, [&option_value] {
-      option_value.set_value(
-          internal::CurrentOptions().get<RunAsyncOrInlineTestOption>());
-    });
+    internal::RunAsyncOrInline(
+        cq, [reporter = std::make_unique<OptionReporter>(
+                 std::move(ran_promise), std::move(destroyed_promise))] {
+          reporter->ReportRun();
+        });
   }
 
-  EXPECT_THAT(option_value.get_future().get(), Eq("test-value"));
+  EXPECT_THAT(ran_with.get(), Eq("test-value"));
+  // The function still sees these options when it is destroyed because it is
+  // destroyed right after it runs, before the options are reset.
+  EXPECT_THAT(destroyed_with.get(), Eq("test-value"));
   cq.Shutdown();
   runner.join();
 }
