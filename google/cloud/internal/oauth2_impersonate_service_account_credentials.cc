@@ -47,8 +47,8 @@ GenerateAccessTokenRequest MakeRequest(
 std::shared_ptr<MinimalIamCredentialsRest> MakeStub(
     google::cloud::internal::ImpersonateServiceAccountConfig const& config,
     HttpClientFactory client_factory) {
-  std::shared_ptr<Credentials> base =
-      rest_internal::MapCredentials(*config.base_credentials(), client_factory);
+  std::shared_ptr<Credentials> base = rest_internal::MapCredentials(
+      *config.base_credentials(), client_factory, config.options());
   return MakeMinimalIamCredentialsRestStub(std::move(base), config.options(),
                                            std::move(client_factory));
 }

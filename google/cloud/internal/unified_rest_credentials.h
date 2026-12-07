@@ -18,6 +18,7 @@
 #include "google/cloud/credentials.h"
 #include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/oauth2_http_client_factory.h"
+#include "google/cloud/options.h"
 #include "google/cloud/version.h"
 #include <memory>
 
@@ -34,13 +35,31 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials);
 
 /**
- * @copydoc MapCredentials(std::shared_ptr<google::cloud::Credentials> const&)
+ * Maps a GUAC `google::cloud::Credentials` type to its corresponding OAuth 2.0
+ * `google::cloud::oauth2_internal::Credentials` type, using @p options as a
+ * fallback source of `internal::UniverseDomainOption` when unset on
+ * @p credentials.
+ */
+std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
+    google::cloud::Credentials const& credentials, Options const& options);
+
+/**
+ * @copydoc MapCredentials(google::cloud::Credentials const&)
  *
  * This is used in tests, where the HTTP client needs to be mocked.
  */
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials,
     oauth2_internal::HttpClientFactory client_factory);
+
+/**
+ * @copydoc MapCredentials(google::cloud::Credentials const&, Options const&)
+ *
+ * This is used in tests, where the HTTP client needs to be mocked.
+ */
+std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
+    google::cloud::Credentials const& credentials,
+    oauth2_internal::HttpClientFactory client_factory, Options const& options);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal

@@ -43,6 +43,7 @@ namespace {
 using ::google::cloud::MakeAccessTokenCredentials;
 using ::google::cloud::MakeApiKeyCredentials;
 using ::google::cloud::MakeGoogleDefaultCredentials;
+using ::google::cloud::MakeImpersonateServiceAccountCredentials;
 using ::google::cloud::MakeInsecureCredentials;
 using ::google::cloud::MakeServiceAccountCredentials;
 using ::google::cloud::MakeServiceAccountCredentialsFromFile;
@@ -978,17 +979,29 @@ constexpr char kP12KeyFileBase64[] =
     "OI0wOTAhMAkGBSsOAwIaBQAEFMEt0/CjwC4mBiyxJIeQDpBjhY5cBBAFwvJBIrJb"
     "OHKtH9wCa2HvAgIIAA==";
 
-TEST(UnifiedRestCredentialsTest,
-     ServiceAccountP12FileRejectedInNonDefaultUniverse) {
-  std::string const filename = TempKeyFileName();
+struct ScopedTempFile {
+  std::string path;
+  ~ScopedTempFile() {
+    if (!path.empty()) (void)std::remove(path.c_str());
+  }
+};
+
+ScopedTempFile WriteTempP12File() {
+  ScopedTempFile file{TempKeyFileName()};
   StatusOr<std::vector<std::uint8_t>> bytes =
       internal::Base64DecodeToBytes(kP12KeyFileBase64);
-  ASSERT_THAT(bytes, IsOk());
-  {
-    std::ofstream ofs(filename, std::ios::binary);
+  EXPECT_THAT(bytes, IsOk());
+  if (bytes) {
+    std::ofstream ofs(file.path, std::ios::binary);
     ofs.write(reinterpret_cast<char const*>(bytes->data()),
               static_cast<std::streamsize>(bytes->size()));
   }
+  return file;
+}
+
+TEST(UnifiedRestCredentialsTest,
+     ServiceAccountP12FileRejectedInNonDefaultUniverse) {
+  ScopedTempFile const p12_file = WriteTempP12File();
 
   MockClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).Times(0);
@@ -996,7 +1009,7 @@ TEST(UnifiedRestCredentialsTest,
   {
     ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-ud.net");
     std::shared_ptr<Credentials> creds =
-        MakeServiceAccountCredentialsFromFile(filename);
+        MakeServiceAccountCredentialsFromFile(p12_file.path);
     std::shared_ptr<oauth2_internal::Credentials> mapped =
         MapCredentials(*creds, client_factory.AsStdFunction());
     EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
@@ -1007,15 +1020,200 @@ TEST(UnifiedRestCredentialsTest,
   {
     ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
     std::shared_ptr<Credentials> creds = MakeServiceAccountCredentialsFromFile(
-        filename, Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+        p12_file.path,
+        Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
     std::shared_ptr<oauth2_internal::Credentials> mapped =
         MapCredentials(*creds, client_factory.AsStdFunction());
     EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
                 StatusIs(StatusCode::kInvalidArgument,
                          AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
   }
+}
 
-  (void)std::remove(filename.c_str());
+TEST(UnifiedRestCredentialsTest,
+     ServiceAccountP12FileRejectedWithCallerUniverseDomainOption) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedTempFile const p12_file = WriteTempP12File();
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  // Caller-level non-default UniverseDomainOption is forwarded when unset on
+  // the credential.
+  {
+    std::shared_ptr<Credentials> creds =
+        MakeServiceAccountCredentialsFromFile(p12_file.path);
+    std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+        *creds, client_factory.AsStdFunction(),
+        Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+    EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+  }
+
+  // Empty caller UniverseDomainOption fails closed.
+  {
+    std::shared_ptr<Credentials> creds =
+        MakeServiceAccountCredentialsFromFile(p12_file.path);
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(*creds, client_factory.AsStdFunction(),
+                       Options{}.set<internal::UniverseDomainOption>(""));
+    EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+  }
+
+  // Explicit credential-level UniverseDomainOption takes precedence over
+  // caller-level UniverseDomainOption.
+  {
+    std::shared_ptr<Credentials> creds = MakeServiceAccountCredentialsFromFile(
+        p12_file.path,
+        Options{}.set<internal::UniverseDomainOption>("cred-ud.net"));
+    std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+        *creds, client_factory.AsStdFunction(),
+        Options{}.set<internal::UniverseDomainOption>("client-ud.net"));
+    EXPECT_THAT(
+        mapped->GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("PKCS#12"), HasSubstr("cred-ud.net"))));
+  }
+}
+
+TEST(UnifiedRestCredentialsTest,
+     GoogleDefaultCredentialsP12RejectedWithCallerUniverseDomainOption) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedTempFile const p12_file = WriteTempP12File();
+  ScopedEnvironment const adc_env(oauth2_internal::GoogleAdcEnvVar(),
+                                  p12_file.path);
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  std::shared_ptr<Credentials> creds = MakeGoogleDefaultCredentials();
+  std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+      *creds, client_factory.AsStdFunction(),
+      Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+}
+
+TEST(UnifiedRestCredentialsTest,
+     ServiceAccountOAuthRejectedWithCallerUniverseDomainOption) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  nlohmann::json const contents = MakeServiceAccountContents();
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  std::shared_ptr<Credentials> creds = MakeServiceAccountCredentials(
+      contents.dump(),
+      Options{}.set<oauth2_internal::DisableSelfSignedJWTOption>({}));
+  std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+      *creds, client_factory.AsStdFunction(),
+      Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(
+      mapped->GetToken(std::chrono::system_clock::now()),
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("OAuth2 token exchange is not supported"),
+                     HasSubstr("my-ud.net"))));
+}
+
+TEST(UnifiedRestCredentialsTest,
+     ImpersonateServiceAccountForwardsUniverseDomainToBaseP12) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedTempFile const p12_file = WriteTempP12File();
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  // Parent impersonation UniverseDomainOption forwards to base P12 credential.
+  {
+    std::shared_ptr<Credentials> base =
+        MakeServiceAccountCredentialsFromFile(p12_file.path);
+    std::shared_ptr<Credentials> impersonated =
+        MakeImpersonateServiceAccountCredentials(
+            std::move(base), "target@invalid-test-only.iam.gserviceaccount.com",
+            Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(*impersonated, client_factory.AsStdFunction());
+    EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+  }
+
+  // Caller UniverseDomainOption forwards through impersonation to base P12.
+  {
+    std::shared_ptr<Credentials> base =
+        MakeServiceAccountCredentialsFromFile(p12_file.path);
+    std::shared_ptr<Credentials> impersonated =
+        MakeImpersonateServiceAccountCredentials(
+            std::move(base),
+            "target@invalid-test-only.iam.gserviceaccount.com");
+    std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+        *impersonated, client_factory.AsStdFunction(),
+        Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+    EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+  }
+
+  // Caller UniverseDomainOption forwards transitively through nested
+  // impersonation to base P12.
+  {
+    std::shared_ptr<Credentials> base =
+        MakeServiceAccountCredentialsFromFile(p12_file.path);
+    std::shared_ptr<Credentials> inner =
+        MakeImpersonateServiceAccountCredentials(
+            std::move(base), "inner@invalid-test-only.iam.gserviceaccount.com");
+    std::shared_ptr<Credentials> outer =
+        MakeImpersonateServiceAccountCredentials(
+            std::move(inner),
+            "outer@invalid-test-only.iam.gserviceaccount.com");
+    std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+        *outer, client_factory.AsStdFunction(),
+        Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+    EXPECT_THAT(mapped->GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+  }
+}
+
+TEST(UnifiedRestCredentialsTest,
+     AccessTokenCredentialsDoesNotInheritCallerUniverseDomain) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now() + std::chrono::hours(1);
+  std::shared_ptr<Credentials> creds =
+      MakeAccessTokenCredentials("token1", expiration);
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+      *creds, client_factory.AsStdFunction(),
+      Options{}.set<internal::UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(mapped->universe_domain(), IsOkAndHolds(Eq("googleapis.com")));
+}
+
+TEST(UnifiedRestCredentialsTest,
+     CallerNonUniverseDomainOptionsDoNotLeakIntoCredentials) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  nlohmann::json const contents = MakeServiceAccountContents();
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  std::shared_ptr<Credentials> creds =
+      MakeServiceAccountCredentials(contents.dump());
+  std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+      *creds, client_factory.AsStdFunction(),
+      Options{}.set<oauth2_internal::DisableSelfSignedJWTOption>({}));
+  // Self-signed JWT should still be used because DisableSelfSignedJWTOption
+  // on caller Options must not leak into credentials.
+  StatusOr<AccessToken> token =
+      mapped->GetToken(std::chrono::system_clock::now());
+  EXPECT_THAT(token, IsOk());
 }
 
 TEST(UnifiedRestCredentialsTest,

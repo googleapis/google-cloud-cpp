@@ -38,8 +38,10 @@ extend-exclude = [
     # look like words.
     "ci/etc/invalidated-keyfile.json",
     "google/cloud/internal/curl_rest_client_integration_test.cc",
+    "google/cloud/internal/curl_rest_client_test.cc",
     "google/cloud/internal/grpc_service_account_authentication_test.cc",
     "google/cloud/internal/oauth2_google_credentials_test.cc",
+    "google/cloud/internal/oauth2_impersonate_service_account_credentials_test.cc",
     "google/cloud/internal/oauth2_service_account_credentials_test.cc",
     "google/cloud/internal/rest_client_integration_test.cc",
     "google/cloud/internal/unified_grpc_credentials_test.cc",
