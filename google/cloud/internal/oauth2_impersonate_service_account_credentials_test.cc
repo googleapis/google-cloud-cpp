@@ -28,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -541,6 +542,9 @@ TEST(ImpersonateServiceAccountCredentialsTest,
       google::cloud::internal::DefaultPRNG(std::random_device{}());
   struct ScopedTempFile {
     std::string path;
+    explicit ScopedTempFile(std::string p) : path(std::move(p)) {}
+    ScopedTempFile(ScopedTempFile const&) = delete;
+    ScopedTempFile& operator=(ScopedTempFile const&) = delete;
     ~ScopedTempFile() {
       if (!path.empty()) (void)std::remove(path.c_str());
     }

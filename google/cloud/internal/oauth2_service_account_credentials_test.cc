@@ -36,6 +36,7 @@
 #include <fstream>
 #include <optional>
 #include <random>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -1037,6 +1038,19 @@ constexpr char kP12KeyFileBase64[] =
 
 struct ScopedTempFile {
   std::string path;
+
+  explicit ScopedTempFile(std::string p) : path(std::move(p)) {}
+  ScopedTempFile(ScopedTempFile&& other) noexcept
+      : path(std::exchange(other.path, {})) {}
+  ScopedTempFile& operator=(ScopedTempFile&& other) noexcept {
+    if (this != &other) {
+      if (!path.empty()) (void)std::remove(path.c_str());
+      path = std::exchange(other.path, {});
+    }
+    return *this;
+  }
+  ScopedTempFile(ScopedTempFile const&) = delete;
+  ScopedTempFile& operator=(ScopedTempFile const&) = delete;
   ~ScopedTempFile() {
     if (!path.empty()) (void)std::remove(path.c_str());
   }

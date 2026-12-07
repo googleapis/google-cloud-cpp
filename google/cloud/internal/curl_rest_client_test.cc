@@ -31,6 +31,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -100,6 +101,19 @@ constexpr char kP12KeyFileBase64[] =
 
 struct ScopedTempFile {
   std::string path;
+
+  explicit ScopedTempFile(std::string p) : path(std::move(p)) {}
+  ScopedTempFile(ScopedTempFile&& other) noexcept
+      : path(std::exchange(other.path, {})) {}
+  ScopedTempFile& operator=(ScopedTempFile&& other) noexcept {
+    if (this != &other) {
+      if (!path.empty()) (void)std::remove(path.c_str());
+      path = std::exchange(other.path, {});
+    }
+    return *this;
+  }
+  ScopedTempFile(ScopedTempFile const&) = delete;
+  ScopedTempFile& operator=(ScopedTempFile const&) = delete;
   ~ScopedTempFile() {
     if (!path.empty()) (void)std::remove(path.c_str());
   }
@@ -107,19 +121,19 @@ struct ScopedTempFile {
 
 ScopedTempFile WriteTempP12File() {
   static auto generator = internal::DefaultPRNG(std::random_device{}());
-  ScopedTempFile file{internal::PathAppend(
+  std::string filename = internal::PathAppend(
       ::testing::TempDir(),
       internal::Sample(generator, 16, "abcdefghijklmnopqrstuvwxyz0123456789") +
-          ".p12")};
+          ".p12");
   StatusOr<std::vector<std::uint8_t>> bytes =
       internal::Base64DecodeToBytes(kP12KeyFileBase64);
   EXPECT_THAT(bytes, IsOk());
   if (bytes) {
-    std::ofstream ofs(file.path, std::ios::binary);
+    std::ofstream ofs(filename, std::ios::binary);
     ofs.write(reinterpret_cast<char const*>(bytes->data()),
               static_cast<std::streamsize>(bytes->size()));
   }
-  return file;
+  return ScopedTempFile{std::move(filename)};
 }
 
 TEST(CurlRestClientStandaloneFunctions, HostHeader) {
