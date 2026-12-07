@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_anonymous_credentials.h"
+#include "google/cloud/internal/oauth2_universe_domain.h"
 
 namespace google {
 namespace cloud {
@@ -22,6 +23,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 StatusOr<AccessToken> AnonymousCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
   return AccessToken{std::string{}, tp};
+}
+
+StatusOr<std::string> AnonymousCredentials::universe_domain() const {
+  return GoogleDefaultUniverseDomain();
+}
+
+StatusOr<std::string> AnonymousCredentials::universe_domain(
+    Options const&) const {
+  return universe_domain();
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

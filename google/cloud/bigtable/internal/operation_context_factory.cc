@@ -190,14 +190,33 @@ MetricsOperationContextFactory::MetricsOperationContextFactory(
     std::string client_uid,
     std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
     std::shared_ptr<OperationContext::Clock> clock,
+    opentelemetry::sdk::resource::Resource const& detected_resource,
     Options options)  // NOLINT(performance-unnecessary-value-param)
     : client_uid_(std::move(client_uid)),
       clock_(std::move(clock)),
       client_resource_labels_(MakeClientResourceLabels(
           /*project_id=*/"", /*instance=*/"", /*app_profile=*/"", options,
-          client_uid_, otel::MakeResourceDetector()->Detect())) {
+          client_uid_, detected_resource)) {
   InitializeProvider(std::move(conn), std::move(options));
 }
+
+MetricsOperationContextFactory::MetricsOperationContextFactory(
+    std::string client_uid,
+    std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
+    opentelemetry::sdk::resource::Resource const& detected_resource,
+    Options options)
+    : MetricsOperationContextFactory(
+          std::move(client_uid), std::move(conn),
+          std::make_shared<OperationContext::Clock>(), detected_resource,
+          std::move(options)) {}
+
+MetricsOperationContextFactory::MetricsOperationContextFactory(
+    std::string client_uid,
+    std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
+    std::shared_ptr<OperationContext::Clock> clock, Options options)
+    : MetricsOperationContextFactory(
+          std::move(client_uid), std::move(conn), std::move(clock),
+          otel::MakeResourceDetector()->Detect(), std::move(options)) {}
 
 MetricsOperationContextFactory::MetricsOperationContextFactory(
     std::string client_uid,
@@ -205,7 +224,8 @@ MetricsOperationContextFactory::MetricsOperationContextFactory(
     Options options)
     : MetricsOperationContextFactory(
           std::move(client_uid), std::move(conn),
-          std::make_shared<OperationContext::Clock>(), std::move(options)) {}
+          std::make_shared<OperationContext::Clock>(),
+          otel::MakeResourceDetector()->Detect(), std::move(options)) {}
 
 MetricsOperationContextFactory::MetricsOperationContextFactory(
     std::string client_uid, std::shared_ptr<Metric const> const& metric)

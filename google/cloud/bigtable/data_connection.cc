@@ -37,8 +37,10 @@
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 #include "google/cloud/bigtable/internal/client_schema_metrics.h"
 #include "google/cloud/monitoring/v3/metric_connection.h"
+#include "google/cloud/opentelemetry/resource_detector.h"
 #include "google/cloud/internal/random.h"
 #include <opentelemetry/context/runtime_context.h>
+#include <opentelemetry/sdk/resource/resource.h>
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 #include <memory>
 #include <mutex>
@@ -71,22 +73,34 @@ MakeOperationContextFactory(
   (void)instances;
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
   if (options.get<bigtable::EnableMetricsOption>()) {
-    std::shared_ptr<monitoring_v3::MetricServiceConnection> const
-        metric_service_connection = monitoring_v3::MakeMetricServiceConnection(
-            bigtable::internal::MetricsExporterConnectionOptions(options));
-    auto gen = google::cloud::internal::MakeDefaultPRNG();
-    std::string client_uid = google::cloud::internal::Sample(
-        gen, 16, "abcdefghijklmnopqrstuvwxyz0123456789");
+    bigtable::internal::MetricsExportMode const mode =
+        bigtable::internal::DetectMetricsExportMode(options);
+    if (mode != bigtable::internal::MetricsExportMode::kDisabled) {
+      opentelemetry::sdk::resource::Resource const detected_resource =
+          mode == bigtable::internal::MetricsExportMode::kWithHostResource
+              ? otel::MakeResourceDetector()->Detect()
+              : opentelemetry::sdk::resource::Resource::GetEmpty();
+      std::shared_ptr<monitoring_v3::MetricServiceConnection> const
+          metric_service_connection =
+              monitoring_v3::MakeMetricServiceConnection(
+                  bigtable::internal::MetricsExporterConnectionOptions(
+                      options));
+      auto gen = google::cloud::internal::MakeDefaultPRNG();
+      std::string client_uid = google::cloud::internal::Sample(
+          gen, 16, "abcdefghijklmnopqrstuvwxyz0123456789");
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_GRPC_OTEL_METRICS
-    if (bigtable::internal::IsDirectPath(options) && !instances.empty() &&
-        options.get<bigtable::experimental::DirectPathMetricsModeOption>() ==
-            bigtable::experimental::DirectPathMetricsMode::kEnabled) {
-      bigtable_internal::EnableGrpcMetrics(metric_service_connection, options,
-                                           client_uid);
-    }
+      if (bigtable::internal::IsDirectPath(options) && !instances.empty() &&
+          options.get<bigtable::experimental::DirectPathMetricsModeOption>() ==
+              bigtable::experimental::DirectPathMetricsMode::kEnabled) {
+        bigtable_internal::EnableGrpcMetrics(
+            detected_resource, metric_service_connection, options, client_uid);
+      }
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_GRPC_OTEL_METRICS
-    return std::make_unique<bigtable_internal::MetricsOperationContextFactory>(
-        std::move(client_uid), std::move(metric_service_connection), options);
+      return std::make_unique<
+          bigtable_internal::MetricsOperationContextFactory>(
+          std::move(client_uid), std::move(metric_service_connection),
+          detected_resource, options);
+    }
   }
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
   return std::make_unique<bigtable_internal::SimpleOperationContextFactory>();

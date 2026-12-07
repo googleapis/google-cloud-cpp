@@ -768,9 +768,107 @@ TEST_F(GoogleCredentialsTest,
       GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
   (void)std::remove(filename.c_str());
   EXPECT_THAT(creds, StatusIs(StatusCode::kInvalidArgument,
+                              AllOf(HasSubstr("token_uri"),
+                                    HasSubstr("my-tpc-universe.com"))));
+}
+
+TEST_F(GoogleCredentialsTest,
+       TpcImpersonatedServiceAccountRejectsGduAuthorizedUserSource) {
+  nlohmann::json source = nlohmann::json::parse(kAuthorizedUserCredContents);
+  source["universe_domain"] = "googleapis.com";
+  nlohmann::json adc = nlohmann::json::object();
+  adc["type"] = "impersonated_service_account";
+  adc["universe_domain"] = "my-tpc-universe.com";
+  adc["service_account_impersonation_url"] =
+      "https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+      "serviceAccounts/"
+      "target@my-project.iam.gserviceaccount.com:generateAccessToken";
+  adc["source_credentials"] = std::move(source);
+  std::string const filename = TempFileName();
+  std::ofstream(filename) << adc.dump();
+  ScopedEnvironment const env(GoogleAdcEnvVar(), filename.c_str());
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+  StatusOr<std::shared_ptr<Credentials>> creds =
+      GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
+  (void)std::remove(filename.c_str());
+  EXPECT_THAT(creds, StatusIs(StatusCode::kInvalidArgument,
                               AllOf(HasSubstr("Universe domain mismatch"),
                                     HasSubstr("my-tpc-universe.com"),
                                     HasSubstr("googleapis.com"))));
+}
+
+TEST_F(GoogleCredentialsTest,
+       TpcImpersonatedServiceAccountWithAuthorizedUserSourceRoutesToTpc) {
+  nlohmann::json source = nlohmann::json::parse(kAuthorizedUserCredContents);
+  source["token_uri"] = "https://oauth2.my-tpc-universe.com/token";
+  nlohmann::json adc = nlohmann::json::object();
+  adc["type"] = "impersonated_service_account";
+  adc["universe_domain"] = "my-tpc-universe.com";
+  adc["service_account_impersonation_url"] =
+      "https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+      "serviceAccounts/"
+      "target@my-project.iam.gserviceaccount.com:generateAccessToken";
+  adc["source_credentials"] = std::move(source);
+  std::string const filename = TempFileName();
+  std::ofstream(filename) << adc.dump();
+  ScopedEnvironment const env(GoogleAdcEnvVar(), filename.c_str());
+
+  std::chrono::system_clock::time_point const now =
+      std::chrono::time_point_cast<std::chrono::seconds>(
+          std::chrono::system_clock::now());
+  std::chrono::system_clock::time_point const expire_time =
+      now + std::chrono::hours(1);
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call)
+      .WillOnce([](Options const&) {
+        auto client = std::make_unique<MockRestClient>();
+        using FormDataType = std::vector<std::pair<std::string, std::string>>;
+        EXPECT_CALL(*client, Post(_, _, A<FormDataType const&>()))
+            .WillOnce([](RestContext&, RestRequest const& request,
+                         FormDataType const&) {
+              EXPECT_THAT(request.path(),
+                          Eq("https://oauth2.my-tpc-universe.com/token"));
+              return MakeOkResponse(
+                  R"""({"access_token":"tpc-user-token","expires_in":3600,"token_type":"Bearer"})""");
+            });
+        return std::unique_ptr<rest_internal::RestClient>(std::move(client));
+      })
+      .WillOnce([expire_time](Options const&) {
+        auto client = std::make_unique<MockRestClient>();
+        EXPECT_CALL(*client,
+                    Post(_, _, A<std::vector<absl::Span<char const>> const&>()))
+            .WillOnce([expire_time](
+                          RestContext&, RestRequest const& request,
+                          std::vector<absl::Span<char const>> const&) {
+              EXPECT_THAT(
+                  request.path(),
+                  Eq("https://iamcredentials.my-tpc-universe.com/v1/projects/-/"
+                     "serviceAccounts/"
+                     "target@my-project.iam.gserviceaccount.com:"
+                     "generateAccessToken"));
+              EXPECT_THAT(request.GetHeader("authorization").values(),
+                          Contains(Eq("Bearer tpc-user-token")));
+              return MakeImpersonationTokenResponse("tpc-impersonated-token",
+                                                    expire_time);
+            });
+        return std::unique_ptr<rest_internal::RestClient>(std::move(client));
+      });
+
+  StatusOr<std::shared_ptr<Credentials>> creds =
+      GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
+  (void)std::remove(filename.c_str());
+  ASSERT_THAT(creds, IsOk());
+  EXPECT_THAT((*creds)->universe_domain(), IsOkAndHolds("my-tpc-universe.com"));
+  EXPECT_THAT((*creds)->universe_domain(Options{}),
+              IsOkAndHolds("my-tpc-universe.com"));
+
+  StatusOr<AccessToken> token = (*creds)->GetToken(now);
+  ASSERT_THAT(token, IsOk());
+  EXPECT_THAT(token->token, Eq("tpc-impersonated-token"));
+  EXPECT_THAT(token->expiration, Eq(expire_time));
 }
 
 TEST_F(GoogleCredentialsTest,
