@@ -293,6 +293,7 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
               ErrorCredentialsConfig{UnknownError(
                   "Cannot open credentials file " + *cfg.file_path(),
                   GCP_ERROR_INFO())});
+          return;
         }
         std::string contents(std::istreambuf_iterator<char>{is}, {});
         result = std::make_unique<GrpcServiceAccountAuthentication>(

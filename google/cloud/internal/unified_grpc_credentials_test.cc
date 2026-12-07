@@ -1174,6 +1174,20 @@ TEST(UnifiedGrpcCredentialsTest,
                        HasSubstr("Cannot open credentials file")));
 }
 
+TEST(UnifiedGrpcCredentialsTest, WithServiceAccountCredentialsMissingFile) {
+  CompletionQueue cq;
+  std::shared_ptr<Credentials> creds =
+      MakeServiceAccountCredentialsFromFile(CreateRandomFileName());
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*creds, cq);
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context),
+              StatusIs(StatusCode::kUnknown,
+                       HasSubstr("Cannot open credentials file")));
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

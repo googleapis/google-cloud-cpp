@@ -19,6 +19,8 @@
 #include "google/cloud/internal/grpc_async_access_token_cache.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/options.h"
+#include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <chrono>
 #include <memory>
@@ -31,6 +33,27 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 
 class MinimalIamCredentialsStub;
+
+/**
+ * Resolves the universe domain for gRPC credentials given fallback caller
+ * @p options.
+ *
+ * Inspects @p credentials (JSON `"universe_domain"` for service account,
+ * external account, and ADC files; credential `Options` for access token,
+ * compute engine, and impersonation credentials) and fails closed on
+ * unsupported credential types, malformed or empty `universe_domain` values, or
+ * mismatches across credentials, options, and `GOOGLE_CLOUD_UNIVERSE_DOMAIN`.
+ */
+StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
+    Credentials const& credentials, Options const& options);
+
+/**
+ * Computes the `Options` used for the internal IAM Credentials gRPC stub of
+ * `GrpcImpersonateServiceAccount`, resolving `EndpointOption` to
+ * `iamcredentials.<universe_domain>` from @p config and caller @p options.
+ */
+StatusOr<Options> MakeImpersonateIamCredentialsOptions(
+    ImpersonateServiceAccountConfig const& config, Options const& options);
 
 class GrpcImpersonateServiceAccount
     : public GrpcAuthenticationStrategy,
@@ -64,6 +87,7 @@ class GrpcImpersonateServiceAccount
     return shared_from_this();
   }
 
+  Status error_status_;
   std::shared_ptr<GrpcAsyncAccessTokenCache> cache_;
   std::mutex mu_;
   std::string access_token_;

@@ -16,13 +16,35 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_SERVICE_ENDPOINT_H
 
 #include "google/cloud/options.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
+
+/// Returns the value of the Google Default Universe (GDU), "googleapis.com".
+std::string GoogleDefaultUniverseDomain();
+
+/// Returns true if @p universe_domain matches the Google Default Universe
+/// (`googleapis.com`), ignoring ASCII case.
+bool IsGoogleDefaultUniverseDomain(std::string_view universe_domain);
+
+/**
+ * Resolves the configured universe domain from the
+ * `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable or `UniverseDomainOption`
+ * in @p options, defaulting to `GoogleDefaultUniverseDomain()`.
+ *
+ * Precedence:
+ * 1. A non-empty `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable.
+ * 2. `UniverseDomainOption` in @p options (returns an `InvalidArgumentError` if
+ *    present and empty).
+ * 3. `GoogleDefaultUniverseDomain()` (`"googleapis.com"`).
+ */
+StatusOr<std::string> ResolveConfiguredUniverseDomain(Options const& options);
 
 /**
  * Returns the default endpoint, respecting `GOOGLE_CLOUD_UNIVERSE_DOMAIN` and
