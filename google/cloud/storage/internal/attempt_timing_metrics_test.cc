@@ -85,6 +85,13 @@ MakeProvider(opentelemetry::nostd::shared_ptr<MockMeter> const& meter) {
       opentelemetry::metrics::MeterProvider>(provider);
 }
 
+void ExpectTraceMarker(opentelemetry::context::Context const& ctx) {
+  opentelemetry::context::ContextValue const val = ctx.GetValue("trace_marker");
+  auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
+  ASSERT_NE(marker, nullptr);
+  EXPECT_EQ(*marker, 42);
+}
+
 TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
   std::map<std::string, std::string> http_ttfb_attrs;
   std::map<std::string, std::string> grpc_ttfb_attrs;
@@ -92,16 +99,13 @@ TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
   EXPECT_CALL(*ttfb, Record(DoubleEq(0.125), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
                     opentelemetry::context::Context const& ctx) {
-        opentelemetry::context::ContextValue const val =
-            ctx.GetValue("trace_marker");
-        auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
-        ASSERT_NE(marker, nullptr);
-        EXPECT_EQ(*marker, 42);
+        ExpectTraceMarker(ctx);
         http_ttfb_attrs = ExtractStringAttrs(kv);
       });
   EXPECT_CALL(*ttfb, Record(DoubleEq(0.25), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
-                    opentelemetry::context::Context const&) {
+                    opentelemetry::context::Context const& ctx) {
+        ExpectTraceMarker(ctx);
         grpc_ttfb_attrs = ExtractStringAttrs(kv);
       });
 
@@ -110,11 +114,7 @@ TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
   EXPECT_CALL(*rpc, Record(DoubleEq(0.5), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
                     opentelemetry::context::Context const& ctx) {
-        opentelemetry::context::ContextValue const val =
-            ctx.GetValue("trace_marker");
-        auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
-        ASSERT_NE(marker, nullptr);
-        EXPECT_EQ(*marker, 42);
+        ExpectTraceMarker(ctx);
         rpc_attrs = ExtractStringAttrs(kv);
       });
 

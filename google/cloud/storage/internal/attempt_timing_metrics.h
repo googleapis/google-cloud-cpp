@@ -66,10 +66,12 @@ class AttemptTimingMetrics {
                       opentelemetry::context::Context const& ctx) const;
 
   /// Records client-observed TTFB for an HTTP attempt that received a server
-  /// response (not called for pre-response failures). For reads and metadata
-  /// requests, @p elapsed starts at attempt start and ends at the first
-  /// response byte; for writes, @p elapsed starts when the client finishes
-  /// sending the request and ends at the first response byte.
+  /// response (not called for pre-response failures). For reads, metadata
+  /// requests, and resumable session-initiation POSTs, @p elapsed starts at
+  /// attempt start and ends at the first response byte; for writes
+  /// (single-shot uploads and resumable upload data chunks), @p elapsed starts
+  /// when the client finishes sending the request and ends at the first
+  /// response byte.
   void RecordHttpTtfb(TtfbLabels const& labels,
                       std::chrono::steady_clock::duration elapsed,
                       opentelemetry::context::Context const& ctx) const;
