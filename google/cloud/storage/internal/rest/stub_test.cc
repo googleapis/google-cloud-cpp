@@ -1218,6 +1218,16 @@ INSTANTIATE_TEST_SUITE_P(
             "UnconfiguredEndpoint", Options{},
             "https://storage.googleapis.com/upload/storage/v1/b/bucket/o",
             "without a valid REST endpoint"},
+        RejectSessionUrlCase{
+            "UnsupportedSchemeEndpoint",
+            Options{}.set<RestEndpointOption>("ftp://localhost:9000"),
+            "http://localhost:9000/upload/storage/v1/b/bucket/o",
+            "without a valid REST endpoint"},
+        RejectSessionUrlCase{
+            "ProtocolRelativeEndpoint",
+            Options{}.set<RestEndpointOption>("//localhost:9000"),
+            "http://localhost:9000/upload/storage/v1/b/bucket/o",
+            "without a valid REST endpoint"},
         RejectSessionUrlCase{"RestrictedEndpointHttpScheme",
                              Options{}.set<RestEndpointOption>(
                                  "https://restricted.googleapis.com"),
@@ -1234,11 +1244,28 @@ INSTANTIATE_TEST_SUITE_P(
                 .set<AuthorityOption>("storage.example"),
             "http://storage.example/upload", "does not match"},
         RejectSessionUrlCase{
+            "HttpEndpointExplicitAuthorityHttpsScheme",
+            Options{}
+                .set<RestEndpointOption>("http://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "https://storage.example/upload/storage/v1/b/bucket/o",
+            "does not match"},
+        RejectSessionUrlCase{
             "ExplicitAuthorityDifferentHost",
             Options{}
                 .set<RestEndpointOption>("https://proxy.example")
                 .set<AuthorityOption>("storage.example"),
             "https://other.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "SchemelessRestEndpointRejectsHttps",
+            Options{}.set<RestEndpointOption>("localhost:9000"),
+            "https://localhost:9000/upload/storage/v1/b/bucket/o",
+            "does not match"},
+        RejectSessionUrlCase{
+            "SchemelessRestEndpointRejectsDifferentHost",
+            Options{}.set<RestEndpointOption>("localhost:9000"),
+            "http://other.example:9000/upload/storage/v1/b/bucket/o",
+            "does not match"},
         RejectSessionUrlCase{
             "CustomEndpointWithoutAuthorityDifferentHost",
             Options{}.set<RestEndpointOption>("https://storage.my-ud.net"),
@@ -1263,7 +1290,8 @@ TEST(RestStubTest, CreateResumableUploadRejectsMismatchedSessionUrlOrigin) {
       .WillOnce([] {
         return MakeLocationResponse(
             "http://storage.googleapis.com/upload/storage/v1/b/bucket/o");
-      });
+      })
+      .WillOnce([] { return MakeLocationResponse("https://:443/upload"); });
   Options const stub_options =
       Options{}.set<RestEndpointOption>("https://storage.googleapis.com");
   auto tested = std::make_unique<RestStub>(stub_options, mock, mock);
@@ -1271,11 +1299,18 @@ TEST(RestStubTest, CreateResumableUploadRejectsMismatchedSessionUrlOrigin) {
   EXPECT_THAT(
       tested->CreateResumableUpload(context, TestOptions(),
                                     ResumableUploadRequest("bucket", "object")),
-      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+      StatusIs(StatusCode::kUnknown, AllOf(HasSubstr("Location header"),
+                                           HasSubstr("does not match"))));
   EXPECT_THAT(
       tested->CreateResumableUpload(context, TestOptions(),
                                     ResumableUploadRequest("bucket", "object")),
-      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+      StatusIs(StatusCode::kUnknown, AllOf(HasSubstr("Location header"),
+                                           HasSubstr("does not match"))));
+  EXPECT_THAT(
+      tested->CreateResumableUpload(context, TestOptions(),
+                                    ResumableUploadRequest("bucket", "object")),
+      StatusIs(StatusCode::kUnknown,
+               AllOf(HasSubstr("Location header"), HasSubstr("malformed"))));
 }
 
 struct AcceptSessionUrlCase {
@@ -1375,6 +1410,16 @@ INSTANTIATE_TEST_SUITE_P(
                 .set<RestEndpointOption>("https://proxy.example")
                 .set<AuthorityOption>("storage.example"),
             "https://storage.example/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "HttpEndpointExplicitAuthorityOption",
+            Options{}
+                .set<RestEndpointOption>("http://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "http://storage.example/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "SchemelessRestEndpointDefaultsToHttp",
+            Options{}.set<RestEndpointOption>("localhost:9000"),
+            "http://localhost:9000/upload/storage/v1/b/bucket/o"},
         AcceptSessionUrlCase{
             "RelativeRootPath",
             Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
@@ -1511,6 +1556,38 @@ TEST(RestStubTest, EmulatorTakesPrecedenceOverTestbenchForUploadValidation) {
           context, TestOptions(),
           QueryResumableUploadRequest(
               "http://localhost:9100/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+}
+
+TEST(RestStubTest,
+     SchemelessEmulatorEndpointDefaultsToHttpForUploadValidation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "localhost:9000");
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com"), mock,
+      mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9000/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "https://localhost:9000/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "http://other.example:9000/upload/storage/v1/b/bucket/o")),
       StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
 }
 

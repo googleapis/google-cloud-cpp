@@ -243,6 +243,18 @@ std::optional<std::string> ParseOrigin(std::string_view url) {
                       host_port->port);
 }
 
+// Treats a non-empty endpoint without a scheme (e.g. "localhost:9000") as
+// http://, matching libcurl's default for scheme-less URLs.
+std::optional<std::string> ParseEndpointOrigin(std::string_view endpoint) {
+  if (endpoint.empty()) return std::nullopt;
+  std::size_t const scheme_sep = endpoint.find("://");
+  std::size_t const delim = endpoint.find_first_of("/?#");
+  if (scheme_sep != std::string_view::npos && scheme_sep < delim) {
+    return ParseOrigin(endpoint);
+  }
+  return ParseOrigin(absl::StrCat("http://", endpoint));
+}
+
 bool HasLineBreakOrNul(std::string_view url) {
   return std::any_of(url.begin(), url.end(), [](unsigned char ch) {
     return ch == '\r' || ch == '\n' || ch == '\0';
@@ -257,12 +269,9 @@ std::string EffectiveStorageAuthority(Options const& options) {
   return {};
 }
 
-}  // namespace
-
-std::vector<std::string> RestStub::ComputeAllowedUploadOrigins(
-    Options const& options) {
+std::vector<std::string> ComputeAllowedUploadOrigins(Options const& options) {
   std::optional<std::string> endpoint_origin =
-      ParseOrigin(RestEndpoint(options));
+      ParseEndpointOrigin(RestEndpoint(options));
   if (!endpoint_origin) return {};
 
   std::vector<std::string> origins;
@@ -280,6 +289,8 @@ std::vector<std::string> RestStub::ComputeAllowedUploadOrigins(
   }
   return origins;
 }
+
+}  // namespace
 
 // Validates that an absolute resumable upload session URL matches the
 // precomputed REST endpoint origin (or resolved storage authority with matching
@@ -935,7 +946,13 @@ StatusOr<CreateResumableUploadResponse> RestStub::CreateResumableUpload(
                                      {absl::MakeConstSpan(request_payload)}));
   if (!response.ok()) return response;
   Status valid = ValidateUploadSessionUrl(response->upload_id);
-  if (!valid.ok()) return valid;
+  if (!valid.ok()) {
+    return google::cloud::internal::UnknownError(
+        absl::StrCat(
+            "invalid Location header in CreateResumableUpload response: ",
+            valid.message()),
+        GCP_ERROR_INFO());
+  }
   return response;
 }
 

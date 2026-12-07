@@ -234,8 +234,6 @@ class RestStub : public storage_internal::GenericStub {
   std::vector<std::string> InspectStackStructure() const override;
 
  private:
-  static std::vector<std::string> ComputeAllowedUploadOrigins(
-      Options const& options);
   Status ValidateUploadSessionUrl(std::string_view upload_session_url) const;
 
   StatusOr<ObjectMetadata> InsertObjectMediaMultipart(
