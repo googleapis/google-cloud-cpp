@@ -316,6 +316,22 @@ TEST(MakeAuthOptions, WithLoggingComponents) {
               ElementsAre("logging_component"));
 }
 
+TEST(MakeAuthOptions, WithoutUniverseDomain) {
+  auto options = Options{}.set<EndpointOption>("endpoint_option");
+  Options auth_options = MakeAuthOptions(options);
+  EXPECT_FALSE(auth_options.has<EndpointOption>());
+  EXPECT_FALSE(auth_options.has<UniverseDomainOption>());
+}
+
+TEST(MakeAuthOptions, WithUniverseDomain) {
+  auto options = Options{}
+                     .set<EndpointOption>("endpoint_option")
+                     .set<UniverseDomainOption>("my-ud.net");
+  Options auth_options = MakeAuthOptions(options);
+  EXPECT_FALSE(auth_options.has<EndpointOption>());
+  EXPECT_THAT(auth_options.get<UniverseDomainOption>(), "my-ud.net");
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

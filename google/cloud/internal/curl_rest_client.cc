@@ -116,7 +116,8 @@ CurlRestClient::CurlRestClient(std::string endpoint_address,
       handle_factory_(std::move(factory)),
       options_(std::move(options)) {
   if (options_.has<UnifiedCredentialsOption>()) {
-    credentials_ = MapCredentials(*options_.get<UnifiedCredentialsOption>());
+    credentials_ =
+        MapCredentials(*options_.get<UnifiedCredentialsOption>(), options_);
   }
   auto pqc_curves = GetPqcEcCurves();
   if (pqc_curves.ok()) {
