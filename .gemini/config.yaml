@@ -5,10 +5,10 @@ have_fun: false
 memory_config:
   disabled: false
 code_review:
+  disable: true
   pull_request_opened:
     help: false
     summary: false
     code_review: false
     include_drafts: false
-ignore_patterns:
-  - "*"
+ignore_patterns: []
