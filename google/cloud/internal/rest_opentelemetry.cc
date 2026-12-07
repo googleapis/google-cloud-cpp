@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/rest_opentelemetry.h"
+#include "google/cloud/internal/http_header.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/internal/opentelemetry_semantic_convention_compatibility.h"
 #include "google/cloud/internal/rest_context.h"
@@ -89,6 +90,10 @@ opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> MakeSpanHttp(
     }
     if (absl::EqualsIgnoreCase(kv.first, "authorization")) {
       span->SetAttribute(name, kv.second.values().front().substr(0, 32));
+      continue;
+    }
+    if (IsCensoredHeader(kv.first.name())) {
+      span->SetAttribute(name, "[censored]");
       continue;
     }
     span->SetAttribute(name, kv.second.values().front());
