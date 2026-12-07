@@ -17,6 +17,7 @@
 """Automatically generated unit tests list - DO NOT EDIT."""
 
 opentelemetry_unit_tests = [
+    "internal/metrics_exporter_options_test.cc",
     "internal/monitored_resource_test.cc",
     "internal/monitoring_exporter_test.cc",
     "internal/recordable_test.cc",
