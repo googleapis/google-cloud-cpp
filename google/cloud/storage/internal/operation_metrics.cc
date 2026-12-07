@@ -13,15 +13,15 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/operation_metrics.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/metrics_constants.h"
 #include "google/cloud/version.h"
-#include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable_view.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/nostd/span.h>
-#include <opentelemetry/nostd/string_view.h>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -29,22 +29,6 @@ namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
-namespace {
-
-using Attr = std::pair<opentelemetry::nostd::string_view,
-                       opentelemetry::common::AttributeValue>;
-
-opentelemetry::nostd::string_view ToNostd(std::string_view sv) {
-  return opentelemetry::nostd::string_view(sv.data(), sv.size());
-}
-
-std::string SemanticVersionString() {
-  return std::to_string(google::cloud::version_major()) + "." +
-         std::to_string(google::cloud::version_minor()) + "." +
-         std::to_string(google::cloud::version_patch());
-}
-
-}  // namespace
 
 OperationMetrics::OperationMetrics(
     opentelemetry::nostd::shared_ptr<
@@ -72,21 +56,15 @@ void OperationMetrics::RecordOperation(
   if (!operations_ && !request_duration_) return;
   // `rpc.method` is placed last so `operations_` can exclude it via a prefix
   // span of size `attrs.size() - 1`.
-  std::array<Attr, 9> const attrs{{
-      {"gcp.client.version", ToNostd(client_version_)},
-      {"gcp.client.artifact",
-       opentelemetry::nostd::string_view("google-cloud-cpp")},
-      {"gcp.client.service", opentelemetry::nostd::string_view("storage")},
-      {"server.address", ToNostd(server_address_)},
-      {"rpc.system.name", ToNostd(rpc_system_)},
-      {"gcp.storage.operation", ToNostd(labels.operation)},
-      {"gcp.client.method", ToNostd(labels.client_method)},
-      {"error.type", ToNostd(labels.error_type)},
-      {"rpc.method", ToNostd(labels.rpc_method)},
-  }};
+  std::array<MetricAttribute, 9> const attrs = MakeStorageMetricAttributes(
+      client_version_, server_address_, rpc_system_,
+      MetricAttribute{"gcp.storage.operation", ToNostd(labels.operation)},
+      MetricAttribute{"gcp.client.method", ToNostd(labels.client_method)},
+      MetricAttribute{"error.type", ToNostd(labels.error_type)},
+      MetricAttribute{"rpc.method", ToNostd(labels.rpc_method)});
   if (operations_) {
-    opentelemetry::nostd::span<Attr const> const op_attrs(attrs.data(),
-                                                          attrs.size() - 1);
+    opentelemetry::nostd::span<MetricAttribute const> const op_attrs(
+        attrs.data(), attrs.size() - 1);
     operations_->Add(std::uint64_t{1},
                      opentelemetry::common::MakeKeyValueIterableView(op_attrs),
                      ctx);

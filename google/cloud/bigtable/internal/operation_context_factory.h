@@ -25,6 +25,7 @@
 #include "absl/base/call_once.h"
 #include <opentelemetry/sdk/metrics/export/periodic_exporting_metric_reader_factory.h>
 #include <opentelemetry/sdk/metrics/meter_provider_factory.h>
+#include <opentelemetry/sdk/resource/resource.h>
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 #include <memory>
 #include <string>
@@ -96,11 +97,24 @@ class MetricsOperationContextFactory : public OperationContextFactory {
       std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
       Options options = {});
 
+  MetricsOperationContextFactory(
+      std::string client_uid,
+      std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
+      opentelemetry::sdk::resource::Resource const& detected_resource,
+      Options options);
+
   // Used for injecting a MockMetricsServiceConnection for testing.
   MetricsOperationContextFactory(
       std::string client_uid,
       std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
       std::shared_ptr<OperationContext::Clock> clock, Options options = {});
+
+  MetricsOperationContextFactory(
+      std::string client_uid,
+      std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
+      std::shared_ptr<OperationContext::Clock> clock,
+      opentelemetry::sdk::resource::Resource const& detected_resource,
+      Options options);
 
   // This constructs an instance only suitable for testing. The provided metric
   // is copied into every RPC metric vector, preventing normal Metric

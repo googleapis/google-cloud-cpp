@@ -26,6 +26,9 @@
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/universe_domain_options.h"
+#ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
+#endif
 #include "absl/algorithm/container.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
@@ -422,6 +425,17 @@ Options DefaultDataOptions(Options opts) {
   if (!opts.has<EnableServerRetriesOption>()) {
     opts.set<EnableServerRetriesOption>(true);
   }
+  std::optional<std::string> const emulator = GetEnv("BIGTABLE_EMULATOR_HOST");
+  if (!opts.has<experimental::EnableClientConfigurationPollingOption>()) {
+    opts.set<experimental::EnableClientConfigurationPollingOption>(
+        !emulator.has_value());
+  }
+  if (!opts.has<UnifiedCredentialsOption>() &&
+      !opts.has<GrpcCredentialOption>()) {
+    opts.set<UnifiedCredentialsOption>(emulator.has_value()
+                                           ? MakeInsecureCredentials()
+                                           : MakeGoogleDefaultCredentials());
+  }
   opts = DefaultOptions(std::move(opts));
   if (!opts.has<AuthorityOption>()) {
     auto ep = google::cloud::internal::UniverseDomainEndpoint(
@@ -446,16 +460,37 @@ Options DefaultTableAdminOptions(Options opts) {
 }
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-Options MetricsExporterConnectionOptions(Options options) {
-  options.unset<EndpointOption>();
-  options.unset<AuthorityOption>();
-  auto collector = google::cloud::internal::GetEnv(
-      "GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR");
-  if (collector.has_value()) {
-    options.set<google::cloud::UnifiedCredentialsOption>(
-        google::cloud::MakeInsecureCredentials());
+namespace {
+
+Options ResolveMetricsEndpointOption(Options const& options) {
+  if (!options.has<EndpointOption>() &&
+      options.has<::google::cloud::bigtable_internal::DataEndpointOption>()) {
+    Options resolved = options;
+    resolved.set<EndpointOption>(
+        options.get<::google::cloud::bigtable_internal::DataEndpointOption>());
+    return resolved;
   }
   return options;
+}
+
+}  // namespace
+
+MetricsExportMode DetectMetricsExportMode(Options const& options) {
+  return otel_internal::DetectMetricsExportMode(
+      ResolveMetricsEndpointOption(options));
+}
+
+Options MetricsExporterConnectionOptions(Options const& options) {
+  Options result = otel_internal::MetricsExporterConnectionOptions(
+      ResolveMetricsEndpointOption(options));
+  std::optional<std::string> const collector = google::cloud::internal::GetEnv(
+      "GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR");
+  if (collector.has_value()) {
+    result.set<google::cloud::UnifiedCredentialsOption>(
+        google::cloud::MakeInsecureCredentials());
+    result.unset<google::cloud::GrpcCredentialOption>();
+  }
+  return result;
 }
 #endif
 

@@ -260,6 +260,7 @@ cc_library(
         ":google_cloud_cpp_common",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/functional:function_ref",
+        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
         "@curl",
         "@nlohmann_json//:json",
