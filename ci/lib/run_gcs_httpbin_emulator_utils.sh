@@ -56,7 +56,7 @@ start_emulator() {
   trap kill_emulator EXIT
 
   rm -f gcs_emulator.log
-  gunicorn --bind "0.0.0.0:${port}" \
+  gunicorn --bind "127.0.0.1:${port}" \
     --worker-class sync \
     --threads "$(nproc)" \
     --timeout 0 \
@@ -66,7 +66,7 @@ start_emulator() {
   EMULATOR_PID=$!
 
   local emulator_port=""
-  local -r listening_at='Listening at: http://0.0.0.0:\([1-9][0-9]*\)'
+  local -r listening_at='Listening at: http://127\.0\.0\.1:\([1-9][0-9]*\)'
   for _ in $(seq 1 8); do
     if [[ -r gcs_emulator.log ]]; then
       emulator_port=$(sed -n "s,^.*${listening_at}.*$,\1,p" gcs_emulator.log)
@@ -81,8 +81,8 @@ start_emulator() {
     exit 1
   fi
 
-  export HTTPBIN_ENDPOINT="http://localhost:${emulator_port}/httpbin"
-  export CLOUD_STORAGE_EMULATOR_ENDPOINT="http://localhost:${emulator_port}"
+  export HTTPBIN_ENDPOINT="http://127.0.0.1:${emulator_port}/httpbin"
+  export CLOUD_STORAGE_EMULATOR_ENDPOINT="http://127.0.0.1:${emulator_port}"
 
   connected=no
   if curl -s --retry 8 --retry-max-time 128 "${HTTPBIN_ENDPOINT}/get" >/dev/null 2>&1; then
@@ -102,7 +102,7 @@ start_emulator() {
 
   port="${2:-0}"
   local grpc_port=""
-  grpc_port=$(curl -s --retry 5 --retry-max-time 40 "http://localhost:${emulator_port}/start_grpc?port=${port}")
+  grpc_port=$(curl -s --retry 5 --retry-max-time 40 "http://127.0.0.1:${emulator_port}/start_grpc?port=${port}")
 
   if [ "${grpc_port}" -eq "${grpc_port}" ] 2>/dev/null; then
     io::log_green "Successfully connected to gRPC server at port ${grpc_port}"
@@ -112,7 +112,7 @@ start_emulator() {
     cat gcs_emulator.log
     exit 1
   fi
-  export CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT="localhost:${grpc_port}"
+  export CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT="127.0.0.1:${grpc_port}"
 }
 
 # Create the testbench resources used in integration tests
