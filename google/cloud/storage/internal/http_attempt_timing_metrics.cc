@@ -13,13 +13,12 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/metrics_constants.h"
 #include "google/cloud/version.h"
 #include "absl/strings/match.h"
-#include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable_view.h>
 #include <opentelemetry/context/context.h>
-#include <opentelemetry/nostd/string_view.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -33,19 +32,6 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
-
-using Attr = std::pair<opentelemetry::nostd::string_view,
-                       opentelemetry::common::AttributeValue>;
-
-opentelemetry::nostd::string_view ToNostd(std::string_view sv) {
-  return opentelemetry::nostd::string_view(sv.data(), sv.size());
-}
-
-std::string SemanticVersionString() {
-  return std::to_string(google::cloud::version_major()) + "." +
-         std::to_string(google::cloud::version_minor()) + "." +
-         std::to_string(google::cloud::version_patch());
-}
 
 double DurationToNonNegativeSeconds(
     std::chrono::steady_clock::duration elapsed) {
@@ -206,19 +192,13 @@ void HttpAttemptTimingMetrics::RecordHttpRequestDuration(
     std::chrono::steady_clock::duration elapsed,
     opentelemetry::context::Context const& ctx) const {
   if (!http_request_duration_) return;
-  std::array<Attr, 10> const attrs{{
-      {"gcp.client.version", ToNostd(client_version_)},
-      {"gcp.client.artifact",
-       opentelemetry::nostd::string_view("google-cloud-cpp")},
-      {"gcp.client.service", opentelemetry::nostd::string_view("storage")},
-      {"server.address", ToNostd(server_address_)},
-      {"rpc.system.name", opentelemetry::nostd::string_view("http")},
-      {"http.request.method", ToNostd(labels.request_method)},
-      {"url.template", ToNostd(labels.url_template)},
-      {"http.response.status_code", labels.http_status_code},
-      {"error.type", ToNostd(labels.error_type)},
-      {"network.path", ToNostd(labels.network_path)},
-  }};
+  auto const attrs = MakeStorageMetricAttributes(
+      client_version_, server_address_, "http",
+      MetricAttribute{"http.request.method", ToNostd(labels.request_method)},
+      MetricAttribute{"url.template", ToNostd(labels.url_template)},
+      MetricAttribute{"http.response.status_code", labels.http_status_code},
+      MetricAttribute{"error.type", ToNostd(labels.error_type)},
+      MetricAttribute{"network.path", ToNostd(labels.network_path)});
   http_request_duration_->Record(
       DurationToNonNegativeSeconds(elapsed),
       opentelemetry::common::MakeKeyValueIterableView(attrs), ctx);

@@ -13,11 +13,11 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/version.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/metrics/meter.h>
@@ -30,7 +30,6 @@
 #include <opentelemetry/version.h>
 #include <chrono>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <string>
 
@@ -40,6 +39,8 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::storage::testing::CapturedMetricAttrs;
+using ::google::cloud::storage::testing::ExtractMetricAttrs;
 using ::google::cloud::testing_util::MockHistogram;
 using ::google::cloud::testing_util::MockMeter;
 using ::google::cloud::testing_util::MockMeterProvider;
@@ -53,33 +54,6 @@ using ::testing::UnorderedElementsAre;
 
 using HistPtr =
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>;
-
-struct CapturedAttrs {
-  std::map<std::string, std::string> strings;
-  std::map<std::string, std::int64_t> ints;
-};
-
-CapturedAttrs ExtractAttrs(
-    opentelemetry::common::KeyValueIterable const& iterable) {
-  CapturedAttrs result;
-  iterable.ForEachKeyValue(
-      [&](opentelemetry::nostd::string_view key,
-          opentelemetry::common::AttributeValue value) noexcept {
-        std::string const k(key.data(), key.size());
-        if (auto const* sv =
-                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
-                    &value)) {
-          result.strings.emplace(k, std::string(sv->data(), sv->size()));
-        } else if (auto const* i64 =
-                       opentelemetry::nostd::get_if<std::int64_t>(&value)) {
-          result.ints.emplace(k, *i64);
-        } else {
-          ADD_FAILURE() << "Unexpected attribute type for key: " << k;
-        }
-        return true;
-      });
-  return result;
-}
 
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
 MakeProvider(opentelemetry::nostd::shared_ptr<MockMeter> const& meter) {
@@ -212,7 +186,7 @@ TEST(ComputeUrlTemplateTest, NormalizesJsonAndXmlPaths) {
 }
 
 TEST(HttpAttemptTimingMetricsTest, RecordsHttpRequestDurationWithAttributes) {
-  CapturedAttrs recorded;
+  CapturedMetricAttrs recorded;
   auto hist = std::make_unique<MockHistogram<double>>();
   EXPECT_CALL(*hist, Record(DoubleEq(0.375), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
@@ -222,10 +196,10 @@ TEST(HttpAttemptTimingMetricsTest, RecordsHttpRequestDurationWithAttributes) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        recorded = ExtractAttrs(kv);
+        recorded = ExtractMetricAttrs(kv);
       });
 
-  CapturedAttrs no_response;
+  CapturedMetricAttrs no_response;
   EXPECT_CALL(*hist, Record(DoubleEq(0.1), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
                     opentelemetry::context::Context const& ctx) {
@@ -234,7 +208,7 @@ TEST(HttpAttemptTimingMetricsTest, RecordsHttpRequestDurationWithAttributes) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        no_response = ExtractAttrs(kv);
+        no_response = ExtractMetricAttrs(kv);
       });
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
