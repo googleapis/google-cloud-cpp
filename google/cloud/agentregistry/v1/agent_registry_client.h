@@ -37,7 +37,7 @@ namespace agentregistry_v1 {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 ///
-/// Service for managing Agents, Endpoints, McpServers, Services, and Bindings.
+/// Service for managing Agent Registry resources.
 ///
 /// @par Equality
 ///
@@ -116,7 +116,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
-  /// [google.cloud.agentregistry.v1.ListAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L243}
+  /// [google.cloud.agentregistry.v1.ListAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L511}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Agent> ListAgents(
@@ -155,7 +155,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
-  /// [google.cloud.agentregistry.v1.ListAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L243}
+  /// [google.cloud.agentregistry.v1.ListAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L511}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Agent> ListAgents(
@@ -191,7 +191,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
-  /// [google.cloud.agentregistry.v1.SearchAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L276}
+  /// [google.cloud.agentregistry.v1.SearchAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L544}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Agent> SearchAgents(
@@ -230,7 +230,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
-  /// [google.cloud.agentregistry.v1.SearchAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L276}
+  /// [google.cloud.agentregistry.v1.SearchAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L544}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Agent> SearchAgents(
@@ -256,7 +256,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
-  /// [google.cloud.agentregistry.v1.GetAgentRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L351}
+  /// [google.cloud.agentregistry.v1.GetAgentRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L619}
   ///
   // clang-format on
   StatusOr<google::cloud::agentregistry::v1::Agent> GetAgent(
@@ -286,7 +286,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
-  /// [google.cloud.agentregistry.v1.GetAgentRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L351}
+  /// [google.cloud.agentregistry.v1.GetAgentRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L619}
   ///
   // clang-format on
   StatusOr<google::cloud::agentregistry::v1::Agent> GetAgent(
@@ -322,7 +322,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Endpoint]: @googleapis_reference_link{google/cloud/agentregistry/v1/endpoint.proto#L34}
-  /// [google.cloud.agentregistry.v1.ListEndpointsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L362}
+  /// [google.cloud.agentregistry.v1.ListEndpointsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L672}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Endpoint> ListEndpoints(
@@ -361,7 +361,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Endpoint]: @googleapis_reference_link{google/cloud/agentregistry/v1/endpoint.proto#L34}
-  /// [google.cloud.agentregistry.v1.ListEndpointsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L362}
+  /// [google.cloud.agentregistry.v1.ListEndpointsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L672}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Endpoint> ListEndpoints(
@@ -388,7 +388,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Endpoint]: @googleapis_reference_link{google/cloud/agentregistry/v1/endpoint.proto#L34}
-  /// [google.cloud.agentregistry.v1.GetEndpointRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L409}
+  /// [google.cloud.agentregistry.v1.GetEndpointRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L719}
   ///
   // clang-format on
   StatusOr<google::cloud::agentregistry::v1::Endpoint> GetEndpoint(
@@ -418,7 +418,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Endpoint]: @googleapis_reference_link{google/cloud/agentregistry/v1/endpoint.proto#L34}
-  /// [google.cloud.agentregistry.v1.GetEndpointRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L409}
+  /// [google.cloud.agentregistry.v1.GetEndpointRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L719}
   ///
   // clang-format on
   StatusOr<google::cloud::agentregistry::v1::Endpoint> GetEndpoint(
@@ -453,7 +453,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.ListMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L421}
+  /// [google.cloud.agentregistry.v1.ListMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L774}
   /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
   ///
   // clang-format on
@@ -492,7 +492,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.ListMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L421}
+  /// [google.cloud.agentregistry.v1.ListMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L774}
   /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
   ///
   // clang-format on
@@ -529,7 +529,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
-  /// [google.cloud.agentregistry.v1.SearchMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L455}
+  /// [google.cloud.agentregistry.v1.SearchMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L808}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::McpServer> SearchMcpServers(
@@ -568,7 +568,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
-  /// [google.cloud.agentregistry.v1.SearchMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L455}
+  /// [google.cloud.agentregistry.v1.SearchMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L808}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::McpServer> SearchMcpServers(
@@ -593,7 +593,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.GetMcpServerRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L527}
+  /// [google.cloud.agentregistry.v1.GetMcpServerRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L880}
   /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
   ///
   // clang-format on
@@ -623,7 +623,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.GetMcpServerRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L527}
+  /// [google.cloud.agentregistry.v1.GetMcpServerRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L880}
   /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
   ///
   // clang-format on
@@ -659,7 +659,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.ListServicesRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L538}
+  /// [google.cloud.agentregistry.v1.ListServicesRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L934}
   /// [google.cloud.agentregistry.v1.Service]: @googleapis_reference_link{google/cloud/agentregistry/v1/service.proto#L34}
   ///
   // clang-format on
@@ -698,7 +698,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.ListServicesRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L538}
+  /// [google.cloud.agentregistry.v1.ListServicesRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L934}
   /// [google.cloud.agentregistry.v1.Service]: @googleapis_reference_link{google/cloud/agentregistry/v1/service.proto#L34}
   ///
   // clang-format on
@@ -725,7 +725,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.GetServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L584}
+  /// [google.cloud.agentregistry.v1.GetServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L980}
   /// [google.cloud.agentregistry.v1.Service]: @googleapis_reference_link{google/cloud/agentregistry/v1/service.proto#L34}
   ///
   // clang-format on
@@ -755,7 +755,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.GetServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L584}
+  /// [google.cloud.agentregistry.v1.GetServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L980}
   /// [google.cloud.agentregistry.v1.Service]: @googleapis_reference_link{google/cloud/agentregistry/v1/service.proto#L34}
   ///
   // clang-format on
@@ -796,7 +796,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.CreateServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L596}
+  /// [google.cloud.agentregistry.v1.CreateServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L992}
   /// [google.cloud.agentregistry.v1.Service]: @googleapis_reference_link{google/cloud/agentregistry/v1/service.proto#L34}
   ///
   // clang-format on
@@ -851,7 +851,7 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.CreateServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L596}
+  /// [google.cloud.agentregistry.v1.CreateServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L992}
   /// [google.cloud.agentregistry.v1.Service]: @googleapis_reference_link{google/cloud/agentregistry/v1/service.proto#L34}
   ///
   // clang-format on
@@ -920,7 +920,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Service]: @googleapis_reference_link{google/cloud/agentregistry/v1/service.proto#L34}
-  /// [google.cloud.agentregistry.v1.UpdateServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L686}
+  /// [google.cloud.agentregistry.v1.UpdateServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1082}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::Service>> UpdateService(
@@ -973,7 +973,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Service]: @googleapis_reference_link{google/cloud/agentregistry/v1/service.proto#L34}
-  /// [google.cloud.agentregistry.v1.UpdateServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L686}
+  /// [google.cloud.agentregistry.v1.UpdateServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1082}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::Service>> UpdateService(
@@ -1034,8 +1034,8 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.DeleteServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L720}
-  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L750}
+  /// [google.cloud.agentregistry.v1.DeleteServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1116}
+  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1146}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
@@ -1085,8 +1085,8 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.DeleteServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L720}
-  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L750}
+  /// [google.cloud.agentregistry.v1.DeleteServiceRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1116}
+  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1146}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
@@ -1152,7 +1152,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.ListBindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L781}
+  /// [google.cloud.agentregistry.v1.ListBindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1177}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Binding> ListBindings(
@@ -1191,7 +1191,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.ListBindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L781}
+  /// [google.cloud.agentregistry.v1.ListBindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1177}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Binding> ListBindings(
@@ -1218,7 +1218,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.GetBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L821}
+  /// [google.cloud.agentregistry.v1.GetBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1217}
   ///
   // clang-format on
   StatusOr<google::cloud::agentregistry::v1::Binding> GetBinding(
@@ -1248,7 +1248,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.GetBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L821}
+  /// [google.cloud.agentregistry.v1.GetBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1217}
   ///
   // clang-format on
   StatusOr<google::cloud::agentregistry::v1::Binding> GetBinding(
@@ -1289,7 +1289,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.CreateBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L833}
+  /// [google.cloud.agentregistry.v1.CreateBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1229}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::Binding>> CreateBinding(
@@ -1344,7 +1344,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.CreateBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L833}
+  /// [google.cloud.agentregistry.v1.CreateBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1229}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::Binding>> CreateBinding(
@@ -1411,7 +1411,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.UpdateBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L874}
+  /// [google.cloud.agentregistry.v1.UpdateBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1270}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::Binding>> UpdateBinding(
@@ -1464,7 +1464,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.UpdateBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L874}
+  /// [google.cloud.agentregistry.v1.UpdateBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1270}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::Binding>> UpdateBinding(
@@ -1525,8 +1525,8 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.DeleteBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L907}
-  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L750}
+  /// [google.cloud.agentregistry.v1.DeleteBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1303}
+  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1146}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
@@ -1576,8 +1576,8 @@ class AgentRegistryClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.agentregistry.v1.DeleteBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L907}
-  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L750}
+  /// [google.cloud.agentregistry.v1.DeleteBindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1303}
+  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1146}
   ///
   // clang-format on
   future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
@@ -1643,7 +1643,7 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.FetchAvailableBindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L637}
+  /// [google.cloud.agentregistry.v1.FetchAvailableBindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1033}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Binding> FetchAvailableBindings(
@@ -1682,12 +1682,1932 @@ class AgentRegistryClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.agentregistry.v1.Binding]: @googleapis_reference_link{google/cloud/agentregistry/v1/binding.proto#L32}
-  /// [google.cloud.agentregistry.v1.FetchAvailableBindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L637}
+  /// [google.cloud.agentregistry.v1.FetchAvailableBindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1033}
   ///
   // clang-format on
   StreamRange<google::cloud::agentregistry::v1::Binding> FetchAvailableBindings(
       google::cloud::agentregistry::v1::FetchAvailableBindingsRequest request,
       Options opts = {});
+
+  // clang-format off
+  ///
+  /// =========================================================================
+  /// # Skills Collection APIs
+  ///
+  /// Creates a Skill resource container, optionally publishing the initial
+  /// SkillRevision inline in a single, atomic CRUD roundtrip.
+  ///
+  /// @param parent  Required. The project and location location to bootstrap.
+  /// @param skill  Required. Skill container body config.
+  /// @param skill_id  Required. Custom, user-defined unique container identifier.
+  ///  Must be unique within the parent project and location.
+  ///  This value should be 4-64 characters, and valid characters
+  ///  are `/[a-z][0-9]-/`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.Skill] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.CreateSkillRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1336}
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::Skill>> CreateSkill(
+      std::string const& parent,
+      google::cloud::agentregistry::v1::Skill const& skill,
+      std::string const& skill_id, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateSkill
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> CreateSkill(
+      NoAwaitTag, std::string const& parent,
+      google::cloud::agentregistry::v1::Skill const& skill,
+      std::string const& skill_id, Options opts = {});
+
+  // clang-format off
+  ///
+  /// =========================================================================
+  /// # Skills Collection APIs
+  ///
+  /// Creates a Skill resource container, optionally publishing the initial
+  /// SkillRevision inline in a single, atomic CRUD roundtrip.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.CreateSkillRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.Skill] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.CreateSkillRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1336}
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::Skill>> CreateSkill(
+      google::cloud::agentregistry::v1::CreateSkillRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateSkill
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> CreateSkill(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::CreateSkillRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateSkill
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::Skill>> CreateSkill(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Fetches the active configuration and metadata of a Skill.
+  ///
+  /// @param name  Required. Target resource container name.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Skill])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetSkillRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1362}
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Skill> GetSkill(
+      std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Fetches the active configuration and metadata of a Skill.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetSkillRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Skill])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetSkillRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1362}
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Skill> GetSkill(
+      google::cloud::agentregistry::v1::GetSkillRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates Skill metadata or overrides active pointers/state using REST
+  /// standard PATCH.
+  ///
+  /// @param skill  Required. Mutable Skill container config fields to write.
+  /// @param update_mask  Optional. Standard update target mask mapping relative fields.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.Skill] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  /// [google.cloud.agentregistry.v1.UpdateSkillRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1373}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::Skill>> UpdateSkill(
+      google::cloud::agentregistry::v1::Skill const& skill,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateSkill
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateSkill(
+      NoAwaitTag, google::cloud::agentregistry::v1::Skill const& skill,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates Skill metadata or overrides active pointers/state using REST
+  /// standard PATCH.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.UpdateSkillRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.Skill] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  /// [google.cloud.agentregistry.v1.UpdateSkillRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1373}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::Skill>> UpdateSkill(
+      google::cloud::agentregistry::v1::UpdateSkillRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateSkill
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateSkill(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::UpdateSkillRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateSkill
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::Skill>> UpdateSkill(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Deletes a Skill container along with all its revisions.
+  ///
+  /// @param name  Required. Target Skill container name to remove.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.OperationMetadata] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.DeleteSkillRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1389}
+  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1146}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkill(std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteSkill
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> DeleteSkill(NoAwaitTag,
+                                                       std::string const& name,
+                                                       Options opts = {});
+
+  // clang-format off
+  ///
+  /// Deletes a Skill container along with all its revisions.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.DeleteSkillRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.OperationMetadata] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.DeleteSkillRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1389}
+  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1146}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkill(
+      google::cloud::agentregistry::v1::DeleteSkillRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteSkill
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> DeleteSkill(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::DeleteSkillRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteSkill
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkill(google::longrunning::Operation const& operation,
+              Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists logical Skills available in a project.
+  ///
+  /// @param parent  Required. Parent value for ListSkillsRequest
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Skill], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.ListSkillsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1411}
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Skill> ListSkills(
+      std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists logical Skills available in a project.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.ListSkillsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Skill], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.ListSkillsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1411}
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Skill> ListSkills(
+      google::cloud::agentregistry::v1::ListSkillsRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Custom deep-search method to filter by frontmatter or query SKILL.md text
+  /// blobs.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.SearchSkillsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Skill], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.SearchSkillsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1464}
+  /// [google.cloud.agentregistry.v1.Skill]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L34}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Skill> SearchSkills(
+      google::cloud::agentregistry::v1::SearchSkillsRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Creates a new immutable revision and triggers validation pipelines.
+  ///
+  /// @param parent  Required. Parent logical container name.
+  /// @param skill_revision  Required. Immutable SkillRevision snapshot definition schema.
+  /// @param skill_revision_id  Optional. Custom, user-defined unique revision identifier.
+  ///  Format: 4-63 characters, matching regex `^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.SkillRevision] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.CreateSkillRevisionRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1555}
+  /// [google.cloud.agentregistry.v1.SkillRevision]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L240}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+  CreateSkillRevision(
+      std::string const& parent,
+      google::cloud::agentregistry::v1::SkillRevision const& skill_revision,
+      std::string const& skill_revision_id, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateSkillRevision
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> CreateSkillRevision(
+      NoAwaitTag, std::string const& parent,
+      google::cloud::agentregistry::v1::SkillRevision const& skill_revision,
+      std::string const& skill_revision_id, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Creates a new immutable revision and triggers validation pipelines.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.CreateSkillRevisionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.SkillRevision] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.CreateSkillRevisionRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1555}
+  /// [google.cloud.agentregistry.v1.SkillRevision]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L240}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+  CreateSkillRevision(
+      google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateSkillRevision
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> CreateSkillRevision(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateSkillRevision
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+  CreateSkillRevision(google::longrunning::Operation const& operation,
+                      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single immutable Revision.
+  ///
+  /// @param name  Required. Target revision name.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.SkillRevision])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetSkillRevisionRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1579}
+  /// [google.cloud.agentregistry.v1.SkillRevision]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L240}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::SkillRevision> GetSkillRevision(
+      std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single immutable Revision.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetSkillRevisionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.SkillRevision])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetSkillRevisionRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1579}
+  /// [google.cloud.agentregistry.v1.SkillRevision]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L240}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::SkillRevision> GetSkillRevision(
+      google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Deletes a specific revision (restricted to admins to purge accidentally
+  /// committed secrets).
+  ///
+  /// @param name  Required. Target revision name to remove.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.OperationMetadata] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.DeleteSkillRevisionRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1590}
+  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1146}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkillRevision(std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteSkillRevision
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> DeleteSkillRevision(
+      NoAwaitTag, std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Deletes a specific revision (restricted to admins to purge accidentally
+  /// committed secrets).
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.DeleteSkillRevisionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.OperationMetadata] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.DeleteSkillRevisionRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1590}
+  /// [google.cloud.agentregistry.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1146}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkillRevision(
+      google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteSkillRevision
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> DeleteSkillRevision(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteSkillRevision
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkillRevision(google::longrunning::Operation const& operation,
+                      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists all revisions belonging to a parent Skill.
+  ///
+  /// @param parent  Required. Parent logical container name to query.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.SkillRevision], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.ListSkillRevisionsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1607}
+  /// [google.cloud.agentregistry.v1.SkillRevision]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L240}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::SkillRevision>
+  ListSkillRevisions(std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists all revisions belonging to a parent Skill.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.ListSkillRevisionsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.SkillRevision], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.ListSkillRevisionsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1607}
+  /// [google.cloud.agentregistry.v1.SkillRevision]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L240}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::SkillRevision>
+  ListSkillRevisions(
+      google::cloud::agentregistry::v1::ListSkillRevisionsRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Fetches details of a specific Publisher.
+  ///
+  /// @param name  Required. Target publisher resource name.
+  ///  Format: `projects/{project}/locations/{location}/publishers/{publisher}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Publisher])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetPublisherRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1633}
+  /// [google.cloud.agentregistry.v1.Publisher]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L382}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Publisher> GetPublisher(
+      std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Fetches details of a specific Publisher.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetPublisherRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Publisher])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetPublisherRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1633}
+  /// [google.cloud.agentregistry.v1.Publisher]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L382}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Publisher> GetPublisher(
+      google::cloud::agentregistry::v1::GetPublisherRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists all Publishers in a location.
+  ///
+  /// @param parent  Required. Parent location to query.
+  ///  Format: `projects/{project}/locations/{location}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Publisher], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.ListPublishersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1645}
+  /// [google.cloud.agentregistry.v1.Publisher]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L382}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Publisher> ListPublishers(
+      std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists all Publishers in a location.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.ListPublishersRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Publisher], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.ListPublishersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1645}
+  /// [google.cloud.agentregistry.v1.Publisher]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill.proto#L382}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Publisher> ListPublishers(
+      google::cloud::agentregistry::v1::ListPublishersRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single AI Application.
+  ///
+  /// @param name  Required. Target AI Application resource name.
+  ///  Format:
+  ///  `projects/{project}/locations/{location}/aiApplications/{ai_application}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.AiApplication])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.AiApplication]: @googleapis_reference_link{google/cloud/agentregistry/v1/ai_application.proto#L35}
+  /// [google.cloud.agentregistry.v1.GetAiApplicationRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1672}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::AiApplication> GetAiApplication(
+      std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single AI Application.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetAiApplicationRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.AiApplication])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.AiApplication]: @googleapis_reference_link{google/cloud/agentregistry/v1/ai_application.proto#L35}
+  /// [google.cloud.agentregistry.v1.GetAiApplicationRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1672}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::AiApplication> GetAiApplication(
+      google::cloud::agentregistry::v1::GetAiApplicationRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists AI Applications in a given project and location.
+  ///
+  /// @param parent  Required. Parent project and location to query.
+  ///  Format: `projects/{project}/locations/{location}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.AiApplication], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.AiApplication]: @googleapis_reference_link{google/cloud/agentregistry/v1/ai_application.proto#L35}
+  /// [google.cloud.agentregistry.v1.ListAiApplicationsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1685}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::AiApplication>
+  ListAiApplications(std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists AI Applications in a given project and location.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.ListAiApplicationsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.AiApplication], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.AiApplication]: @googleapis_reference_link{google/cloud/agentregistry/v1/ai_application.proto#L35}
+  /// [google.cloud.agentregistry.v1.ListAiApplicationsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1685}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::AiApplication>
+  ListAiApplications(
+      google::cloud::agentregistry::v1::ListAiApplicationsRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single Agent under an AI Application.
+  ///
+  /// @param name  Required. Name of the resource.
+  ///  Format:
+  ///  `projects/{project}/locations/{location}/aiApplications/{ai_application}/agents/{agent}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Agent])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
+  /// [google.cloud.agentregistry.v1.GetAiApplicationAgentRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L630}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Agent> GetAiApplicationAgent(
+      std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single Agent under an AI Application.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetAiApplicationAgentRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Agent])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
+  /// [google.cloud.agentregistry.v1.GetAiApplicationAgentRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L630}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Agent> GetAiApplicationAgent(
+      google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists Agents under an AI Application.
+  ///
+  /// @param parent  Required. Parent value (AI Application) for ListAiApplicationAgentsRequest.
+  ///  Format:
+  ///  `projects/{project}/locations/{location}/aiApplications/{ai_application}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Agent], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
+  /// [google.cloud.agentregistry.v1.ListAiApplicationAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L643}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Agent> ListAiApplicationAgents(
+      std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists Agents under an AI Application.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.ListAiApplicationAgentsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Agent], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Agent]: @googleapis_reference_link{google/cloud/agentregistry/v1/agent.proto#L36}
+  /// [google.cloud.agentregistry.v1.ListAiApplicationAgentsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L643}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Agent> ListAiApplicationAgents(
+      google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single McpServer under an AI Application.
+  ///
+  /// @param name  Required. Name of the resource.
+  ///  Format:
+  ///  `projects/{project}/locations/{location}/aiApplications/{ai_application}/mcpServers/{mcp_server}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.McpServer])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetAiApplicationMcpServerRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L891}
+  /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::McpServer>
+  GetAiApplicationMcpServer(std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single McpServer under an AI Application.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetAiApplicationMcpServerRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.McpServer])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetAiApplicationMcpServerRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L891}
+  /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::McpServer>
+  GetAiApplicationMcpServer(
+      google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists McpServers under an AI Application.
+  ///
+  /// @param parent  Required. Parent value (AI Application) for
+  ///  ListAiApplicationMcpServersRequest.
+  ///  Format:
+  ///  `projects/{project}/locations/{location}/aiApplications/{ai_application}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.McpServer], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.ListAiApplicationMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L904}
+  /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::McpServer>
+  ListAiApplicationMcpServers(std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists McpServers under an AI Application.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.ListAiApplicationMcpServersRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.McpServer], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.ListAiApplicationMcpServersRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L904}
+  /// [google.cloud.agentregistry.v1.McpServer]: @googleapis_reference_link{google/cloud/agentregistry/v1/mcp_server.proto#L34}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::McpServer>
+  ListAiApplicationMcpServers(
+      google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single Finding.
+  ///
+  /// @param name  Required. The name of the Finding to retrieve.
+  ///  Format: `projects/{project}/locations/{location}/findings/{finding}`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Finding])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Finding]: @googleapis_reference_link{google/cloud/agentregistry/v1/finding.proto#L52}
+  /// [google.cloud.agentregistry.v1.GetFindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1757}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Finding> GetFinding(
+      std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single Finding.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetFindingRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Finding])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Finding]: @googleapis_reference_link{google/cloud/agentregistry/v1/finding.proto#L52}
+  /// [google.cloud.agentregistry.v1.GetFindingRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1757}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Finding> GetFinding(
+      google::cloud::agentregistry::v1::GetFindingRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists Findings in a given project and location.
+  ///
+  /// @param parent  Required. Parent value for ListFindingsRequest. Format:
+  ///  `projects/{project}/locations/{location}`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Finding], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Finding]: @googleapis_reference_link{google/cloud/agentregistry/v1/finding.proto#L52}
+  /// [google.cloud.agentregistry.v1.ListFindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1723}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Finding> ListFindings(
+      std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists Findings in a given project and location.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.ListFindingsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Finding], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Finding]: @googleapis_reference_link{google/cloud/agentregistry/v1/finding.proto#L52}
+  /// [google.cloud.agentregistry.v1.ListFindingsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1723}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Finding> ListFindings(
+      google::cloud::agentregistry::v1::ListFindingsRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single Endpoint under an AI Application.
+  ///
+  /// @param name  Required. Name of the resource.
+  ///  Format:
+  ///  `projects/{project}/locations/{location}/aiApplications/{ai_application}/endpoints/{endpoint}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Endpoint])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Endpoint]: @googleapis_reference_link{google/cloud/agentregistry/v1/endpoint.proto#L34}
+  /// [google.cloud.agentregistry.v1.GetAiApplicationEndpointRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L731}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Endpoint> GetAiApplicationEndpoint(
+      std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single Endpoint under an AI Application.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetAiApplicationEndpointRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.Endpoint])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Endpoint]: @googleapis_reference_link{google/cloud/agentregistry/v1/endpoint.proto#L34}
+  /// [google.cloud.agentregistry.v1.GetAiApplicationEndpointRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L731}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::Endpoint> GetAiApplicationEndpoint(
+      google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists Endpoints under an AI Application.
+  ///
+  /// @param parent  Required. Parent value (AI Application) for
+  ///  ListAiApplicationEndpointsRequest.
+  ///  Format:
+  ///  `projects/{project}/locations/{location}/aiApplications/{ai_application}`
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Endpoint], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Endpoint]: @googleapis_reference_link{google/cloud/agentregistry/v1/endpoint.proto#L34}
+  /// [google.cloud.agentregistry.v1.ListAiApplicationEndpointsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L744}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Endpoint>
+  ListAiApplicationEndpoints(std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists Endpoints under an AI Application.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.ListAiApplicationEndpointsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.agentregistry.v1.Endpoint], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.Endpoint]: @googleapis_reference_link{google/cloud/agentregistry/v1/endpoint.proto#L34}
+  /// [google.cloud.agentregistry.v1.ListAiApplicationEndpointsRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L744}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::agentregistry::v1::Endpoint>
+  ListAiApplicationEndpoints(
+      google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// =========================================================================
+  /// # Skill Encryption Spec Service Methods
+  ///
+  /// Gets the customer-managed encryption key (CMEK) configuration for Skills in
+  /// a specific project and location.
+  ///
+  /// @param name  Required. The name of the SkillEncryptionSpec to retrieve.
+  ///  Format: `projects/{project}/locations/{location}/skillEncryptionSpec`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.SkillEncryptionSpec])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetSkillEncryptionSpecRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1769}
+  /// [google.cloud.agentregistry.v1.SkillEncryptionSpec]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill_encryption_spec.proto#L41}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+  GetSkillEncryptionSpec(std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// =========================================================================
+  /// # Skill Encryption Spec Service Methods
+  ///
+  /// Gets the customer-managed encryption key (CMEK) configuration for Skills in
+  /// a specific project and location.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.GetSkillEncryptionSpecRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.agentregistry.v1.SkillEncryptionSpec])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.GetSkillEncryptionSpecRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1769}
+  /// [google.cloud.agentregistry.v1.SkillEncryptionSpec]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill_encryption_spec.proto#L41}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+  GetSkillEncryptionSpec(
+      google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the customer-managed encryption key (CMEK) configuration for Skills
+  /// in a specific project and location.
+  ///
+  /// This method is only allowed when no Skills exist in the target project and
+  /// location. If any Skill already exists in the location, the request fails
+  /// with `FAILED_PRECONDITION`.
+  ///
+  /// @param skill_encryption_spec  Required. The SkillEncryptionSpec to update.
+  /// @param update_mask  Optional. Field mask is used to specify the fields to be overwritten in the
+  ///  SkillEncryptionSpec resource by the update.
+  ///  The fields specified in the update_mask are relative to the resource, not
+  ///  the full request. A field will be overwritten if it is in the mask. If the
+  ///  user does not provide a mask then all fields present in the request will be
+  ///  overwritten.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.SkillEncryptionSpec] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.SkillEncryptionSpec]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill_encryption_spec.proto#L41}
+  /// [google.cloud.agentregistry.v1.UpdateSkillEncryptionSpecRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1781}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+  UpdateSkillEncryptionSpec(
+      google::cloud::agentregistry::v1::SkillEncryptionSpec const&
+          skill_encryption_spec,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateSkillEncryptionSpec
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateSkillEncryptionSpec(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::SkillEncryptionSpec const&
+          skill_encryption_spec,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the customer-managed encryption key (CMEK) configuration for Skills
+  /// in a specific project and location.
+  ///
+  /// This method is only allowed when no Skills exist in the target project and
+  /// location. If any Skill already exists in the location, the request fails
+  /// with `FAILED_PRECONDITION`.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.agentregistry.v1.UpdateSkillEncryptionSpecRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.agentregistry.v1.SkillEncryptionSpec] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.agentregistry.v1.SkillEncryptionSpec]: @googleapis_reference_link{google/cloud/agentregistry/v1/skill_encryption_spec.proto#L41}
+  /// [google.cloud.agentregistry.v1.UpdateSkillEncryptionSpecRequest]: @googleapis_reference_link{google/cloud/agentregistry/v1/agentregistry_service.proto#L1781}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+  UpdateSkillEncryptionSpec(
+      google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateSkillEncryptionSpec
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateSkillEncryptionSpec(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateSkillEncryptionSpec
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+  UpdateSkillEncryptionSpec(google::longrunning::Operation const& operation,
+                            Options opts = {});
 
   // clang-format off
   ///

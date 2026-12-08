@@ -188,6 +188,11 @@ Idempotency DataformConnectionIdempotencyPolicy::CreateWorkspace(
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency DataformConnectionIdempotencyPolicy::CreateWorkspaceLongRunning(
+    google::cloud::dataform::v1::CreateWorkspaceRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency DataformConnectionIdempotencyPolicy::DeleteWorkspace(
     google::cloud::dataform::v1::DeleteWorkspaceRequest const&) {
   return Idempotency::kNonIdempotent;

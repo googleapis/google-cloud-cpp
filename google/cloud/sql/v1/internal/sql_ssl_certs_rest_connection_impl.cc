@@ -95,6 +95,60 @@ SqlSslCertsServiceRestConnectionImpl::List(
       *current, request, __func__);
 }
 
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceRestConnectionImpl::UpdateCustomerManagedCertificate(
+    google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::rest_internal::RestRetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->UpdateCustomerManagedCertificate(request),
+      [this](
+          rest_internal::RestContext& rest_context, Options const& options,
+          google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+              request) {
+        return stub_->UpdateCustomerManagedCertificate(rest_context, options,
+                                                       request);
+      },
+      *current, request, __func__);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceRestConnectionImpl::DeleteCustomerManagedCertificate(
+    google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::rest_internal::RestRetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->DeleteCustomerManagedCertificate(request),
+      [this](
+          rest_internal::RestContext& rest_context, Options const& options,
+          google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+              request) {
+        return stub_->DeleteCustomerManagedCertificate(rest_context, options,
+                                                       request);
+      },
+      *current, request, __func__);
+}
+
+StatusOr<google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>
+SqlSslCertsServiceRestConnectionImpl::ListCustomerManagedCertificates(
+    google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::rest_internal::RestRetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->ListCustomerManagedCertificates(request),
+      [this](
+          rest_internal::RestContext& rest_context, Options const& options,
+          google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+              request) {
+        return stub_->ListCustomerManagedCertificates(rest_context, options,
+                                                      request);
+      },
+      *current, request, __func__);
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace sql_v1_internal
 }  // namespace cloud
