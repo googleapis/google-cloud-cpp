@@ -18,6 +18,9 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <cstdint>
+#include <limits>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -28,6 +31,7 @@ namespace {
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::testing::ElementsAreArray;
+using ::testing::Eq;
 
 TEST(GrpcBucketMetadataParser, BucketAllFieldsRoundtrip) {
   google::storage::v2::Bucket input;
@@ -596,6 +600,44 @@ TEST(GrpcBucketMetadataParser, BucketObjectRetentionRoundtrip) {
   google::storage::v2::Bucket const roundtrip = ToProto(metadata);
   ASSERT_TRUE(roundtrip.has_object_retention());
   EXPECT_FALSE(roundtrip.object_retention().enabled());
+}
+
+TEST(GrpcBucketMetadataParser, ProjectNumberParsing) {
+  struct TestCase {
+    std::string project;
+    std::int64_t expected;
+  };
+  TestCase const cases[] = {
+      {"projects/123456789012", std::int64_t{123456789012}},
+      {"projects/9223372036854775807",
+       std::numeric_limits<std::int64_t>::max()},
+      {"projects/0", 0},
+      {"projects/9223372036854775808", 0},
+      {"projects/-9223372036854775809", 0},
+      {"projects/my-project", 0},
+      {"projects/", 0},
+      {"", 0},
+      {"other/123", 0},
+      {"123456", 0},
+      {"projects/123abc", 0},
+      {"projects/0x10", 0},
+  };
+  for (TestCase const& tc : cases) {
+    SCOPED_TRACE("project=" + tc.project);
+    google::storage::v2::Bucket input;
+    input.set_bucket_id("test-bucket");
+    input.set_project(tc.project);
+    storage::BucketMetadata const actual = FromProto(input, Options{});
+    EXPECT_THAT(actual.project_number(), Eq(tc.expected));
+    EXPECT_THAT(actual.id(), Eq("test-bucket"));
+  }
+
+  google::storage::v2::Bucket input;
+  input.set_project("projects/123456789012");
+  storage::BucketMetadata const metadata = FromProto(input, Options{});
+  EXPECT_THAT(metadata.project_number(), Eq(std::int64_t{123456789012}));
+  google::storage::v2::Bucket const roundtrip = ToProto(metadata);
+  EXPECT_THAT(roundtrip.project(), Eq("projects/123456789012"));
 }
 
 }  // namespace
