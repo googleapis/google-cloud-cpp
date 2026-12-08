@@ -815,9 +815,6 @@ service {
 
 # Compute
 discovery_products {
-  discovery_document_url: "file:///workspace/generator/discovery/compute_public_google_rest_v1.json"
-  operation_services: ["GlobalOperations", "GlobalOrganizationOperations", "RegionOperations", "ZoneOperations"]
-
   rest_services {
     service_proto_path: "google/cloud/compute/accelerator_types/v1/accelerator_types.proto"
     product_path: "google/cloud/compute/accelerator_types/v1"
