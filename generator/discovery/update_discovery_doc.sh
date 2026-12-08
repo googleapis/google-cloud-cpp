@@ -72,8 +72,9 @@ while (($# > 0)); do
       cat 1>&2 <<EOM
 Usage: $(basename "$0") [--create-branch=true|false]
 
-  Updates the Compute Discovery Document and runs the generator on the updated
-  JSON.
+  Updates the Compute Discovery Document, regenerates the Compute protos via
+  librarian (protos/librarian.yaml), and runs the C++ generator on the updated
+  protos.
 
   --create-branch=true|false (default: true)
       Whether to create and check out a new git branch update_compute_discovery_circa_<REVISION>.
@@ -133,10 +134,10 @@ io::log_h2 "Adding updated Discovery JSON ${COMPUTE_DISCOVERY_JSON_RELATIVE_PATH
 git commit -m"chore(compute): update discovery doc circa ${REVISION}" \
   "${PROJECT_ROOT}/${COMPUTE_DISCOVERY_JSON_RELATIVE_PATH}"
 
-io::log_h2 "Running generate-libraries with UPDATED_DISCOVERY_DOCUMENT=compute"
+io::log_h2 "Running generate-libraries with UPDATED_DISCOVERY_DOCUMENT=compute (Phase 1 via librarian)"
 UPDATED_DISCOVERY_DOCUMENT=compute ci/cloudbuild/build.sh -t generate-libraries-pr
 
-io::log_h2 "Adding new compute internal protos"
+io::log_h2 "Staging updated compute internal protos"
 git add "${PROJECT_ROOT}/protos/google/cloud/compute/v1/internal"
 
 NEW_FILES=$(git ls-files --others --exclude-standard protos/)

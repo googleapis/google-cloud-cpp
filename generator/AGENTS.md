@@ -47,8 +47,11 @@ generator C++ code, follow `.agents/skills/generate-library/SKILL.md` instead.
      `$(bazelisk info output_base)` (note `+`, not the older `~` separator).
 1. **Compute Engine Discovery REST Pipeline (`generator/ARCHITECTURE.md`):**
    - `google/cloud/compute/*` libraries use a two-phase Discovery pipeline
-     (`generator/discovery/update_discovery_doc.sh`): Phase 1 parses
-     `generator/discovery/compute_public_google_rest_v1.json` with
-     `--generate_discovery_protos=true` to emit
-     `protos/google/cloud/compute/v1/internal/*.proto`; Phase 2 generates the
-     C++ REST GAPIC libraries under `google/cloud/compute/<service>/v1/`.
+     (`generator/discovery/update_discovery_doc.sh`): Phase 1 runs `librarian`
+     (`librarian install && librarian generate --all` in `protos/`, configured
+     by `protos/librarian.yaml`) to parse
+     `generator/discovery/compute_public_google_rest_v1.json` and emit the
+     service `.proto` files, `protos/google/cloud/compute/v1/internal/*.proto`,
+     and `google/cloud/compute/<service>/v1/*_proto_export.h`; Phase 2 runs
+     `//generator:google-cloud-cpp-codegen` to generate the C++ REST GAPIC
+     libraries under `google/cloud/compute/<service>/v1/`.
