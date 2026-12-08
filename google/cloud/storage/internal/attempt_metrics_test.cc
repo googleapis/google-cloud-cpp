@@ -274,7 +274,7 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
 }
 
 TEST(AttemptMetricsTest, RecordsGrpcAndHttpRetryAttributes) {
-  std::vector<CapturedAttrs> retry_attrs;
+  std::vector<CapturedMetricAttrs> retry_attrs;
   auto retries = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*retries, Add(std::uint64_t{1}, _, _))
       .Times(2)
@@ -282,7 +282,7 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpRetryAttributes) {
                           opentelemetry::common::KeyValueIterable const& kv,
                           opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        retry_attrs.push_back(ExtractAttrs(kv));
+        retry_attrs.push_back(ExtractMetricAttrs(kv));
       });
 
   auto attempts =
