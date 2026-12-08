@@ -14,16 +14,44 @@
 
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/getenv.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/universe_domain_options.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
+namespace {
+constexpr std::string_view kGoogleDefaultUniverse = "googleapis.com";
+}  // namespace
+
+std::string GoogleDefaultUniverseDomain() {
+  return std::string(kGoogleDefaultUniverse);
+}
+
+bool IsGoogleDefaultUniverseDomain(std::string_view universe_domain) {
+  return absl::EqualsIgnoreCase(universe_domain, kGoogleDefaultUniverse);
+}
+
+StatusOr<std::string> ResolveConfiguredUniverseDomain(Options const& options) {
+  std::optional<std::string> env_ud = GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) return *std::move(env_ud);
+  if (options.has<UniverseDomainOption>()) {
+    std::string const& ud = options.get<UniverseDomainOption>();
+    if (ud.empty()) {
+      return InvalidArgumentError("universe_domain option cannot be empty",
+                                  GCP_ERROR_INFO());
+    }
+    return ud;
+  }
+  return GoogleDefaultUniverseDomain();
+}
 
 std::string UniverseDomainEndpoint(std::string gdu_endpoint,
                                    Options const& options) {
