@@ -47,10 +47,19 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *
  * @code
  * future<StatusOr<bool>> PartialUpload(
- *     std::unique_ptr<storage::internal::HashFunction> hash_function,
- *     std::shared_ptr<StreamingBidirWriteRpc> rpc,
- *     google::storage::v2::BidiWriteObjectRequest request,
- *     absl::Cord data, LastMessageAction action) {
+ *     std::shared_ptr<StreamingWriteRpc> rpc,
+ *     std::shared_ptr<storage::internal::HashFunction> hash_function,
+ *     google::storage::v2::BidiWriteObjectRequest request, absl::Cord data,
+ *     LastMessageAction action,
+ *     std::optional<google::storage::v2::ObjectChecksums> object_checksums) {
+ *   if (!object_checksums.has_value() && request.has_object_checksums() &&
+ *       action == kFinalize) {
+ *     object_checksums = std::move(*request.mutable_object_checksums());
+ *   }
+ *   request.clear_finish_write();
+ *   request.clear_object_checksums();
+ *   request.clear_flush();
+ *   request.clear_state_lookup();
  *   auto constexpr kMax = static_cast<std::size_t>(
  *       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
  *   do {
@@ -58,29 +67,47 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *     auto next = data.Subcord(0, n);
  *     data.RemovePrefix(n);
  *     auto crc32c = Crc32c(next);
- *     hash_function.Update(request.offset(), next, crc32c);
- *     auto& data = *request.mutable_checksummed_data();
- *     data.set_content(std::move(next));
- *     data.set_crc32c(crc32c);
+ *     hash_function->Update(request.write_offset(), next, crc32c);
+ *     auto& chunk = *request.mutable_checksummed_data();
+ *     SetContent(chunk, std::move(next));
+ *     chunk.set_crc32c(crc32c);
  *     auto wopt = grpc::WriteOptions{};
- *     auto const last_message = data_.empty();
+ *     auto const last_message = data.empty();
  *     if (last_message) {
- *       wopt.set_last_message();
- *       if (action == kFlush) request.set_flush(true);
- *       if (action == kFinalize) {
- *         // This is the last block, compute full checksums and set flags.
- *         auto status = Finalize(request, wopt, *hash_function);
+ *       if (action == kFinalizeWithChecksum) {
+ *         Status status = Finalize(request, wopt, *hash_function);
  *         if (!status.ok()) {
  *           rpc->Cancel();
  *           co_return status;
  *         }
+ *       } else if (action == kFinalize) {
+ *         request.set_finish_write(true);
+ *         if (object_checksums.has_value()) {
+ *           *request.mutable_object_checksums() = std::move(*object_checksums);
+ *           object_checksums.reset();
+ *         }
+ *         wopt.set_last_message();
+ *       } else if (action == kFlush) {
+ *         request.set_flush(true);
+ *         request.set_state_lookup(true);
+ *       } else if (action == kFlushAndClose) {
+ *         request.set_flush(true);
+ *         request.set_state_lookup(true);
+ *         wopt.set_last_message();
  *       }
  *     }
  *     // Write the data, breaking out of the loop on error.
  *     if (!co_await rpc->Write(request, wopt)) co_return false;
  *     // OnWrite()
  *     request.clear_first_message();
- *     request.set_offset(request.offset() + n);
+ *     request.clear_flush();
+ *     request.clear_state_lookup();
+ *     request.clear_finish_write();
+ *     request.clear_object_checksums();
+ *     request.clear_write_object_spec();
+ *     request.clear_append_object_spec();
+ *     request.clear_upload_id();
+ *     request.set_write_offset(request.write_offset() + n);
  *   } while (!data.empty());
  *   co_return true;
  * }
@@ -109,6 +136,20 @@ class PartialUpload : public std::enable_shared_from_this<PartialUpload> {
                 std::move(data), action, std::nullopt);
   }
 
+  /**
+   * Creates a `PartialUpload` operation with optional deferred whole-object
+   * checksums.
+   *
+   * Any pre-populated `finish_write`, `object_checksums`, `flush`, or
+   * `state_lookup` fields on @p request are cleared before sending non-final
+   * chunks so finalization and flush controls appear only on the last message.
+   *
+   * @p object_checksums is attached to the final message only when @p action is
+   * `kFinalize` (and is ignored for all other actions). When @p
+   * object_checksums has a value it overrides any `request.object_checksums()`;
+   * when it is empty and @p action is `kFinalize`, any pre-populated
+   * `request.object_checksums()` is deferred until the final message.
+   */
   static std::shared_ptr<PartialUpload> Call(
       std::shared_ptr<StreamingWriteRpc> rpc,
       std::shared_ptr<storage::internal::HashFunction> hash_function,
