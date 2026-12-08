@@ -268,11 +268,9 @@ TEST(UnifiedRestCredentialsTest, AdcIsAuthorizedUser) {
 }
 
 TEST(UnifiedRestCredentialsTest, AdcIsComputeEngine) {
-  auto const filename = TempKeyFileName();
-  auto const env =
-      ScopedEnvironment(oauth2_internal::GoogleAdcEnvVar(), std::nullopt);
-  auto const override_default_path =
-      ScopedEnvironment(oauth2_internal::GoogleGcloudAdcFileEnvVar(), filename);
+  ScopedEnvironment const env(oauth2_internal::GoogleAdcEnvVar(), std::nullopt);
+  ScopedEnvironment const home(oauth2_internal::GoogleAdcHomeEnvVar(),
+                               std::nullopt);
   auto const now = std::chrono::system_clock::now();
 
   auto metadata_client_1 = []() {

@@ -44,6 +44,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace google {
 namespace cloud {
@@ -469,18 +476,78 @@ std::string WriteTempFile(std::string_view contents) {
   return filename;
 }
 
+int MakeDir(std::string const& path) {
+#ifdef _WIN32
+  return _mkdir(path.c_str());
+#else
+  return mkdir(path.c_str(), 0700);
+#endif
+}
+
+int RemoveDir(std::string const& path) {
+#ifdef _WIN32
+  return _rmdir(path.c_str());
+#else
+  return rmdir(path.c_str());
+#endif
+}
+
+class ScopedGcloudAdcFile {
+ public:
+  explicit ScopedGcloudAdcFile(std::string_view contents)
+      : root_(CreateRandomFileName()),
+#ifdef _WIN32
+        home_env_("APPDATA", root_) {
+    EXPECT_EQ(MakeDir(root_), 0);
+    std::string const gcloud_dir = root_ + "/gcloud";
+    EXPECT_EQ(MakeDir(gcloud_dir), 0);
+    dirs_ = {gcloud_dir, root_};
+    path_ = gcloud_dir + "/application_default_credentials.json";
+#else
+        home_env_("HOME", root_) {
+    EXPECT_EQ(MakeDir(root_), 0);
+    std::string const config_dir = root_ + "/.config";
+    std::string const gcloud_dir = config_dir + "/gcloud";
+    EXPECT_EQ(MakeDir(config_dir), 0);
+    EXPECT_EQ(MakeDir(gcloud_dir), 0);
+    dirs_ = {gcloud_dir, config_dir, root_};
+    path_ = gcloud_dir + "/application_default_credentials.json";
+#endif
+    std::ofstream(path_) << contents;
+  }
+
+  ~ScopedGcloudAdcFile() {
+    (void)std::remove(path_.c_str());
+    for (std::string const& dir : dirs_) {
+      (void)RemoveDir(dir);
+    }
+  }
+
+  ScopedGcloudAdcFile(ScopedGcloudAdcFile const&) = delete;
+  ScopedGcloudAdcFile& operator=(ScopedGcloudAdcFile const&) = delete;
+
+  std::string const& path() const { return path_; }
+
+ private:
+  std::string root_;
+  ScopedEnvironment home_env_;
+  std::vector<std::string> dirs_;
+  std::string path_;
+};
+
 // Tests of the library's own ADC lookup pin both of its locations, so a
 // developer's real gcloud credentials can never leak into them.
 // `AdcEnvironment` points `GOOGLE_APPLICATION_CREDENTIALS` at @p adc_file (or
-// unsets it when empty) and the gcloud override at a file that does not exist.
-// gRPC's own lookup, used when the option is off, ignores the override; the
-// tests that take that path do not depend on what gRPC finds.
+// unsets it when empty) and points `HOME` and `APPDATA` at a directory that
+// does not exist.
 struct AdcEnvironment {
   explicit AdcEnvironment(std::optional<std::string> const& adc_file)
       : env("GOOGLE_APPLICATION_CREDENTIALS", adc_file),
-        gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", CreateRandomFileName()) {}
+        home("HOME", CreateRandomFileName()),
+        appdata("APPDATA", CreateRandomFileName()) {}
   ScopedEnvironment env;
-  ScopedEnvironment gcloud;
+  ScopedEnvironment home;
+  ScopedEnvironment appdata;
 };
 
 Options TlsOnlyOptions() {
@@ -614,15 +681,13 @@ TEST(UnifiedGrpcCredentialsTest, LookupAdcMissingFile) {
 
 /// @test Verify the gcloud file is used when the environment variable is not
 /// set.
-TEST(UnifiedGrpcCredentialsTest, LookupAdcGcloudOverride) {
-  std::string const filename = WriteTempFile(kServiceAccountContents);
+TEST(UnifiedGrpcCredentialsTest, LookupAdcWellKnownGcloudFile) {
   ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
-  ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", filename);
+  ScopedGcloudAdcFile const gcloud(kServiceAccountContents);
   StatusOr<AdcLookup> lookup = LookupApplicationDefaultCredentials();
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(lookup);
   EXPECT_EQ(lookup->source, AdcSource::kServiceAccount);
-  EXPECT_EQ(lookup->path, filename);
+  EXPECT_EQ(lookup->path, gcloud.path());
 }
 
 /// @test Verify a missing gcloud file is not an error: the lookup reports that
@@ -639,11 +704,9 @@ TEST(UnifiedGrpcCredentialsTest, LookupAdcNoFile) {
 /// @test Verify an empty environment variable is treated as unset, as the
 /// REST credentials and gRPC do.
 TEST(UnifiedGrpcCredentialsTest, LookupAdcEmptyEnvVarFallsThrough) {
-  std::string const filename = WriteTempFile(kAuthorizedUserContents);
   ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", "");
-  ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", filename);
+  ScopedGcloudAdcFile const gcloud(kAuthorizedUserContents);
   StatusOr<AdcLookup> lookup = LookupApplicationDefaultCredentials();
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(lookup);
   EXPECT_EQ(lookup->source, AdcSource::kAuthorizedUser);
 }
@@ -652,7 +715,6 @@ TEST(UnifiedGrpcCredentialsTest, LookupAdcEmptyEnvVarFallsThrough) {
 /// and `APPDATA` are unset so the test is hermetic on every platform.
 TEST(UnifiedGrpcCredentialsTest, LookupAdcNoHome) {
   ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
-  ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", std::nullopt);
   ScopedEnvironment home("HOME", std::nullopt);
   ScopedEnvironment appdata("APPDATA", std::nullopt);
   StatusOr<AdcLookup> lookup = LookupApplicationDefaultCredentials();
@@ -660,13 +722,12 @@ TEST(UnifiedGrpcCredentialsTest, LookupAdcNoHome) {
   EXPECT_EQ(lookup->source, AdcSource::kNone);
 }
 
-/// @test Verify that without an override the lookup consults the gcloud file
-/// in the home directory, and that its absence means there is no credentials
-/// file. `HOME` and `APPDATA` both name a directory that does not exist, so
-/// the test is hermetic on every platform.
+/// @test Verify that the lookup consults the gcloud file in the home
+/// directory, and that its absence means there is no credentials file. `HOME`
+/// and `APPDATA` both name a directory that does not exist, so the test is
+/// hermetic on every platform.
 TEST(UnifiedGrpcCredentialsTest, LookupAdcNoGcloudFileInHome) {
   ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
-  ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", std::nullopt);
   ScopedEnvironment home("HOME", CreateRandomFileName());
   ScopedEnvironment appdata("APPDATA", CreateRandomFileName());
   StatusOr<AdcLookup> lookup = LookupApplicationDefaultCredentials();

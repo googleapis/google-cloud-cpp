@@ -9,6 +9,12 @@ for details on updating existing applications using v1.x.y or v2.x.y.
 
 ## v3.15.0 - TBD
 
+**BREAKING CHANGES**
+
+- fix!(auth): Removed support for the non-standard `GOOGLE_GCLOUD_ADC_PATH_OVERRIDE` environment variable.
+
+  Per [AIP-4110](https://google.aip.dev/auth/4110), use `GOOGLE_APPLICATION_CREDENTIALS` to specify the location of an Application Default Credentials file.
+
 ### Removed Libraries
 
 - The `beyondcorp` client library has been removed because the BeyondCorp AppConnections, AppConnectors, and AppGateways services have been turned down.

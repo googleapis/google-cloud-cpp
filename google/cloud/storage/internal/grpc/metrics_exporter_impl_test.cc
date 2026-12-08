@@ -564,10 +564,10 @@ class GrpcMetricsExporterConfigTest : public ::testing::Test {
   ScopedEnvironment interconnect_{
       "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt};
   // Unless a test sets one, there is no Application Default Credentials file:
-  // the variable is unset and the gcloud location names a missing file.
+  // the variable and home directories are unset.
   ScopedEnvironment adc_{"GOOGLE_APPLICATION_CREDENTIALS", std::nullopt};
-  ScopedEnvironment gcloud_adc_{"GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
-                                MissingFile()};
+  ScopedEnvironment home_{"HOME", std::nullopt};
+  ScopedEnvironment appdata_{"APPDATA", std::nullopt};
   std::optional<storage::testing::TempFile> adc_file_;
   std::optional<ScopedEnvironment> adc_override_;
 };
