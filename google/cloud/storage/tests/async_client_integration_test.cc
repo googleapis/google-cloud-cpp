@@ -26,6 +26,7 @@
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/cord.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include <gmock/gmock.h>
 #include <algorithm>
@@ -1583,6 +1584,104 @@ TEST_F(AsyncClientIntegrationTest, MultiRangeOpenDestructorTeardown) {
   // Ensure bucket cleanup proceeds without issues.
   client.DeleteObject(bucket_name(), object_name,
                       storage::Generation(metadata->generation()));
+}
+
+TEST_F(AsyncClientIntegrationTest, OpenInitialReadRangesFullObject) {
+  if (!UsingEmulator()) GTEST_SKIP();
+  auto async = AsyncClient(TestOptions());
+  auto client = MakeIntegrationTestClient(true, TestOptions());
+  std::string const object_name = MakeRandomObjectName();
+
+  StatusOr<storage::BucketMetadata> create = client.CreateBucket(
+      bucket_name(), storage::BucketMetadata{}.set_location("us-west4"));
+  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
+    GTEST_FAIL() << "cannot create bucket: " << create.status();
+  }
+
+  // Use 3 MiB (> 2 MiB MAX_READ_CHUNK_BYTES, < 5 MiB default pre-warm buffer
+  // limit) so both bounded and unbounded `{0, 0}` pre-warmed reads span
+  // multiple chunks without triggering pacing eviction.
+  std::int64_t constexpr kSize = 3 * 1024 * 1024;
+  std::string const block = MakeRandomData(kSize);
+  StatusOr<google::storage::v2::Object> metadata =
+      async
+          .InsertObject(BucketName(bucket_name()), object_name, block,
+                        AlwaysRetry())
+          .get();
+  ASSERT_STATUS_OK(metadata);
+  ScheduleForDelete(*metadata);
+  EXPECT_TRUE(metadata->checksums().has_crc32c());
+  EXPECT_THAT(metadata->checksums().md5_hash(), Not(IsEmpty()));
+
+  for (ChecksumAlgorithm const algo :
+       {ChecksumAlgorithm::kCrc32c, ChecksumAlgorithm::kMD5}) {
+    SCOPED_TRACE(algo == ChecksumAlgorithm::kCrc32c ? "algorithm=kCrc32c"
+                                                    : "algorithm=kMD5");
+    Options const read_options =
+        TestOptions().set<DownloadChecksumValidationOption>(algo);
+
+    {
+      AsyncClient::InitialReadRanges ranges;
+      ranges.initial_ranges = {{0, kSize}};
+      StatusOr<ObjectDescriptor> descriptor =
+          async
+              .Open(BucketName(bucket_name()), object_name, std::move(ranges),
+                    read_options)
+              .get();
+      ASSERT_STATUS_OK(descriptor);
+
+      std::string actual_bounded;
+      actual_bounded.reserve(kSize);
+      int chunk_count = 0;
+      AsyncReader reader;
+      AsyncToken token;
+      std::tie(reader, token) = descriptor->Read(0, kSize);
+      while (token.valid()) {
+        StatusOr<std::pair<ReadPayload, AsyncToken>> read =
+            reader.Read(std::move(token)).get();
+        ASSERT_STATUS_OK(read);
+        ReadPayload payload;
+        std::tie(payload, token) = *std::move(read);
+        if (payload.size() > 0) ++chunk_count;
+        for (std::string_view sv : payload.contents()) {
+          absl::StrAppend(&actual_bounded, sv);
+        }
+      }
+      EXPECT_GT(chunk_count, 1);
+      EXPECT_EQ(actual_bounded, block);
+    }
+
+    {
+      AsyncClient::InitialReadRanges ranges;
+      ranges.initial_ranges = {{0, 0}};
+      StatusOr<ObjectDescriptor> descriptor =
+          async
+              .Open(BucketName(bucket_name()), object_name, std::move(ranges),
+                    read_options)
+              .get();
+      ASSERT_STATUS_OK(descriptor);
+
+      std::string actual_unbounded;
+      actual_unbounded.reserve(kSize);
+      int chunk_count = 0;
+      AsyncReader reader;
+      AsyncToken token;
+      std::tie(reader, token) = descriptor->ReadFromOffset(0);
+      while (token.valid()) {
+        StatusOr<std::pair<ReadPayload, AsyncToken>> read =
+            reader.Read(std::move(token)).get();
+        ASSERT_STATUS_OK(read);
+        ReadPayload payload;
+        std::tie(payload, token) = *std::move(read);
+        if (payload.size() > 0) ++chunk_count;
+        for (std::string_view sv : payload.contents()) {
+          absl::StrAppend(&actual_unbounded, sv);
+        }
+      }
+      EXPECT_GT(chunk_count, 1);
+      EXPECT_EQ(actual_unbounded, block);
+    }
+  }
 }
 
 }  // namespace

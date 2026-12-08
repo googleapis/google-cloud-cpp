@@ -83,6 +83,44 @@ std::string_view CacheStatusToString(InitialReadRangesCacheStatus status) {
   return "INVALID_STATUS";
 }
 
+// Calculate the download limit (number of bytes to read) based on GCS range
+// read options:
+// 1. If `offset < 0`, this is a tail read (ReadLast). The limit is the
+//    absolute value of `offset`. We handle the overflow edge case where
+//    `offset` is the minimum signed value.
+// 2. If `offset >= 0` and `length > 0`, this is a standard range request
+//    (ReadRange). The limit is `length`.
+// 3. Otherwise, the limit is not set (unlimited / read to end).
+std::optional<std::int64_t> ComputeReadLimit(std::int64_t offset,
+                                             std::int64_t length) {
+  if (offset < 0) {
+    if (offset == (std::numeric_limits<std::int64_t>::min)()) {
+      return (std::numeric_limits<std::int64_t>::max)();
+    }
+    return -offset;
+  }
+  if (length > 0) return length;
+  return std::nullopt;
+}
+
+// Full-object checksum validation (both CRC32C and MD5) is only supported for
+// full-object reads (starting at offset 0 and reading the entire object) of
+// finalized objects.
+//
+// For unfinalized objects, full-object checksum validation is bypassed
+// because the object size and checksums can dynamically change as data is
+// appended, while chunk-level CRC32C validation continues to protect data on
+// the wire.
+//
+// Note that MD5 validation is not supported for partial/ranged reads because
+// GCS does not compute or send chunk-level MD5 checksums (unlike CRC32C,
+// which is validated per-chunk on the gRPC layer).
+bool IsFullObjectRead(google::storage::v2::Object const& metadata,
+                      std::int64_t offset, std::int64_t length) {
+  return metadata.has_finalize_time() && offset == 0 &&
+         (length == 0 || length >= metadata.size());
+}
+
 }  // namespace
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
@@ -131,11 +169,18 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     auto it = stream_manager_->GetFirstStream();
     if (it != stream_manager_->End()) {
       auto deduped_ranges = DeduplicateRanges(ranges);
+      pending_metadata_ranges_.reserve(deduped_ranges.size());
       for (auto const& dr : deduped_ranges) {
         auto range_key = std::make_pair(dr.config.offset, dr.config.length);
+        // Object metadata is not available until `Start()` processes the first
+        // response, so wire per-chunk CRC32C validation immediately and upgrade
+        // qualifying full-object ranges once `metadata_` arrives in `OnRead()`.
         auto range = std::make_shared<ReadRange>(
-            dr.config.offset, dr.config.length, read_object_spec_.bucket(),
-            read_object_spec_.object());
+            dr.config.offset,
+            ComputeReadLimit(dr.config.offset, dr.config.length),
+            CreateHashFunction(/*is_full_read=*/false),
+            storage::internal::CreateNullHashValidator(),
+            read_object_spec_.bucket(), read_object_spec_.object());
         // Registering on the stream allows `OnRead` to route incoming data to
         // these ranges.
         it->active_ranges.emplace(dr.read_id, range);
@@ -144,6 +189,8 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
             range_key, PrewarmedRange{range, dr.read_id});
         // Mark them as unclaimed for pacing checks and store the iterator.
         unclaimed_ranges_.emplace(dr.read_id, UnclaimedRangeState{0, cache_it});
+        pending_metadata_ranges_.push_back(
+            PendingMetadataRange{dr.config.offset, dr.config.length, range});
       }
       // Ensure new dynamically requested ranges use IDs that don't conflict
       // with pre-warmed ones.
@@ -323,26 +370,6 @@ void ObjectDescriptorImpl::OnSubsequentStream(
 
 std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     ReadParams p) {
-  // Calculate the download limit (number of bytes to read) based on GCS range
-  // read options:
-  // 1. If `p.start < 0`, this is a tail read (ReadLast). The limit is the
-  // absolute value of `p.start`.
-  //    We handle the overflow edge case where `p.start` is the minimum signed
-  //    value.
-  // 2. If `p.start >= 0` and `p.length > 0`, this is a standard range request
-  // (ReadRange). The limit is `p.length`.
-  // 3. Otherwise, the limit is not set (unlimited / read to end).
-  std::optional<std::int64_t> limit;
-  if (p.start < 0) {
-    if (p.start == (std::numeric_limits<std::int64_t>::min)()) {
-      limit = (std::numeric_limits<std::int64_t>::max)();
-    } else {
-      limit = -p.start;
-    }
-  } else if (p.length > 0) {
-    limit = p.length;
-  }
-
   std::unique_lock<std::mutex> lk(mu_);
   // Check if this range matches a pre-warmed range.
   auto cache_key = std::make_pair(p.start, p.length);
@@ -377,22 +404,9 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     cache_status = InitialReadRangesCacheStatus::kEvicted;
   }
 
-  // Full-object checksum validation (both CRC32C and MD5) is only supported for
-  // full-object reads (starting at offset 0 and reading the entire object) of
-  // finalized objects.
-  //
-  // For unfinalized objects, full-object checksum validation is bypassed
-  // because the object size and checksums can dynamically change as data is
-  // appended, while chunk-level CRC32C validation continues to protect data on
-  // the wire.
-  //
-  // Note that MD5 validation is not supported for partial/ranged reads because
-  // GCS does not compute or send chunk-level MD5 checksums (unlike CRC32C,
-  // which is validated per-chunk on the gRPC layer).
-  bool const is_finalized =
-      metadata_.has_value() && metadata_->has_finalize_time();
-  bool const is_full_read = is_finalized && (p.start == 0) &&
-                            (p.length == 0 || p.length >= metadata_->size());
+  std::optional<std::int64_t> const limit = ComputeReadLimit(p.start, p.length);
+  bool const is_full_read =
+      metadata_.has_value() && IsFullObjectRead(*metadata_, p.start, p.length);
 
   std::shared_ptr<storage::internal::HashFunction> hash_function =
       CreateHashFunction(is_full_read);
@@ -593,20 +607,25 @@ void ObjectDescriptorImpl::OnRead(
   it->stream->read_pending = false;
 
   if (!response) return DoFinish(std::move(lk), read_stream, stream);
+  bool const first_metadata =
+      !metadata_.has_value() && response->has_metadata();
   if (response->has_metadata()) {
     metadata_ = std::move(*response->mutable_metadata());
   }
-  if (response->has_read_handle()) {
-    *read_object_spec_.mutable_read_handle() =
-        std::move(*response->mutable_read_handle());
-  }
-  auto copy = it->active_ranges;
   bool is_transcoded = false;
   std::optional<std::int64_t> object_size;
   if (metadata_.has_value()) {
     is_transcoded = metadata_->content_encoding() == "gzip";
     object_size = metadata_->size();
   }
+  if (first_metadata) {
+    EnablePendingFullObjectValidation(lk, is_transcoded, object_size);
+  }
+  if (response->has_read_handle()) {
+    *read_object_spec_.mutable_read_handle() =
+        std::move(*response->mutable_read_handle());
+  }
+  auto copy = it->active_ranges;
   // Release the lock while notifying the ranges. The notifications may trigger
   // application code, and that code may callback on this class.
   lk.unlock();
@@ -615,40 +634,89 @@ void ObjectDescriptorImpl::OnRead(
     std::int64_t id = range_data.read_range().read_id();
     auto const l = copy.find(id);
     if (l == copy.end()) continue;
-
-    auto range = l->second;
-    std::size_t chunk_size = range_data.checksummed_data().content().size();
-
-    bool evict = false;
-    lk.lock();
-    // Verify the range is still active under the lock. Because `OnRead`
-    // processes chunks in batches, an earlier chunk in the same batch could
-    // breach the pacing limit and evict a subsequent chunk's range.
-    auto it_curr = stream_manager_->Find(read_stream);
-    bool active = (it_curr != stream_manager_->End()) &&
-                  (it_curr->active_ranges.count(id) != 0);
-    if (active) {
-      evict = ApplyPacingAndCheckEviction(id, chunk_size, it_curr);
-    }
-    lk.unlock();
-    if (active) {
-      if (evict) {
-        // Complete the evicted range with an error.
-        range->OnFinish(Status(StatusCode::kResourceExhausted,
-                               "Evicted pre-warmed range due to pacing limit"));
-      } else {
-        // Deliver data to the range.
-        // TODO(#15104) - Consider returning if the range is done, and then
-        // skipping CleanupDoneRanges().
-        range->OnRead(std::move(range_data), is_transcoded, object_size);
-      }
-    }
+    DeliverRangeData(lk, read_stream, id, l->second, std::move(range_data),
+                     is_transcoded, object_size);
   }
   lk.lock();
   auto it_final = stream_manager_->Find(read_stream);
   if (it_final == stream_manager_->End() || !it_final->stream) return;
   stream_manager_->CleanupDoneRanges(it_final);
   DoRead(std::move(lk), read_stream);
+}
+
+void ObjectDescriptorImpl::EnablePendingFullObjectValidation(
+    std::unique_lock<std::mutex> const& lk, bool is_transcoded,
+    std::optional<std::int64_t> object_size) {
+  // Attach full-object checksum validation to any qualifying pre-warmed
+  // ranges before dispatching chunks from this or subsequent responses.
+  // Lock order is `ObjectDescriptorImpl::mu_` -> `ReadRange::mu_`, matching
+  // `Resume()` and `CleanupDoneRanges()`.
+  std::vector<PendingMetadataRange> pending;
+  pending.swap(pending_metadata_ranges_);
+  for (PendingMetadataRange const& entry : pending) {
+    if (!IsFullObjectRead(*metadata_, entry.offset, entry.length)) continue;
+    std::shared_ptr<ReadRange> range = entry.range.lock();
+    if (!range) continue;
+    range->EnableFullObjectValidation(
+        CreateHashFunction(/*is_full_read=*/true),
+        CreateHashValidator(/*is_full_read=*/true, lk), is_transcoded,
+        object_size);
+  }
+}
+
+void ObjectDescriptorImpl::DeliverRangeData(
+    std::unique_lock<std::mutex>& lk,
+    std::shared_ptr<ReadStream> const& read_stream, std::int64_t id,
+    std::shared_ptr<ReadRange> const& range,
+    google::storage::v2::ObjectRangeData range_data, bool is_transcoded,
+    std::optional<std::int64_t> object_size) {
+  std::size_t const chunk_size = range_data.checksummed_data().content().size();
+
+  bool evict = false;
+  bool charged_pacing = false;
+  lk.lock();
+  // Verify the range is still active and unfinished under the lock. Because
+  // `OnRead` processes chunks in batches, an earlier chunk in the same batch
+  // could breach the pacing limit or fail validation and complete the range
+  // before `CleanupDoneRanges()` runs after the loop.
+  auto it_curr = stream_manager_->Find(read_stream);
+  bool const active = (it_curr != stream_manager_->End()) &&
+                      (it_curr->active_ranges.count(id) != 0) &&
+                      !range->IsDone();
+  if (!active) {
+    lk.unlock();
+    return;
+  }
+  bool const was_unclaimed = unclaimed_ranges_.count(id) != 0;
+  evict = ApplyPacingAndCheckEviction(id, chunk_size, it_curr);
+  charged_pacing = was_unclaimed && !evict;
+  lk.unlock();
+
+  if (evict) {
+    // Complete the evicted range with an error.
+    range->OnFinish(Status(StatusCode::kResourceExhausted,
+                           "Evicted pre-warmed range due to pacing limit"));
+    return;
+  }
+  // Deliver data to the range.
+  // TODO(#15104) - Consider returning if the range is done, and then
+  // skipping CleanupDoneRanges().
+  bool const buffered =
+      range->OnRead(std::move(range_data), is_transcoded, object_size);
+  if (buffered || !charged_pacing) return;
+
+  // The chunk failed validation or the range finished concurrently
+  // without buffering it, so refund the pacing budget if the range is
+  // still unclaimed.
+  lk.lock();
+  auto unclaimed_it = unclaimed_ranges_.find(id);
+  if (unclaimed_it != unclaimed_ranges_.end()) {
+    std::size_t const refund =
+        std::min(unclaimed_it->second.bytes_buffered, chunk_size);
+    unclaimed_it->second.bytes_buffered -= refund;
+    total_prewarmed_bytes_buffered_ -= refund;
+  }
+  lk.unlock();
 }
 
 bool ObjectDescriptorImpl::ApplyPacingAndCheckEviction(std::int64_t id,

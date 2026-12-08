@@ -80,13 +80,6 @@ class ReadRange {
       : ReadRange(offset, requested_length, std::move(hash_function),
                   std::move(hash_validator), {}, {}) {}
 
-  ReadRange(std::int64_t offset, std::optional<std::int64_t> requested_length,
-            std::string bucket_name, std::string object_name)
-      : ReadRange(offset, requested_length,
-                  storage::internal::CreateNullHashFunction(),
-                  storage::internal::CreateNullHashValidator(),
-                  std::move(bucket_name), std::move(object_name)) {}
-
   bool IsDone() const;
 
   std::optional<google::storage::v2::ReadRange> RangeForResume(
@@ -95,9 +88,20 @@ class ReadRange {
   future<ReadResponse> Read();
   void OnFinish(Status status);
 
-  void OnRead(google::storage::v2::ObjectRangeData data,
+  // Returns `true` if @p data was delivered or buffered, or `false` if it was
+  // discarded because the range had already finished or failed chunk checksum
+  // validation.
+  bool OnRead(google::storage::v2::ObjectRangeData data,
               bool is_transcoded = false,
               std::optional<std::int64_t> object_size = std::nullopt);
+
+  // Upgrades a range to perform full-object checksum validation once object
+  // metadata is available. No-op if data has already been received or the
+  // range has already finished.
+  void EnableFullObjectValidation(
+      std::shared_ptr<storage::internal::HashFunction> hash_function,
+      std::unique_ptr<storage::internal::HashValidator> hash_validator,
+      bool is_transcoded, std::optional<std::int64_t> object_size);
 
  private:
   void Notify(std::unique_lock<std::mutex> lk, storage::ReadPayload p);
