@@ -91,7 +91,11 @@ declare -A -r LIBRARIES=(
   )"
   ["ces"]="@googleapis//google/cloud/ces/v1:ces_cc_grpc"
   ["channel"]="@googleapis//google/cloud/channel/v1:channel_cc_grpc"
-  ["chronicle"]="@googleapis//google/cloud/chronicle/v1:chronicle_cc_grpc"
+  ["chronicle"]="$(
+    printf ",%s" \
+      "@googleapis//backstory:backstory_cc_grpc" \
+      "@googleapis//google/cloud/chronicle/v1:chronicle_cc_grpc"
+  )"
   ["cloudbuild"]="$(
     printf ",%s" \
       "@googleapis//google/devtools/cloudbuild/v1:cloudbuild_cc_grpc" \
