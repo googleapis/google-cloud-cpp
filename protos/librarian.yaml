@@ -1,0 +1,51 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+language: proto
+sources:
+  discovery:
+    commit: ""
+    dir: ../generator/discovery
+  googleapis:
+    commit: 57aa4dbce5d23b2115b2732b10dcb7ddc8e8698d
+    sha256: 8cbdbd7b67d3ed5e09b5e3e8c4c46c340263a3b1d47bbc5171ef07e215ee2c5c
+tools:
+  protoc:
+    version: "33.2"
+    sha256: b24b53f87c151bfd48b112fe4c3a6e6574e5198874f38036aff41df3456b8caf
+    sha256_by_platform:
+      linux-aarch_64: 706662a332683aa2fffe1c4ea61588279d31679cd42d91c7d60a69651768edb8
+      linux-x86_64: b24b53f87c151bfd48b112fe4c3a6e6574e5198874f38036aff41df3456b8caf
+      osx-aarch_64: 5be1427127788c9f7dd7d606c3e69843dd3587327dea993917ffcb77e7234b44
+      osx-x86_64: dba51cfcc85076d56e7de01a647865c5a7f995c3dce427d5215b53e50b7be43f
+      win32: bb76077c45a4254a65f06f746dda9cd346d8b555ab1a25ebc55548829c06b4ce
+      win64: 376770cd4073beb63db56fdd339260edb9957b3c4472e05a75f5f9ec8f98d8f5f
+libraries:
+  - name: compute
+    apis:
+      - path: compute_public_google_rest_v1.json
+    copyright_year: "2026"
+    output: .
+    roots:
+      - discovery
+      - googleapis
+    skip_clean: true
+    specification_format: discovery
+    proto:
+      discovery_document_url: file:///workspace/generator/discovery/compute_public_google_rest_v1.json
+      export_output: ..
+      operation_services:
+        - GlobalOperations
+        - GlobalOrganizationOperations
+        - RegionOperations
+        - ZoneOperations
