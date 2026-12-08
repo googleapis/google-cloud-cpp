@@ -13,11 +13,11 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/version.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/metrics/meter.h>
@@ -39,6 +39,7 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
 using ::google::cloud::testing_util::MockCounter;
 using ::google::cloud::testing_util::MockMeter;
 using ::google::cloud::testing_util::MockMeterProvider;
@@ -51,26 +52,6 @@ using ::testing::UnorderedElementsAre;
 
 using CounterPtr = opentelemetry::nostd::unique_ptr<
     opentelemetry::metrics::Counter<std::uint64_t>>;
-
-std::map<std::string, std::string> ExtractStringAttrs(
-    opentelemetry::common::KeyValueIterable const& iterable) {
-  std::map<std::string, std::string> result;
-  iterable.ForEachKeyValue(
-      [&](opentelemetry::nostd::string_view key,
-          opentelemetry::common::AttributeValue value) noexcept {
-        if (auto const* sv =
-                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
-                    &value)) {
-          result.emplace(std::string(key.data(), key.size()),
-                         std::string(sv->data(), sv->size()));
-        } else {
-          ADD_FAILURE() << "Unexpected non-string attribute for key: "
-                        << std::string(key.data(), key.size());
-        }
-        return true;
-      });
-  return result;
-}
 
 TEST(ServerUnreachedMetricsTest, RecordsHttpAndGrpcServerUnreached) {
   std::map<std::string, std::string> http_attrs;
@@ -85,7 +66,7 @@ TEST(ServerUnreachedMetricsTest, RecordsHttpAndGrpcServerUnreached) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        http_attrs = ExtractStringAttrs(kv);
+        http_attrs = ExtractStringMetricAttrs(kv);
       })
       .WillOnce([&](std::uint64_t,
                     opentelemetry::common::KeyValueIterable const& kv,
@@ -95,7 +76,7 @@ TEST(ServerUnreachedMetricsTest, RecordsHttpAndGrpcServerUnreached) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 99);
-        grpc_attrs = ExtractStringAttrs(kv);
+        grpc_attrs = ExtractStringMetricAttrs(kv);
       });
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
