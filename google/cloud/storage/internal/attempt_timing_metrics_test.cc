@@ -13,11 +13,11 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/version.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/metrics/meter.h>
@@ -40,6 +40,7 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
 using ::google::cloud::testing_util::MockHistogram;
 using ::google::cloud::testing_util::MockMeter;
 using ::google::cloud::testing_util::MockMeterProvider;
@@ -53,26 +54,6 @@ using ::testing::UnorderedElementsAre;
 
 using HistPtr =
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>;
-
-std::map<std::string, std::string> ExtractStringAttrs(
-    opentelemetry::common::KeyValueIterable const& iterable) {
-  std::map<std::string, std::string> result;
-  iterable.ForEachKeyValue(
-      [&](opentelemetry::nostd::string_view key,
-          opentelemetry::common::AttributeValue value) noexcept {
-        if (auto const* sv =
-                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
-                    &value)) {
-          result.emplace(std::string(key.data(), key.size()),
-                         std::string(sv->data(), sv->size()));
-        } else {
-          ADD_FAILURE() << "Unexpected non-string attribute for key: "
-                        << std::string(key.data(), key.size());
-        }
-        return true;
-      });
-  return result;
-}
 
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
 MakeProvider(opentelemetry::nostd::shared_ptr<MockMeter> const& meter) {
@@ -100,13 +81,13 @@ TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
                     opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        http_ttfb_attrs = ExtractStringAttrs(kv);
+        http_ttfb_attrs = ExtractStringMetricAttrs(kv);
       });
   EXPECT_CALL(*ttfb, Record(DoubleEq(0.25), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
                     opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        grpc_ttfb_attrs = ExtractStringAttrs(kv);
+        grpc_ttfb_attrs = ExtractStringMetricAttrs(kv);
       });
 
   std::map<std::string, std::string> rpc_attrs;
@@ -115,7 +96,7 @@ TEST(AttemptTimingMetricsTest, RecordsTtfbAndRpcCallDurationWithAttributes) {
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
                     opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        rpc_attrs = ExtractStringAttrs(kv);
+        rpc_attrs = ExtractStringMetricAttrs(kv);
       });
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
