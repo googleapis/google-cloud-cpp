@@ -501,6 +501,39 @@ TEST_F(AsyncClientIntegrationTest, StartUnbufferedUploadMultiple) {
   EXPECT_EQ(metadata->size(), kBlockCount * kBlockSize);
 }
 
+TEST_F(AsyncClientIntegrationTest, StartUnbufferedUploadFinalizeMultiChunk) {
+  AsyncClient client(TestOptions());
+  std::string object_name = MakeRandomObjectName();
+  std::size_t constexpr kChunk = static_cast<std::size_t>(
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+  std::string const payload = MakeRandomData(2 * kChunk + 1024);
+
+  StatusOr<std::pair<AsyncWriter, AsyncToken>> w =
+      client.StartUnbufferedUpload(BucketName(bucket_name()), object_name)
+          .get();
+  ASSERT_STATUS_OK(w);
+  AsyncWriter writer;
+  AsyncToken token;
+  std::tie(writer, token) = *std::move(w);
+
+  StatusOr<google::storage::v2::Object> metadata =
+      writer.Finalize(std::move(token), WritePayload(payload)).get();
+  ASSERT_STATUS_OK(metadata);
+  ScheduleForDelete(*metadata);
+
+  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->name(), object_name);
+  EXPECT_EQ(metadata->size(), static_cast<std::int64_t>(payload.size()));
+
+  StatusOr<ReadPayload> read =
+      client
+          .ReadObjectRange(BucketName(bucket_name()), object_name, 0,
+                           static_cast<std::int64_t>(payload.size()))
+          .get();
+  ASSERT_STATUS_OK(read);
+  EXPECT_THAT(read->cord_contents(), Eq(payload));
+}
+
 TEST_F(AsyncClientIntegrationTest, StartUnbufferedUploadResume) {
   auto client = AsyncClient(TestOptions());
   auto object_name = MakeRandomObjectName();

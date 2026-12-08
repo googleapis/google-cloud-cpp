@@ -23,6 +23,8 @@
 #include "absl/strings/cord.h"
 #include "google/storage/v2/storage.pb.h"
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -103,23 +105,30 @@ class PartialUpload : public std::enable_shared_from_this<PartialUpload> {
       std::shared_ptr<storage::internal::HashFunction> hash_function,
       google::storage::v2::BidiWriteObjectRequest request, absl::Cord data,
       LastMessageAction action) {
-    return std::shared_ptr<PartialUpload>(
-        new PartialUpload(std::move(rpc), std::move(hash_function),
-                          std::move(request), std::move(data), action));
+    return Call(std::move(rpc), std::move(hash_function), std::move(request),
+                std::move(data), action, std::nullopt);
+  }
+
+  static std::shared_ptr<PartialUpload> Call(
+      std::shared_ptr<StreamingWriteRpc> rpc,
+      std::shared_ptr<storage::internal::HashFunction> hash_function,
+      google::storage::v2::BidiWriteObjectRequest request, absl::Cord data,
+      LastMessageAction action,
+      std::optional<google::storage::v2::ObjectChecksums> object_checksums) {
+    return std::shared_ptr<PartialUpload>(new PartialUpload(
+        std::move(rpc), std::move(hash_function), std::move(request),
+        std::move(data), action, std::move(object_checksums)));
   }
 
   future<StatusOr<bool>> Start();
 
  private:
-  PartialUpload(std::shared_ptr<StreamingWriteRpc> rpc,
-                std::shared_ptr<storage::internal::HashFunction> hash_function,
-                google::storage::v2::BidiWriteObjectRequest request,
-                absl::Cord data, LastMessageAction action)
-      : rpc_(std::move(rpc)),
-        hash_function_(std::move(hash_function)),
-        request_(std::move(request)),
-        data_(std::move(data)),
-        action_(action) {}
+  PartialUpload(
+      std::shared_ptr<StreamingWriteRpc> rpc,
+      std::shared_ptr<storage::internal::HashFunction> hash_function,
+      google::storage::v2::BidiWriteObjectRequest request, absl::Cord data,
+      LastMessageAction action,
+      std::optional<google::storage::v2::ObjectChecksums> object_checksums);
 
   void Write();
   void OnWrite(std::size_t n, bool ok);
@@ -132,6 +141,7 @@ class PartialUpload : public std::enable_shared_from_this<PartialUpload> {
   google::storage::v2::BidiWriteObjectRequest request_;
   absl::Cord data_;
   LastMessageAction action_;
+  std::optional<google::storage::v2::ObjectChecksums> object_checksums_;
   promise<StatusOr<bool>> result_;
 };
 
