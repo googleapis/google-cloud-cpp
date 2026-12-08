@@ -27,8 +27,13 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/tracing_options.h"
 #include "google/cloud/universe_domain_options.h"
+#include "google/iam/credentials/v1/iamcredentials.grpc.pb.h"
 #include <gmock/gmock.h>
+#include <grpcpp/security/server_credentials.h>
+#include <grpcpp/server.h>
+#include <grpcpp/server_builder.h>
 #include <nlohmann/json.hpp>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -117,7 +122,9 @@ std::string MakeExternalAccountJson(std::optional<std::string> const& ud) {
   return j.dump();
 }
 
-std::string MakeAuthorizedUserJson(std::optional<std::string> const& ud) {
+std::string MakeAuthorizedUserJson(
+    std::optional<std::string> const& ud,
+    std::optional<std::string> const& token_uri) {
   nlohmann::json j{
       {"type", "authorized_user"},
       {"client_id", "test-client-id"},
@@ -125,6 +132,7 @@ std::string MakeAuthorizedUserJson(std::optional<std::string> const& ud) {
       {"refresh_token", "test-refresh-token"},
   };
   if (ud.has_value()) j["universe_domain"] = *ud;
+  if (token_uri.has_value()) j["token_uri"] = *token_uri;
   return j.dump();
 }
 
@@ -366,15 +374,60 @@ TEST(GrpcImpersonateServiceAccountTest, GoogleDefaultCredentialsAdcFiles) {
                 Eq("iamcredentials.adc-ea-tpc.com"));
   }
   {
-    ScopedTempFile const file(MakeAuthorizedUserJson("adc-user-tpc.com"));
+    // GDU authorized_user ADC is supported (both omitted and explicit GDU).
+    ScopedTempFile const file(
+        MakeAuthorizedUserJson(std::nullopt, std::nullopt));
     AdcEnvironment const adc(file.path());
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeGoogleDefaultCredentials(), Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.adc-user-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.googleapis.com"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.adc-user-tpc.com"));
+                Eq("iamcredentials.googleapis.com"));
+  }
+  {
+    ScopedTempFile const file(
+        MakeAuthorizedUserJson("GOOGLEAPIS.COM", std::nullopt));
+    AdcEnvironment const adc(file.path());
+    ImpersonateServiceAccountConfig const config =
+        MakeConfig(MakeGoogleDefaultCredentials(), Options{});
+    StatusOr<Options> const iam_options =
+        MakeImpersonateIamCredentialsOptions(config, Options{});
+    ASSERT_THAT(iam_options, IsOk());
+    EXPECT_THAT(iam_options->get<EndpointOption>(),
+                Eq("iamcredentials.GOOGLEAPIS.COM"));
+  }
+  {
+    // Non-default universe authorized_user ADC must fail closed even when
+    // token_uri is omitted or set, because gRPC refresh token credentials
+    // hardcode oauth2.googleapis.com.
+    ScopedTempFile const file(
+        MakeAuthorizedUserJson("adc-user-tpc.com", std::nullopt));
+    AdcEnvironment const adc(file.path());
+    ImpersonateServiceAccountConfig const config =
+        MakeConfig(MakeGoogleDefaultCredentials(), Options{});
+    EXPECT_THAT(
+        MakeImpersonateIamCredentialsOptions(
+            config, Options{}.set<EndpointOption>("cloudkms.adc-user-tpc.com")),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr("authorized_user"), HasSubstr("adc-user-tpc.com"),
+                  HasSubstr("oauth2.googleapis.com"))));
+  }
+  {
+    ScopedTempFile const file(MakeAuthorizedUserJson(
+        "adc-user-tpc.com", "https://oauth2.adc-user-tpc.com/token"));
+    AdcEnvironment const adc(file.path());
+    ImpersonateServiceAccountConfig const config =
+        MakeConfig(MakeGoogleDefaultCredentials(), Options{});
+    EXPECT_THAT(
+        MakeImpersonateIamCredentialsOptions(
+            config, Options{}.set<EndpointOption>("cloudkms.adc-user-tpc.com")),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr("authorized_user"), HasSubstr("adc-user-tpc.com"),
+                  HasSubstr("oauth2.googleapis.com"))));
   }
   {
     ScopedTempFile const file(MakeServiceAccountJson("adc-sa-tpc.com"));
@@ -796,6 +849,30 @@ TEST(GrpcImpersonateServiceAccountTest, FailsClosedWithoutDialingSyncAndAsync) {
   }
 
   {
+    ScopedTempFile const file(MakeAuthorizedUserJson(
+        "adc-user-tpc.com", "https://oauth2.adc-user-tpc.com/token"));
+    AdcEnvironment const adc(file.path());
+    std::shared_ptr<Credentials> creds =
+        MakeImpersonateServiceAccountCredentials(
+            MakeGoogleDefaultCredentials(), std::string(kTargetServiceAccount));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("authorized_user"),
+                               HasSubstr("oauth2.googleapis.com"))));
+    EXPECT_THAT(
+        auth->AsyncConfigureContext(std::make_shared<grpc::ClientContext>())
+            .get(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("authorized_user"),
+                       HasSubstr("oauth2.googleapis.com"))));
+  }
+
+  {
     std::shared_ptr<Credentials> creds =
         MakeImpersonateServiceAccountCredentials(
             nullptr, std::string(kTargetServiceAccount));
@@ -807,6 +884,87 @@ TEST(GrpcImpersonateServiceAccountTest, FailsClosedWithoutDialingSyncAndAsync) {
     EXPECT_THAT(auth->ConfigureContext(context),
                 StatusIs(StatusCode::kInvalidArgument,
                          HasSubstr("base_credentials cannot be null")));
+  }
+}
+
+TEST(GrpcImpersonateServiceAccountTest, FailClosedCreateChannelUsesErrorUri) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  class CountingService final
+      : public google::iam::credentials::v1::IAMCredentials::Service {
+   public:
+    grpc::Status GenerateAccessToken(
+        grpc::ServerContext*,
+        google::iam::credentials::v1::GenerateAccessTokenRequest const*,
+        google::iam::credentials::v1::GenerateAccessTokenResponse*) override {
+      ++calls;
+      return grpc::Status::OK;
+    }
+    std::atomic<int> calls{0};
+  };
+
+  CountingService service;
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("localhost:0", grpc::InsecureServerCredentials(),
+                           &port);
+  builder.RegisterService(&service);
+  std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
+  ASSERT_THAT(server, NotNull());
+
+  CompletionQueue cq;
+  std::shared_ptr<Credentials> creds = MakeImpersonateServiceAccountCredentials(
+      MakeApiKeyCredentials("api-key"), std::string(kTargetServiceAccount));
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*creds, cq);
+  ASSERT_THAT(auth, NotNull());
+
+  std::shared_ptr<grpc::Channel> channel =
+      auth->CreateChannel("localhost:" + std::to_string(port), {});
+  ASSERT_THAT(channel, NotNull());
+
+  std::unique_ptr<google::iam::credentials::v1::IAMCredentials::Stub> stub =
+      google::iam::credentials::v1::IAMCredentials::NewStub(channel);
+  grpc::ClientContext context;
+  google::iam::credentials::v1::GenerateAccessTokenRequest request;
+  google::iam::credentials::v1::GenerateAccessTokenResponse response;
+  grpc::Status const status =
+      stub->GenerateAccessToken(&context, request, &response);
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(service.calls.load(), 0);
+
+  server->Shutdown();
+}
+
+TEST(GrpcImpersonateServiceAccountTest,
+     FileBackedServiceAccountMaterializesWithoutError) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedTempFile const file(MakeServiceAccountJson("file-tpc.com"));
+  CompletionQueue cq;
+
+  {
+    std::shared_ptr<Credentials> creds =
+        MakeImpersonateServiceAccountCredentials(
+            MakeServiceAccountCredentialsFromFile(file.path()),
+            std::string(kTargetServiceAccount));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+  }
+
+  {
+    std::shared_ptr<Credentials> inner =
+        MakeImpersonateServiceAccountCredentials(
+            MakeServiceAccountCredentialsFromFile(file.path()),
+            "inner@test-project.iam.gserviceaccount.com");
+    std::shared_ptr<Credentials> outer =
+        MakeImpersonateServiceAccountCredentials(
+            std::move(inner), std::string(kTargetServiceAccount));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*outer, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
   }
 }
 

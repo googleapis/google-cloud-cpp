@@ -38,11 +38,27 @@ class MinimalIamCredentialsStub;
  * Resolves the universe domain for gRPC credentials given fallback caller
  * @p options.
  *
- * Inspects @p credentials (JSON `"universe_domain"` for service account,
- * external account, and ADC files; credential `Options` for access token,
- * compute engine, and impersonation credentials) and fails closed on
- * unsupported credential types, malformed or empty `universe_domain` values, or
+ * Inspects @p credentials:
+ * - JSON `"universe_domain"` for `ServiceAccountConfig`,
+ *   `ExternalAccountConfig`, and Application Default Credentials files.
+ * - Credential `Options` / `GOOGLE_CLOUD_UNIVERSE_DOMAIN` for
+ *   `AccessTokenConfig` (which does not inherit caller `UniverseDomainOption`),
+ *   `ComputeEngineCredentialsConfig`, `InsecureCredentialsConfig` (resolving
+ *   explicit `Options`/env var with GDU fallback, unlike REST's
+ *   `AnonymousCredentials::universe_domain()`, which always returns
+ *   `"googleapis.com"`), and `ImpersonateServiceAccountConfig` (recursively).
+ *
+ * Fails closed on unsupported credential types (including non-default universe
+ * `authorized_user` ADC, because gRPC refresh token credentials hardcode
+ * `oauth2.googleapis.com`), malformed or empty `universe_domain` values, or
  * mismatches across credentials, options, and `GOOGLE_CLOUD_UNIVERSE_DOMAIN`.
+ *
+ * @note `ComputeEngineCredentialsConfig` and GCE-fallback Application Default
+ * Credentials (`AdcSource::kNone`) do not query the GCE metadata server here
+ * (`google_cloud_cpp_grpc_utils` does not link `google_cloud_cpp_rest_internal`
+ * / `libcurl`). In non-default universes, metadata-backed credentials require
+ * `GOOGLE_CLOUD_UNIVERSE_DOMAIN` or `UniverseDomainOption` (for example, via
+ * `AddUniverseDomainOption()`); otherwise they default to `"googleapis.com"`.
  */
 StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
     Credentials const& credentials, Options const& options);

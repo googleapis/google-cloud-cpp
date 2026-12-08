@@ -42,6 +42,10 @@ namespace {
 using ::google::iam::credentials::v1::GenerateAccessTokenRequest;
 using ::google::iam::credentials::v1::GenerateAccessTokenResponse;
 
+// Mirrors `oauth2_internal::GetUniverseDomainFromCredentialsJson()` in
+// `google/cloud/internal/oauth2_universe_domain.cc`. Kept separate because
+// `google_cloud_cpp_grpc_utils` does not link `google_cloud_cpp_rest_internal`
+// (libcurl); keep any changes to JSON `universe_domain` semantics in sync.
 StatusOr<std::string> ExtractUniverseDomainFromJson(
     nlohmann::json const& json) {
   auto const it = json.find("universe_domain");
@@ -110,6 +114,14 @@ StatusOr<std::optional<std::string>> ResolveExplicitConfiguredUniverseDomain(
   return caller_ud;
 }
 
+StatusOr<std::string> ResolveConfiguredOrDefaultUniverseDomain(
+    Options const& cred_options, Options const& caller_options) {
+  StatusOr<std::optional<std::string>> configured_ud =
+      ResolveExplicitConfiguredUniverseDomain(cred_options, caller_options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  return configured_ud->value_or(GoogleDefaultUniverseDomain());
+}
+
 StatusOr<std::string> ResolveJsonCredentialUniverseDomain(
     std::string const& contents, std::string_view source,
     Options const& cred_options, Options const& caller_options) {
@@ -134,50 +146,48 @@ StatusOr<std::string> ResolveJsonCredentialUniverseDomain(
   return cred_ud;
 }
 
-AsyncAccessTokenSource MakeSource(ImpersonateServiceAccountConfig const& config,
-                                  CompletionQueue cq,
-                                  Options const& iam_options) {
-  Options base_options = iam_options;
-  base_options.unset<EndpointOption>();
-  std::shared_ptr<MinimalIamCredentialsStub> stub =
-      MakeMinimalIamCredentialsStub(
-          CreateAuthenticationStrategy(*config.base_credentials(),
-                                       std::move(cq), std::move(base_options)),
-          iam_options);
-
-  GenerateAccessTokenRequest request;
-  request.set_name("projects/-/serviceAccounts/" +
-                   config.target_service_account());
-  *request.mutable_delegates() = {config.delegates().begin(),
-                                  config.delegates().end()};
-  *request.mutable_scope() = {config.scopes().begin(), config.scopes().end()};
-  request.mutable_lifetime()->set_seconds(config.lifetime().count());
-
-  return [stub, request](CompletionQueue& cq) {
-    return stub
-        ->AsyncGenerateAccessToken(cq, std::make_shared<grpc::ClientContext>(),
-                                   request)
-        .then([](future<StatusOr<GenerateAccessTokenResponse>> f)
-                  -> StatusOr<AccessToken> {
-          auto response = f.get();
-          if (!response) return std::move(response).status();
-          auto expiration = ToChronoTimePoint(response->expire_time());
-          return AccessToken{std::move(*response->mutable_access_token()),
-                             expiration};
-        });
-  };
+template <typename OptionT>
+void CopyOption(Options const& primary, Options const& fallback,
+                Options& target) {
+  if (primary.has<OptionT>()) {
+    target.set<OptionT>(primary.get<OptionT>());
+  } else if (fallback.has<OptionT>()) {
+    target.set<OptionT>(fallback.get<OptionT>());
+  }
 }
 
-std::shared_ptr<GrpcAsyncAccessTokenCache> MakeCache(
-    CompletionQueue cq, ImpersonateServiceAccountConfig const& config,
-    Options const& iam_options) {
-  auto source = MakeSource(config, cq, iam_options);
-  return GrpcAsyncAccessTokenCache::Create(std::move(cq), std::move(source));
+struct ResolvedCredentialsUniverse {
+  std::string universe_domain;
+  // For file-backed `ServiceAccountConfig` (including nested chains wrapping
+  // one), holds an in-memory replacement built from the exact bytes already
+  // validated, avoiding a second file read (TOCTOU) in
+  // `CreateAuthenticationStrategy()`. Null when the original `Credentials` can
+  // be reused directly.
+  std::shared_ptr<Credentials> materialized_credentials;
+};
+
+StatusOr<ResolvedCredentialsUniverse> ResolveGrpcCredentialsUniverseDomainImpl(
+    Credentials const& credentials, Options const& options);
+
+StatusOr<ResolvedCredentialsUniverse> ResolveImpersonateBaseCredentials(
+    ImpersonateServiceAccountConfig const& config, Options const& options) {
+  if (!config.base_credentials()) {
+    return InvalidArgumentError(
+        "ImpersonateServiceAccountCredentials base_credentials cannot be null",
+        GCP_ERROR_INFO());
+  }
+  StatusOr<std::optional<std::string>> configured_ud =
+      ResolveExplicitConfiguredUniverseDomain(config.options(), options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  Options effective_options;
+  if (configured_ud->has_value()) {
+    effective_options.set<UniverseDomainOption>(**configured_ud);
+  }
+  return ResolveGrpcCredentialsUniverseDomainImpl(*config.base_credentials(),
+                                                  effective_options);
 }
 
-}  // namespace
-
-StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
+StatusOr<ResolvedCredentialsUniverse> ResolveGrpcCredentialsUniverseDomainImpl(
     Credentials const& credentials, Options const& options) {
   struct Visitor : public CredentialsVisitor {
     explicit Visitor(Options const& opts) : caller_options_(opts) {}
@@ -187,14 +197,13 @@ StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
     }
 
     void visit(InsecureCredentialsConfig const& cfg) override {
-      StatusOr<std::optional<std::string>> configured_ud =
-          ResolveExplicitConfiguredUniverseDomain(cfg.options(),
-                                                  caller_options_);
-      if (!configured_ud) {
-        result = std::move(configured_ud).status();
+      StatusOr<std::string> ud = ResolveConfiguredOrDefaultUniverseDomain(
+          cfg.options(), caller_options_);
+      if (!ud) {
+        result = std::move(ud).status();
         return;
       }
-      result = configured_ud->value_or(GoogleDefaultUniverseDomain());
+      result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
     }
 
     void visit(GoogleDefaultCredentialsConfig const& cfg) override {
@@ -205,22 +214,51 @@ StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
       }
       switch (adc->source) {
         case AdcSource::kNone: {
-          StatusOr<std::optional<std::string>> configured_ud =
-              ResolveExplicitConfiguredUniverseDomain(cfg.options(),
-                                                      caller_options_);
-          if (!configured_ud) {
-            result = std::move(configured_ud).status();
+          StatusOr<std::string> ud = ResolveConfiguredOrDefaultUniverseDomain(
+              cfg.options(), caller_options_);
+          if (!ud) {
+            result = std::move(ud).status();
             return;
           }
-          result = configured_ud->value_or(GoogleDefaultUniverseDomain());
+          result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
           return;
         }
         case AdcSource::kServiceAccount:
-        case AdcSource::kAuthorizedUser:
-        case AdcSource::kExternalAccount:
-          result = ResolveJsonCredentialUniverseDomain(
+        case AdcSource::kExternalAccount: {
+          StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
               *adc->contents, *adc->path, cfg.options(), caller_options_);
+          if (!ud) {
+            result = std::move(ud).status();
+            return;
+          }
+          result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
           return;
+        }
+        case AdcSource::kAuthorizedUser: {
+          StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
+              *adc->contents, *adc->path, cfg.options(), caller_options_);
+          if (!ud) {
+            result = std::move(ud).status();
+            return;
+          }
+          // gRPC's `grpc_google_refresh_token_credentials` hardcodes
+          // `oauth2.googleapis.com` and ignores `token_uri`, so non-default
+          // universe `authorized_user` ADC must fail closed to avoid sending
+          // refresh tokens to the GDU OAuth2 endpoint.
+          if (!IsGoogleDefaultUniverseDomain(*ud)) {
+            result = InvalidArgumentError(
+                absl::StrCat(
+                    "authorized_user Application Default Credentials are not "
+                    "supported for non-default universe domain (",
+                    *ud,
+                    ") with gRPC transport because gRPC refresh token "
+                    "credentials always use oauth2.googleapis.com"),
+                GCP_ERROR_INFO());
+            return;
+          }
+          result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
+          return;
+        }
         case AdcSource::kNotJsonObject:
           result = InvalidArgumentError(
               absl::StrCat("Cannot open credentials file ", *adc->path,
@@ -267,30 +305,24 @@ StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
           return;
         }
       }
-      result = std::move(token_ud);
+      result = ResolvedCredentialsUniverse{std::move(token_ud), nullptr};
     }
 
     void visit(ImpersonateServiceAccountConfig const& cfg) override {
-      if (!cfg.base_credentials()) {
-        result = InvalidArgumentError(
-            "ImpersonateServiceAccountCredentials base_credentials cannot be "
-            "null",
-            GCP_ERROR_INFO());
+      StatusOr<ResolvedCredentialsUniverse> inner =
+          ResolveImpersonateBaseCredentials(cfg, caller_options_);
+      if (!inner) {
+        result = std::move(inner).status();
         return;
       }
-      StatusOr<std::optional<std::string>> configured_ud =
-          ResolveExplicitConfiguredUniverseDomain(cfg.options(),
-                                                  caller_options_);
-      if (!configured_ud) {
-        result = std::move(configured_ud).status();
-        return;
+      std::shared_ptr<Credentials> materialized;
+      if (inner->materialized_credentials) {
+        materialized = std::make_shared<ImpersonateServiceAccountConfig>(
+            std::move(inner->materialized_credentials),
+            cfg.target_service_account(), cfg.options());
       }
-      Options effective_options;
-      if (configured_ud->has_value()) {
-        effective_options.set<UniverseDomainOption>(**configured_ud);
-      }
-      result = ResolveGrpcCredentialsUniverseDomain(*cfg.base_credentials(),
-                                                    effective_options);
+      result = ResolvedCredentialsUniverse{std::move(inner->universe_domain),
+                                           std::move(materialized)};
     }
 
     void visit(ServiceAccountConfig const& cfg) override {
@@ -303,14 +335,27 @@ StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
           return;
         }
         std::string contents(std::istreambuf_iterator<char>{is}, {});
-        result = ResolveJsonCredentialUniverseDomain(
+        StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
             contents, *cfg.file_path(), cfg.options(), caller_options_);
+        if (!ud) {
+          result = std::move(ud).status();
+          return;
+        }
+        result = ResolvedCredentialsUniverse{
+            *std::move(ud),
+            std::make_shared<ServiceAccountConfig>(
+                std::move(contents), std::nullopt, cfg.options())};
         return;
       }
       if (cfg.json_object().has_value()) {
-        result = ResolveJsonCredentialUniverseDomain(
+        StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
             *cfg.json_object(), "ServiceAccountCredentials", cfg.options(),
             caller_options_);
+        if (!ud) {
+          result = std::move(ud).status();
+          return;
+        }
+        result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
         return;
       }
       result = InternalError(
@@ -319,9 +364,14 @@ StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
     }
 
     void visit(ExternalAccountConfig const& cfg) override {
-      result = ResolveJsonCredentialUniverseDomain(
+      StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
           cfg.json_object(), "ExternalAccountCredentials", cfg.options(),
           caller_options_);
+      if (!ud) {
+        result = std::move(ud).status();
+        return;
+      }
+      result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
     }
 
     void visit(ApiKeyConfig const&) override {
@@ -330,14 +380,13 @@ StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
     }
 
     void visit(ComputeEngineCredentialsConfig const& cfg) override {
-      StatusOr<std::optional<std::string>> configured_ud =
-          ResolveExplicitConfiguredUniverseDomain(cfg.options(),
-                                                  caller_options_);
-      if (!configured_ud) {
-        result = std::move(configured_ud).status();
+      StatusOr<std::string> ud = ResolveConfiguredOrDefaultUniverseDomain(
+          cfg.options(), caller_options_);
+      if (!ud) {
+        result = std::move(ud).status();
         return;
       }
-      result = configured_ud->value_or(GoogleDefaultUniverseDomain());
+      result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
     }
 
     void visit(AuthorizedUserConfig const&) override {
@@ -355,31 +404,28 @@ StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
     }
 
     Options const& caller_options_;
-    StatusOr<std::string> result;
+    StatusOr<ResolvedCredentialsUniverse> result;
   } visitor(options);
 
   CredentialsVisitor::dispatch(credentials, visitor);
   return std::move(visitor.result);
 }
 
-StatusOr<Options> MakeImpersonateIamCredentialsOptions(
-    ImpersonateServiceAccountConfig const& config, Options const& options) {
-  StatusOr<std::string> ud =
-      ResolveGrpcCredentialsUniverseDomain(config, options);
-  if (!ud) return std::move(ud).status();
-
+Options BuildImpersonateIamCredentialsOptions(
+    ImpersonateServiceAccountConfig const& config, Options const& options,
+    std::string const& universe_domain) {
   Options iam_options;
-  iam_options.set<UniverseDomainOption>(*ud);
-  iam_options.set<EndpointOption>(absl::StrCat("iamcredentials.", *ud));
+  iam_options.set<UniverseDomainOption>(universe_domain);
+  iam_options.set<EndpointOption>(
+      absl::StrCat("iamcredentials.", universe_domain));
 
+  // For the internal `iamcredentials.<universe_domain>` channel, credential
+  // options take precedence over caller options (with caller options as
+  // fallback). This intentionally differs from the target-service channel in
+  // `GrpcImpersonateServiceAccount`'s constructor, which prefers caller
+  // `CARootsFilePathOption` first.
   Options const& cred_options = config.options();
-  if (cred_options.has<CARootsFilePathOption>()) {
-    iam_options.set<CARootsFilePathOption>(
-        cred_options.get<CARootsFilePathOption>());
-  } else if (options.has<CARootsFilePathOption>()) {
-    iam_options.set<CARootsFilePathOption>(
-        options.get<CARootsFilePathOption>());
-  }
+  CopyOption<CARootsFilePathOption>(cred_options, options, iam_options);
 
   std::set<std::string> logging_components =
       cred_options.get<LoggingComponentsOption>();
@@ -388,31 +434,72 @@ StatusOr<Options> MakeImpersonateIamCredentialsOptions(
   logging_components.insert(caller_logging.begin(), caller_logging.end());
   iam_options.set<LoggingComponentsOption>(std::move(logging_components));
 
-  if (cred_options.has<GrpcTracingOptionsOption>()) {
-    iam_options.set<GrpcTracingOptionsOption>(
-        cred_options.get<GrpcTracingOptionsOption>());
-  } else if (options.has<GrpcTracingOptionsOption>()) {
-    iam_options.set<GrpcTracingOptionsOption>(
-        options.get<GrpcTracingOptionsOption>());
-  }
-
-  if (cred_options.has<OpenTelemetryTracingOption>()) {
-    iam_options.set<OpenTelemetryTracingOption>(
-        cred_options.get<OpenTelemetryTracingOption>());
-  } else if (options.has<OpenTelemetryTracingOption>()) {
-    iam_options.set<OpenTelemetryTracingOption>(
-        options.get<OpenTelemetryTracingOption>());
-  }
-
-  if (cred_options.has<GrpcGoogleDefaultTlsOnlyOption>()) {
-    iam_options.set<GrpcGoogleDefaultTlsOnlyOption>(
-        cred_options.get<GrpcGoogleDefaultTlsOnlyOption>());
-  } else if (options.has<GrpcGoogleDefaultTlsOnlyOption>()) {
-    iam_options.set<GrpcGoogleDefaultTlsOnlyOption>(
-        options.get<GrpcGoogleDefaultTlsOnlyOption>());
-  }
+  CopyOption<GrpcTracingOptionsOption>(cred_options, options, iam_options);
+  CopyOption<OpenTelemetryTracingOption>(cred_options, options, iam_options);
+  CopyOption<GrpcGoogleDefaultTlsOnlyOption>(cred_options, options,
+                                             iam_options);
 
   return iam_options;
+}
+
+AsyncAccessTokenSource MakeSource(ImpersonateServiceAccountConfig const& config,
+                                  Credentials const& base_credentials,
+                                  CompletionQueue cq,
+                                  Options const& iam_options) {
+  Options base_options = iam_options;
+  base_options.unset<EndpointOption>();
+  std::shared_ptr<MinimalIamCredentialsStub> stub =
+      MakeMinimalIamCredentialsStub(
+          CreateAuthenticationStrategy(base_credentials, std::move(cq),
+                                       std::move(base_options)),
+          iam_options);
+
+  GenerateAccessTokenRequest request;
+  request.set_name("projects/-/serviceAccounts/" +
+                   config.target_service_account());
+  *request.mutable_delegates() = {config.delegates().begin(),
+                                  config.delegates().end()};
+  *request.mutable_scope() = {config.scopes().begin(), config.scopes().end()};
+  request.mutable_lifetime()->set_seconds(config.lifetime().count());
+
+  return [stub, request](CompletionQueue& cq) {
+    return stub
+        ->AsyncGenerateAccessToken(cq, std::make_shared<grpc::ClientContext>(),
+                                   request)
+        .then([](future<StatusOr<GenerateAccessTokenResponse>> f)
+                  -> StatusOr<AccessToken> {
+          auto response = f.get();
+          if (!response) return std::move(response).status();
+          auto expiration = ToChronoTimePoint(response->expire_time());
+          return AccessToken{std::move(*response->mutable_access_token()),
+                             expiration};
+        });
+  };
+}
+
+std::shared_ptr<GrpcAsyncAccessTokenCache> MakeCache(
+    CompletionQueue cq, ImpersonateServiceAccountConfig const& config,
+    Credentials const& base_credentials, Options const& iam_options) {
+  auto source = MakeSource(config, base_credentials, cq, iam_options);
+  return GrpcAsyncAccessTokenCache::Create(std::move(cq), std::move(source));
+}
+
+}  // namespace
+
+StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
+    Credentials const& credentials, Options const& options) {
+  StatusOr<ResolvedCredentialsUniverse> resolved =
+      ResolveGrpcCredentialsUniverseDomainImpl(credentials, options);
+  if (!resolved) return std::move(resolved).status();
+  return std::move(resolved->universe_domain);
+}
+
+StatusOr<Options> MakeImpersonateIamCredentialsOptions(
+    ImpersonateServiceAccountConfig const& config, Options const& options) {
+  StatusOr<std::string> ud =
+      ResolveGrpcCredentialsUniverseDomain(config, options);
+  if (!ud) return std::move(ud).status();
+  return BuildImpersonateIamCredentialsOptions(config, options, *ud);
 }
 
 std::shared_ptr<GrpcImpersonateServiceAccount>
@@ -426,23 +513,37 @@ GrpcImpersonateServiceAccount::Create(
 GrpcImpersonateServiceAccount::GrpcImpersonateServiceAccount(
     CompletionQueue cq, ImpersonateServiceAccountConfig const& config,
     Options const& opts) {
+  StatusOr<ResolvedCredentialsUniverse> resolved =
+      ResolveImpersonateBaseCredentials(config, opts);
+  if (!resolved) {
+    error_status_ = std::move(resolved).status();
+    return;
+  }
+
+  // For the target-service channel, prefer caller `CARootsFilePathOption` over
+  // `config.options()` to preserve existing client behavior while still
+  // honoring credential-only CA configuration. (The internal IAM channel
+  // reverses this precedence in `BuildImpersonateIamCredentialsOptions()`.)
   std::optional<std::string> cainfo = LoadCAInfo(opts);
   if (!cainfo) cainfo = LoadCAInfo(config.options());
   if (cainfo) ssl_options_.pem_root_certs = std::move(*cainfo);
 
-  StatusOr<Options> iam_options =
-      MakeImpersonateIamCredentialsOptions(config, opts);
-  if (!iam_options) {
-    error_status_ = std::move(iam_options).status();
-    return;
-  }
-  cache_ = MakeCache(std::move(cq), config, *std::move(iam_options));
+  Options iam_options = BuildImpersonateIamCredentialsOptions(
+      config, opts, resolved->universe_domain);
+  Credentials const& base_credentials =
+      resolved->materialized_credentials ? *resolved->materialized_credentials
+                                         : *config.base_credentials();
+  cache_ = MakeCache(std::move(cq), config, base_credentials, iam_options);
 }
 
 GrpcImpersonateServiceAccount::~GrpcImpersonateServiceAccount() = default;
 
 std::shared_ptr<grpc::Channel> GrpcImpersonateServiceAccount::CreateChannel(
     std::string const& endpoint, grpc::ChannelArguments const& arguments) {
+  if (!error_status_.ok()) {
+    return grpc::CreateCustomChannel("error:///",
+                                     grpc::InsecureChannelCredentials(), {});
+  }
   auto credentials = grpc::SslCredentials(ssl_options_);
   return grpc::CreateCustomChannel(endpoint, credentials, arguments);
 }
