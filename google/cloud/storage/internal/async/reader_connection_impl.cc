@@ -16,6 +16,7 @@
 #include "google/cloud/storage/internal/async/read_payload_impl.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -35,8 +36,9 @@ class AsyncReaderConnectionImpl::State
   void Cancel() { impl_->Cancel(); }
 
   future<ReadResponse> Read() {
+    std::shared_ptr<State> self = shared_from_this();
     return impl_->Read().then(
-        [self = shared_from_this()](future<std::optional<ProtoPayload>> f) {
+        [self = std::move(self)](future<std::optional<ProtoPayload>> f) {
           return self->OnRead(f.get());
         });
   }
@@ -116,15 +118,17 @@ future<AsyncReaderConnectionImpl::ReadResponse>
 AsyncReaderConnectionImpl::State::HandleHashError(Status status) {
   impl_->Cancel();
   // Keep the stream alive until `Finish()` completes.
-  return impl_->Finish().then([self = shared_from_this(),
-                               s = std::move(status)](future<Status>) mutable {
-    return ReadResponse(std::move(s));
-  });
+  std::shared_ptr<State> self = shared_from_this();
+  return impl_->Finish().then(
+      [self = std::move(self), s = std::move(status)](future<Status>) mutable {
+        return ReadResponse(std::move(s));
+      });
 }
 
 future<AsyncReaderConnectionImpl::ReadResponse>
 AsyncReaderConnectionImpl::State::DoFinish() {
-  return impl_->Finish().then([self = shared_from_this()](future<Status> f) {
+  std::shared_ptr<State> self = shared_from_this();
+  return impl_->Finish().then([self = std::move(self)](future<Status> f) {
     return ReadResponse(f.get());
   });
 }

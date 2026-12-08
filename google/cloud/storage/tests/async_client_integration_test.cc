@@ -30,6 +30,7 @@
 #include <gmock/gmock.h>
 #include <algorithm>
 #include <iterator>
+#include <memory>
 #include <numeric>
 #include <string>
 #include <string_view>
@@ -1590,23 +1591,26 @@ TEST_F(AsyncClientIntegrationTest, DestroyReaderWithPendingRead) {
   auto async = AsyncClient(TestOptions());
   auto object_name = MakeRandomObjectName();
   auto constexpr kSize = 16 * 1024 * 1024;
-  auto insert = async
-                    .InsertObject(BucketName(bucket_name()), object_name,
-                                  std::string(kSize, 'x'), AlwaysRetry())
-                    .get();
+  StatusOr<google::storage::v2::Object> insert =
+      async
+          .InsertObject(BucketName(bucket_name()), object_name,
+                        std::string(kSize, 'x'), AlwaysRetry())
+          .get();
   ASSERT_STATUS_OK(insert);
   ScheduleForDelete(*insert);
 
-  auto r = async.ReadObject(BucketName(bucket_name()), object_name).get();
+  StatusOr<std::pair<AsyncReader, AsyncToken>> r =
+      async.ReadObject(BucketName(bucket_name()), object_name).get();
   ASSERT_STATUS_OK(r);
   auto reader = std::make_unique<AsyncReader>(std::move(r->first));
-  auto p = reader->Read(std::move(r->second)).get();
+  StatusOr<std::pair<ReadPayload, AsyncToken>> p =
+      reader->Read(std::move(r->second)).get();
   ASSERT_STATUS_OK(p);
   ASSERT_TRUE(p->second.valid());
   auto pending = reader->Read(std::move(p->second));
   // Destroy the reader while the second `Read()` may be pending.
   reader.reset();
-  auto const status = pending.get().status();
+  Status const status = pending.get().status();
   EXPECT_THAT(status.code(), AnyOf(StatusCode::kOk, StatusCode::kCancelled));
 }
 

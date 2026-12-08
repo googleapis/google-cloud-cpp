@@ -21,10 +21,7 @@
 #include "google/cloud/options.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
-#include <cstdint>
 #include <memory>
-#include <optional>
-#include <utility>
 
 namespace google {
 namespace cloud {
@@ -42,6 +39,10 @@ class AsyncReaderConnectionImpl : public storage::AsyncReaderConnection {
       std::unique_ptr<StreamingRpc> impl,
       std::shared_ptr<storage::internal::HashFunction> hash_function);
   ~AsyncReaderConnectionImpl() override;
+
+  AsyncReaderConnectionImpl(AsyncReaderConnectionImpl const&) = delete;
+  AsyncReaderConnectionImpl& operator=(AsyncReaderConnectionImpl const&) =
+      delete;
 
   void Cancel() override;
 

@@ -40,6 +40,7 @@ using ::testing::Return;
 using ::testing::UnorderedElementsAre;
 
 using ReadResponse = AsyncReaderConnection::ReadResponse;
+using ReadResult = StatusOr<std::pair<ReadPayload, AsyncToken>>;
 
 TEST(AsyncReader, Basic) {
   auto mock = std::make_unique<MockAsyncReaderConnection>();
@@ -157,6 +158,9 @@ TEST(AsyncReader, ErrorOnClosedStream) {
   auto const actual =
       reader.Read(storage_internal::MakeAsyncToken(&reader)).get();
   EXPECT_THAT(actual, StatusIs(StatusCode::kCancelled));
+  RpcMetadata const metadata = reader.GetRequestMetadata();
+  EXPECT_THAT(metadata.headers, IsEmpty());
+  EXPECT_THAT(metadata.trailers, IsEmpty());
 }
 
 TEST(AsyncReader, ErrorWithInvalidToken) {
@@ -254,7 +258,7 @@ TEST(AsyncReader, DestroyWithPendingReadPayload) {
   EXPECT_EQ(tracker->overlapping, 0);
 
   sequencer.PopFront().set_value(PayloadResponse());
-  auto r = pending.get();
+  ReadResult r = pending.get();
   ASSERT_STATUS_OK(r);
   EXPECT_TRUE(r->second.valid());
   ASSERT_EQ(tracker->reads, 2);
@@ -280,7 +284,7 @@ TEST(AsyncReader, DestroyWithPendingReadOk) {
   EXPECT_FALSE(tracker->destroyed);
 
   sequencer.PopFront().set_value(ReadResponse(Status{}));
-  auto r = pending.get();
+  ReadResult r = pending.get();
   ASSERT_STATUS_OK(r);
   EXPECT_FALSE(r->second.valid());
   // The download is finished, there is nothing to drain.
@@ -373,12 +377,14 @@ TEST(AsyncReader, MoveConstructWithPendingRead) {
   auto source = std::make_unique<AsyncReader>(std::move(mock));
   auto pending = source->Read(std::move(token));
   auto reader = std::make_unique<AsyncReader>(std::move(*source));
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  EXPECT_THAT(source->GetRequestMetadata().headers, IsEmpty());
   source.reset();
   EXPECT_EQ(tracker->reads, 1);
   EXPECT_FALSE(tracker->destroyed);
 
   sequencer.PopFront().set_value(ReadResponse(Status{}));
-  auto r = pending.get();
+  ReadResult r = pending.get();
   ASSERT_STATUS_OK(r);
   EXPECT_FALSE(r->second.valid());
   // The new owner sees the end of the download.
@@ -402,7 +408,7 @@ TEST(AsyncReader, VectorReallocateWithPendingRead) {
   readers.emplace_back();  // grows the vector and moves `readers[0]`
 
   sequencer.PopFront().set_value(ReadResponse(Status{}));
-  auto r = pending.get();
+  ReadResult r = pending.get();
   ASSERT_STATUS_OK(r);
   EXPECT_FALSE(r->second.valid());
   readers.clear();
@@ -515,6 +521,24 @@ TEST(AsyncReader, MoveAssignReplacesReaderWithPendingRead) {
   EXPECT_EQ(t1->reads, 1);
   EXPECT_TRUE(t1->destroyed);
   EXPECT_FALSE(t2->destroyed);
+}
+
+TEST(AsyncReader, ReadSurvivesReaderDestroyedByCallback) {
+  auto reader = std::make_unique<AsyncReader>();
+  auto mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&reader] {
+        // The application destroys the reader before `Read()` returns.
+        reader.reset();
+        return make_ready_future(PayloadResponse());
+      })
+      .WillOnce([] { return make_ready_future(CancelledResponse()); });
+
+  auto token = storage_internal::MakeAsyncToken(mock.get());
+  *reader = AsyncReader(std::move(mock));
+  ReadResult r = reader->Read(std::move(token)).get();
+  EXPECT_STATUS_OK(r);
 }
 
 TEST(AsyncReader, SelfMoveAssignWithPendingRead) {

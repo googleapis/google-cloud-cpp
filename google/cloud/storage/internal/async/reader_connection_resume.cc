@@ -119,7 +119,7 @@ RpcMetadata AsyncReaderConnectionResume::GetRequestMetadata() {
 void AsyncReaderConnectionResume::State::Cancel() {
   std::unique_lock<std::mutex> lk(mu_);
   cancelled_ = true;
-  auto impl = impl_;
+  std::shared_ptr<AsyncReaderConnection> impl = impl_;
   lk.unlock();
   if (impl) impl->Cancel();
 }
@@ -134,7 +134,8 @@ future<ReadResponse> AsyncReaderConnectionResume::State::Read(
   auto impl = CurrentImpl(lk);
   lk.unlock();
   if (!impl) return Reconnect();
-  return impl->Read().then([self = shared_from_this()](future<ReadResponse> f) {
+  std::shared_ptr<State> self = shared_from_this();
+  return impl->Read().then([self = std::move(self)](future<ReadResponse> f) {
     return self->OnRead(f.get());
   });
 }
@@ -227,8 +228,9 @@ future<ReadResponse> AsyncReaderConnectionResume::State::Reconnect() {
       *requested_length_ >= 0 && total_received_bytes_ >= *requested_length_) {
     return make_ready_future(ReadResponse(Status()));
   }
+  std::shared_ptr<State> self = shared_from_this();
   return reader_factory_(generation_, received_bytes_)
-      .then([self = shared_from_this()](
+      .then([self = std::move(self)](
                 future<StatusOr<std::unique_ptr<AsyncReaderConnection>>> f) {
         return self->OnResume(f.get());
       });
@@ -244,7 +246,7 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnResume(
   impl_ = *std::move(connection);
   if (!cancelled_) return Read(std::move(lk));
   // `Cancel()` was called while this connection was opening.
-  auto impl = impl_;
+  std::shared_ptr<AsyncReaderConnection> impl = impl_;
   lk.unlock();
   impl->Cancel();
   return Read(std::unique_lock<std::mutex>(mu_));

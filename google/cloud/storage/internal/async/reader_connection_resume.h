@@ -27,7 +27,6 @@
 #include "google/storage/v2/storage.pb.h"
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <optional>
 
 namespace google {
@@ -45,6 +44,10 @@ class AsyncReaderConnectionResume : public storage::AsyncReaderConnection {
       std::optional<std::int64_t> requested_length = std::nullopt,
       std::string bucket_name = {}, std::string object_name = {});
   ~AsyncReaderConnectionResume() override;
+
+  AsyncReaderConnectionResume(AsyncReaderConnectionResume const&) = delete;
+  AsyncReaderConnectionResume& operator=(AsyncReaderConnectionResume const&) =
+      delete;
 
   void Cancel() override;
 

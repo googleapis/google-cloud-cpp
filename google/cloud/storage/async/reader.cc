@@ -82,6 +82,8 @@ class AsyncReader::State : public std::enable_shared_from_this<State> {
     // `Cancel()` may complete a pending `Read()`, so call it without the lock.
     impl_->Cancel();
     lk.lock();
+    // Set only after `Cancel()` returns: a `Read()` completed inline by
+    // `Cancel()` must not start the loop, as this function starts it below.
     cancelled_ = true;
     // If a `Read()` is pending, `OnRead()` starts the loop when it completes.
     if (finished_ || read_pending_) return;
@@ -92,7 +94,8 @@ class AsyncReader::State : public std::enable_shared_from_this<State> {
  private:
   // Reads and discards data until the connection returns a `Status`.
   void Discard() {
-    impl_->Read().then([self = shared_from_this()](
+    std::shared_ptr<State> self = shared_from_this();
+    impl_->Read().then([self = std::move(self)](
                            future<AsyncReaderConnection::ReadResponse> f) {
       if (std::holds_alternative<Status>(f.get())) return;
       self->Discard();
@@ -140,9 +143,12 @@ future<StatusOr<std::pair<ReadPayload, AsyncToken>>> AsyncReader::Read(
       return std::make_pair(std::move(p), std::move(token));
     }
   };
-  state_->OnReadStart();
-  return state_->impl()->Read().then(
-      [state = state_, v = Visitor{std::move(t)}](
+  // `impl()->Read()` may complete inline and destroy `*this`, so keep the
+  // state in a local.
+  std::shared_ptr<State> state = state_;
+  state->OnReadStart();
+  return state->impl()->Read().then(
+      [state, v = Visitor{std::move(t)}](
           future<AsyncReaderConnection::ReadResponse> f) mutable {
         AsyncReaderConnection::ReadResponse response = f.get();
         state->OnRead(std::holds_alternative<Status>(response));

@@ -34,6 +34,7 @@
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace google {
@@ -562,6 +563,40 @@ TEST(AsyncReaderConnectionResume, Cancel) {
       mock_factory.AsStdFunction());
   EXPECT_THAT(tested.Read().get(), VariantWith<Status>(TransientError()));
   EXPECT_NO_FATAL_FAILURE(tested.Cancel());
+}
+
+static_assert(!std::is_copy_constructible<AsyncReaderConnectionResume>::value,
+              "copies would share the download state");
+static_assert(!std::is_copy_assignable<AsyncReaderConnectionResume>::value,
+              "copies would share the download state");
+
+TEST(AsyncReaderConnectionResume, CancelCompletesPendingRead) {
+  AsyncSequencer<ReadResponse> sequencer;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([&sequencer] {
+    auto mock = std::make_unique<MockReader>();
+    EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+      return sequencer.PushBack("Read");
+    });
+    // `Cancel()` completes the pending `Read()` before returning.
+    EXPECT_CALL(*mock, Cancel).WillOnce([&sequencer] {
+      sequencer.PopFront().set_value(
+          ReadResponse(Status(StatusCode::kCancelled, "cancelled")));
+    });
+    return make_ready_future(make_status_or(
+        std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
+  });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto pending = tested.Read();
+  tested.Cancel();
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
 }
 
 TEST(AsyncReaderConnectionResume, CancelBeforeRead) {
