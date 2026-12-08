@@ -16,6 +16,8 @@
 #include "google/cloud/bigtable/internal/sessions/transport/peer_info.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/numbers.h"
+#include <optional>
+#include <string_view>
 #include <utility>
 
 namespace google {
@@ -35,16 +37,16 @@ void ApplyPeerInfoProto(google::bigtable::v2::PeerInfo proto_info,
     info.application_frontend_region =
         std::move(*proto_info.mutable_application_frontend_region());
   }
+  if (!proto_info.application_frontend_subzone().empty()) {
+    info.application_frontend_subzone =
+        std::move(*proto_info.mutable_application_frontend_subzone());
+  }
   if (!proto_info.application_frontend_zone().empty()) {
     info.application_frontend_zone =
         std::move(*proto_info.mutable_application_frontend_zone());
     if (info.application_frontend_subzone.empty()) {
       info.application_frontend_subzone = info.application_frontend_zone;
     }
-  }
-  if (!proto_info.application_frontend_subzone().empty()) {
-    info.application_frontend_subzone =
-        std::move(*proto_info.mutable_application_frontend_subzone());
   }
   if (proto_info.transport_type() !=
       google::bigtable::v2::PeerInfo::TRANSPORT_TYPE_UNKNOWN) {
@@ -63,6 +65,7 @@ bool ApplyBase64PeerInfoHeaders(
         !absl::Base64Unescape(it->second, &decoded)) {
       continue;
     }
+    if (decoded.empty()) continue;
     google::bigtable::v2::PeerInfo proto_info;
     if (proto_info.ParseFromString(decoded)) {
       ApplyPeerInfoProto(std::move(proto_info), info);
@@ -72,7 +75,7 @@ bool ApplyBase64PeerInfoHeaders(
   return false;
 }
 
-void ApplyBinaryPeerInfoHeaders(
+bool ApplyBinaryPeerInfoHeaders(
     std::multimap<std::string, std::string> const& headers, PeerInfo& info) {
   auto const [begin, end] = headers.equal_range("bigtable-peer-info-bin");
   for (auto it = begin; it != end; ++it) {
@@ -80,56 +83,84 @@ void ApplyBinaryPeerInfoHeaders(
     google::bigtable::v2::PeerInfo proto_info;
     if (proto_info.ParseFromString(it->second)) {
       ApplyPeerInfoProto(std::move(proto_info), info);
-      return;
+      return true;
     }
   }
+  return false;
+}
+
+std::optional<std::int64_t> FindFirstInt64Header(
+    std::multimap<std::string, std::string> const& headers,
+    std::string const& key) {
+  auto const [begin, end] = headers.equal_range(key);
+  for (auto it = begin; it != end; ++it) {
+    std::int64_t parsed = 0;
+    if (absl::SimpleAtoi(it->second, &parsed)) return parsed;
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string_view> FindFirstNonEmptyHeader(
+    std::multimap<std::string, std::string> const& headers,
+    std::string const& key) {
+  auto const [begin, end] = headers.equal_range(key);
+  for (auto it = begin; it != end; ++it) {
+    if (!it->second.empty()) return std::string_view(it->second);
+  }
+  return std::nullopt;
 }
 
 void ApplyTextFallbackHeaders(
     std::multimap<std::string, std::string> const& headers, PeerInfo& info) {
-  auto const gfe_it = headers.find("bigtable-peer-info-gfe-id");
-  if (gfe_it != headers.end()) {
-    std::int64_t parsed = 0;
-    if (absl::SimpleAtoi(gfe_it->second, &parsed)) {
-      info.google_frontend_id = parsed;
-      info.present_in_headers = true;
-    }
+  if (std::optional<std::int64_t> const gfe_id =
+          FindFirstInt64Header(headers, "bigtable-peer-info-gfe-id");
+      gfe_id.has_value()) {
+    info.google_frontend_id = *gfe_id;
+    info.present_in_headers = true;
   }
-  auto const app_frontend_it = headers.find("bigtable-peer-info-afe-id");
-  if (app_frontend_it != headers.end()) {
-    std::int64_t parsed = 0;
-    if (absl::SimpleAtoi(app_frontend_it->second, &parsed)) {
-      info.application_frontend_id = parsed;
-      info.present_in_headers = true;
-    }
+  if (std::optional<std::int64_t> const app_frontend_id =
+          FindFirstInt64Header(headers, "bigtable-peer-info-afe-id");
+      app_frontend_id.has_value()) {
+    info.application_frontend_id = *app_frontend_id;
+    info.present_in_headers = true;
   }
-  auto const zone_it = headers.find("bigtable-peer-info-zone");
-  if (zone_it != headers.end()) {
-    info.application_frontend_zone = zone_it->second;
+  if (std::optional<std::string_view> const subzone =
+          FindFirstNonEmptyHeader(headers, "bigtable-peer-info-subzone");
+      subzone.has_value()) {
+    info.application_frontend_subzone = *subzone;
+    info.present_in_headers = true;
+  }
+  if (std::optional<std::string_view> const zone =
+          FindFirstNonEmptyHeader(headers, "bigtable-peer-info-zone");
+      zone.has_value()) {
+    info.application_frontend_zone = *zone;
     if (info.application_frontend_subzone.empty()) {
-      info.application_frontend_subzone = zone_it->second;
+      info.application_frontend_subzone = info.application_frontend_zone;
     }
     info.present_in_headers = true;
   }
-  auto const subzone_it = headers.find("bigtable-peer-info-subzone");
-  if (subzone_it != headers.end()) {
-    info.application_frontend_subzone = subzone_it->second;
+  if (std::optional<std::string_view> const region =
+          FindFirstNonEmptyHeader(headers, "bigtable-peer-info-region");
+      region.has_value()) {
+    info.application_frontend_region = *region;
     info.present_in_headers = true;
   }
-  auto const region_it = headers.find("bigtable-peer-info-region");
-  if (region_it != headers.end()) {
-    info.application_frontend_region = region_it->second;
-    info.present_in_headers = true;
-  }
-  auto const transport_it = headers.find("bigtable-peer-info-transport");
-  if (transport_it != headers.end()) {
-    info.present_in_headers = true;
-    if (transport_it->second == "direct_access") {
+  auto const [begin, end] = headers.equal_range("bigtable-peer-info-transport");
+  for (auto it = begin; it != end; ++it) {
+    if (it->second == "direct_access") {
       info.transport_type = PeerInfo::TransportType::kSessionDirectAccess;
-    } else if (transport_it->second == "cloud_path") {
+      info.present_in_headers = true;
+      break;
+    }
+    if (it->second == "cloud_path") {
       info.transport_type = PeerInfo::TransportType::kSessionCloudPath;
-    } else if (transport_it->second == "external") {
+      info.present_in_headers = true;
+      break;
+    }
+    if (it->second == "external") {
       info.transport_type = PeerInfo::TransportType::kSessionExternal;
+      info.present_in_headers = true;
+      break;
     }
   }
 }
@@ -159,7 +190,7 @@ PeerInfo::TransportType PeerInfo::MapProtoTransportType(
   }
 }
 
-std::string PeerInfo::TransportTypeToString(TransportType type) {
+std::string_view PeerInfo::TransportTypeToString(TransportType type) {
   switch (type) {
     case TransportType::kExternal:
       return "transport_type_external";
@@ -190,13 +221,16 @@ PeerInfo PeerInfo::FromHeaders(
     std::multimap<std::string, std::string> const& headers,
     std::int64_t fallback_peer_id, std::string fallback_zone) {
   PeerInfo info;
-  info.application_frontend_id = fallback_peer_id;
-  info.application_frontend_subzone = std::move(fallback_zone);
-
-  if (!ApplyBase64PeerInfoHeaders(headers, info)) {
-    ApplyBinaryPeerInfoHeaders(headers, info);
+  if (!ApplyBase64PeerInfoHeaders(headers, info) &&
+      !ApplyBinaryPeerInfoHeaders(headers, info)) {
+    ApplyTextFallbackHeaders(headers, info);
   }
-  ApplyTextFallbackHeaders(headers, info);
+  if (info.application_frontend_id == 0) {
+    info.application_frontend_id = fallback_peer_id;
+  }
+  if (info.application_frontend_subzone.empty()) {
+    info.application_frontend_subzone = std::move(fallback_zone);
+  }
   return info;
 }
 

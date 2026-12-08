@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -63,7 +64,7 @@ struct PeerInfo {
   static TransportType MapProtoTransportType(
       google::bigtable::v2::PeerInfo::TransportType proto_type);
 
-  static std::string TransportTypeToString(TransportType type);
+  static std::string_view TransportTypeToString(TransportType type);
 
   /// Parses `PeerInfo` from initial metadata headers (`bigtable-peer-info`).
   static PeerInfo FromHeaders(
