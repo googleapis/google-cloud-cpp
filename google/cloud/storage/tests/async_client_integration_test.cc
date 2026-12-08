@@ -48,6 +48,7 @@ using ::google::cloud::internal::GetEnv;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::AnyOf;
 using ::testing::Eq;
 using ::testing::Gt;
 using ::testing::IsEmpty;
@@ -1583,6 +1584,30 @@ TEST_F(AsyncClientIntegrationTest, MultiRangeOpenDestructorTeardown) {
   // Ensure bucket cleanup proceeds without issues.
   client.DeleteObject(bucket_name(), object_name,
                       storage::Generation(metadata->generation()));
+}
+
+TEST_F(AsyncClientIntegrationTest, DestroyReaderWithPendingRead) {
+  auto async = AsyncClient(TestOptions());
+  auto object_name = MakeRandomObjectName();
+  auto constexpr kSize = 16 * 1024 * 1024;
+  auto insert = async
+                    .InsertObject(BucketName(bucket_name()), object_name,
+                                  std::string(kSize, 'x'), AlwaysRetry())
+                    .get();
+  ASSERT_STATUS_OK(insert);
+  ScheduleForDelete(*insert);
+
+  auto r = async.ReadObject(BucketName(bucket_name()), object_name).get();
+  ASSERT_STATUS_OK(r);
+  auto reader = std::make_unique<AsyncReader>(std::move(r->first));
+  auto p = reader->Read(std::move(r->second)).get();
+  ASSERT_STATUS_OK(p);
+  ASSERT_TRUE(p->second.valid());
+  auto pending = reader->Read(std::move(p->second));
+  // Destroy the reader while the second `Read()` may be pending.
+  reader.reset();
+  auto const status = pending.get().status();
+  EXPECT_THAT(status.code(), AnyOf(StatusCode::kOk, StatusCode::kCancelled));
 }
 
 }  // namespace

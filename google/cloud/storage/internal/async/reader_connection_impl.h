@@ -40,26 +40,19 @@ class AsyncReaderConnectionImpl : public storage::AsyncReaderConnection {
   explicit AsyncReaderConnectionImpl(
       google::cloud::internal::ImmutableOptions options,
       std::unique_ptr<StreamingRpc> impl,
-      std::shared_ptr<storage::internal::HashFunction> hash_function)
-      : options_(std::move(options)),
-        impl_(std::move(impl)),
-        hash_function_(std::move(hash_function)) {}
+      std::shared_ptr<storage::internal::HashFunction> hash_function);
+  ~AsyncReaderConnectionImpl() override;
 
-  void Cancel() override { return impl_->Cancel(); }
+  void Cancel() override;
 
   future<ReadResponse> Read() override;
   RpcMetadata GetRequestMetadata() override;
 
  private:
-  future<ReadResponse> OnRead(std::optional<ProtoPayload> r);
-  future<ReadResponse> HandleHashError(Status status);
-  future<ReadResponse> DoFinish();
+  class State;
 
   google::cloud::internal::ImmutableOptions options_;
-  std::shared_ptr<storage::internal::HashFunction> hash_;
-  std::unique_ptr<StreamingRpc> impl_;
-  std::shared_ptr<storage::internal::HashFunction> hash_function_;
-  std::optional<std::int64_t> offset_;
+  std::shared_ptr<State> state_;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

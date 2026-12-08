@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/reader_connection_resume.h"
+#include "google/cloud/storage/async/reader.h"
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/internal/async/read_payload_impl.h"
 #include "google/cloud/storage/internal/async/reader_connection_impl.h"
@@ -24,6 +25,7 @@
 #include "google/cloud/storage/testing/mock_hash_function.h"
 #include "google/cloud/storage/testing/mock_hash_validator.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
+#include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_async_streaming_read_rpc.h"
 #include "google/cloud/testing_util/scoped_log.h"
@@ -46,6 +48,7 @@ using ::google::cloud::storage::testing::MockHashFunction;
 using ::google::cloud::storage::testing::MockHashValidator;
 using ::google::cloud::storage::testing::MockResumePolicy;
 using ::google::cloud::storage::testing::canonical_errors::TransientError;
+using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::ScopedLog;
@@ -557,9 +560,178 @@ TEST(AsyncReaderConnectionResume, Cancel) {
       std::move(resume_policy), storage::internal::CreateNullHashFunction(),
       storage::internal::CreateNullHashValidator(),
       mock_factory.AsStdFunction());
-  EXPECT_NO_FATAL_FAILURE(tested.Cancel());
   EXPECT_THAT(tested.Read().get(), VariantWith<Status>(TransientError()));
   EXPECT_NO_FATAL_FAILURE(tested.Cancel());
+}
+
+TEST(AsyncReaderConnectionResume, CancelBeforeRead) {
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  tested.Cancel();
+  EXPECT_THAT(tested.Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
+TEST(AsyncReaderConnectionResume, CancelDoesNotResume) {
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([] {
+    auto mock = std::make_unique<MockReader>();
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Read)
+        .WillOnce([] {
+          return make_ready_future(ReadResponse(ReadPayload("test-only")));
+        })
+        .WillOnce(
+            [] { return make_ready_future(ReadResponse(TransientError())); });
+    return make_ready_future(make_status_or(
+        std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
+  });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnStartSuccess).Times(1);
+  EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  EXPECT_THAT(tested.Read().get(), VariantWith<ReadPayload>(_));
+  tested.Cancel();
+  EXPECT_THAT(tested.Read().get(), VariantWith<Status>(TransientError()));
+}
+
+TEST(AsyncReaderConnectionResume, DestroyWithPendingOpen) {
+  AsyncSequencer<bool> sequencer;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([&sequencer] {
+    return sequencer.PushBack("Open").then([](future<bool>) {
+      auto mock = std::make_unique<MockReader>();
+      EXPECT_CALL(*mock, Read).WillOnce([] {
+        return make_ready_future(ReadResponse(Status{}));
+      });
+      return make_status_or(
+          std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock)));
+    });
+  });
+
+  auto tested = std::make_unique<AsyncReaderConnectionResume>(
+      std::make_unique<MockResumePolicy>(),
+      storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto pending = tested->Read();
+  tested.reset();
+  sequencer.PopFront().set_value(true);
+  EXPECT_THAT(pending.get(), VariantWith<Status>(IsOk()));
+}
+
+TEST(AsyncReaderConnectionResume, DestroyWithPendingRead) {
+  AsyncSequencer<bool> sequencer;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([&sequencer] {
+    auto mock = std::make_unique<MockReader>();
+    EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+      return sequencer.PushBack("Read").then(
+          [](future<bool>) { return ReadResponse(ReadPayload("test-only")); });
+    });
+    return make_ready_future(make_status_or(
+        std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
+  });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnStartSuccess).Times(1);
+
+  auto tested = std::make_unique<AsyncReaderConnectionResume>(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto pending = tested->Read();
+  tested.reset();
+  sequencer.PopFront().set_value(true);
+  EXPECT_THAT(pending.get(), VariantWith<ReadPayload>(_));
+}
+
+TEST(AsyncReaderConnectionResume, DestroyAsyncReaderDuringOpen) {
+  AsyncSequencer<bool> sequencer;
+  int open_calls = 0;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillRepeatedly([&] {
+    ++open_calls;
+    return sequencer.PushBack("Open").then([](future<bool>) {
+      auto mock = std::make_unique<MockReader>();
+      EXPECT_CALL(*mock, Cancel).Times(1);
+      EXPECT_CALL(*mock, Read).WillOnce([] {
+        return make_ready_future(
+            ReadResponse(Status(StatusCode::kCancelled, "cancelled")));
+      });
+      return make_status_or(
+          std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock)));
+    });
+  });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+  auto connection = std::make_unique<AsyncReaderConnectionResume>(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto token = MakeAsyncToken(connection.get());
+  auto reader = std::make_unique<storage::AsyncReader>(std::move(connection));
+  auto pending = reader->Read(std::move(token));
+  reader.reset();
+  EXPECT_EQ(open_calls, 1);
+
+  sequencer.PopFront().set_value(true);
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+  EXPECT_EQ(open_calls, 1);
+}
+
+TEST(AsyncReaderConnectionResume, DestroyAsyncReaderDoesNotResume) {
+  int open_calls = 0;
+  int reads_after_destroy = 0;
+  bool destroyed = false;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillRepeatedly([&] {
+    ++open_calls;
+    auto cancelled = std::make_shared<bool>(false);
+    auto remaining = std::make_shared<int>(4);
+    auto mock = std::make_unique<MockReader>();
+    EXPECT_CALL(*mock, Cancel).WillRepeatedly([cancelled] {
+      *cancelled = true;
+    });
+    EXPECT_CALL(*mock, Read).WillRepeatedly([&, cancelled, remaining] {
+      if (*cancelled) {
+        return make_ready_future(
+            ReadResponse(Status(StatusCode::kCancelled, "cancelled")));
+      }
+      if (*remaining == 0) return make_ready_future(ReadResponse(Status{}));
+      --*remaining;
+      if (destroyed) ++reads_after_destroy;
+      return make_ready_future(ReadResponse(ReadPayload("test-only")));
+    });
+    return make_ready_future(make_status_or(
+        std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
+  });
+
+  // Use the default resume policy, which resumes after a `kCancelled` error.
+  auto connection = std::make_unique<AsyncReaderConnectionResume>(
+      storage::StopOnConsecutiveErrorsResumePolicy()(),
+      storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto token = MakeAsyncToken(connection.get());
+  auto reader = std::make_unique<storage::AsyncReader>(std::move(connection));
+  EXPECT_STATUS_OK(reader->Read(std::move(token)).get());
+  destroyed = true;
+  reader.reset();
+
+  EXPECT_EQ(open_calls, 1);
+  EXPECT_EQ(reads_after_destroy, 0);
 }
 
 TEST(AsyncReaderConnectionResume, GetRequestMetadata) {

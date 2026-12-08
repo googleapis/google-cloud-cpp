@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/reader_connection_impl.h"
+#include "google/cloud/storage/async/reader.h"
 #include "google/cloud/storage/internal/async/read_payload_impl.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
@@ -266,6 +267,57 @@ TEST(ReaderConnectionImpl, FullHashes) {
   EXPECT_THAT(tested.Read().get(),
               VariantWith<ReadPayload>(has_hash_values(
                   HashValues{kQuickFoxCrc32cChecksum, kQuickFoxMD5Hash})));
+}
+
+TEST(ReaderConnectionImpl, DestroyWithPendingRead) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read").then([](future<bool>) {
+      return std::optional<google::storage::v2::ReadObjectResponse>();
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(Status{});
+  });
+
+  auto tested = std::make_unique<AsyncReaderConnectionImpl>(
+      TestOptions(), std::move(mock),
+      storage::internal::CreateNullHashFunction());
+  auto pending = tested->Read();
+  tested.reset();
+  sequencer.PopFront().set_value(true);
+  EXPECT_THAT(pending.get(), VariantWith<Status>(IsOk()));
+}
+
+TEST(ReaderConnectionImpl, DestroyAsyncReaderWithPendingRead) {
+  AsyncSequencer<bool> sequencer;
+  int reads = 0;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Read).WillRepeatedly([&] {
+    ++reads;
+    return sequencer.PushBack("Read").then([](future<bool>) {
+      return std::optional<google::storage::v2::ReadObjectResponse>();
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+  });
+
+  auto connection = std::make_unique<AsyncReaderConnectionImpl>(
+      TestOptions(), std::move(mock),
+      storage::internal::CreateNullHashFunction());
+  auto token = MakeAsyncToken(connection.get());
+  auto reader = std::make_unique<storage::AsyncReader>(std::move(connection));
+  auto pending = reader->Read(std::move(token));
+  reader.reset();
+  // Only one `Read()` may be pending on the stream.
+  EXPECT_EQ(reads, 1);
+
+  sequencer.PopFront().set_value(true);
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+  EXPECT_EQ(reads, 1);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
