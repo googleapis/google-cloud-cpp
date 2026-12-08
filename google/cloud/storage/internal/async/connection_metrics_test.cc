@@ -26,6 +26,7 @@
 #include "google/cloud/storage/mocks/mock_async_reader_connection.h"
 #include "google/cloud/storage/mocks/mock_async_rewriter_connection.h"
 #include "google/cloud/storage/mocks/mock_async_writer_connection.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/future.h"
 #include "google/cloud/options.h"
 #include "google/cloud/status.h"
@@ -35,7 +36,6 @@
 #include "google/storage/v2/storage.pb.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/context/runtime_context.h>
@@ -59,6 +59,7 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
 using ::google::cloud::storage_mocks::MockAsyncConnection;
 using ::google::cloud::storage_mocks::MockAsyncObjectDescriptorConnection;
 using ::google::cloud::storage_mocks::MockAsyncReaderConnection;
@@ -79,23 +80,6 @@ using CounterPtr = opentelemetry::nostd::unique_ptr<
     opentelemetry::metrics::Counter<std::uint64_t>>;
 using HistPtr =
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>;
-
-std::map<std::string, std::string> ExtractStringAttrs(
-    opentelemetry::common::KeyValueIterable const& iterable) {
-  std::map<std::string, std::string> result;
-  iterable.ForEachKeyValue(
-      [&](opentelemetry::nostd::string_view key,
-          opentelemetry::common::AttributeValue value) noexcept {
-        if (auto const* sv =
-                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
-                    &value)) {
-          result.emplace(std::string(key.data(), key.size()),
-                         std::string(sv->data(), sv->size()));
-        }
-        return true;
-      });
-  return result;
-}
 
 std::int64_t ExtractMarker(opentelemetry::context::Context const& ctx) {
   opentelemetry::context::ContextValue const val = ctx.GetValue("trace_marker");
@@ -124,7 +108,8 @@ std::unique_ptr<MetricsHarness> MakeHarness() {
       .WillRepeatedly([h](std::uint64_t,
                           opentelemetry::common::KeyValueIterable const& kv,
                           opentelemetry::context::Context const& ctx) {
-        h->ops.push_back({ExtractStringAttrs(kv), {}, ExtractMarker(ctx), 0});
+        h->ops.push_back(
+            {ExtractStringMetricAttrs(kv), {}, ExtractMarker(ctx), 0});
       });
 
   auto dur_hist = std::make_unique<MockHistogram<double>>();
@@ -133,7 +118,7 @@ std::unique_ptr<MetricsHarness> MakeHarness() {
                           opentelemetry::common::KeyValueIterable const& kv,
                           opentelemetry::context::Context const& ctx) {
         ASSERT_FALSE(h->ops.empty());
-        h->ops.back().dur_attrs = ExtractStringAttrs(kv);
+        h->ops.back().dur_attrs = ExtractStringMetricAttrs(kv);
         h->ops.back().dur_ctx_marker = ExtractMarker(ctx);
       });
 
