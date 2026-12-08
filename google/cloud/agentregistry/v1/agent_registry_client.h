@@ -1691,9 +1691,6 @@ class AgentRegistryClient {
 
   // clang-format off
   ///
-  /// =========================================================================
-  /// # Skills Collection APIs
-  ///
   /// Creates a Skill resource container, optionally publishing the initial
   /// SkillRevision inline in a single, atomic CRUD roundtrip.
   ///
@@ -1749,9 +1746,6 @@ class AgentRegistryClient {
       std::string const& skill_id, Options opts = {});
 
   // clang-format off
-  ///
-  /// =========================================================================
-  /// # Skills Collection APIs
   ///
   /// Creates a Skill resource container, optionally publishing the initial
   /// SkillRevision inline in a single, atomic CRUD roundtrip.
@@ -3406,9 +3400,6 @@ class AgentRegistryClient {
 
   // clang-format off
   ///
-  /// =========================================================================
-  /// # Skill Encryption Spec Service Methods
-  ///
   /// Gets the customer-managed encryption key (CMEK) configuration for Skills in
   /// a specific project and location.
   ///
@@ -3435,9 +3426,6 @@ class AgentRegistryClient {
   GetSkillEncryptionSpec(std::string const& name, Options opts = {});
 
   // clang-format off
-  ///
-  /// =========================================================================
-  /// # Skill Encryption Spec Service Methods
   ///
   /// Gets the customer-managed encryption key (CMEK) configuration for Skills in
   /// a specific project and location.
