@@ -484,7 +484,9 @@ storage::BucketLifecycle FromProto(google::storage::v2::Bucket::Lifecycle rhs) {
 google::storage::v2::Bucket::Logging ToProto(
     storage::BucketLogging const& rhs) {
   google::storage::v2::Bucket::Logging result;
-  result.set_log_bucket(GrpcBucketIdToName(rhs.log_bucket));
+  if (!rhs.log_bucket.empty()) {
+    result.set_log_bucket(GrpcBucketIdToName(rhs.log_bucket));
+  }
   result.set_log_object_prefix(rhs.log_object_prefix);
   return result;
 }
