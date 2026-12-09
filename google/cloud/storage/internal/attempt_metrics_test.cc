@@ -101,6 +101,9 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
         error_attrs.push_back(ExtractMetricAttrs(kv));
       });
 
+  auto retries =
+      std::make_unique<::testing::StrictMock<MockCounter<std::uint64_t>>>();
+
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
       std::make_shared<MockMeter>();
   EXPECT_CALL(*meter, CreateUInt64Counter(Eq("gcp.storage.client.attempts"), _,
@@ -111,7 +114,7 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
       .WillOnce(Return(ByMove(CounterPtr(errors.release()))));
   EXPECT_CALL(*meter, CreateUInt64Counter(Eq("gcp.storage.client.retries"), _,
                                           Eq("{retry}")))
-      .WillOnce(Return(ByMove(CounterPtr(nullptr))));
+      .WillOnce(Return(ByMove(CounterPtr(retries.release()))));
 
   auto provider = std::make_shared<MockMeterProvider>();
   EXPECT_CALL(*provider, GetMeter)
@@ -248,11 +251,21 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
       .WillOnce(Return(ByMove(CounterPtr(nullptr))))
       .WillOnce(Return(ByMove(CounterPtr(nullptr))));
 
+  auto retries = std::make_unique<MockCounter<std::uint64_t>>();
+  EXPECT_CALL(*retries, Add(std::uint64_t{1}, _, _)).Times(2);
+  opentelemetry::nostd::shared_ptr<MockMeter> retries_only_meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*retries_only_meter, CreateUInt64Counter)
+      .WillOnce(Return(ByMove(CounterPtr(nullptr))))
+      .WillOnce(Return(ByMove(CounterPtr(nullptr))))
+      .WillOnce(Return(ByMove(CounterPtr(retries.release()))));
+
   auto provider = std::make_shared<MockMeterProvider>();
   EXPECT_CALL(*provider, GetMeter)
       .WillOnce(Return(empty_meter))
       .WillOnce(Return(no_attempts_meter))
-      .WillOnce(Return(no_errors_meter));
+      .WillOnce(Return(no_errors_meter))
+      .WillOnce(Return(retries_only_meter));
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> mp(
       std::static_pointer_cast<opentelemetry::metrics::MeterProvider>(
           provider));
@@ -271,6 +284,10 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
   AttemptMetrics no_errors(mp, "storage.googleapis.com");
   no_errors.RecordGrpcAttempt(
       {"ReadObject", "UNAVAILABLE", "UNAVAILABLE", "cloudpath"}, ctx);
+
+  AttemptMetrics retries_only(mp, "storage.googleapis.com");
+  retries_only.RecordGrpcRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  retries_only.RecordHttpRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
 }
 
 TEST(AttemptMetricsTest, RecordsGrpcAndHttpRetryAttributes) {
