@@ -64,24 +64,15 @@ std::string_view PlaceholderForCollection(std::string_view collection) {
 }
 
 bool IsKnownJsonLiteralSegment(std::string_view segment) {
-  constexpr std::array<std::string_view, 28> kAllowed = {{
+  if (!PlaceholderForCollection(segment).empty()) return true;
+  constexpr std::array<std::string_view, 17> kAllowed = {{
       "storage",
       "v1",
       "upload",
       "download",
-      "b",
-      "o",
       "iam",
       "testPermissions",
-      "acl",
-      "defaultObjectAcl",
-      "notificationConfigs",
-      "hmacKeys",
-      "projects",
       "serviceAccount",
-      "folders",
-      "managedFolders",
-      "anywhereCaches",
       "lockRetentionPolicy",
       "rewriteTo",
       "copyTo",
@@ -89,7 +80,6 @@ bool IsKnownJsonLiteralSegment(std::string_view segment) {
       "compose",
       "restore",
       "renameTo",
-      "operations",
       "disable",
       "pause",
       "resume",
@@ -162,8 +152,8 @@ std::string ComputeUrlTemplate(std::string_view path, std::string_view host) {
   if (first == std::string_view::npos) return "/";
   std::string_view const trimmed = path.substr(first);
 
-  if (IsJsonApiPath(trimmed)) return NormalizeJsonPath(trimmed);
   if (IsVirtualHostedHost(host)) return "/{object}";
+  if (IsJsonApiPath(trimmed)) return NormalizeJsonPath(trimmed);
   std::size_t const slash = trimmed.find('/');
   if (slash == std::string_view::npos ||
       trimmed.find_first_not_of('/', slash) == std::string_view::npos) {

@@ -170,9 +170,12 @@ TEST(ComputeUrlTemplateTest, NormalizesJsonAndXmlPaths) {
        "/{bucket}/{object}"},
       {"/my-bucket/dir/file.txt", ".storage.googleapis.com",
        "/{bucket}/{object}"},
+      {"/my-bucket/dir/file.txt", "restricted.googleapis.com",
+       "/{bucket}/{object}"},
       // XML API virtual-hosted style (case-insensitive)
       {"/dir/file.txt", "my-bucket.storage.googleapis.com", "/{object}"},
       {"/dir/file.txt", "my-bucket.STORAGE.GOOGLEAPIS.COM:443", "/{object}"},
+      {"/storage/v1/a/b", "my-bucket.storage.googleapis.com", "/{object}"},
       {"https://my-bucket.storage.googleapis.com/dir/file.txt", "",
        "/{object}"},
       {"https://my-bucket.storage.googleapis.com/dir/file.txt",
