@@ -24,6 +24,9 @@
 #include "google/cloud/internal/grpc_impersonate_service_account.h"
 #include "google/cloud/internal/grpc_service_account_authentication.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/universe_domain_options.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include <grpcpp/security/credentials.h>
 #if __has_include(<grpcpp/version_info.h>)
@@ -139,6 +142,92 @@ AdcLookup ClassifyAdcFile(std::string path, std::string contents) {
   return lookup;
 }
 
+// Mirrors `oauth2_internal::GetUniverseDomainFromCredentialsJson()` in
+// `google/cloud/internal/oauth2_universe_domain.cc`. Kept separate because
+// `google_cloud_cpp_grpc_utils` does not link `google_cloud_cpp_rest_internal`
+// (libcurl); keep any changes to JSON `universe_domain` semantics in sync.
+StatusOr<std::string> ExtractUniverseDomainFromJson(
+    nlohmann::json const& json) {
+  auto const it = json.find("universe_domain");
+  if (it == json.end()) return GoogleDefaultUniverseDomain();
+  if (!it->is_string()) {
+    return InvalidArgumentError(
+        "Invalid type for universe_domain field in credentials; expected "
+        "string",
+        GCP_ERROR_INFO());
+  }
+  std::string ud = it->get<std::string>();
+  if (ud.empty()) {
+    return InvalidArgumentError(
+        "universe_domain field in credentials file cannot be empty",
+        GCP_ERROR_INFO());
+  }
+  return ud;
+}
+
+std::optional<AdcLookup> TryReadAdcFile(std::string path) {
+  if (path.empty()) return std::nullopt;
+  std::ifstream is(path);
+  if (!is.is_open()) return std::nullopt;
+  std::string contents(std::istreambuf_iterator<char>{is}, {});
+  return ClassifyAdcFile(std::move(path), std::move(contents));
+}
+
+// Checks whether gRPC's `create_default_creds_from_path()` accepts the
+// credentials in @p adc (stopping ADC fallback) rather than falling through to
+// the well-known gcloud file.
+bool GrpcAcceptsAdcFile(AdcLookup const& adc) {
+  switch (adc.source) {
+    case AdcSource::kServiceAccount:
+      return grpc::ServiceAccountJWTAccessCredentials(*adc.contents) != nullptr;
+    case AdcSource::kAuthorizedUser:
+      return grpc::GoogleRefreshTokenCredentials(*adc.contents) != nullptr;
+    case AdcSource::kExternalAccount:
+      return GrpcExternalAccountCredentials(
+                 ExternalAccountConfig(*adc.contents, Options{})) != nullptr;
+    case AdcSource::kNone:
+    case AdcSource::kNotJsonObject:
+    case AdcSource::kUnsupportedType:
+      return false;
+  }
+  return false;
+}
+
+// Validates that `grpc::GoogleDefaultCredentials()` will not load a non-GDU
+// (or misconfigured) `authorized_user` ADC file. Mirrors gRPC's
+// `CreateGoogleDefaultCallCredentials()` search order: if
+// `GOOGLE_APPLICATION_CREDENTIALS` fails to produce valid call credentials,
+// gRPC falls through to the well-known gcloud ADC file, so we check that file
+// too.
+Status ValidateGoogleDefaultAuthorizedUser(
+    GoogleDefaultCredentialsConfig const& cfg, Options const& options) {
+  std::optional<AdcLookup> env_adc;
+  std::string env_path = AdcFilePathFromEnvVarOrEmpty();
+  if (!env_path.empty()) {
+    env_adc = TryReadAdcFile(std::move(env_path));
+    if (env_adc.has_value() && env_adc->source == AdcSource::kAuthorizedUser) {
+      StatusOr<std::string> ud = ResolveAuthorizedUserAdcUniverseDomain(
+          *env_adc->contents, *env_adc->path, cfg.options(), options);
+      if (!ud) return std::move(ud).status();
+    }
+  }
+
+  // Defer `GrpcAcceptsAdcFile(*env_adc)` (which constructs a temporary gRPC
+  // `CallCredentials` object) unless the well-known gcloud ADC file actually
+  // exists and would be rejected on fallback.
+  std::optional<AdcLookup> well_known_adc =
+      TryReadAdcFile(AdcFilePathFromWellKnownPathOrEmpty());
+  if (!well_known_adc.has_value() ||
+      well_known_adc->source != AdcSource::kAuthorizedUser) {
+    return Status{};
+  }
+  StatusOr<std::string> well_known_ud = ResolveAuthorizedUserAdcUniverseDomain(
+      *well_known_adc->contents, *well_known_adc->path, cfg.options(), options);
+  if (well_known_ud.ok()) return Status{};
+  if (env_adc.has_value() && GrpcAcceptsAdcFile(*env_adc)) return Status{};
+  return std::move(well_known_ud).status();
+}
+
 std::shared_ptr<GrpcAuthenticationStrategy> ErrorStrategy(Status status) {
   return std::make_shared<GrpcErrorCredentialsAuthentication>(
       ErrorCredentialsConfig{std::move(status)});
@@ -190,10 +279,14 @@ std::shared_ptr<GrpcAuthenticationStrategy> MakeTlsGoogleDefaultStrategy(
       return TlsWithCallCredentials(
           options, grpc::ServiceAccountJWTAccessCredentials(*adc->contents),
           "grpc::ServiceAccountJWTAccessCredentials", adc->path);
-    case AdcSource::kAuthorizedUser:
+    case AdcSource::kAuthorizedUser: {
+      StatusOr<std::string> ud = ResolveAuthorizedUserAdcUniverseDomain(
+          *adc->contents, *adc->path, cfg.options(), options);
+      if (!ud) return ErrorStrategy(std::move(ud).status());
       return TlsWithCallCredentials(
           options, grpc::GoogleRefreshTokenCredentials(*adc->contents),
           "grpc::GoogleRefreshTokenCredentials", adc->path);
+    }
     case AdcSource::kExternalAccount:
       return TlsWithCallCredentials(
           options,
@@ -236,6 +329,104 @@ StatusOr<AdcLookup> LookupApplicationDefaultCredentials() {
   return ClassifyAdcFile(std::move(path), std::move(contents));
 }
 
+StatusOr<std::optional<std::string>> GetExplicitUniverseDomainOption(
+    Options const& options) {
+  if (!options.has<UniverseDomainOption>()) {
+    return std::optional<std::string>{};
+  }
+  std::string const& ud = options.get<UniverseDomainOption>();
+  if (ud.empty()) {
+    return InvalidArgumentError("universe_domain option cannot be empty",
+                                GCP_ERROR_INFO());
+  }
+  return std::optional<std::string>(ud);
+}
+
+Status CheckUniverseDomainMatch(std::string_view lhs, std::string_view lhs_desc,
+                                std::string_view rhs,
+                                std::string_view rhs_desc) {
+  if (absl::EqualsIgnoreCase(lhs, rhs)) return Status{};
+  return InvalidArgumentError(
+      absl::StrCat("Universe domain mismatch between ", lhs_desc, " (", lhs,
+                   ") and ", rhs_desc, " (", rhs, ")"),
+      GCP_ERROR_INFO());
+}
+
+StatusOr<std::optional<std::string>> ResolveExplicitConfiguredUniverseDomain(
+    Options const& cred_options, Options const& caller_options) {
+  std::optional<std::string> env_ud = GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) return env_ud;
+  StatusOr<std::optional<std::string>> cred_ud =
+      GetExplicitUniverseDomainOption(cred_options);
+  if (!cred_ud) return std::move(cred_ud).status();
+  StatusOr<std::optional<std::string>> caller_ud =
+      GetExplicitUniverseDomainOption(caller_options);
+  if (!caller_ud) return std::move(caller_ud).status();
+  if (cred_ud->has_value() && caller_ud->has_value()) {
+    Status match =
+        CheckUniverseDomainMatch(**cred_ud, "credentials UniverseDomainOption",
+                                 **caller_ud, "caller UniverseDomainOption");
+    if (!match.ok()) return match;
+    return cred_ud;
+  }
+  if (cred_ud->has_value()) return cred_ud;
+  return caller_ud;
+}
+
+StatusOr<std::string> ResolveConfiguredOrDefaultUniverseDomain(
+    Options const& cred_options, Options const& caller_options) {
+  StatusOr<std::optional<std::string>> configured_ud =
+      ResolveExplicitConfiguredUniverseDomain(cred_options, caller_options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  return configured_ud->value_or(GoogleDefaultUniverseDomain());
+}
+
+StatusOr<std::string> ResolveJsonCredentialUniverseDomain(
+    std::string const& contents, std::string_view source,
+    Options const& cred_options, Options const& caller_options) {
+  nlohmann::json const json = nlohmann::json::parse(contents, nullptr, false);
+  if (json.is_discarded() || !json.is_object()) {
+    return InvalidArgumentError(
+        absl::StrCat("Cannot parse credentials from ", source,
+                     ", it does not contain a JSON object."),
+        GCP_ERROR_INFO());
+  }
+  StatusOr<std::string> cred_ud = ExtractUniverseDomainFromJson(json);
+  if (!cred_ud) return std::move(cred_ud).status();
+  StatusOr<std::optional<std::string>> configured_ud =
+      ResolveExplicitConfiguredUniverseDomain(cred_options, caller_options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    Status match =
+        CheckUniverseDomainMatch(*cred_ud, "credentials universe_domain",
+                                 **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
+  return cred_ud;
+}
+
+StatusOr<std::string> ResolveAuthorizedUserAdcUniverseDomain(
+    std::string const& contents, std::string_view source,
+    Options const& cred_options, Options const& caller_options) {
+  StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
+      contents, source, cred_options, caller_options);
+  if (!ud) return std::move(ud).status();
+  // gRPC's `grpc_google_refresh_token_credentials` hardcodes
+  // `oauth2.googleapis.com` and ignores `token_uri`, so non-default universe
+  // `authorized_user` ADC must fail closed to avoid sending refresh tokens to
+  // the GDU OAuth2 endpoint.
+  if (!IsGoogleDefaultUniverseDomain(*ud)) {
+    return InvalidArgumentError(
+        absl::StrCat("authorized_user Application Default Credentials are not "
+                     "supported for non-default universe domain (",
+                     *ud,
+                     ") with gRPC transport because gRPC refresh token "
+                     "credentials always use oauth2.googleapis.com"),
+        GCP_ERROR_INFO());
+  }
+  return ud;
+}
+
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     google::cloud::CompletionQueue cq, Options const& options) {
   if (options.has<google::cloud::UnifiedCredentialsOption>()) {
@@ -267,6 +458,11 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     void visit(GoogleDefaultCredentialsConfig const& cfg) override {
       if (options.get<GrpcGoogleDefaultTlsOnlyOption>()) {
         result = MakeTlsGoogleDefaultStrategy(cfg, options);
+        return;
+      }
+      Status status = ValidateGoogleDefaultAuthorizedUser(cfg, options);
+      if (!status.ok()) {
+        result = ErrorStrategy(std::move(status));
         return;
       }
       result = std::make_unique<GrpcChannelCredentialsAuthentication>(
