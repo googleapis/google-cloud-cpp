@@ -1478,6 +1478,26 @@ TEST(UnifiedRestCredentialsTest,
 TEST(UnifiedRestCredentialsTest,
      ImpersonateServiceAccountComputeEngineRejectsUniverseDomainMismatch) {
   ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-tpc.com");
+  // TODO(#16079): Remove conditional when GA.
+#ifdef GOOGLE_CLOUD_CPP_TESTING_ENABLE_RAB
+  // When RAB is enabled, Decorate() calls AllowedLocationsRequest() on the
+  // base ComputeEngineCredentials, which queries MDS for the service account
+  // metadata.
+  auto metadata_client = []() {
+    auto client = std::make_unique<MockRestClient>();
+    auto expected_request =
+        AllOf(Property(&RestRequest::path,
+                       "http://metadata.google.internal/"
+                       "computeMetadata/v1/instance/service-accounts/default/"),
+              Property(&RestRequest::headers,
+                       Contains(Pair("metadata-flavor", Contains("Google")))));
+    EXPECT_CALL(*client, Get(_, expected_request))
+        .WillOnce(Return(
+            Status{StatusCode::kPermissionDenied, "uh-oh - GCE metadata"}));
+    return client;
+  }();
+#endif
+
   auto mds_client = []() {
     auto client = std::make_unique<MockRestClient>();
     auto expected_request =
@@ -1496,9 +1516,13 @@ TEST(UnifiedRestCredentialsTest,
   }();
 
   MockClientFactory client_factory;
-  // Only the MDS universe-domain lookup should occur; neither token retrieval
-  // nor IAM Credentials POST may be invoked after mismatch detection.
+  // Neither MDS token retrieval nor IAM Credentials POST may be invoked after
+  // universe domain mismatch detection.
   EXPECT_CALL(client_factory, Call)
+  // TODO(#16079): Remove conditional when GA.
+#ifdef GOOGLE_CLOUD_CPP_TESTING_ENABLE_RAB
+      .WillOnce(Return(ByMove(std::move(metadata_client))))
+#endif
       .WillOnce(Return(ByMove(std::move(mds_client))));
 
   std::shared_ptr<Credentials> impersonated =
