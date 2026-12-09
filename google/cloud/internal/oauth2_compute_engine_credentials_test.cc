@@ -544,6 +544,35 @@ TEST(ComputeEngineCredentialsTest, UniverseDomainMDSResourceNotFound) {
   EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("googleapis.com"));
 }
 
+TEST(ComputeEngineCredentialsTest, UniverseDomainEmptyResponseFailsClosed) {
+  auto make_client = [](std::string body) {
+    auto client = std::make_unique<MockRestClient>();
+    EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
+        .WillOnce([body = std::move(body)](RestContext&, RestRequest const&) {
+          auto response = std::make_unique<MockRestResponse>();
+          EXPECT_CALL(*response, StatusCode)
+              .WillRepeatedly(Return(HttpStatusCode::kOk));
+          EXPECT_CALL(std::move(*response), ExtractPayload).WillOnce([body] {
+            return MakeMockHttpPayloadSuccess(body);
+          });
+          return std::unique_ptr<RestResponse>(std::move(response));
+        });
+    return client;
+  };
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call)
+      .WillOnce(Return(ByMove(make_client(""))))
+      .WillOnce(Return(ByMove(make_client("my-ud.net"))));
+  ComputeEngineCredentials credentials(Options{},
+                                       client_factory.AsStdFunction());
+  EXPECT_THAT(credentials.universe_domain(),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("metadata server cannot be empty")));
+  // Verify the empty response was not cached and a subsequent call retries.
+  EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("my-ud.net"));
+}
+
 struct TestUniverseDomainRetryTraits {
   static bool IsPermanentFailure(Status const& status) {
     return !status.ok() && status.code() != StatusCode::kUnavailable;
