@@ -97,9 +97,6 @@ std::string AdcFilePathFromEnvVarOrEmpty() {
 }
 
 std::string AdcFilePathFromWellKnownPathOrEmpty() {
-  std::optional<std::string> const override_path =
-      GetEnv("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE");
-  if (override_path.has_value()) return *override_path;
 #ifdef _WIN32
   std::optional<std::string> const root = GetEnv("APPDATA");
   constexpr std::string_view kSuffix =
