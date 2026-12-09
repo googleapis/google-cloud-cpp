@@ -189,6 +189,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "tpu"
     "trace"
     "translate"
+    "universalledger"
     "vectorsearch"
     "video"
     "videointelligence"

@@ -1278,6 +1278,10 @@
 ./include/google/cloud/translate/v3
 ./include/google/cloud/translate/v3/internal
 ./include/google/cloud/translate/v3/mocks
+./include/google/cloud/universalledger
+./include/google/cloud/universalledger/v1
+./include/google/cloud/universalledger/v1/internal
+./include/google/cloud/universalledger/v1/mocks
 ./include/google/cloud/vectorsearch
 ./include/google/cloud/vectorsearch/v1
 ./include/google/cloud/vectorsearch/v1/internal
@@ -1701,6 +1705,8 @@
 ./lib64/cmake/google_cloud_cpp_trace_mocks
 ./lib64/cmake/google_cloud_cpp_translate
 ./lib64/cmake/google_cloud_cpp_translate_mocks
+./lib64/cmake/google_cloud_cpp_universalledger
+./lib64/cmake/google_cloud_cpp_universalledger_mocks
 ./lib64/cmake/google_cloud_cpp_vectorsearch
 ./lib64/cmake/google_cloud_cpp_vectorsearch_mocks
 ./lib64/cmake/google_cloud_cpp_video
