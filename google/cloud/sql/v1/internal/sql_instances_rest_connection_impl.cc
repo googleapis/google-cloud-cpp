@@ -388,6 +388,34 @@ SqlInstancesServiceRestConnectionImpl::Restart(
 }
 
 StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestConnectionImpl::Start(
+    google::cloud::sql::v1::SqlInstancesStartRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::rest_internal::RestRetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->Start(request),
+      [this](rest_internal::RestContext& rest_context, Options const& options,
+             google::cloud::sql::v1::SqlInstancesStartRequest const& request) {
+        return stub_->Start(rest_context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestConnectionImpl::Stop(
+    google::cloud::sql::v1::SqlInstancesStopRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::rest_internal::RestRetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->Stop(request),
+      [this](rest_internal::RestContext& rest_context, Options const& options,
+             google::cloud::sql::v1::SqlInstancesStopRequest const& request) {
+        return stub_->Stop(rest_context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
 SqlInstancesServiceRestConnectionImpl::RestoreBackup(
     google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const& request) {
   auto current = google::cloud::internal::SaveCurrentOptions();
@@ -639,6 +667,23 @@ SqlInstancesServiceRestConnectionImpl::GetLatestRecoveryTime(
       *current, request, __func__);
 }
 
+StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+SqlInstancesServiceRestConnectionImpl::ExecuteSqlReadOnly(
+    google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::rest_internal::RestRetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->ExecuteSqlReadOnly(request),
+      [this](
+          rest_internal::RestContext& rest_context, Options const& options,
+          google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+              request) {
+        return stub_->ExecuteSqlReadOnly(rest_context, options, request);
+      },
+      *current, request, __func__);
+}
+
 StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>
 SqlInstancesServiceRestConnectionImpl::ExecuteSql(
     google::cloud::sql::v1::SqlInstancesExecuteSqlRequest const& request) {
@@ -717,6 +762,23 @@ SqlInstancesServiceRestConnectionImpl::PointInTimeRestore(
           google::cloud::sql::v1::SqlInstancesPointInTimeRestoreRequest const&
               request) {
         return stub_->PointInTimeRestore(rest_context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestConnectionImpl::ReconcileNetworking(
+    google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::rest_internal::RestRetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->ReconcileNetworking(request),
+      [this](
+          rest_internal::RestContext& rest_context, Options const& options,
+          google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
+              request) {
+        return stub_->ReconcileNetworking(rest_context, options, request);
       },
       *current, request, __func__);
 }

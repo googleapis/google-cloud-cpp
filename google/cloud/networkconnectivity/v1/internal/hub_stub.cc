@@ -524,6 +524,141 @@ StatusOr<google::longrunning::Operation> DefaultHubServiceStub::UpdateGroup(
   return response;
 }
 
+future<StatusOr<google::longrunning::Operation>>
+DefaultHubServiceStub::AsyncCreateGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  return internal::MakeUnaryRpcImpl<google::cloud::networkconnectivity::v1::
+                                        CreateGatewayAdvertisedRouteRequest,
+                                    google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::networkconnectivity::v1::
+                 CreateGatewayAdvertisedRouteRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncCreateGatewayAdvertisedRoute(context, request,
+                                                             cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultHubServiceStub::CreateGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->CreateGatewayAdvertisedRoute(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+DefaultHubServiceStub::GetGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const& request) {
+  google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute response;
+  auto status =
+      grpc_stub_->GetGatewayAdvertisedRoute(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<
+    google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesResponse>
+DefaultHubServiceStub::ListGatewayAdvertisedRoutes(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::networkconnectivity::v1::
+        ListGatewayAdvertisedRoutesRequest const& request) {
+  google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesResponse
+      response;
+  auto status =
+      grpc_stub_->ListGatewayAdvertisedRoutes(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultHubServiceStub::AsyncUpdateGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  return internal::MakeUnaryRpcImpl<google::cloud::networkconnectivity::v1::
+                                        UpdateGatewayAdvertisedRouteRequest,
+                                    google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::networkconnectivity::v1::
+                 UpdateGatewayAdvertisedRouteRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateGatewayAdvertisedRoute(context, request,
+                                                             cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultHubServiceStub::UpdateGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->UpdateGatewayAdvertisedRoute(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultHubServiceStub::AsyncDeleteGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  return internal::MakeUnaryRpcImpl<google::cloud::networkconnectivity::v1::
+                                        DeleteGatewayAdvertisedRouteRequest,
+                                    google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::networkconnectivity::v1::
+                 DeleteGatewayAdvertisedRouteRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDeleteGatewayAdvertisedRoute(context, request,
+                                                             cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultHubServiceStub::DeleteGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->DeleteGatewayAdvertisedRoute(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 DefaultHubServiceStub::ListLocations(
     grpc::ClientContext& context, Options const&,
