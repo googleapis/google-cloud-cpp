@@ -43,14 +43,16 @@ TEST(PopulateRestOptions, EndpointOption) {
     std::string output;
   };
   std::vector<TestCase> cases = {
+      {"", ""},
       {"example.com", "https://example.com"},
       {"http-but-not-the-schema.com", "https://http-but-not-the-schema.com"},
       {"http://example.com", "http://example.com"},
       {"https://example.com", "https://example.com"}};
 
   for (auto const& c : cases) {
-    auto options = PopulateRestOptions(Options{}.set<EndpointOption>(c.input));
-    EXPECT_EQ(options.get<EndpointOption>(), c.output);
+    Options options =
+        PopulateRestOptions(Options{}.set<EndpointOption>(c.input));
+    EXPECT_THAT(options.get<EndpointOption>(), Eq(c.output));
   }
 }
 
@@ -97,6 +99,15 @@ TEST(PopulateRestOptions, LongrunningEndpointOption) {
   options = PopulateRestOptions(
       Options{}.set<EndpointOption>("spanner.googleapis.com"));
   EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://spanner.googleapis.com"));
+
+  options = PopulateRestOptions(
+      Options{}.set<EndpointOption>("http://localhost:9020"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("http://localhost:9020"));
+
+  options = PopulateRestOptions(Options{}.set<EndpointOption>(""));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
               Eq("https://longrunning.googleapis.com"));
 
   options =
@@ -105,13 +116,30 @@ TEST(PopulateRestOptions, LongrunningEndpointOption) {
               Eq("https://longrunning.my-ud.net"));
 
   options = PopulateRestOptions(
+      Options{}.set<EndpointOption>("").set<UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://longrunning.my-ud.net"));
+
+  options = PopulateRestOptions(Options{}
+                                    .set<EndpointOption>("private.my-ud.net")
+                                    .set<UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://private.my-ud.net"));
+
+  options = PopulateRestOptions(
       Options{}.set<LongrunningEndpointOption>("https://foo.googleapis.com"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://foo.googleapis.com"));
+
+  options = PopulateRestOptions(
+      Options{}.set<LongrunningEndpointOption>("foo.googleapis.com"));
   EXPECT_THAT(options.get<LongrunningEndpointOption>(),
               Eq("https://foo.googleapis.com"));
 
   options = PopulateRestOptions(
       Options{}
           .set<LongrunningEndpointOption>("https://foo.googleapis.com")
+          .set<EndpointOption>("spanner.my-ud.net")
           .set<UniverseDomainOption>("my-ud.net"));
   EXPECT_THAT(options.get<LongrunningEndpointOption>(),
               Eq("https://foo.googleapis.com"));
@@ -120,6 +148,11 @@ TEST(PopulateRestOptions, LongrunningEndpointOption) {
   options = PopulateRestOptions(Options{});
   EXPECT_THAT(options.get<LongrunningEndpointOption>(),
               Eq("https://longrunning.env-ud.net"));
+
+  options =
+      PopulateRestOptions(Options{}.set<EndpointOption>("private.env-ud.net"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://private.env-ud.net"));
 }
 
 TEST(PopulateRestOptions, TracingOptions) {
