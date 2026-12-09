@@ -5216,8 +5216,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32c) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -5305,8 +5305,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32cBeforeRead) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -5452,8 +5452,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectCrc32c) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -5549,15 +5549,15 @@ TEST(ObjectDescriptorImpl,
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
         });
       })
-      .WillOnce([kResponse2, &sequencer]() {
-        return sequencer.PushBack("Read[2]").then([kResponse2](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
           return std::make_optional(std::move(response));
@@ -5663,15 +5663,15 @@ TEST(ObjectDescriptorImpl,
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
         });
       })
-      .WillOnce([kResponse2, &sequencer]() {
-        return sequencer.PushBack("Read[2]").then([kResponse2](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
           return std::make_optional(std::move(response));
@@ -5778,15 +5778,15 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectMd5) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
         });
       })
-      .WillOnce([kResponse2, &sequencer]() {
-        return sequencer.PushBack("Read[2]").then([kResponse2](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
           return std::make_optional(std::move(response));
@@ -5878,8 +5878,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectMd5Success) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -5957,8 +5957,8 @@ TEST(ObjectDescriptorImpl,
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -6047,8 +6047,8 @@ TEST(ObjectDescriptorImpl, PrewarmedPartialRangeValidatesChunkCrc32cOnly) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -6143,8 +6143,8 @@ TEST(ObjectDescriptorImpl, PrewarmedUnfinalizedRangeValidatesChunkCrc32cOnly) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -6251,8 +6251,8 @@ TEST(ObjectDescriptorImpl, PrewarmedGzipRangeFullObjectValidation) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -6376,8 +6376,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChecksumsAcrossResume) {
   auto stream1 = std::make_unique<MockStream>();
   EXPECT_CALL(*stream1, Write).Times(0);
   EXPECT_CALL(*stream1, Read)
-      .WillOnce([kChunk1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kChunk1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kChunk1, &response));
           return std::make_optional(std::move(response));
@@ -6409,21 +6409,19 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChecksumsAcrossResume) {
 
   MockFactory factory;
   EXPECT_CALL(factory, Call)
-      .WillOnce([kExpectedResumeRequest, kResumedFirstResponse, &sequencer,
-                 &stream2](Request const& request) {
+      .WillOnce([&sequencer, &stream2](Request const& request) {
         Request expected;
         EXPECT_TRUE(
             TextFormat::ParseFromString(kExpectedResumeRequest, &expected));
         EXPECT_THAT(request, IsProtoEqual(expected));
-        return sequencer.PushBack("Resume").then(
-            [kResumedFirstResponse, &stream2](future<bool>) {
-              Response resumed_response;
-              EXPECT_TRUE(TextFormat::ParseFromString(kResumedFirstResponse,
-                                                      &resumed_response));
-              return make_status_or(OpenStreamResult{
-                  std::make_shared<OpenStream>(std::move(stream2)),
-                  std::move(resumed_response)});
-            });
+        return sequencer.PushBack("Resume").then([&stream2](future<bool>) {
+          Response resumed_response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResumedFirstResponse,
+                                                  &resumed_response));
+          return make_status_or(
+              OpenStreamResult{std::make_shared<OpenStream>(std::move(stream2)),
+                               std::move(resumed_response)});
+        });
       });
 
   Options options;
@@ -6522,8 +6520,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeDetectsMismatchAcrossResume) {
   auto stream1 = std::make_unique<MockStream>();
   EXPECT_CALL(*stream1, Write).Times(0);
   EXPECT_CALL(*stream1, Read)
-      .WillOnce([kChunk1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kChunk1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kChunk1, &response));
           return std::make_optional(std::move(response));
@@ -6554,18 +6552,16 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeDetectsMismatchAcrossResume) {
   EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([kResumedFirstResponse, &sequencer, &stream2](Request const&) {
-        return sequencer.PushBack("Resume").then(
-            [kResumedFirstResponse, &stream2](future<bool>) {
-              Response resumed_response;
-              EXPECT_TRUE(TextFormat::ParseFromString(kResumedFirstResponse,
-                                                      &resumed_response));
-              return make_status_or(OpenStreamResult{
-                  std::make_shared<OpenStream>(std::move(stream2)),
-                  std::move(resumed_response)});
-            });
-      });
+  EXPECT_CALL(factory, Call).WillOnce([&sequencer, &stream2](Request const&) {
+    return sequencer.PushBack("Resume").then([&stream2](future<bool>) {
+      Response resumed_response;
+      EXPECT_TRUE(TextFormat::ParseFromString(kResumedFirstResponse,
+                                              &resumed_response));
+      return make_status_or(
+          OpenStreamResult{std::make_shared<OpenStream>(std::move(stream2)),
+                           std::move(resumed_response)});
+    });
+  });
 
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
@@ -6658,8 +6654,8 @@ TEST(ObjectDescriptorImpl, PrewarmedBatchCorruptChunkDoesNotEvictOrHideError) {
   // Neither range may be evicted into a dynamic fallback Write.
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -6766,8 +6762,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeFullObjectPredicateBoundaries) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
@@ -6872,8 +6868,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeEvictedBeforeMetadataDoesNotCrash) {
   AsyncSequencer<bool> sequencer;
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write)
-      .WillOnce([kExpectedFallbackRequest, &sequencer](Request const& request,
-                                                       grpc::WriteOptions) {
+      .WillOnce([&sequencer](Request const& request, grpc::WriteOptions) {
         Request expected;
         EXPECT_TRUE(
             TextFormat::ParseFromString(kExpectedFallbackRequest, &expected));
@@ -6883,22 +6878,22 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeEvictedBeforeMetadataDoesNotCrash) {
         });
       });
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
         });
       })
-      .WillOnce([kResponse2, &sequencer]() {
-        return sequencer.PushBack("Read[2]").then([kResponse2](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
           return std::make_optional(std::move(response));
         });
       })
-      .WillOnce([kResponse3, &sequencer]() {
-        return sequencer.PushBack("Read[3]").then([kResponse3](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse3, &response));
           return std::make_optional(std::move(response));
@@ -7013,15 +7008,15 @@ TEST(ObjectDescriptorImpl, PrewarmedTailRangeAutoCompletesAndValidatesCrc32c) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Write).Times(0);
   EXPECT_CALL(*stream, Read)
-      .WillOnce([kResponse1, &sequencer]() {
-        return sequencer.PushBack("Read[1]").then([kResponse1](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
           return std::make_optional(std::move(response));
         });
       })
-      .WillOnce([kResponse2, &sequencer]() {
-        return sequencer.PushBack("Read[2]").then([kResponse2](future<bool>) {
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
           Response response;
           EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
           return std::make_optional(std::move(response));
