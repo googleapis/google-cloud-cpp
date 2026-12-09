@@ -113,7 +113,7 @@ void AttemptMetrics::RecordRetryImpl(
     std::string_view rpc_system, RetryLabels const& labels,
     opentelemetry::context::Context const& ctx) const {
   if (!retries_) return;
-  auto const attrs = MakeStorageMetricAttributes(
+  std::array<MetricAttribute, 8> const attrs = MakeStorageMetricAttributes(
       client_version_, server_address_, rpc_system,
       MetricAttribute{"gcp.storage.operation", ToNostd(labels.operation)},
       MetricAttribute{"error.type", ToNostd(labels.error_type)},

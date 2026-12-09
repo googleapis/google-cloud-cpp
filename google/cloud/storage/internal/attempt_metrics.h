@@ -73,13 +73,17 @@ class AttemptMetrics {
   /// Records a client-initiated gRPC retry (`rpc.system.name = "grpc"`).
   /// Callers should invoke this only for actual retries (`attempt > 1`) or
   /// proactive write stream rotations, setting `labels.error_type` to the
-  /// prior failed attempt's error type (or `"SLOW_STREAM"`).
+  /// prior failed attempt's error type (or `"SLOW_STREAM"`) and
+  /// `labels.network_path` to the retry attempt's observed network path (for
+  /// example, `"cloudpath"` after a DirectPath-to-CloudPath fallback, or
+  /// `"unknown"` if no peer was selected).
   void RecordGrpcRetry(RetryLabels const& labels,
                        opentelemetry::context::Context const& ctx) const;
 
   /// Records a client-initiated HTTP retry (`rpc.system.name = "http"`).
   /// Callers should invoke this only for actual retries (`attempt > 1`),
-  /// setting `labels.error_type` to the prior failed attempt's error type.
+  /// setting `labels.error_type` to the prior failed attempt's error type and
+  /// `labels.network_path` to the retry attempt's network path (`"cloudpath"`).
   void RecordHttpRetry(RetryLabels const& labels,
                        opentelemetry::context::Context const& ctx) const;
 
