@@ -91,7 +91,7 @@ logsBucket: 'gs://${_LOGS_BUCKET}/logs/google-cloud-cpp/${_TRIGGER_SOURCE}/${COM
 steps:
   # Builds the docker image that will be used by the main build step. Makes 3
   # attempts to workaround #6438.
-- name: 'gcr.io/kaniko-project/executor:v1.24.0-debug@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd'
+- name: 'ghcr.io/osscontainertools/kaniko:v1.24.1-debug@sha256:a9a1e844cb6e649f3923a706eca580ad301376f584ab2089b05e33360f4e2dbe'
   id: 'kaniko-build'
   entrypoint: '/busybox/sh'
   args:
