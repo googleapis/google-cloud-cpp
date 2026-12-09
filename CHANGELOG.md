@@ -14,6 +14,7 @@ for details on updating existing applications using v1.x.y or v2.x.y.
 We are happy to announce the following GA libraries. Unless specifically noted,
 the APIs in these libraries are stable, and are ready for production use.
 
+- [Agent Registry Endpoint API](/google/cloud/agentregistryendpoint/README.md)
 - [Universal Ledger API](/google/cloud/universalledger/README.md)
 
 ### Removed Libraries

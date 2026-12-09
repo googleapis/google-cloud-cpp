@@ -29,6 +29,7 @@ GOOGLE_CLOUD_CPP_GA_LIBRARIES = [
     "advisorynotifications",
     "agentidentity",
     "agentregistry",
+    "agentregistryendpoint",
     "aiplatform",
     "alloydb",
     "apigateway",
