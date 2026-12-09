@@ -94,7 +94,7 @@ class OpenObject : public std::enable_shared_from_this<OpenObject> {
 
   std::weak_ptr<OpenObject> WeakFromThis();
 
-  static std::unique_ptr<OpenStream::StreamingRpc> CreateRpc(
+  static std::shared_ptr<OpenStream> CreateStream(
       storage_internal::StorageStub& stub, CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
       google::cloud::internal::ImmutableOptions options,

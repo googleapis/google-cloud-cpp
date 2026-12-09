@@ -434,7 +434,11 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
   read_range.set_read_id(id);
   read_range.set_read_offset(p.start);
   read_range.set_read_length(p.length);
+  std::shared_ptr<OpenStream> current_stream = read_stream->stream;
+  std::uint64_t const sequence = ++read_stream->read_active_sequence;
   Flush(std::move(lk), read_stream);
+  // Any pending `Read()` on this stream now waits for data.
+  current_stream->SetReadActive(true, sequence);
 
   if (!internal::TracingEnabled(options_)) {
     return std::unique_ptr<storage::AsyncReaderConnection>(
@@ -564,12 +568,19 @@ void ObjectDescriptorImpl::DoRead(
     std::shared_ptr<ReadStream> const& read_stream) {
   if (!read_stream || read_stream->read_pending) return;
   read_stream->read_pending = true;
+  // Without active ranges, the `Read()` waits for server-initiated messages,
+  // such as a stream close or a new read handle, and must not time out.
+  auto it = stream_manager_->Find(read_stream);
+  bool const active =
+      it != stream_manager_->End() && !it->active_ranges.empty();
+  std::uint64_t const sequence = ++read_stream->read_active_sequence;
 
   // Assign CurrentStream to a temporary variable to prevent
   // lifetime extension which can cause the lock to be held until the
   // end of the block.
   std::shared_ptr<OpenStream> current_stream = read_stream->stream;
   lk.unlock();
+  current_stream->SetReadActive(active, sequence);
   current_stream->Read().then(
       [w = WeakFromThis(), read_stream, current_stream](auto f) {
         if (auto self = w.lock()) {

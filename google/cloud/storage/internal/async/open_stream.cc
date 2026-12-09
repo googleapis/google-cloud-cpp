@@ -23,20 +23,25 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc)
     : rpc_(std::move(rpc)) {}
 
-void OpenStream::Cancel() {
+OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
+                       std::chrono::milliseconds read_timeout)
+    : cq_(std::move(cq)), read_timeout_(read_timeout), rpc_(std::move(rpc)) {}
+
+void OpenStream::Cancel() { Cancel(std::unique_lock<std::mutex>(mu_)); }
+
+void OpenStream::Cancel(std::unique_lock<std::mutex> lk) {
   std::shared_ptr<OpenStream> self = shared_from_this();
-  {
-    std::lock_guard<std::mutex> lk(mu_);
-    if (cancel_) return;
-    cancel_ = true;
-    ++pending_ops_;
-    if (!finish_issued_) {
-      finish_issued_ = true;
-      finish_deferred_ = true;
-      finish_promise_ = promise<Status>{};
-      finish_ = finish_promise_.get_future();
-    }
+  if (cancel_) return;
+  cancel_ = true;
+  ++pending_ops_;
+  if (!finish_issued_) {
+    finish_issued_ = true;
+    finish_deferred_ = true;
+    finish_promise_ = promise<Status>{};
+    finish_ = finish_promise_.get_future();
   }
+  // The pending `Read()`, if any, completes once the RPC is cancelled.
+  DisarmReadTimer(std::move(lk));
   rpc_->Cancel();
   EndOp();
 }
@@ -64,15 +69,69 @@ future<bool> OpenStream::Write(
 }
 
 future<OpenStream::ReadType> OpenStream::Read() {
-  if (!BeginOp()) return make_ready_future(ReadType(std::nullopt));
+  std::unique_lock<std::mutex> lk(mu_);
+  if (!BeginOp(lk)) return make_ready_future(ReadType(std::nullopt));
+  read_pending_ = true;
+  ArmReadTimer(std::move(lk));
   return rpc_->Read().then(
       [s = shared_from_this()](future<ReadType> f) mutable {
         std::shared_ptr<OpenStream> self = std::move(s);
+        std::unique_lock<std::mutex> lk(self->mu_);
+        self->read_pending_ = false;
+        self->DisarmReadTimer(std::move(lk));
         bool const cancelled = self->EndOp();
         ReadType result = f.get();
         if (cancelled) return ReadType(std::nullopt);
         return result;
       });
+}
+
+void OpenStream::SetReadActive(bool active, std::uint64_t sequence) {
+  std::unique_lock<std::mutex> lk(mu_);
+  if (sequence <= read_active_sequence_) return;
+  read_active_sequence_ = sequence;
+  if (read_active_ == active) return;
+  read_active_ = active;
+  if (active) return ArmReadTimer(std::move(lk));
+  DisarmReadTimer(std::move(lk));
+}
+
+void OpenStream::ArmReadTimer(std::unique_lock<std::mutex> lk) {
+  if (cancel_ || !read_pending_ || !read_active_ || !cq_ ||
+      read_timeout_ == std::chrono::milliseconds(0)) {
+    return;
+  }
+  std::uint64_t const timer_id = ++read_timer_id_;
+  // The timer callback acquires `mu_`, and it may run inline.
+  lk.unlock();
+  future<void> timer =
+      cq_->MakeRelativeTimer(read_timeout_)
+          .then([w = weak_from_this(), timer_id](
+                    future<StatusOr<std::chrono::system_clock::time_point>> f) {
+            std::shared_ptr<OpenStream> self = w.lock();
+            if (self && f.get().ok()) self->OnReadTimeout(timer_id);
+          });
+  lk.lock();
+  if (timer_id == read_timer_id_) std::swap(read_timer_, timer);
+  lk.unlock();
+  // Cancel the timer this call replaced, or the new timer if the timer was
+  // disarmed while `mu_` was released.
+  if (timer.valid()) timer.cancel();
+}
+
+void OpenStream::DisarmReadTimer(std::unique_lock<std::mutex> lk) {
+  ++read_timer_id_;
+  future<void> timer = std::move(read_timer_);
+  lk.unlock();
+  if (timer.valid()) timer.cancel();
+}
+
+void OpenStream::OnReadTimeout(std::uint64_t timer_id) {
+  std::unique_lock<std::mutex> lk(mu_);
+  // Check and cancel without releasing `mu_`, so a `Read()` that completes
+  // first is never cancelled.
+  if (timer_id != read_timer_id_) return;
+  Cancel(std::move(lk));
 }
 
 future<Status> OpenStream::Finish() {
@@ -94,7 +153,11 @@ future<Status> OpenStream::Finish() {
 }
 
 bool OpenStream::BeginOp() {
-  std::lock_guard<std::mutex> lk(mu_);
+  std::unique_lock<std::mutex> lk(mu_);
+  return BeginOp(lk);
+}
+
+bool OpenStream::BeginOp(std::unique_lock<std::mutex> const&) {
   if (cancel_ || finish_issued_) return false;
   ++pending_ops_;
   return true;

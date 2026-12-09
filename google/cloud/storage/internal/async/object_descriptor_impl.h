@@ -56,6 +56,9 @@ struct ReadStream : public storage_internal::StreamBase {
   bool write_pending = false;
   bool read_pending = false;
   bool resuming = false;
+  // Orders the `OpenStream::SetReadActive()` calls, which are made without
+  // holding the descriptor's `mu_`. Guarded by the descriptor's `mu_`.
+  std::uint64_t read_active_sequence = 0;
   // Consecutive resume attempts for *this* stream, used only for diagnostics.
   // Guarded by the descriptor's `mu_`.
   //

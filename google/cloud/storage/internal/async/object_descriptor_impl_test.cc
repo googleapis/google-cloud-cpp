@@ -22,12 +22,15 @@
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/internal/async/default_options.h"
+#include "google/cloud/storage/internal/async/open_object.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
+#include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/match.h"
@@ -36,6 +39,10 @@
 #include <google/protobuf/util/message_differencer.h>
 #include <gmock/gmock.h>
 #include <atomic>
+#include <chrono>
+#include <deque>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -53,6 +60,7 @@ using ::google::cloud::storage::testing::canonical_errors::TransientError;
 using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
+using ::google::cloud::testing_util::MockCompletionQueueImpl;
 using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
@@ -5189,6 +5197,335 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
 
   tested.reset();
   read1.first.set_value(true);
+}
+
+/**
+ * The timers of a mock `CompletionQueue`.
+ *
+ * As with a real `CompletionQueue`, cancelling a timer completes it with an
+ * error. The test expires the timers that are still pending.
+ */
+class FakeTimers {
+ public:
+  using TimerResult = StatusOr<std::chrono::system_clock::time_point>;
+
+  FakeTimers() = default;
+  FakeTimers(FakeTimers const&) = delete;
+  FakeTimers& operator=(FakeTimers const&) = delete;
+  ~FakeTimers() { CompleteAll(CancelledTimer()); }
+
+  CompletionQueue MakeQueue() {
+    auto mock = std::make_shared<MockCompletionQueueImpl>();
+    EXPECT_CALL(*mock, MakeRelativeTimer).WillRepeatedly([this] {
+      std::lock_guard<std::mutex> lk(mu_);
+      int const id = ++id_generator_;
+      auto [it, inserted] = pending_.emplace(
+          id, promise<TimerResult>([this, id] { Cancel(id); }));
+      return it->second.get_future();
+    });
+    return CompletionQueue(std::move(mock));
+  }
+
+  std::size_t pending() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return pending_.size();
+  }
+
+  void ExpireAll() { CompleteAll(std::chrono::system_clock::now()); }
+
+ private:
+  static TimerResult CancelledTimer() {
+    return internal::CancelledError("test-only", GCP_ERROR_INFO());
+  }
+
+  void Cancel(int id) {
+    promise<TimerResult> timer(null_promise_t{});
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = pending_.find(id);
+      if (it == pending_.end()) return;
+      timer = std::move(it->second);
+      pending_.erase(it);
+    }
+    timer.set_value(CancelledTimer());
+  }
+
+  // Completing a timer runs its callbacks, which may create new timers.
+  void CompleteAll(TimerResult const& result) {
+    std::map<int, promise<TimerResult>> timers;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      timers.swap(pending_);
+    }
+    for (auto& [id, timer] : timers) timer.set_value(result);
+  }
+
+  std::mutex mu_;
+  int id_generator_ = 0;
+  std::map<int, promise<TimerResult>> pending_;
+};
+
+/// `Read()` calls parked on mock streams. As with gRPC, cancelling a stream
+/// completes the parked calls without a response.
+class ParkedReads {
+ public:
+  using ReadType = std::optional<Response>;
+
+  ParkedReads() = default;
+  ParkedReads(ParkedReads const&) = delete;
+  ParkedReads& operator=(ParkedReads const&) = delete;
+  ~ParkedReads() { Cancel(); }
+
+  future<ReadType> Park() {
+    std::lock_guard<std::mutex> lk(mu_);
+    parked_.emplace_back();
+    return parked_.back().get_future();
+  }
+
+  std::size_t size() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return parked_.size();
+  }
+
+  void Complete(Response response) {
+    promise<ReadType> read(null_promise_t{});
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (parked_.empty()) return;
+      read = std::move(parked_.front());
+      parked_.pop_front();
+    }
+    read.set_value(std::move(response));
+  }
+
+  void Cancel() {
+    std::deque<promise<ReadType>> parked;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      parked.swap(parked_);
+    }
+    for (auto& read : parked) read.set_value(std::nullopt);
+  }
+
+ private:
+  std::mutex mu_;
+  std::deque<promise<ReadType>> parked_;
+};
+
+Options StallTimeoutOptions() {
+  return Options{}
+      .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(1))
+      .set<storage::EnableMultiStreamOptimizationOption>(false);
+}
+
+/// Returns the last chunk of the range with id @p read_id.
+Response RangeData(std::int64_t read_id) {
+  auto constexpr kText = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_offset: 0 }
+      checksummed_data { content: "data" }
+    }
+  )pb";
+  auto response = Response{};
+  EXPECT_TRUE(TextFormat::ParseFromString(kText, &response));
+  response.mutable_object_data_ranges(0)->mutable_read_range()->set_read_id(
+      read_id);
+  return response;
+}
+
+/**
+ * Opens a stream using `OpenObject`, which applies
+ * `DownloadStallTimeoutOption`.
+ *
+ * The handshake completes immediately. Any other `Read()` calls park in
+ * @p reads.
+ */
+std::shared_ptr<OpenStream> OpenWithStallTimeout(CompletionQueue cq,
+                                                 ParkedReads& reads) {
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Start).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*stream, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream, Read)
+      .WillOnce(
+          [] { return make_ready_future(std::make_optional(Response{})); })
+      .WillRepeatedly([&reads] { return reads.Park(); });
+  EXPECT_CALL(*stream, Cancel).WillRepeatedly([&reads] { reads.Cancel(); });
+  EXPECT_CALL(*stream, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+  });
+  storage::testing::MockStorageStub stub;
+  EXPECT_CALL(stub, AsyncBidiReadObject).WillOnce([&stream] {
+    return std::unique_ptr<OpenStream::StreamingRpc>(std::move(stream));
+  });
+  auto open = std::make_shared<OpenObject>(
+      stub, cq, std::make_shared<grpc::ClientContext>(),
+      internal::MakeImmutableOptions(StallTimeoutOptions()), Request{});
+  StatusOr<OpenStreamResult> result = open->Call().get();
+  EXPECT_THAT(result, IsOk());
+  if (!result) return nullptr;
+  return std::move(result->stream);
+}
+
+OpenStreamFactory NoReopen() {
+  return [](Request const&) {
+    ADD_FAILURE() << "unexpected re-open";
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  };
+}
+
+/// @test A stream without active ranges does not arm the stall timer.
+TEST(ObjectDescriptorImpl, IdleDescriptorDoesNotArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  // A new range makes the parked `Read()` wait for data.
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  // The range is done, so the next parked `Read()` is idle again.
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Idle periods do not count as failures against the resume policy.
+TEST(ObjectDescriptorImpl, IdleTimeoutsDoNotExhaustLimitedResumePolicy) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  int reopen_count = 0;
+  auto reopen = [&](Request const&) {
+    ++reopen_count;
+    return make_ready_future(make_status_or(
+        OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  };
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), reopen,
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  // Stay idle for longer than the resume policy tolerates stall timeouts.
+  timers.ExpireAll();
+  timers.ExpireAll();
+  EXPECT_EQ(reopen_count, 0);
+  EXPECT_TRUE(tested->IsOpen());
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  auto payload = reader->Read();
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(payload.get(), VariantWith<storage::ReadPayload>(_));
+}
+
+/// @test A stalled `Read()` with active ranges still cancels the stream.
+TEST(ObjectDescriptorImpl, StalledActiveRangeCancelsStream) {
+  FakeTimers timers;
+  ParkedReads reads;
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  auto payload = reader->Read();
+  timers.ExpireAll();
+  EXPECT_THAT(payload.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_FALSE(tested->IsOpen());
+}
+
+/// @test After a stall, the resumed stream applies the timeout to the ranges
+/// it carries over, including ranges requested while it reopens.
+TEST(ObjectDescriptorImpl, ResumedStreamArmsStallTimerForActiveRanges) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  promise<StatusOr<OpenStreamResult>> reopened;
+  int reopen_count = 0;
+  auto reopen = [&](Request const&) {
+    ++reopen_count;
+    return reopened.get_future();
+  };
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), reopen,
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 4});
+  auto payload1 = reader1->Read();
+  timers.ExpireAll();
+  EXPECT_EQ(reopen_count, 1);
+
+  // The stalled stream is gone, so this range waits for the new stream.
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({0, 4});
+  auto payload2 = reader2->Read();
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  reopened.set_value(make_status_or(
+      OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(payload1.get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(2));
+  EXPECT_THAT(payload2.get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Pre-warmed ranges are active until they complete.
+TEST(ObjectDescriptorImpl, PrewarmedRangesArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  Options options = StallTimeoutOptions();
+  options.set<ReadRangesOption>({{0, 4}});
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options);
+  tested->Start(Response{});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+
+  reads.Complete(RangeData(1));
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Streams from `MakeSubsequentStream()` do not arm the stall timer
+/// while idle.
+TEST(ObjectDescriptorImpl, IdleSubsequentStreamDoesNotArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  auto reopen = [&](Request const&) {
+    return make_ready_future(make_status_or(
+        OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  };
+  Options options = StallTimeoutOptions();
+  options.set<storage::EnableMultiStreamOptimizationOption>(true);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), reopen, google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), options);
+  tested->Start(Response{});
+
+  // Make the first stream busy, so `MakeSubsequentStream()` adds a stream.
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  tested->MakeSubsequentStream();
+  EXPECT_EQ(tested->StreamSize(), std::size_t{2});
+  EXPECT_EQ(reads.size(), std::size_t{2});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
 }
 
 }  // namespace

@@ -18,6 +18,8 @@
 #include "google/cloud/internal/async_read_write_stream_timeout.h"
 #include "google/cloud/internal/make_status.h"
 #include "absl/strings/str_cat.h"
+#include <chrono>
+#include <memory>
 #include <utility>
 
 namespace google {
@@ -39,8 +41,8 @@ OpenObject::OpenObject(storage_internal::StorageStub& stub, CompletionQueue& cq,
                        std::shared_ptr<grpc::ClientContext> context,
                        google::cloud::internal::ImmutableOptions options,
                        google::storage::v2::BidiReadObjectRequest request)
-    : rpc_(std::make_shared<OpenStream>(CreateRpc(
-          stub, cq, std::move(context), std::move(options), request))),
+    : rpc_(CreateStream(stub, cq, std::move(context), std::move(options),
+                        request)),
       initial_request_(std::move(request)) {}
 
 future<StatusOr<OpenStreamResult>> OpenObject::Call() {
@@ -58,7 +60,7 @@ std::weak_ptr<OpenObject> OpenObject::WeakFromThis() {
   return shared_from_this();
 }
 
-std::unique_ptr<OpenStream::StreamingRpc> OpenObject::CreateRpc(
+std::shared_ptr<OpenStream> OpenObject::CreateStream(
     storage_internal::StorageStub& stub, CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
     google::cloud::internal::ImmutableOptions options,
@@ -71,11 +73,15 @@ std::unique_ptr<OpenStream::StreamingRpc> OpenObject::CreateRpc(
       google::storage::v2::ServiceConstants::MAX_READ_CHUNK_BYTES);
   std::unique_ptr<OpenStream::StreamingRpc> rpc =
       stub.AsyncBidiReadObject(cq, std::move(context), std::move(options));
-  return std::make_unique<
-      google::cloud::internal::AsyncStreamingReadWriteRpcTimeout<
-          google::storage::v2::BidiReadObjectRequest,
-          google::storage::v2::BidiReadObjectResponse>>(
-      cq, timeout, timeout, timeout, std::move(rpc));
+  // `OpenStream` applies the read timeout, because a `Read()` on an idle stream
+  // may wait for server-initiated messages indefinitely.
+  return std::make_shared<OpenStream>(
+      std::make_unique<
+          google::cloud::internal::AsyncStreamingReadWriteRpcTimeout<
+              google::storage::v2::BidiReadObjectRequest,
+              google::storage::v2::BidiReadObjectResponse>>(
+          cq, timeout, std::chrono::milliseconds(0), timeout, std::move(rpc)),
+      cq, timeout);
 }
 
 void OpenObject::OnStart(bool ok) {
