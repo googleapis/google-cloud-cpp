@@ -14,6 +14,7 @@
 
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
 #include <optional>
@@ -25,8 +26,57 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 namespace {
 
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::ScopedEnvironment;
+using ::google::cloud::testing_util::StatusIs;
 using ::testing::Eq;
+using ::testing::HasSubstr;
+
+TEST(GoogleDefaultUniverseDomain, MatchesDefaultCaseInsensitively) {
+  EXPECT_THAT(GoogleDefaultUniverseDomain(), Eq("googleapis.com"));
+  EXPECT_TRUE(IsGoogleDefaultUniverseDomain("googleapis.com"));
+  EXPECT_TRUE(IsGoogleDefaultUniverseDomain("GOOGLEAPIS.COM"));
+  EXPECT_TRUE(IsGoogleDefaultUniverseDomain("GoogleApis.Com"));
+  EXPECT_FALSE(IsGoogleDefaultUniverseDomain("my-tpc-universe.com"));
+  EXPECT_FALSE(IsGoogleDefaultUniverseDomain(""));
+}
+
+TEST(ResolveConfiguredUniverseDomain, DefaultsToGdu) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  EXPECT_THAT(ResolveConfiguredUniverseDomain(Options{}),
+              IsOkAndHolds(Eq("googleapis.com")));
+}
+
+TEST(ResolveConfiguredUniverseDomain, UsesOptionWhenEnvUnset) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  EXPECT_THAT(ResolveConfiguredUniverseDomain(
+                  Options{}.set<UniverseDomainOption>("opt-ud.net")),
+              IsOkAndHolds(Eq("opt-ud.net")));
+}
+
+TEST(ResolveConfiguredUniverseDomain, EnvOverridesOption) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+  EXPECT_THAT(ResolveConfiguredUniverseDomain(
+                  Options{}.set<UniverseDomainOption>("opt-ud.net")),
+              IsOkAndHolds(Eq("env-ud.net")));
+}
+
+TEST(ResolveConfiguredUniverseDomain, EmptyEnvFallsBackToOptionOrGdu) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "");
+  EXPECT_THAT(ResolveConfiguredUniverseDomain(
+                  Options{}.set<UniverseDomainOption>("opt-ud.net")),
+              IsOkAndHolds(Eq("opt-ud.net")));
+  EXPECT_THAT(ResolveConfiguredUniverseDomain(Options{}),
+              IsOkAndHolds(Eq("googleapis.com")));
+}
+
+TEST(ResolveConfiguredUniverseDomain, RejectsEmptyOption) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  EXPECT_THAT(
+      ResolveConfiguredUniverseDomain(Options{}.set<UniverseDomainOption>("")),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr("universe_domain option cannot be empty")));
+}
 
 TEST(UniverseDomainEndpoint, WithoutUniverseDomainOption) {
   ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);

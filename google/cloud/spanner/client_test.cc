@@ -1645,8 +1645,8 @@ TEST(ClientTest,
   ASSERT_TRUE(adc_file.ok());
   testing_util::ScopedEnvironment adc_env("GOOGLE_APPLICATION_CREDENTIALS",
                                           adc_file.path());
-  testing_util::ScopedEnvironment gcloud_adc_env(
-      "GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", adc_file.path() + ".missing");
+  testing_util::ScopedEnvironment home_env("HOME", std::nullopt);
+  testing_util::ScopedEnvironment appdata_env("APPDATA", std::nullopt);
   testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
                                                std::nullopt);
   testing_util::ScopedEnvironment endpoint_env(

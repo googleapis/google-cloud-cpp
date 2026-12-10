@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/operation_metrics.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/version.h"
 #include <gmock/gmock.h>
@@ -36,6 +37,7 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
 using ::google::cloud::testing_util::MockCounter;
 using ::google::cloud::testing_util::MockHistogram;
 using ::google::cloud::testing_util::MockMeter;
@@ -53,26 +55,6 @@ using CounterPtr = opentelemetry::nostd::unique_ptr<
 using HistPtr =
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>;
 
-std::map<std::string, std::string> ExtractStringAttrs(
-    opentelemetry::common::KeyValueIterable const& iterable) {
-  std::map<std::string, std::string> result;
-  iterable.ForEachKeyValue(
-      [&](opentelemetry::nostd::string_view key,
-          opentelemetry::common::AttributeValue value) noexcept {
-        if (auto const* sv =
-                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
-                    &value)) {
-          result.emplace(std::string(key.data(), key.size()),
-                         std::string(sv->data(), sv->size()));
-        } else {
-          ADD_FAILURE() << "Unexpected non-string attribute for key: "
-                        << std::string(key.data(), key.size());
-        }
-        return true;
-      });
-  return result;
-}
-
 TEST(OperationMetricsTest, RecordsOperationsAndDurationWithAttributes) {
   std::map<std::string, std::string> op_attrs;
   auto ops = std::make_unique<MockCounter<std::uint64_t>>();
@@ -85,7 +67,7 @@ TEST(OperationMetricsTest, RecordsOperationsAndDurationWithAttributes) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        op_attrs = ExtractStringAttrs(kv);
+        op_attrs = ExtractStringMetricAttrs(kv);
       });
 
   std::map<std::string, std::string> dur_attrs;
@@ -98,7 +80,7 @@ TEST(OperationMetricsTest, RecordsOperationsAndDurationWithAttributes) {
         auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
         ASSERT_NE(marker, nullptr);
         EXPECT_EQ(*marker, 42);
-        dur_attrs = ExtractStringAttrs(kv);
+        dur_attrs = ExtractStringMetricAttrs(kv);
       });
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =

@@ -92,6 +92,41 @@ OracleDatabaseTracingConnection::CreateCloudExadataInfrastructure(
                            child_->CreateCloudExadataInfrastructure(operation));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+OracleDatabaseTracingConnection::UpdateCloudExadataInfrastructure(
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateCloudExadataInfrastructure");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateCloudExadataInfrastructure(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateCloudExadataInfrastructure(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    UpdateCloudExadataInfrastructureRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateCloudExadataInfrastructure");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->UpdateCloudExadataInfrastructure(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+OracleDatabaseTracingConnection::UpdateCloudExadataInfrastructure(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateCloudExadataInfrastructure");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateCloudExadataInfrastructure(operation));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseTracingConnection::DeleteCloudExadataInfrastructure(
     google::cloud::oracledatabase::v1::
@@ -221,6 +256,39 @@ OracleDatabaseTracingConnection::CreateCloudVmCluster(
                            child_->CreateCloudVmCluster(operation));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseTracingConnection::UpdateCloudVmCluster(
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateCloudVmCluster");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateCloudVmCluster(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateCloudVmCluster(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateCloudVmCluster");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span,
+                           child_->UpdateCloudVmCluster(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseTracingConnection::UpdateCloudVmCluster(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateCloudVmCluster");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateCloudVmCluster(operation));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseTracingConnection::DeleteCloudVmCluster(
     google::cloud::oracledatabase::v1::DeleteCloudVmClusterRequest const&
@@ -254,6 +322,156 @@ OracleDatabaseTracingConnection::DeleteCloudVmCluster(
                            child_->DeleteCloudVmCluster(operation));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseTracingConnection::EnableCloudVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "EnableCloudVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span), child_->EnableCloudVmClusterIdentityConnector(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::EnableCloudVmClusterIdentityConnector(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "EnableCloudVmClusterIdentityConnector");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span, child_->EnableCloudVmClusterIdentityConnector(
+                                      NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseTracingConnection::EnableCloudVmClusterIdentityConnector(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "EnableCloudVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span),
+      child_->EnableCloudVmClusterIdentityConnector(operation));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseTracingConnection::DisableCloudVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "DisableCloudVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span), child_->DisableCloudVmClusterIdentityConnector(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::DisableCloudVmClusterIdentityConnector(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "DisableCloudVmClusterIdentityConnector");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span,
+      child_->DisableCloudVmClusterIdentityConnector(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseTracingConnection::DisableCloudVmClusterIdentityConnector(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "DisableCloudVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span),
+      child_->DisableCloudVmClusterIdentityConnector(operation));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseTracingConnection::EnableExadbVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "EnableExadbVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span), child_->EnableExadbVmClusterIdentityConnector(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::EnableExadbVmClusterIdentityConnector(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "EnableExadbVmClusterIdentityConnector");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span, child_->EnableExadbVmClusterIdentityConnector(
+                                      NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseTracingConnection::EnableExadbVmClusterIdentityConnector(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "EnableExadbVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span),
+      child_->EnableExadbVmClusterIdentityConnector(operation));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseTracingConnection::DisableExadbVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "DisableExadbVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span), child_->DisableExadbVmClusterIdentityConnector(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::DisableExadbVmClusterIdentityConnector(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "DisableExadbVmClusterIdentityConnector");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span,
+      child_->DisableExadbVmClusterIdentityConnector(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseTracingConnection::DisableExadbVmClusterIdentityConnector(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "DisableExadbVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span),
+      child_->DisableExadbVmClusterIdentityConnector(operation));
+}
+
 StreamRange<google::cloud::oracledatabase::v1::Entitlement>
 OracleDatabaseTracingConnection::ListEntitlements(
     google::cloud::oracledatabase::v1::ListEntitlementsRequest request) {
@@ -264,6 +482,18 @@ OracleDatabaseTracingConnection::ListEntitlements(
   return internal::MakeTracedStreamRange<
       google::cloud::oracledatabase::v1::Entitlement>(std::move(span),
                                                       std::move(sr));
+}
+
+StreamRange<google::cloud::oracledatabase::v1::FlexComponent>
+OracleDatabaseTracingConnection::ListFlexComponents(
+    google::cloud::oracledatabase::v1::ListFlexComponentsRequest request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::ListFlexComponents");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListFlexComponents(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::oracledatabase::v1::FlexComponent>(std::move(span),
+                                                        std::move(sr));
 }
 
 StreamRange<google::cloud::oracledatabase::v1::DbServer>
@@ -800,6 +1030,36 @@ OracleDatabaseTracingConnection::CreateOdbNetwork(
                            child_->CreateOdbNetwork(operation));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+OracleDatabaseTracingConnection::UpdateOdbNetwork(
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbNetwork");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->UpdateOdbNetwork(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateOdbNetwork(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbNetwork");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span,
+                           child_->UpdateOdbNetwork(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+OracleDatabaseTracingConnection::UpdateOdbNetwork(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbNetwork");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateOdbNetwork(operation));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseTracingConnection::DeleteOdbNetwork(
     google::cloud::oracledatabase::v1::DeleteOdbNetworkRequest const& request) {
@@ -880,6 +1140,35 @@ OracleDatabaseTracingConnection::CreateOdbSubnet(
   return internal::EndSpan(std::move(span), child_->CreateOdbSubnet(operation));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+OracleDatabaseTracingConnection::UpdateOdbSubnet(
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbSubnet");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->UpdateOdbSubnet(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateOdbSubnet(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbSubnet");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span,
+                           child_->UpdateOdbSubnet(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+OracleDatabaseTracingConnection::UpdateOdbSubnet(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbSubnet");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->UpdateOdbSubnet(operation));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseTracingConnection::DeleteOdbSubnet(
     google::cloud::oracledatabase::v1::DeleteOdbSubnetRequest const& request) {
@@ -958,6 +1247,36 @@ OracleDatabaseTracingConnection::CreateOdbDnsZone(
   internal::OTelScope scope(span);
   return internal::EndSpan(std::move(span),
                            child_->CreateOdbDnsZone(operation));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+OracleDatabaseTracingConnection::UpdateOdbDnsZone(
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbDnsZone");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->UpdateOdbDnsZone(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateOdbDnsZone(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbDnsZone");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span,
+                           child_->UpdateOdbDnsZone(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+OracleDatabaseTracingConnection::UpdateOdbDnsZone(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateOdbDnsZone");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateOdbDnsZone(operation));
 }
 
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -1205,6 +1524,41 @@ OracleDatabaseTracingConnection::CreateExascaleDbStorageVault(
                            child_->CreateExascaleDbStorageVault(operation));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+OracleDatabaseTracingConnection::UpdateExascaleDbStorageVault(
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateExascaleDbStorageVault");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateExascaleDbStorageVault(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateExascaleDbStorageVault(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    UpdateExascaleDbStorageVaultRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateExascaleDbStorageVault");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->UpdateExascaleDbStorageVault(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+OracleDatabaseTracingConnection::UpdateExascaleDbStorageVault(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateExascaleDbStorageVault");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateExascaleDbStorageVault(operation));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseTracingConnection::DeleteExascaleDbStorageVault(
     google::cloud::oracledatabase::v1::
@@ -1251,6 +1605,20 @@ OracleDatabaseTracingConnection::ListDbSystemInitialStorageSizes(
   auto sr = child_->ListDbSystemInitialStorageSizes(std::move(request));
   return internal::MakeTracedStreamRange<
       google::cloud::oracledatabase::v1::DbSystemInitialStorageSize>(
+      std::move(span), std::move(sr));
+}
+
+StreamRange<google::cloud::oracledatabase::v1::DbSystemComputePerformance>
+OracleDatabaseTracingConnection::ListDbSystemComputePerformances(
+    google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesRequest
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "ListDbSystemComputePerformances");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListDbSystemComputePerformances(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::oracledatabase::v1::DbSystemComputePerformance>(
       std::move(span), std::move(sr));
 }
 
@@ -1347,6 +1715,35 @@ OracleDatabaseTracingConnection::CreateDbSystem(
   return internal::EndSpan(std::move(span), child_->CreateDbSystem(operation));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>
+OracleDatabaseTracingConnection::UpdateDbSystem(
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateDbSystem");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->UpdateDbSystem(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateDbSystem(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateDbSystem");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span,
+                           child_->UpdateDbSystem(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>
+OracleDatabaseTracingConnection::UpdateDbSystem(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateDbSystem");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->UpdateDbSystem(operation));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseTracingConnection::DeleteDbSystem(
     google::cloud::oracledatabase::v1::DeleteDbSystemRequest const& request) {
@@ -1433,6 +1830,42 @@ OracleDatabaseTracingConnection::CreateGoldengateDeployment(
   internal::OTelScope scope(span);
   return internal::EndSpan(std::move(span),
                            child_->CreateGoldengateDeployment(operation));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+OracleDatabaseTracingConnection::UpdateGoldengateDeployment(
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateDeployment");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateGoldengateDeployment(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateGoldengateDeployment(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateDeployment");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->UpdateGoldengateDeployment(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+OracleDatabaseTracingConnection::UpdateGoldengateDeployment(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateDeployment");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateGoldengateDeployment(operation));
 }
 
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -1594,6 +2027,42 @@ OracleDatabaseTracingConnection::CreateGoldengateConnection(
   internal::OTelScope scope(span);
   return internal::EndSpan(std::move(span),
                            child_->CreateGoldengateConnection(operation));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+OracleDatabaseTracingConnection::UpdateGoldengateConnection(
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateConnection");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateGoldengateConnection(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateGoldengateConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateConnection");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->UpdateGoldengateConnection(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+OracleDatabaseTracingConnection::UpdateGoldengateConnection(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateConnection");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateGoldengateConnection(operation));
 }
 
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -1777,6 +2246,44 @@ OracleDatabaseTracingConnection::CreateGoldengateConnectionAssignment(
       std::move(span), child_->CreateGoldengateConnectionAssignment(operation));
 }
 
+future<
+    StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+OracleDatabaseTracingConnection::UpdateGoldengateConnectionAssignment(
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateConnectionAssignment");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span), child_->UpdateGoldengateConnectionAssignment(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateGoldengateConnectionAssignment(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateConnectionAssignment");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span, child_->UpdateGoldengateConnectionAssignment(
+                                      NoAwaitTag{}, request));
+}
+
+future<
+    StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+OracleDatabaseTracingConnection::UpdateGoldengateConnectionAssignment(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::"
+      "UpdateGoldengateConnectionAssignment");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span), child_->UpdateGoldengateConnectionAssignment(operation));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseTracingConnection::DeleteGoldengateConnectionAssignment(
     google::cloud::oracledatabase::v1::
@@ -1824,6 +2331,146 @@ OracleDatabaseTracingConnection::TestGoldengateConnectionAssignment(
   auto scope = opentelemetry::trace::Scope(span);
   return internal::EndSpan(*span,
                            child_->TestGoldengateConnectionAssignment(request));
+}
+
+StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseTracingConnection::ListDatabaseConnections(
+    google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::ListDatabaseConnections");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListDatabaseConnections(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::oracledatabase::v1::DatabaseConnection>(std::move(span),
+                                                             std::move(sr));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseTracingConnection::GetDatabaseConnection(
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::GetDatabaseConnection");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetDatabaseConnection(request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseTracingConnection::CreateDatabaseConnection(
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::CreateDatabaseConnection");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateDatabaseConnection(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::CreateDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::CreateDatabaseConnection");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->CreateDatabaseConnection(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseTracingConnection::CreateDatabaseConnection(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::CreateDatabaseConnection");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateDatabaseConnection(operation));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseTracingConnection::UpdateDatabaseConnection(
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateDatabaseConnection");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateDatabaseConnection(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::UpdateDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateDatabaseConnection");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->UpdateDatabaseConnection(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseTracingConnection::UpdateDatabaseConnection(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::UpdateDatabaseConnection");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateDatabaseConnection(operation));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+OracleDatabaseTracingConnection::DeleteDatabaseConnection(
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::DeleteDatabaseConnection");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteDatabaseConnection(request));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingConnection::DeleteDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::DeleteDatabaseConnection");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->DeleteDatabaseConnection(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+OracleDatabaseTracingConnection::DeleteDatabaseConnection(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::DeleteDatabaseConnection");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteDatabaseConnection(operation));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+OracleDatabaseTracingConnection::TestDatabaseConnection(
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::TestDatabaseConnection");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->TestDatabaseConnection(request));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+OracleDatabaseTracingConnection::ExecuteSql(
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request) {
+  auto span = internal::MakeSpan(
+      "oracledatabase_v1::OracleDatabaseConnection::ExecuteSql");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->ExecuteSql(request));
 }
 
 StreamRange<google::cloud::location::Location>
