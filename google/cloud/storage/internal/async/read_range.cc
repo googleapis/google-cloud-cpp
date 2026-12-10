@@ -92,20 +92,26 @@ void ReadRange::OnFinish(Status status) {
   p.set_value(*status_);
 }
 
-void ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
+bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
                        bool is_transcoded,
                        std::optional<std::int64_t> object_size) {
   std::unique_lock<std::mutex> lk(mu_);
   is_transcoded_ = is_transcoded_ || is_transcoded;
   if (object_size.has_value()) object_size_ = object_size;
-  if (status_) return;
+  if (status_) return false;
   auto* check_summed_data = data.mutable_checksummed_data();
   auto content = StealMutableContent(*data.mutable_checksummed_data());
   auto status =
       hash_function_->Update(offset_, content, check_summed_data->crc32c());
   if (!status.ok()) {
     status_ = std::move(status);
-    return Notify(std::move(lk), ReadPayloadImpl::Make(std::move(content)));
+    // Only notify immediately when a caller is waiting; pre-warmed ranges can
+    // receive chunks before `Read()` is called, in which case `Read()` drains
+    // any previously buffered valid payload and then returns `*status_`.
+    if (wait_) {
+      Notify(std::move(lk), ReadPayloadImpl::Make(std::move(content)));
+    }
+    return false;
   }
 
   offset_ += content.size();
@@ -141,12 +147,33 @@ void ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
     }
   }
   if (wait_) {
-    if (!payload_) return Notify(std::move(lk), std::move(p));
+    if (!payload_) {
+      Notify(std::move(lk), std::move(p));
+      return true;
+    }
     GCP_LOG(FATAL) << "broken class invariant, `payload_` set when there is an"
                    << " active `wait_`.";
   }
-  if (payload_) return ReadPayloadImpl::Append(*payload_, std::move(p));
+  if (payload_) {
+    ReadPayloadImpl::Append(*payload_, std::move(p));
+    return true;
+  }
   payload_ = std::move(p);
+  return true;
+}
+
+void ReadRange::EnableFullObjectValidation(
+    std::shared_ptr<storage::internal::HashFunction> hash_function,
+    std::unique_ptr<storage::internal::HashValidator> hash_validator,
+    bool is_transcoded, std::optional<std::int64_t> object_size) {
+  std::lock_guard<std::mutex> lk(mu_);
+  // Do not replace checksum state once data has arrived or the range has
+  // already finished: a fresh hash function would be missing earlier bytes.
+  if (received_bytes_ != 0 || status_.has_value()) return;
+  is_transcoded_ = is_transcoded_ || is_transcoded;
+  if (object_size.has_value()) object_size_ = object_size;
+  hash_function_ = std::move(hash_function);
+  hash_validator_ = std::move(hash_validator);
 }
 
 void ReadRange::CheckOverrun() {

@@ -35,6 +35,7 @@
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -195,6 +196,17 @@ class ObjectDescriptorImpl
                             google::rpc::Status const& proto_status);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
+  // Must be invoked while holding `mu_`.
+  void EnablePendingFullObjectValidation(
+      std::unique_lock<std::mutex> const& lk, bool is_transcoded,
+      std::optional<std::int64_t> object_size);
+  void DeliverRangeData(std::unique_lock<std::mutex>& lk,
+                        std::shared_ptr<ReadStream> const& read_stream,
+                        std::int64_t id,
+                        std::shared_ptr<ReadRange> const& range,
+                        google::storage::v2::ObjectRangeData range_data,
+                        bool is_transcoded,
+                        std::optional<std::int64_t> object_size);
 
   std::shared_ptr<storage::internal::HashFunction> CreateHashFunction(
       bool is_full_read) const;
@@ -222,6 +234,16 @@ class ObjectDescriptorImpl
   using PrewarmedRangesMap =
       std::map<std::pair<std::int64_t, std::int64_t>, PrewarmedRange>;
   PrewarmedRangesMap prewarmed_ranges_;
+
+  struct PendingMetadataRange {
+    std::int64_t offset;
+    std::int64_t length;
+    std::weak_ptr<ReadRange> range;
+  };
+  // Pre-warmed ranges created before object metadata arrives. Cleared once
+  // `metadata_` is populated so full-object validation can be enabled even if
+  // a range was claimed before the first metadata response.
+  std::vector<PendingMetadataRange> pending_metadata_ranges_;
 
   struct UnclaimedRangeState {
     std::size_t bytes_buffered;

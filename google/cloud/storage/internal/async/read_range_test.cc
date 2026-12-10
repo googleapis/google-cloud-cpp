@@ -59,6 +59,16 @@ using HashUpdateType =
     std::conditional_t<std::is_same<absl::Cord, ContentType>::value,
                        absl::Cord const&, std::string_view>;
 
+ReadRange MakeNullHashReadRange(std::int64_t offset,
+                                std::optional<std::int64_t> requested_length,
+                                std::string bucket_name,
+                                std::string object_name) {
+  return ReadRange(offset, requested_length,
+                   storage::internal::CreateNullHashFunction(),
+                   storage::internal::CreateNullHashValidator(),
+                   std::move(bucket_name), std::move(object_name));
+}
+
 TEST(ReadRange, BasicLifecycle) {
   ReadRange actual(10000, 40);
   EXPECT_FALSE(actual.IsDone());
@@ -362,7 +372,7 @@ TEST(ReadRange, FullObjectChecksumValidationSuccessComposite) {
 
 TEST(ReadRange, OverrunLogging) {
   ScopedLog log;
-  ReadRange actual(0, 10, "my-bucket", "my-object");
+  ReadRange actual = MakeNullHashReadRange(0, 10, "my-bucket", "my-object");
 
   auto data = google::storage::v2::ObjectRangeData{};
   auto constexpr kData0 = R"pb(
@@ -388,7 +398,7 @@ TEST(ReadRange, ReadLastLessIndexNoLogging) {
   ScopedLog log;
   // Simulating ReadLast(100) where GCS returns 50 bytes (e.g. object size is
   // 50)
-  ReadRange actual(-100, 100, "my-bucket", "my-object");
+  ReadRange actual = MakeNullHashReadRange(-100, 100, "my-bucket", "my-object");
 
   auto data = google::storage::v2::ObjectRangeData{};
   auto constexpr kData0 = R"pb(
@@ -410,7 +420,7 @@ TEST(ReadRange, ReadLastLessIndexNoLogging) {
 TEST(ReadRange, ReadLastOvershootLogging) {
   ScopedLog log;
   // Simulating ReadLast(50) where GCS returns 60 bytes (overshoot by 10)
-  ReadRange actual(-50, 50, "my-bucket", "my-object");
+  ReadRange actual = MakeNullHashReadRange(-50, 50, "my-bucket", "my-object");
 
   auto data = google::storage::v2::ObjectRangeData{};
   auto constexpr kData0 = R"pb(
@@ -436,7 +446,7 @@ TEST(ReadRange, ReadLastOvershootLogging) {
 
 TEST(ReadRange, TranscodingSuppressesWarning) {
   ScopedLog log;
-  ReadRange actual(0, 10, "my-bucket", "my-object");
+  ReadRange actual = MakeNullHashReadRange(0, 10, "my-bucket", "my-object");
 
   auto data = google::storage::v2::ObjectRangeData{};
   auto constexpr kData0 = R"pb(
@@ -456,8 +466,8 @@ TEST(ReadRange, TranscodingSuppressesWarning) {
 TEST(ReadRange, ZeroLengthOverrunLogging) {
   ScopedLog log;
   // Pass 0 as the limit (not nullopt, which would mean read to end).
-  ReadRange actual(0, std::make_optional<std::int64_t>(0), "my-bucket",
-                   "my-object");
+  ReadRange actual = MakeNullHashReadRange(
+      0, std::make_optional<std::int64_t>(0), "my-bucket", "my-object");
 
   auto data = google::storage::v2::ObjectRangeData{};
   auto constexpr kData0 = R"pb(
@@ -482,8 +492,8 @@ TEST(ReadRange, ZeroLengthOverrunLogging) {
 TEST(ReadRange, ReadLastOverrunLogging) {
   ScopedLog log;
   // ReadLast(5) is represented by start = -5, limit = 5.
-  ReadRange actual(-5, std::make_optional<std::int64_t>(5), "my-bucket",
-                   "my-object");
+  ReadRange actual = MakeNullHashReadRange(
+      -5, std::make_optional<std::int64_t>(5), "my-bucket", "my-object");
 
   // GCS returns 10 bytes (overrun of 5 bytes)
   auto data = google::storage::v2::ObjectRangeData{};
@@ -542,7 +552,7 @@ TEST(ReadRange, TranscodingIgnoresChecksumMismatch) {
 }
 
 TEST(ReadRange, NoResumeIfRequestSatisfied) {
-  ReadRange actual(0, 10, "my-bucket", "my-object");
+  ReadRange actual = MakeNullHashReadRange(0, 10, "my-bucket", "my-object");
 
   auto data = google::storage::v2::ObjectRangeData{};
   auto constexpr kData0 = R"pb(
@@ -562,7 +572,7 @@ TEST(ReadRange, NoResumeIfRequestSatisfied) {
 }
 
 TEST(ReadRange, NoResumeIfRequestExceeded) {
-  ReadRange actual(0, 10, "my-bucket", "my-object");
+  ReadRange actual = MakeNullHashReadRange(0, 10, "my-bucket", "my-object");
 
   auto data = google::storage::v2::ObjectRangeData{};
   auto constexpr kData0 = R"pb(
@@ -750,6 +760,233 @@ TEST(ReadRange, UnboundedReadDoesNotAutoComplete) {
   future<ReadRange::ReadResponse> next_read = actual.Read();
   EXPECT_TRUE(next_read.is_ready());
   EXPECT_THAT(next_read.get(), VariantWith<Status>(IsOk()));
+}
+
+TEST(ReadRange, ChunkHashFailureBeforeReadReturnsErrorImmediately) {
+  auto hash_function =
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction());
+  ReadRange actual(0, 15, std::move(hash_function),
+                   storage::internal::CreateNullHashValidator(), "my-bucket",
+                   "my-object");
+
+  google::storage::v2::ObjectRangeData data;
+  auto constexpr kCorruptChunk = R"pb(
+    checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    read_range { read_offset: 0 read_length: 15 read_id: 1 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kCorruptChunk, &data));
+  // Deliver the corrupt chunk before any `Read()` call has registered `wait_`.
+  EXPECT_FALSE(actual.OnRead(std::move(data)));
+
+  EXPECT_TRUE(actual.IsDone());
+  EXPECT_FALSE(actual.RangeForResume(1).has_value());
+
+  // Subsequent finish notifications must not overwrite the checksum error.
+  actual.OnFinish(Status{});
+
+  future<ReadRange::ReadResponse> read = actual.Read();
+  EXPECT_TRUE(read.is_ready());
+  EXPECT_THAT(read.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
+TEST(ReadRange, ChunkHashFailureBeforeReadDrainsBufferedPayloadFirst) {
+  auto hash_function =
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction());
+  ReadRange actual(0, std::nullopt, std::move(hash_function),
+                   storage::internal::CreateNullHashValidator(), "my-bucket",
+                   "my-object");
+
+  google::storage::v2::ObjectRangeData chunk1;
+  auto constexpr kValidChunk = R"pb(
+    checksummed_data { content: "The quick brown fox" crc32c: 1400790260 }
+    read_range { read_offset: 0 read_length: 0 read_id: 1 }
+    range_end: false
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kValidChunk, &chunk1));
+  EXPECT_TRUE(actual.OnRead(std::move(chunk1)));
+  EXPECT_FALSE(actual.IsDone());
+
+  google::storage::v2::ObjectRangeData chunk2;
+  auto constexpr kCorruptChunk = R"pb(
+    checksummed_data { content: " jumps over the lazy dog" crc32c: 999999 }
+    read_range { read_offset: 19 read_length: 0 read_id: 1 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kCorruptChunk, &chunk2));
+  EXPECT_FALSE(actual.OnRead(std::move(chunk2)));
+  EXPECT_TRUE(actual.IsDone());
+
+  future<ReadRange::ReadResponse> first = actual.Read();
+  EXPECT_TRUE(first.is_ready());
+  EXPECT_THAT(first.get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("The quick brown fox"))));
+
+  future<ReadRange::ReadResponse> second = actual.Read();
+  EXPECT_TRUE(second.is_ready());
+  EXPECT_THAT(second.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
+TEST(ReadRange, EnableFullObjectValidationBeforeDataArrives) {
+  ReadRange actual(
+      0, std::nullopt,
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+
+  auto hash_function =
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          std::make_unique<storage::internal::Crc32cHashFunction>());
+  auto hash_validator =
+      std::make_unique<storage::internal::Crc32cHashValidator>();
+  storage::internal::HashValues expected;
+  expected.crc32c = "AAAAAAAA";
+  hash_validator->ProcessHashValues(expected);
+  actual.EnableFullObjectValidation(std::move(hash_function),
+                                    std::move(hash_validator),
+                                    /*is_transcoded=*/false,
+                                    /*object_size=*/15);
+
+  google::storage::v2::ObjectRangeData data;
+  auto constexpr kChunk = R"pb(
+    checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    read_range { read_offset: 0 read_length: 0 read_id: 1 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kChunk, &data));
+  EXPECT_TRUE(actual.OnRead(std::move(data)));
+
+  EXPECT_TRUE(actual.IsDone());
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("Pre-warmed data"))));
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+}
+
+TEST(ReadRange, EnableFullObjectValidationPropagatesTranscodingMetadata) {
+  ReadRange actual(
+      0, std::nullopt,
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+
+  auto hash_function =
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          std::make_unique<storage::internal::Crc32cHashFunction>());
+  auto hash_validator =
+      std::make_unique<storage::internal::Crc32cHashValidator>();
+  storage::internal::HashValues expected;
+  expected.crc32c = "AAAAAAAA";
+  hash_validator->ProcessHashValues(expected);
+  actual.EnableFullObjectValidation(std::move(hash_function),
+                                    std::move(hash_validator),
+                                    /*is_transcoded=*/true,
+                                    /*object_size=*/15);
+
+  // Even if `OnRead()` receives pre-metadata transcoding arguments (`false`,
+  // `std::nullopt`), the transcoding metadata captured during
+  // `EnableFullObjectValidation()` must bypass full-object mismatch for the
+  // decompressed 43-byte payload.
+  google::storage::v2::ObjectRangeData data;
+  auto constexpr kChunk = R"pb(
+    checksummed_data {
+      content: "The quick brown fox jumps over the lazy dog"
+      crc32c: 576848900
+    }
+    read_range { read_offset: 0 read_length: 0 read_id: 1 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kChunk, &data));
+  EXPECT_TRUE(actual.OnRead(std::move(data), /*is_transcoded=*/false,
+                            /*object_size=*/std::nullopt));
+
+  EXPECT_TRUE(actual.IsDone());
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("The quick brown fox jumps over the lazy dog"))));
+  EXPECT_THAT(actual.Read().get(), VariantWith<Status>(IsOk()));
+}
+
+TEST(ReadRange, EnableFullObjectValidationNoOpAfterDataReceived) {
+  ReadRange actual(
+      0, std::nullopt,
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+
+  google::storage::v2::ObjectRangeData chunk1;
+  auto constexpr kChunk1 = R"pb(
+    checksummed_data { content: "The quick brown fox" crc32c: 1400790260 }
+    read_range { read_offset: 0 read_length: 0 read_id: 1 }
+    range_end: false
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kChunk1, &chunk1));
+  EXPECT_TRUE(actual.OnRead(std::move(chunk1)));
+
+  // Upgrading after bytes have already arrived must be a no-op so a partial
+  // suffix is not validated against a full-object checksum.
+  auto hash_function =
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          std::make_unique<storage::internal::Crc32cHashFunction>());
+  auto hash_validator =
+      std::make_unique<storage::internal::Crc32cHashValidator>();
+  storage::internal::HashValues expected;
+  expected.crc32c = "ImIEBA==";
+  hash_validator->ProcessHashValues(expected);
+  actual.EnableFullObjectValidation(std::move(hash_function),
+                                    std::move(hash_validator),
+                                    /*is_transcoded=*/false,
+                                    /*object_size=*/43);
+
+  google::storage::v2::ObjectRangeData chunk2;
+  auto constexpr kChunk2 = R"pb(
+    checksummed_data { content: " jumps over the lazy dog" crc32c: 3533375134 }
+    read_range { read_offset: 19 read_length: 0 read_id: 1 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kChunk2, &chunk2));
+  EXPECT_TRUE(actual.OnRead(std::move(chunk2)));
+
+  EXPECT_TRUE(actual.IsDone());
+  auto combined_matcher = ResultOf(
+      "combined contents",
+      [](ReadPayload const& p) {
+        std::string combined;
+        for (std::string_view sv : p.contents()) combined.append(sv);
+        return combined;
+      },
+      "The quick brown fox jumps over the lazy dog");
+  EXPECT_THAT(actual.Read().get(), VariantWith<ReadPayload>(combined_matcher));
+  EXPECT_THAT(actual.Read().get(), VariantWith<Status>(IsOk()));
+}
+
+TEST(ReadRange, EnableFullObjectValidationNoOpAfterFinish) {
+  ReadRange actual =
+      MakeNullHashReadRange(0, std::nullopt, "my-bucket", "my-object");
+  actual.OnFinish(PermanentError());
+
+  auto mock_hash = std::make_shared<MockHashFunction>();
+  std::weak_ptr<MockHashFunction> weak_hash = mock_hash;
+  EXPECT_CALL(*mock_hash, Update(_, An<HashUpdateType>(), _)).Times(0);
+  EXPECT_CALL(*mock_hash, Finish).Times(0);
+  actual.EnableFullObjectValidation(
+      std::move(mock_hash),
+      std::make_unique<storage::internal::Crc32cHashValidator>(),
+      /*is_transcoded=*/false, /*object_size=*/std::nullopt);
+  // The finished range must not retain the replacement hash function.
+  EXPECT_TRUE(weak_hash.expired());
+
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<Status>(StatusIs(PermanentError().code())));
 }
 
 }  // namespace
