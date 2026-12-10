@@ -15,6 +15,7 @@
 #include "google/cloud/storage/async/reader.h"
 #include "google/cloud/storage/mocks/mock_async_reader_connection.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/future.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
@@ -182,6 +183,53 @@ TEST(AsyncReader, ErrorWithMismatchedToken) {
   auto const actual =
       reader.Read(storage_internal::MakeAsyncToken(&placeholder)).get();
   EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST(AsyncReader, DestructorSkipsDiscardWhenCancelCompletesPendingRead) {
+  promise<ReadResponse> p;
+  auto mock = std::make_unique<MockAsyncReaderConnection>();
+  ::testing::InSequence sequence;
+  EXPECT_CALL(*mock, Read).WillOnce([&p] { return p.get_future(); });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&p] {
+    p.set_value(ReadResponse(Status(StatusCode::kCancelled, "cancelled")));
+  });
+
+  AsyncToken token = storage_internal::MakeAsyncToken(mock.get());
+  future<StatusOr<std::pair<ReadPayload, AsyncToken>>> pending;
+  {
+    AsyncReader reader(std::move(mock));
+    pending = reader.Read(std::move(token));
+    EXPECT_FALSE(pending.is_ready());
+  }
+
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(AsyncReader, DestructorDrainsWhenCancelCompletesPendingReadWithPayload) {
+  promise<ReadResponse> p;
+  auto mock = std::make_unique<MockAsyncReaderConnection>();
+  ::testing::InSequence sequence;
+  EXPECT_CALL(*mock, Read).WillOnce([&p] { return p.get_future(); });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&p] {
+    p.set_value(ReadResponse(ReadPayload("test-message-1")));
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([] {
+    return make_ready_future(ReadResponse(Status{}));
+  });
+
+  AsyncToken token = storage_internal::MakeAsyncToken(mock.get());
+  future<StatusOr<std::pair<ReadPayload, AsyncToken>>> pending;
+  {
+    AsyncReader reader(std::move(mock));
+    pending = reader.Read(std::move(token));
+    EXPECT_FALSE(pending.is_ready());
+  }
+
+  ASSERT_TRUE(pending.is_ready());
+  StatusOr<std::pair<ReadPayload, AsyncToken>> actual = pending.get();
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(actual->first.contents(), ElementsAre("test-message-1"));
 }
 
 }  // namespace
