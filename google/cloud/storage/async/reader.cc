@@ -46,7 +46,7 @@ StatusOr<std::pair<ReadPayload, AsyncToken>> ClosedStreamError(
  * The connection allows at most one pending `Read()`, and must not be deleted
  * until a `Read()` returns a `Status`. The `AsyncReader` can be destroyed or
  * moved while a `Read()` is pending, so the continuations hold this object
- * instead of the `AsyncReader`.
+ * instead of the `AsyncReader`. The connection is never null.
  */
 class AsyncReader::State : public std::enable_shared_from_this<State> {
  public:
@@ -110,11 +110,11 @@ class AsyncReader::State : public std::enable_shared_from_this<State> {
 };
 
 AsyncReader::AsyncReader(std::unique_ptr<AsyncReaderConnection> impl)
-    : state_(std::make_shared<State>(std::move(impl))) {}
+    : state_(impl ? std::make_shared<State>(std::move(impl)) : nullptr) {}
 
 // NOLINTNEXTLINE(bugprone-exception-escape)
 AsyncReader::~AsyncReader() {
-  if (state_ && state_->impl()) state_->Cancel();
+  if (state_) state_->Cancel();
 }
 
 AsyncReader& AsyncReader::operator=(AsyncReader&& rhs) noexcept {
@@ -126,9 +126,7 @@ AsyncReader& AsyncReader::operator=(AsyncReader&& rhs) noexcept {
 
 future<StatusOr<std::pair<ReadPayload, AsyncToken>>> AsyncReader::Read(
     AsyncToken token) {
-  if (!state_ || !state_->impl()) {
-    return make_ready_future(ClosedStreamError(GCP_ERROR_INFO()));
-  }
+  if (!state_) return make_ready_future(ClosedStreamError(GCP_ERROR_INFO()));
   auto t = storage_internal::MakeAsyncToken(state_->impl());
   if (token != t) return make_ready_future(InvalidTokenError(GCP_ERROR_INFO()));
 
@@ -157,7 +155,7 @@ future<StatusOr<std::pair<ReadPayload, AsyncToken>>> AsyncReader::Read(
 }
 
 RpcMetadata AsyncReader::GetRequestMetadata() {
-  if (!state_ || !state_->impl() || !state_->finished()) return {};
+  if (!state_ || !state_->finished()) return {};
   return state_->impl()->GetRequestMetadata();
 }
 

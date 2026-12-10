@@ -163,6 +163,16 @@ TEST(AsyncReader, ErrorOnClosedStream) {
   EXPECT_THAT(metadata.trailers, IsEmpty());
 }
 
+TEST(AsyncReader, NullConnection) {
+  auto reader = std::make_unique<AsyncReader>(nullptr);
+  auto const actual = reader->Read(AsyncToken()).get();
+  EXPECT_THAT(actual, StatusIs(StatusCode::kCancelled));
+  RpcMetadata const metadata = reader->GetRequestMetadata();
+  EXPECT_THAT(metadata.headers, IsEmpty());
+  EXPECT_THAT(metadata.trailers, IsEmpty());
+  EXPECT_NO_FATAL_FAILURE(reader.reset());
+}
+
 TEST(AsyncReader, ErrorWithInvalidToken) {
   auto mock = std::make_unique<MockAsyncReaderConnection>();
   EXPECT_CALL(*mock, Cancel).Times(1);

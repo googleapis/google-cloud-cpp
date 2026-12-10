@@ -308,6 +308,7 @@ TEST(ReaderConnectionImpl, DestroyWithPendingRead) {
   EXPECT_FALSE(stream_destroyed);
   sequencer.PopFront().set_value(true);
   EXPECT_THAT(pending.get(), VariantWith<Status>(IsOk()));
+  EXPECT_TRUE(stream_destroyed);
 }
 
 TEST(ReaderConnectionImpl, DestroyWithPendingReadHashError) {
@@ -338,6 +339,7 @@ TEST(ReaderConnectionImpl, DestroyWithPendingReadHashError) {
   sequencer.PopFront().set_value(true);
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_TRUE(stream_destroyed);
 }
 
 TEST(ReaderConnectionImpl, DestroyAsyncReaderWithPendingRead) {

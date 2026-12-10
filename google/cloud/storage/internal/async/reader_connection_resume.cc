@@ -64,6 +64,8 @@ class AsyncReaderConnectionResume::State
   future<ReadResponse> Reconnect();
   future<ReadResponse> OnResume(
       StatusOr<std::unique_ptr<AsyncReaderConnection>> connection);
+  std::int64_t NextOpenId();
+  void TrackPendingOpen(std::int64_t id, future<void> open);
   std::shared_ptr<AsyncReaderConnection> CurrentImpl(
       std::unique_lock<std::mutex> const&);
   std::shared_ptr<AsyncReaderConnection> CurrentImpl();
@@ -90,6 +92,10 @@ class AsyncReaderConnectionResume::State
   // Set by `Cancel()`, after that the download is never resumed.
   bool cancelled_ = false;
   std::shared_ptr<AsyncReaderConnection> impl_;
+  // The newest call to `reader_factory_`, so `Cancel()` can stop its retry
+  // loop. `open_id_` identifies it.
+  std::int64_t open_id_ = 0;
+  future<void> pending_open_;
 };
 
 AsyncReaderConnectionResume::AsyncReaderConnectionResume(
@@ -120,8 +126,11 @@ void AsyncReaderConnectionResume::State::Cancel() {
   std::unique_lock<std::mutex> lk(mu_);
   cancelled_ = true;
   std::shared_ptr<AsyncReaderConnection> impl = impl_;
+  future<void> open = std::move(pending_open_);
   lk.unlock();
   if (impl) impl->Cancel();
+  // Stops the retry loop in `reader_factory_` if a connection is opening.
+  if (open.valid()) open.cancel();
 }
 
 RpcMetadata AsyncReaderConnectionResume::State::GetRequestMetadata() {
@@ -228,12 +237,43 @@ future<ReadResponse> AsyncReaderConnectionResume::State::Reconnect() {
       *requested_length_ >= 0 && total_received_bytes_ >= *requested_length_) {
     return make_ready_future(ReadResponse(Status()));
   }
+  std::int64_t const id = NextOpenId();
+  promise<ReadResponse> p;
+  future<ReadResponse> result = p.get_future();
   std::shared_ptr<State> self = shared_from_this();
-  return reader_factory_(generation_, received_bytes_)
-      .then([self = std::move(self)](
-                future<StatusOr<std::unique_ptr<AsyncReaderConnection>>> f) {
-        return self->OnResume(f.get());
-      });
+  // Keep a handle on the open, separate from `result`, so `Cancel()` can stop
+  // it. Cancelling `open` cancels the future returned by `reader_factory_`.
+  future<void> open =
+      reader_factory_(generation_, received_bytes_)
+          .then([self = std::move(self), p = std::move(p)](
+                    future<StatusOr<std::unique_ptr<AsyncReaderConnection>>>
+                        f) mutable {
+            self->OnResume(f.get()).then(
+                [p = std::move(p)](future<ReadResponse> r) mutable {
+                  p.set_value(r.get());
+                });
+          });
+  TrackPendingOpen(id, std::move(open));
+  return result;
+}
+
+std::int64_t AsyncReaderConnectionResume::State::NextOpenId() {
+  std::lock_guard<std::mutex> lk(mu_);
+  return ++open_id_;
+}
+
+void AsyncReaderConnectionResume::State::TrackPendingOpen(std::int64_t id,
+                                                          future<void> open) {
+  std::unique_lock<std::mutex> lk(mu_);
+  if (cancelled_) {
+    // `Cancel()` ran before `open` was stored, so it could not stop it.
+    lk.unlock();
+    open.cancel();
+    return;
+  }
+  // The open completed inline and a newer one already started.
+  if (id != open_id_) return;
+  pending_open_ = std::move(open);
 }
 
 future<ReadResponse> AsyncReaderConnectionResume::State::OnResume(

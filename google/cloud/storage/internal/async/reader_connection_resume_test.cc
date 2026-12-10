@@ -720,9 +720,122 @@ TEST(AsyncReaderConnectionResume, DestroyAsyncReaderDuringOpen) {
   auto pending = reader->Read(std::move(token));
   reader.reset();
   EXPECT_EQ(open_calls, 1);
+  // Destroying the reader stops the retry loop that opens the connection.
+  EXPECT_EQ(sequencer.CancelCount("Open"), 1);
 
   sequencer.PopFront().set_value(true);
   EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+  EXPECT_EQ(open_calls, 1);
+}
+
+TEST(AsyncReaderConnectionResume, CancelStopsPendingOpen) {
+  AsyncSequencer<bool> sequencer;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([&sequencer] {
+    return sequencer.PushBack("Open").then([](future<bool>) {
+      return StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>(
+          Status(StatusCode::kCancelled, "cancelled"));
+    });
+  });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto pending = tested.Read();
+  tested.Cancel();
+  EXPECT_EQ(sequencer.CancelCount("Open"), 1);
+
+  sequencer.PopFront().set_value(false);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
+TEST(AsyncReaderConnectionResume, CancelDuringResume) {
+  AsyncSequencer<bool> sequencer;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call)
+      .WillOnce([] {
+        auto mock = std::make_unique<MockReader>();
+        EXPECT_CALL(*mock, Read).WillOnce([] {
+          return make_ready_future(ReadResponse(TransientError()));
+        });
+        // `Cancel()` reaches the old connection too.
+        EXPECT_CALL(*mock, Cancel).Times(1);
+        return make_ready_future(make_status_or(
+            std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
+      })
+      .WillOnce([&sequencer] {
+        return sequencer.PushBack("Open").then([](future<bool>) {
+          auto mock = std::make_unique<MockReader>();
+          EXPECT_CALL(*mock, Cancel).Times(1);
+          EXPECT_CALL(*mock, Read).WillOnce([] {
+            return make_ready_future(
+                ReadResponse(Status(StatusCode::kCancelled, "cancelled")));
+          });
+          return make_status_or(
+              std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock)));
+        });
+      });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnFinish)
+      .WillOnce(Return(ResumePolicy::kContinue));
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto pending = tested.Read();
+  EXPECT_FALSE(pending.is_ready());
+  tested.Cancel();
+  EXPECT_EQ(sequencer.CancelCount("Open"), 1);
+
+  sequencer.PopFront().set_value(true);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
+TEST(AsyncReaderConnectionResume, DestroyAsyncReaderDuringOpenDrainsPayload) {
+  AsyncSequencer<bool> sequencer;
+  int open_calls = 0;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillRepeatedly([&] {
+    ++open_calls;
+    return sequencer.PushBack("Open").then([](future<bool>) {
+      auto mock = std::make_unique<MockReader>();
+      EXPECT_CALL(*mock, Cancel).Times(1);
+      // The new stream has a buffered payload before it returns the error.
+      EXPECT_CALL(*mock, Read)
+          .WillOnce([] {
+            return make_ready_future(ReadResponse(ReadPayload("test-only")));
+          })
+          .WillOnce([] {
+            return make_ready_future(
+                ReadResponse(Status(StatusCode::kCancelled, "cancelled")));
+          });
+      return make_status_or(
+          std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock)));
+    });
+  });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+  auto connection = std::make_unique<AsyncReaderConnectionResume>(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto token = MakeAsyncToken(connection.get());
+  auto reader = std::make_unique<storage::AsyncReader>(std::move(connection));
+  auto pending = reader->Read(std::move(token));
+  reader.reset();
+  EXPECT_EQ(sequencer.CancelCount("Open"), 1);
+
+  sequencer.PopFront().set_value(true);
+  StatusOr<std::pair<ReadPayload, storage::AsyncToken>> actual = pending.get();
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(actual->first.contents(), ElementsAre("test-only"));
   EXPECT_EQ(open_calls, 1);
 }
 
