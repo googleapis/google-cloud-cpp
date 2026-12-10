@@ -85,16 +85,20 @@ std::string_view CacheStatusToString(InitialReadRangesCacheStatus status) {
 
 // Calculate the download limit (number of bytes to read) based on GCS range
 // read semantics:
-// 1. If `start < 0`, this is a tail read starting `|start|` bytes before EOF
+// 1. If `length < 0`, the range is invalid and the service rejects it with
+//    `OUT_OF_RANGE`. Keep `length` as is, so a resume sends the same range
+//    instead of turning it into a full-object or tail read.
+// 2. If `start < 0`, this is a tail read starting `|start|` bytes before EOF
 //    (clamping `INT64_MIN` to `INT64_MAX` to avoid signed overflow). If
 //    `length > 0`, read at most `min(length, |start|)` bytes; otherwise read
 //    through EOF (`|start|` bytes).
-// 2. If `start >= 0` and `length > 0`, this is a bounded range request. The
+// 3. If `start >= 0` and `length > 0`, this is a bounded range request. The
 //    limit is `length`.
-// 3. Otherwise (`start >= 0` and `length <= 0`), the read is unbounded (read to
+// 4. Otherwise (`start >= 0` and `length == 0`), the read is unbounded (read to
 //    end of object) and the limit is unset (`std::nullopt`).
 std::optional<std::int64_t> NormalizeReadLimit(std::int64_t start,
                                                std::int64_t length) {
+  if (length < 0) return length;
   if (start < 0) {
     std::int64_t const tail =
         start == (std::numeric_limits<std::int64_t>::min)()

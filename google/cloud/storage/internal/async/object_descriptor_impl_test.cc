@@ -5618,9 +5618,13 @@ TEST(ObjectDescriptorImpl, InitialReadRangesTailShorterThanLimit) {
               Not(Contains(HasSubstr("more bytes than requested"))));
 }
 
-/// @test Verify that an unbounded initial read range is re-requested when the
-/// stream resumes before the first chunk arrives.
-TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
+// Opens a descriptor with the initial read range `{start, length}`, fails the
+// first stream before any data arrives, and verifies the resume request asks
+// for `expected_resume_length` bytes and the reader gets `expected_content`.
+void VerifyInitialRangeResumesWithLimit(std::int64_t start, std::int64_t length,
+                                        std::int64_t expected_resume_length,
+                                        char const* response2_text,
+                                        std::string_view expected_content) {
   static constexpr char const* kResponse0 = R"pb(
     metadata {
       bucket: "projects/_/buckets/test-bucket"
@@ -5629,18 +5633,8 @@ TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
     }
     read_handle { handle: "handle-12345" }
   )pb";
-  static constexpr char const* kExpectedResumeRequest = R"pb(
-    read_object_spec { read_handle { handle: "handle-12345" } }
-    read_ranges { read_id: 1 read_offset: 0 read_length: 0 }
-  )pb";
-  static constexpr char const* kResponse2 = R"pb(
-    object_data_ranges {
-      range_end: true
-      read_range { read_id: 1 read_offset: 0 }
-      checksummed_data { content: "full-data" }
-    }
-  )pb";
 
+  ScopedLog log;
   AsyncSequencer<bool> sequencer;
   auto stream1 = std::make_unique<MockStream>();
   EXPECT_CALL(*stream1, Write).Times(0);
@@ -5659,12 +5653,13 @@ TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
   auto stream2 = std::make_unique<MockStream>();
   EXPECT_CALL(*stream2, Write).Times(0);
   EXPECT_CALL(*stream2, Read)
-      .WillOnce([&sequencer, &resumed_with_range]() {
+      .WillOnce([&sequencer, &resumed_with_range, response2_text]() {
         return sequencer.PushBack("Read[2]").then(
-            [&resumed_with_range](future<bool>) {
+            [&resumed_with_range, response2_text](future<bool>) {
               Response response;
               if (resumed_with_range) {
-                EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+                EXPECT_TRUE(
+                    TextFormat::ParseFromString(response2_text, &response));
               }
               return std::make_optional(std::move(response));
             });
@@ -5682,10 +5677,16 @@ TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
 
   MockFactory factory;
   EXPECT_CALL(factory, Call)
-      .WillOnce([&stream2, &resumed_with_range](Request const& request) {
+      .WillOnce([&stream2, &resumed_with_range, start,
+                 expected_resume_length](Request const& request) {
         Request expected;
-        EXPECT_TRUE(
-            TextFormat::ParseFromString(kExpectedResumeRequest, &expected));
+        expected.mutable_read_object_spec()->mutable_read_handle()->set_handle(
+            "handle-12345");
+        google::storage::v2::ReadRange* expected_range =
+            expected.add_read_ranges();
+        expected_range->set_read_id(1);
+        expected_range->set_read_offset(start);
+        expected_range->set_read_length(expected_resume_length);
         EXPECT_THAT(request, IsProtoEqual(expected));
         resumed_with_range = !request.read_ranges().empty();
         return make_ready_future(make_status_or(OpenStreamResult{
@@ -5694,7 +5695,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
 
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
-  options.set<ReadRangesOption>({{0, 0}});
+  options.set<ReadRangesOption>({{start, length}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
       storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
@@ -5705,7 +5706,8 @@ TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
   EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
   tested->Start(std::move(first_response));
 
-  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({start, length});
   ASSERT_THAT(reader, NotNull());
   future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
   EXPECT_FALSE(r1.is_ready());
@@ -5728,8 +5730,12 @@ TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
                 VariantWith<storage::ReadPayload>(ResultOf(
                     "contents are",
                     [](storage::ReadPayload const& p) { return p.contents(); },
-                    ElementsAre(std::string_view{"full-data"}))));
-    EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+                    ElementsAre(expected_content))));
+    future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+    EXPECT_TRUE(r2.is_ready());
+    if (r2.is_ready()) {
+      EXPECT_THAT(r2.get(), VariantWith<Status>(IsOk()));
+    }
   }
 
   next = sequencer.PopFrontWithName();
@@ -5739,6 +5745,22 @@ TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish[2]");
   next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+/// @test Verify that an unbounded initial read range is re-requested when the
+/// stream resumes before the first chunk arrives.
+TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "full-data" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(0, 0, 0, kResponse2, "full-data");
 }
 
 /// @test Verify that an unbounded initial read range is re-requested when the
@@ -6003,18 +6025,6 @@ TEST(ObjectDescriptorImpl,
 /// @test Verify that a tail initial read range is re-requested with the
 /// normalized tail length when the stream resumes before the first chunk.
 TEST(ObjectDescriptorImpl, InitialReadRangesTailResumesBeforeFirstChunk) {
-  static constexpr char const* kResponse0 = R"pb(
-    metadata {
-      bucket: "projects/_/buckets/test-bucket"
-      name: "test-object"
-      generation: 42
-    }
-    read_handle { handle: "handle-12345" }
-  )pb";
-  static constexpr char const* kExpectedResumeRequest = R"pb(
-    read_object_spec { read_handle { handle: "handle-12345" } }
-    read_ranges { read_id: 1 read_offset: -10 read_length: 10 }
-  )pb";
   static constexpr char const* kResponse2 = R"pb(
     object_data_ranges {
       range_end: true
@@ -6022,106 +6032,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesTailResumesBeforeFirstChunk) {
       checksummed_data { content: "0123456789" }
     }
   )pb";
-
-  AsyncSequencer<bool> sequencer;
-  auto stream1 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream1, Write).Times(0);
-  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Read[1]").then(
-        [](future<bool>) { return std::optional<Response>{}; });
-  });
-  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
-      return TransientError();
-    });
-  });
-  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
-
-  bool resumed_with_range = false;
-  auto stream2 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream2, Write).Times(0);
-  EXPECT_CALL(*stream2, Read)
-      .WillOnce([&sequencer, &resumed_with_range]() {
-        return sequencer.PushBack("Read[2]").then(
-            [&resumed_with_range](future<bool>) {
-              Response response;
-              if (resumed_with_range) {
-                EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
-              }
-              return std::make_optional(std::move(response));
-            });
-      })
-      .WillOnce([&sequencer]() {
-        return sequencer.PushBack("Read[3]").then(
-            [](future<bool>) { return std::optional<Response>{}; });
-      });
-  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
-      return PermanentError();
-    });
-  });
-  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
-
-  MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([&stream2, &resumed_with_range](Request const& request) {
-        Request expected;
-        EXPECT_TRUE(
-            TextFormat::ParseFromString(kExpectedResumeRequest, &expected));
-        EXPECT_THAT(request, IsProtoEqual(expected));
-        resumed_with_range = !request.read_ranges().empty();
-        return make_ready_future(make_status_or(OpenStreamResult{
-            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
-      });
-
-  Options options;
-  options.set<storage::EnableMultiStreamOptimizationOption>(false);
-  options.set<ReadRangesOption>({{-10, 0}});
-
-  auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
-      std::make_shared<OpenStream>(std::move(stream1)), options);
-
-  Response first_response;
-  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
-  tested->Start(std::move(first_response));
-
-  std::unique_ptr<storage::AsyncReaderConnection> reader =
-      tested->Read({-10, 0});
-  ASSERT_THAT(reader, NotNull());
-  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
-  EXPECT_FALSE(r1.is_ready());
-
-  auto next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[1]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish[1]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[2]");
-  next.first.set_value(true);
-
-  EXPECT_TRUE(r1.is_ready());
-  if (r1.is_ready()) {
-    EXPECT_THAT(r1.get(),
-                VariantWith<storage::ReadPayload>(ResultOf(
-                    "contents are",
-                    [](storage::ReadPayload const& p) { return p.contents(); },
-                    ElementsAre(std::string_view{"0123456789"}))));
-    EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
-  }
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[3]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish[2]");
-  next.first.set_value(true);
+  VerifyInitialRangeResumesWithLimit(-10, 0, 10, kResponse2, "0123456789");
 }
 
 /// @test Verify that an initial read range with `INT64_MIN` offset clamps its
@@ -6131,14 +6042,6 @@ TEST(ObjectDescriptorImpl, InitialReadRangesMinOffsetClampsLimit) {
       (std::numeric_limits<std::int64_t>::min)();
   static constexpr std::int64_t kMaxLimit =
       (std::numeric_limits<std::int64_t>::max)();
-  static constexpr char const* kResponse0 = R"pb(
-    metadata {
-      bucket: "projects/_/buckets/test-bucket"
-      name: "test-object"
-      generation: 42
-    }
-    read_handle { handle: "handle-12345" }
-  )pb";
   static constexpr char const* kResponse2 = R"pb(
     object_data_ranges {
       range_end: true
@@ -6146,112 +6049,12 @@ TEST(ObjectDescriptorImpl, InitialReadRangesMinOffsetClampsLimit) {
       checksummed_data { content: "clamped-data" }
     }
   )pb";
-
-  ScopedLog log;
-  AsyncSequencer<bool> sequencer;
-  auto stream1 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream1, Write).Times(0);
-  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Read[1]").then(
-        [](future<bool>) { return std::optional<Response>{}; });
-  });
-  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
-      return TransientError();
-    });
-  });
-  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
-
-  auto stream2 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream2, Write).Times(0);
-  EXPECT_CALL(*stream2, Read)
-      .WillOnce([&sequencer]() {
-        return sequencer.PushBack("Read[2]").then([](future<bool>) {
-          Response response;
-          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
-          return std::make_optional(std::move(response));
-        });
-      })
-      .WillOnce([&sequencer]() {
-        return sequencer.PushBack("Read[3]").then(
-            [](future<bool>) { return std::optional<Response>{}; });
-      });
-  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
-      return PermanentError();
-    });
-  });
-  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
-
-  MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([&stream2](Request const& request) {
-    Request expected;
-    expected.mutable_read_object_spec()->mutable_read_handle()->set_handle(
-        "handle-12345");
-    google::storage::v2::ReadRange* expected_range = expected.add_read_ranges();
-    expected_range->set_read_id(1);
-    expected_range->set_read_offset(kMinOffset);
-    expected_range->set_read_length(kMaxLimit);
-    EXPECT_THAT(request, IsProtoEqual(expected));
-    return make_ready_future(make_status_or(OpenStreamResult{
-        std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
-  });
-
-  Options options;
-  options.set<storage::EnableMultiStreamOptimizationOption>(false);
-  options.set<ReadRangesOption>({{kMinOffset, 0}});
-
-  auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
-      std::make_shared<OpenStream>(std::move(stream1)), options);
-
-  Response first_response;
-  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
-  tested->Start(std::move(first_response));
-
-  std::unique_ptr<storage::AsyncReaderConnection> reader =
-      tested->Read({kMinOffset, 0});
-  ASSERT_THAT(reader, NotNull());
-  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
-  EXPECT_FALSE(r1.is_ready());
-
-  auto next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[1]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish[1]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[2]");
-  next.first.set_value(true);
-
-  EXPECT_TRUE(r1.is_ready());
-  if (r1.is_ready()) {
-    EXPECT_THAT(r1.get(),
-                VariantWith<storage::ReadPayload>(ResultOf(
-                    "contents are",
-                    [](storage::ReadPayload const& p) { return p.contents(); },
-                    ElementsAre(std::string_view{"clamped-data"}))));
-    EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
-  }
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[3]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish[2]");
-  next.first.set_value(true);
-
-  EXPECT_THAT(log.ExtractLines(),
-              Not(Contains(HasSubstr("more bytes than requested"))));
+  VerifyInitialRangeResumesWithLimit(kMinOffset, 0, kMaxLimit, kResponse2,
+                                     "clamped-data");
 }
 
-/// @test Verify that an initial read range with a negative length is treated
-/// as unbounded, matching `ObjectDescriptorImpl::Read()`.
+/// @test Verify that an initial read range with a negative length does not
+/// auto-complete early or log an overrun warning if chunks arrive for it.
 TEST(ObjectDescriptorImpl, InitialReadRangesNegativeLengthReceivesAllChunks) {
   static constexpr char const* kResponse0 = R"pb(
     metadata {
@@ -6357,131 +6160,6 @@ TEST(ObjectDescriptorImpl, InitialReadRangesNegativeLengthReceivesAllChunks) {
 
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
-  next.first.set_value(true);
-
-  EXPECT_THAT(log.ExtractLines(),
-              Not(Contains(HasSubstr("more bytes than requested"))));
-}
-
-void VerifyInitialRangeResumesWithLimit(std::int64_t start, std::int64_t length,
-                                        std::int64_t expected_resume_length,
-                                        char const* response2_text,
-                                        std::string_view expected_content) {
-  static constexpr char const* kResponse0 = R"pb(
-    metadata {
-      bucket: "projects/_/buckets/test-bucket"
-      name: "test-object"
-      generation: 42
-    }
-    read_handle { handle: "handle-12345" }
-  )pb";
-
-  ScopedLog log;
-  AsyncSequencer<bool> sequencer;
-  auto stream1 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream1, Write).Times(0);
-  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Read[1]").then(
-        [](future<bool>) { return std::optional<Response>{}; });
-  });
-  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
-      return TransientError();
-    });
-  });
-  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
-
-  bool resumed_with_range = false;
-  auto stream2 = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream2, Write).Times(0);
-  EXPECT_CALL(*stream2, Read)
-      .WillOnce([&sequencer, &resumed_with_range, response2_text]() {
-        return sequencer.PushBack("Read[2]").then(
-            [&resumed_with_range, response2_text](future<bool>) {
-              Response response;
-              if (resumed_with_range) {
-                EXPECT_TRUE(
-                    TextFormat::ParseFromString(response2_text, &response));
-              }
-              return std::make_optional(std::move(response));
-            });
-      })
-      .WillOnce([&sequencer]() {
-        return sequencer.PushBack("Read[3]").then(
-            [](future<bool>) { return std::optional<Response>{}; });
-      });
-  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
-      return PermanentError();
-    });
-  });
-  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
-
-  MockFactory factory;
-  EXPECT_CALL(factory, Call)
-      .WillOnce([&stream2, &resumed_with_range, start,
-                 expected_resume_length](Request const& request) {
-        Request expected;
-        expected.mutable_read_object_spec()->mutable_read_handle()->set_handle(
-            "handle-12345");
-        google::storage::v2::ReadRange* expected_range =
-            expected.add_read_ranges();
-        expected_range->set_read_id(1);
-        expected_range->set_read_offset(start);
-        expected_range->set_read_length(expected_resume_length);
-        EXPECT_THAT(request, IsProtoEqual(expected));
-        resumed_with_range = !request.read_ranges().empty();
-        return make_ready_future(make_status_or(OpenStreamResult{
-            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
-      });
-
-  Options options;
-  options.set<storage::EnableMultiStreamOptimizationOption>(false);
-  options.set<ReadRangesOption>({{start, length}});
-
-  auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
-      std::make_shared<OpenStream>(std::move(stream1)), options);
-
-  Response first_response;
-  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
-  tested->Start(std::move(first_response));
-
-  std::unique_ptr<storage::AsyncReaderConnection> reader =
-      tested->Read({start, length});
-  ASSERT_THAT(reader, NotNull());
-  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
-  EXPECT_FALSE(r1.is_ready());
-
-  auto next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[1]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish[1]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[2]");
-  next.first.set_value(true);
-
-  EXPECT_TRUE(r1.is_ready());
-  if (r1.is_ready()) {
-    EXPECT_THAT(r1.get(),
-                VariantWith<storage::ReadPayload>(ResultOf(
-                    "contents are",
-                    [](storage::ReadPayload const& p) { return p.contents(); },
-                    ElementsAre(expected_content))));
-    EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
-  }
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read[3]");
-  next.first.set_value(true);
-
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish[2]");
   next.first.set_value(true);
 
   EXPECT_THAT(log.ExtractLines(),
@@ -6620,7 +6298,11 @@ void VerifyReadResumesWithLimit(std::int64_t start, std::int64_t length,
                     "contents are",
                     [](storage::ReadPayload const& p) { return p.contents(); },
                     ElementsAre(std::string_view{"data"}))));
-    EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+    future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+    EXPECT_TRUE(r2.is_ready());
+    if (r2.is_ready()) {
+      EXPECT_THAT(r2.get(), VariantWith<Status>(IsOk()));
+    }
   }
 
   next = sequencer.PopFrontWithName();
@@ -6757,10 +6439,11 @@ TEST(ObjectDescriptorImpl, InitialReadRangesTailWithExcessLengthClampsToTail) {
   VerifyInitialRangeResumesWithLimit(-10, 20, 10, kResponse2, "0123456789");
 }
 
-/// @test Verify that an initial read range with a negative length is
-/// normalized to unbounded (`read_length: 0`) on pre-chunk resume.
+/// @test Verify that an initial read range with a negative length keeps it on
+/// pre-chunk resume, so the service rejects the resumed range like the first
+/// request.
 TEST(ObjectDescriptorImpl,
-     InitialReadRangesNegativeLengthResumesBeforeFirstChunk) {
+     InitialReadRangesNegativeLengthResumesWithSameLength) {
   static constexpr char const* kResponse2 = R"pb(
     object_data_ranges {
       range_end: true
@@ -6768,7 +6451,21 @@ TEST(ObjectDescriptorImpl,
       checksummed_data { content: "full-data" }
     }
   )pb";
-  VerifyInitialRangeResumesWithLimit(0, -5, 0, kResponse2, "full-data");
+  VerifyInitialRangeResumesWithLimit(0, -5, -5, kResponse2, "full-data");
+}
+
+/// @test Verify that a tail initial read range with a negative length keeps it
+/// on pre-chunk resume instead of turning it into a tail read.
+TEST(ObjectDescriptorImpl,
+     InitialReadRangesTailWithNegativeLengthResumesWithSameLength) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 90 }
+      checksummed_data { content: "0123456789" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(-10, -5, -5, kResponse2, "0123456789");
 }
 
 /// @test Verify that a bounded initial read range at offset 0 preserves its
@@ -6832,10 +6529,16 @@ TEST(ObjectDescriptorImpl, ReadMinOffsetClampsLimitOnResume) {
   VerifyReadResumesWithLimit(kMinOffset, 0, kMaxLimit);
 }
 
-/// @test Verify that `Read({0, -5})` normalizes negative length to unbounded
-/// (`read_length: 0`) on pre-chunk resume.
-TEST(ObjectDescriptorImpl, ReadNegativeLengthResumesAsUnbounded) {
-  VerifyReadResumesWithLimit(0, -5, 0);
+/// @test Verify that `Read({0, -5})` keeps its negative length on pre-chunk
+/// resume, so the service rejects the resumed range like the first request.
+TEST(ObjectDescriptorImpl, ReadNegativeLengthResumesWithSameLength) {
+  VerifyReadResumesWithLimit(0, -5, -5);
+}
+
+/// @test Verify that `Read({-10, -5})` keeps its negative length on pre-chunk
+/// resume instead of turning it into a tail read.
+TEST(ObjectDescriptorImpl, ReadTailWithNegativeLengthResumesWithSameLength) {
+  VerifyReadResumesWithLimit(-10, -5, -5);
 }
 
 }  // namespace
