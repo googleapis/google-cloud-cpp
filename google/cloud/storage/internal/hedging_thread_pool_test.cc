@@ -137,8 +137,31 @@ TEST(HedgingThreadPoolTest, EnqueueAndExecute) {
 }
 
 TEST(HedgingThreadPoolTest, DelegatesToHedgeLimiter) {
-  HedgingThreadPool pool(2, 0.0, 0.0, /*max_concurrent=*/1, /*max_total=*/1);
+  HedgingThreadPool pool(2, /*rate_limit=*/0.001, /*capacity=*/2.0,
+                         /*max_concurrent=*/1, /*max_total=*/3);
 
+  EXPECT_FALSE(pool.IsTotalBudgetSpent());
+  EXPECT_TRUE(pool.TryAcquireHedgeToken());
+  // Blocked by max_concurrent=1 (capacity still has 1 token, total < 3).
+  EXPECT_FALSE(pool.TryAcquireHedgeToken());
+
+  // Releasing the concurrency slot unblocks a second acquire from capacity=2.0.
+  pool.ReleaseHedgeSlot();
+  EXPECT_TRUE(pool.TryAcquireHedgeToken());
+
+  // Releasing again still fails: capacity=2.0 is exhausted and rate_limit=0.001
+  // requires 1000s to refill, while max_total=3 is not yet spent.
+  pool.ReleaseHedgeSlot();
+  EXPECT_FALSE(pool.TryAcquireHedgeToken());
+  EXPECT_FALSE(pool.IsTotalBudgetSpent());
+}
+
+TEST(HedgingThreadPoolTest, DelegatesTotalBudgetToHedgeLimiter) {
+  HedgingThreadPool pool(2, /*rate_limit=*/0.0, /*capacity=*/0.0,
+                         /*max_concurrent=*/3, /*max_total=*/2);
+
+  EXPECT_FALSE(pool.IsTotalBudgetSpent());
+  EXPECT_TRUE(pool.TryAcquireHedgeToken());
   EXPECT_FALSE(pool.IsTotalBudgetSpent());
   EXPECT_TRUE(pool.TryAcquireHedgeToken());
   EXPECT_TRUE(pool.IsTotalBudgetSpent());

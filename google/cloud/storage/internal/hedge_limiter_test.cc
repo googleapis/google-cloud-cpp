@@ -34,13 +34,25 @@ using ::google::cloud::testing_util::FakeSteadyClock;
 using ::testing::Eq;
 
 TEST(HedgeLimiterTest, MaxConcurrentHedgesLimit) {
-  HedgeLimiter limiter(0.0, 0.0, /*max_concurrent=*/1, /*max_total=*/0);
+  HedgeLimiter limiter(0.0, 0.0, /*max_concurrent=*/2, /*max_total=*/0);
 
+  EXPECT_TRUE(limiter.TryAcquireHedgeToken());
   EXPECT_TRUE(limiter.TryAcquireHedgeToken());
   EXPECT_FALSE(limiter.TryAcquireHedgeToken());
 
   limiter.ReleaseHedgeSlot();
 
+  EXPECT_TRUE(limiter.TryAcquireHedgeToken());
+  EXPECT_FALSE(limiter.TryAcquireHedgeToken());
+}
+
+TEST(HedgeLimiterTest, NegativeMaxConcurrentDisablesConcurrencyLimit) {
+  HedgeLimiter limiter(0.0, 0.0, /*max_concurrent=*/-1, /*max_total=*/0);
+
+  for (int i = 0; i < 100; ++i) {
+    EXPECT_TRUE(limiter.TryAcquireHedgeToken());
+  }
+  limiter.ReleaseHedgeSlot();
   EXPECT_TRUE(limiter.TryAcquireHedgeToken());
 }
 
@@ -84,6 +96,14 @@ TEST(HedgeLimiterTest, FractionalRateLimiter) {
 
 TEST(HedgeLimiterTest, ZeroRateLimitDisablesRateLimiting) {
   HedgeLimiter limiter(0.0, 0.0, 0, 0);
+
+  for (int i = 0; i < 100; ++i) {
+    EXPECT_TRUE(limiter.TryAcquireHedgeToken());
+  }
+}
+
+TEST(HedgeLimiterTest, NegativeRateLimitDisablesRateLimiting) {
+  HedgeLimiter limiter(/*rate_limit=*/-1.0, /*capacity=*/0.0, 0, 0);
 
   for (int i = 0; i < 100; ++i) {
     EXPECT_TRUE(limiter.TryAcquireHedgeToken());
@@ -135,8 +155,36 @@ TEST(HedgeLimiterTest, RateLimitDenialDoesNotSpendTotalBudget) {
   EXPECT_TRUE(limiter.IsTotalBudgetSpent());
 }
 
+TEST(HedgeLimiterTest, RateLimitDenialReleasesConcurrencySlot) {
+  auto clock = std::make_shared<FakeSteadyClock>();
+  HedgeLimiter limiter(/*rate_limit=*/0.001, /*capacity=*/1.0,
+                       /*max_concurrent=*/1, /*max_total=*/0, clock);
+
+  EXPECT_TRUE(limiter.TryAcquireHedgeToken());
+  limiter.ReleaseHedgeSlot();
+
+  // Passes Gate 1, then denied at Gate 2; must release the acquired slot.
+  EXPECT_FALSE(limiter.TryAcquireHedgeToken());
+
+  clock->AdvanceTime(std::chrono::seconds(1500));
+  EXPECT_TRUE(limiter.TryAcquireHedgeToken());
+
+  // Confirm the re-acquired slot is still held (no underflow from Gate 2).
+  clock->AdvanceTime(std::chrono::seconds(1500));
+  EXPECT_FALSE(limiter.TryAcquireHedgeToken());
+}
+
 TEST(HedgeLimiterTest, ZeroMaxTotalDisablesLifetimeLimit) {
   HedgeLimiter limiter(0.0, 0.0, 0, /*max_total=*/0);
+
+  for (int i = 0; i < 100; ++i) {
+    EXPECT_TRUE(limiter.TryAcquireHedgeToken());
+  }
+  EXPECT_FALSE(limiter.IsTotalBudgetSpent());
+}
+
+TEST(HedgeLimiterTest, NegativeMaxTotalDisablesLifetimeLimit) {
+  HedgeLimiter limiter(0.0, 0.0, 0, /*max_total=*/-1);
 
   for (int i = 0; i < 100; ++i) {
     EXPECT_TRUE(limiter.TryAcquireHedgeToken());
