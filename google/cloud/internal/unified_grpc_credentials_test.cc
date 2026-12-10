@@ -65,6 +65,7 @@ using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ValidateMetadataFixture;
 using ::testing::AllOf;
+using ::testing::ByMove;
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
@@ -72,9 +73,11 @@ using ::testing::Field;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::IsNull;
+using ::testing::MockFunction;
 using ::testing::NotNull;
 using ::testing::Optional;
 using ::testing::Pair;
+using ::testing::Return;
 using ::testing::StartsWith;
 
 TEST(UnifiedGrpcCredentialsTest, GrpcCredentialOption) {
@@ -1807,7 +1810,6 @@ Options ComputeEngineUseGoogleDefaultOptions() {
 
 struct ComputeEngineFallbackReasonTestCase {
   std::string test_name;
-  bool has_adc_file;  // Whether `GOOGLE_APPLICATION_CREDENTIALS` names a file.
   Options options;
   std::optional<std::string> expected_reason;
 };
@@ -1815,18 +1817,16 @@ struct ComputeEngineFallbackReasonTestCase {
 class UnifiedGrpcCredentialsComputeEngineOptionsTest
     : public ::testing::TestWithParam<ComputeEngineFallbackReasonTestCase> {};
 
-/// @test Verify `ComputeEngineGoogleDefaultFallbackReason()` returns
-/// `std::nullopt` only when `grpc::GoogleDefaultCredentials()` would behave
-/// like the default strategy: no credentials file, which would change the
-/// identity; no `CARootsFilePathOption`, which gRPC's credentials cannot honor
-/// (an empty path counts, as it does for `LoadCAInfo()`); and no
-/// `GrpcGoogleDefaultTlsOnlyOption`. This does not depend on gRPC or on the
-/// host, so every option guard is verified on every platform.
+/// @test Verify the option guards of
+/// `ComputeEngineGoogleDefaultFallbackReason()`. With no credentials file in
+/// the environment it returns `std::nullopt` unless `CARootsFilePathOption` is
+/// set, which gRPC's credentials cannot honor (an empty path counts, as it
+/// does for `LoadCAInfo()`), or `GrpcGoogleDefaultTlsOnlyOption` is enabled.
+/// This does not depend on gRPC or on the host, so every option guard is
+/// verified on every platform.
 TEST_P(UnifiedGrpcCredentialsComputeEngineOptionsTest,
        ComputeEngineGoogleDefaultFallbackReason) {
-  std::optional<std::string> adc_file;
-  if (GetParam().has_adc_file) adc_file = CreateRandomFileName();
-  AdcEnvironment adc(adc_file);
+  AdcEnvironment adc(std::nullopt);
   std::optional<std::string> const reason =
       ComputeEngineGoogleDefaultFallbackReason(GetParam().options);
   if (GetParam().expected_reason) {
@@ -1839,25 +1839,20 @@ TEST_P(UnifiedGrpcCredentialsComputeEngineOptionsTest,
 INSTANTIATE_TEST_SUITE_P(
     UnifiedGrpcCredentialsTest, UnifiedGrpcCredentialsComputeEngineOptionsTest,
     ::testing::Values(
-        ComputeEngineFallbackReasonTestCase{"Clean", false, Options{},
-                                            std::nullopt},
+        ComputeEngineFallbackReasonTestCase{"Clean", Options{}, std::nullopt},
         ComputeEngineFallbackReasonTestCase{
-            "AdcFile", true, Options{},
-            "GOOGLE_APPLICATION_CREDENTIALS is set"},
-        ComputeEngineFallbackReasonTestCase{
-            "CARootsFilePath", false,
+            "CARootsFilePath",
             Options{}.set<CARootsFilePathOption>("test-only-roots.pem"),
             "CARootsFilePathOption is set"},
         ComputeEngineFallbackReasonTestCase{
-            "EmptyCARootsFilePath", false,
-            Options{}.set<CARootsFilePathOption>(""),
+            "EmptyCARootsFilePath", Options{}.set<CARootsFilePathOption>(""),
             "CARootsFilePathOption is set"},
         ComputeEngineFallbackReasonTestCase{
-            "GoogleDefaultTlsOnly", false,
+            "GoogleDefaultTlsOnly",
             Options{}.set<GrpcGoogleDefaultTlsOnlyOption>(true),
             "GrpcGoogleDefaultTlsOnlyOption is enabled"},
         ComputeEngineFallbackReasonTestCase{
-            "GoogleDefaultTlsOnlyFalse", false,
+            "GoogleDefaultTlsOnlyFalse",
             Options{}.set<GrpcGoogleDefaultTlsOnlyOption>(false),
             std::nullopt}),
     [](::testing::TestParamInfo<ComputeEngineFallbackReasonTestCase> const&
@@ -1938,46 +1933,122 @@ TEST(UnifiedGrpcCredentialsTest, WithComputeEngineCredentials) {
   }
 }
 
-/// @test Verify `GrpcComputeEngineUseGoogleDefaultOption` selects the channel
-/// credentials of `grpc::GoogleDefaultCredentials()` when no credentials file
-/// can change their identity, logging at `INFO` on success and at `WARNING` if
-/// gRPC returns null. gRPC only creates them where it finds a metadata server,
-/// so the expectation follows what gRPC returns in this environment:
-/// channel-level credentials on Compute Engine, and the default strategy for
-/// Compute Engine credentials anywhere else.
+/// @test Verify the factory `CreateAuthenticationStrategy()` passes for
+/// Compute Engine credentials agrees with `grpc::GoogleDefaultCredentials()`
+/// on this host: the strategy uses channel credentials exactly when a direct
+/// call returns some. Only gRPC can produce those credentials, so this test
+/// alone depends on what gRPC returns here. On a host where gRPC returns none
+/// it cannot tell that factory from one that always returns null. The
+/// `MakeComputeEngineAuthenticationStrategy*` tests below cover each outcome
+/// on every host with a factory the test controls.
 TEST(UnifiedGrpcCredentialsTest, WithComputeEngineCredentialsUseGoogleDefault) {
   AdcEnvironment adc(std::nullopt);
   bool const grpc_has_credentials = grpc::GoogleDefaultCredentials() != nullptr;
   CompletionQueue cq;
-  ScopedLogRecords log;
   std::shared_ptr<GrpcAuthenticationStrategy> auth =
       CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
                                    ComputeEngineUseGoogleDefaultOptions());
   ASSERT_THAT(auth, NotNull());
   EXPECT_EQ(auth->RequiresConfigureContext(), !grpc_has_credentials);
+}
+
+using MockGoogleDefaultCredentialsFactory =
+    MockFunction<std::shared_ptr<grpc::ChannelCredentials>()>;
+
+/// @test Verify `GrpcComputeEngineUseGoogleDefaultOption` selects the channel
+/// credentials the factory returns when no credentials file can change their
+/// identity, and logs that at `INFO`. Insecure credentials stand in for those
+/// of `grpc::GoogleDefaultCredentials()`: the strategy only hands them to gRPC
+/// when it creates a channel. The factory gives up its only reference, so the
+/// credentials outlive the call only if the strategy keeps them.
+TEST(UnifiedGrpcCredentialsTest,
+     MakeComputeEngineAuthenticationStrategyUsesGoogleDefault) {
+  AdcEnvironment adc(std::nullopt);
+  std::shared_ptr<grpc::ChannelCredentials> credentials =
+      grpc::InsecureChannelCredentials();
+  std::weak_ptr<grpc::ChannelCredentials> const factory_credentials =
+      credentials;
+  MockGoogleDefaultCredentialsFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce(Return(ByMove(std::move(credentials))));
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      MakeComputeEngineAuthenticationStrategy(
+          ComputeEngineUseGoogleDefaultOptions(), factory.AsStdFunction());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_FALSE(factory_credentials.expired());
+  EXPECT_FALSE(auth->RequiresConfigureContext());
   grpc::ClientContext context;
   EXPECT_THAT(auth->ConfigureContext(context), IsOk());
-  EXPECT_EQ(context.credentials() == nullptr, grpc_has_credentials);
-  if (grpc_has_credentials) {
-    EXPECT_THAT(log.ExtractRecords(),
-                ElementsAre(AllOf(
-                    Field(&LogRecord::severity, Severity::GCP_LS_INFO),
-                    Field(&LogRecord::message,
-                          HasSubstr("Compute Engine credentials using "
-                                    "grpc::GoogleDefaultCredentials()")))));
-  } else {
-    EXPECT_THAT(
-        log.ExtractRecords(),
-        ElementsAre(AllOf(
-            Field(&LogRecord::severity, Severity::GCP_LS_WARNING),
-            Field(
-                &LogRecord::message,
-                AllOf(
-                    HasSubstr("falling back to TLS-only"),
-                    HasSubstr(
-                        "grpc::GoogleDefaultCredentials() returned null"))))));
-  }
+  EXPECT_THAT(context.credentials(), IsNull());
+  EXPECT_THAT(
+      log.ExtractRecords(),
+      ElementsAre(AllOf(Field(&LogRecord::severity, Severity::GCP_LS_INFO),
+                        Field(&LogRecord::message,
+                              HasSubstr("Compute Engine credentials using "
+                                        "grpc::GoogleDefaultCredentials()")))));
 }
+
+/// @test Verify the strategy keeps the default for Compute Engine credentials
+/// and logs a warning when the factory returns null, as
+/// `grpc::GoogleDefaultCredentials()` does on a host where gRPC finds no
+/// metadata server.
+TEST(UnifiedGrpcCredentialsTest,
+     MakeComputeEngineAuthenticationStrategyNullGoogleDefault) {
+  AdcEnvironment adc(std::nullopt);
+  MockGoogleDefaultCredentialsFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce(Return(nullptr));
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      MakeComputeEngineAuthenticationStrategy(
+          ComputeEngineUseGoogleDefaultOptions(), factory.AsStdFunction());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), NotNull());
+  EXPECT_THAT(
+      log.ExtractRecords(),
+      ElementsAre(AllOf(
+          Field(&LogRecord::severity, Severity::GCP_LS_WARNING),
+          Field(&LogRecord::message,
+                AllOf(HasSubstr("falling back to TLS-only"),
+                      HasSubstr("grpc::GoogleDefaultCredentials() returned "
+                                "null"))))));
+}
+
+struct ComputeEngineOptionDisabledTestCase {
+  std::string test_name;
+  Options options;
+};
+
+class UnifiedGrpcCredentialsComputeEngineFactoryTest
+    : public ::testing::TestWithParam<ComputeEngineOptionDisabledTestCase> {};
+
+/// @test Verify the factory is not called while the option is disabled.
+/// `grpc::GoogleDefaultCredentials()` reads credentials files and may wait for
+/// the metadata server, a cost clients that keep the default strategy must not
+/// pay.
+TEST_P(UnifiedGrpcCredentialsComputeEngineFactoryTest,
+       KeepsDefaultStrategyWithoutCallingFactory) {
+  AdcEnvironment adc(std::nullopt);
+  MockGoogleDefaultCredentialsFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      MakeComputeEngineAuthenticationStrategy(GetParam().options,
+                                              factory.AsStdFunction());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    UnifiedGrpcCredentialsTest, UnifiedGrpcCredentialsComputeEngineFactoryTest,
+    ::testing::Values(
+        ComputeEngineOptionDisabledTestCase{"OptionUnset", Options{}},
+        ComputeEngineOptionDisabledTestCase{
+            "OptionFalse",
+            Options{}.set<GrpcComputeEngineUseGoogleDefaultOption>(false)}),
+    [](::testing::TestParamInfo<ComputeEngineOptionDisabledTestCase> const&
+           info) { return info.param.test_name; });
 
 /// @test Verify the strategy keeps the default for Compute Engine credentials
 /// and logs a warning naming `GOOGLE_APPLICATION_CREDENTIALS` when that
@@ -2044,15 +2115,17 @@ class UnifiedGrpcCredentialsComputeEngineFallbackLogTest
     : public ::testing::TestWithParam<ComputeEngineFallbackLogTestCase> {};
 
 /// @test Verify each option-level guard keeps Compute Engine credentials on
-/// the TLS-only strategy and logs a warning naming the blocking option.
+/// the TLS-only strategy, logs a warning naming the blocking option, and does
+/// not call the factory.
 TEST_P(UnifiedGrpcCredentialsComputeEngineFallbackLogTest,
        LogsWarningWhenOptionGuardBlocksGoogleDefault) {
   AdcEnvironment adc(std::nullopt);
-  CompletionQueue cq;
+  MockGoogleDefaultCredentialsFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
   ScopedLogRecords log;
   std::shared_ptr<GrpcAuthenticationStrategy> auth =
-      CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
-                                   GetParam().options);
+      MakeComputeEngineAuthenticationStrategy(GetParam().options,
+                                              factory.AsStdFunction());
   ASSERT_THAT(auth, NotNull());
   EXPECT_TRUE(auth->RequiresConfigureContext());
   grpc::ClientContext context;

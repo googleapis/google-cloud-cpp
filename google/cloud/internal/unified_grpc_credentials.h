@@ -23,6 +23,7 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <grpcpp/grpcpp.h>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -208,6 +209,28 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
 
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     std::shared_ptr<grpc::ChannelCredentials> const& credentials);
+
+/**
+ * Creates the authentication strategy for `MakeComputeEngineCredentials()`.
+ *
+ * Returns the default strategy, TLS channels with the metadata server's tokens
+ * attached to each RPC, unless `GrpcComputeEngineUseGoogleDefaultOption` is
+ * enabled in @p options. With the option, and if
+ * `ComputeEngineGoogleDefaultFallbackReason()` finds no reason against it, the
+ * strategy uses the channel credentials @p google_default_credentials_factory
+ * returns, or the default strategy if the factory returns null.
+ *
+ * `CreateAuthenticationStrategy()` passes `grpc::GoogleDefaultCredentials()`
+ * as the factory. What that function returns depends on the host, so the
+ * factory is a parameter and tests can supply each outcome. The factory must
+ * not be empty. It is called only if the option is enabled and no other
+ * condition rules its credentials out.
+ */
+std::shared_ptr<GrpcAuthenticationStrategy>
+MakeComputeEngineAuthenticationStrategy(
+    Options const& options,
+    std::function<std::shared_ptr<grpc::ChannelCredentials>()> const&
+        google_default_credentials_factory);
 
 std::optional<std::string> LoadCAInfo(Options const& opts);
 

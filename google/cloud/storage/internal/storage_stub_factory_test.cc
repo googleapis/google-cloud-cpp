@@ -53,6 +53,7 @@ using ::testing::AllOf;
 using ::testing::ByMove;
 using ::testing::Contains;
 using ::testing::HasSubstr;
+using ::testing::Not;
 using ::testing::NotNull;
 using ::testing::Return;
 
@@ -294,20 +295,22 @@ TEST_F(StorageStubFactory, LogsChannelConfiguration) {
 
 /// @test Verify `CreateStorageIamStub()` creates its authentication strategy
 /// from the options for the IAM Credentials channel, which drop
-/// `GrpcComputeEngineUseGoogleDefaultOption`: Compute Engine credentials attach
-/// per-call credentials to the IAM RPC, as they do without the option. If the
-/// option reached the strategy then, with no credentials file in the
-/// environment, a Compute Engine host would use the channel credentials of
-/// `grpc::GoogleDefaultCredentials()`, which leave the context without
-/// credentials. Only such a host shows the difference: elsewhere gRPC returns
-/// no credentials and the strategy is the same either way. The RPC is canceled
-/// before it starts, and its endpoint cannot resolve, so the test needs no
-/// network.
+/// `GrpcComputeEngineUseGoogleDefaultOption`. With the option the strategy for
+/// Compute Engine credentials logs a line naming
+/// `grpc::GoogleDefaultCredentials()` whatever gRPC returns, so the absence of
+/// that line shows on any host that the option did not reach the strategy. The
+/// strategy then attaches per-call credentials to the IAM RPC, as it does
+/// without the option; on a Compute Engine host the option would select
+/// channel credentials instead, which leave the context without credentials.
+/// A direct call to the strategy with the option confirms the line the test
+/// looks for is still what the strategy logs. The RPC is canceled before it
+/// starts, and its endpoint cannot resolve, so the test needs no network.
 TEST_F(StorageStubFactory, IamStubIgnoresComputeEngineUseGoogleDefaultOption) {
   ScopedEnvironment adc("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
   ScopedEnvironment home("HOME", std::nullopt);
   ScopedEnvironment appdata("APPDATA", std::nullopt);
   internal::AutomaticallyCreatedBackgroundThreads pool;
+  ScopedLog log;
   std::shared_ptr<internal::MinimalIamCredentialsStub> const stub =
       CreateStorageIamStub(
           pool.cq(),
@@ -316,6 +319,13 @@ TEST_F(StorageStubFactory, IamStubIgnoresComputeEngineUseGoogleDefaultOption) {
               .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
               .set<internal::UniverseDomainOption>("test-only.invalid"));
   ASSERT_THAT(stub, NotNull());
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("grpc::GoogleDefaultCredentials()"))));
+  (void)internal::MakeComputeEngineAuthenticationStrategy(
+      Options{}.set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true),
+      [] { return std::shared_ptr<grpc::ChannelCredentials>{}; });
+  EXPECT_THAT(log.ExtractLines(),
+              Contains(HasSubstr("grpc::GoogleDefaultCredentials()")));
 
   grpc::ClientContext context;
   context.TryCancel();

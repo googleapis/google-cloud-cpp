@@ -351,37 +351,6 @@ std::optional<std::string> AmbientGrpcAdcFileReason() {
   return std::nullopt;
 }
 
-std::shared_ptr<GrpcAuthenticationStrategy>
-MakeComputeEngineAuthenticationStrategy(Options const& options) {
-  if (!options.get<GrpcComputeEngineUseGoogleDefaultOption>()) {
-    return std::make_shared<GrpcComputeEngineAuthentication>(options);
-  }
-  if (std::optional<std::string> const reason =
-          ComputeEngineGoogleDefaultFallbackReason(options)) {
-    GCP_LOG(WARNING) << "Compute Engine credentials cannot use "
-                        "grpc::GoogleDefaultCredentials() for ALTS; falling "
-                        "back to TLS-only: "
-                     << *reason;
-    return std::make_shared<GrpcComputeEngineAuthentication>(options);
-  }
-  // gRPC returns null when it finds no credentials, for example if the
-  // metadata server is unreachable.
-  std::shared_ptr<grpc::ChannelCredentials> credentials =
-      grpc::GoogleDefaultCredentials();
-  if (!credentials) {
-    GCP_LOG(WARNING)
-        << "Compute Engine credentials cannot use "
-           "grpc::GoogleDefaultCredentials() for ALTS; falling back to "
-           "TLS-only: grpc::GoogleDefaultCredentials() returned null";
-    return std::make_shared<GrpcComputeEngineAuthentication>(options);
-  }
-  GCP_LOG(INFO) << "Compute Engine credentials using "
-                   "grpc::GoogleDefaultCredentials() for ALTS-capable channel "
-                   "credentials";
-  return std::make_shared<GrpcChannelCredentialsAuthentication>(
-      std::move(credentials));
-}
-
 }  // namespace
 
 StatusOr<AdcLookup> LookupApplicationDefaultCredentials() {
@@ -514,6 +483,41 @@ std::optional<std::string> ComputeEngineGoogleDefaultFallbackReason(
   return AmbientGrpcAdcFileReason();
 }
 
+std::shared_ptr<GrpcAuthenticationStrategy>
+MakeComputeEngineAuthenticationStrategy(
+    Options const& options,
+    std::function<std::shared_ptr<grpc::ChannelCredentials>()> const&
+        google_default_credentials_factory) {
+  if (!options.get<GrpcComputeEngineUseGoogleDefaultOption>()) {
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  if (std::optional<std::string> const reason =
+          ComputeEngineGoogleDefaultFallbackReason(options)) {
+    GCP_LOG(WARNING) << "Compute Engine credentials cannot use "
+                        "grpc::GoogleDefaultCredentials() for ALTS; falling "
+                        "back to TLS-only: "
+                     << *reason;
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  // gRPC returns null when it finds no credentials, for example on a host
+  // without a metadata server. Keep the default strategy then: a channel
+  // created with null credentials fails every RPC.
+  std::shared_ptr<grpc::ChannelCredentials> credentials =
+      google_default_credentials_factory();
+  if (!credentials) {
+    GCP_LOG(WARNING)
+        << "Compute Engine credentials cannot use "
+           "grpc::GoogleDefaultCredentials() for ALTS; falling back to "
+           "TLS-only: grpc::GoogleDefaultCredentials() returned null";
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  GCP_LOG(INFO) << "Compute Engine credentials using "
+                   "grpc::GoogleDefaultCredentials() for ALTS-capable channel "
+                   "credentials";
+  return std::make_shared<GrpcChannelCredentialsAuthentication>(
+      std::move(credentials));
+}
+
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     google::cloud::CompletionQueue cq, Options const& options) {
   if (options.has<google::cloud::UnifiedCredentialsOption>()) {
@@ -605,7 +609,10 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
       result = std::make_unique<GrpcApiKeyAuthentication>(cfg.api_key());
     }
     void visit(ComputeEngineCredentialsConfig const&) override {
-      result = MakeComputeEngineAuthenticationStrategy(options);
+      // A lambda, not the function: some gRPC versions declare it with a
+      // defaulted parameter.
+      result = MakeComputeEngineAuthenticationStrategy(
+          options, [] { return grpc::GoogleDefaultCredentials(); });
     }
     void visit(AuthorizedUserConfig const&) override {
       result = std::make_unique<GrpcErrorCredentialsAuthentication>(
