@@ -33,8 +33,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Google Default Universe (`googleapis.com`). On success in the Google Default
 /// Universe, the returned `ServiceAccountCredentialsInfo` has `universe_domain`
 /// set to `GoogleDefaultUniverseDomain()` (`"googleapis.com"`). Returns an
-/// error if `GOOGLE_CLOUD_UNIVERSE_DOMAIN` or `internal::UniverseDomainOption`
-/// in @p options configures an empty or non-default universe domain.
+/// error if a non-empty `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable
+/// configures a non-default universe domain, or if
+/// `internal::UniverseDomainOption` in @p options is empty or configures a
+/// non-default universe domain.
 StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
     std::string const& source, Options const& options);
 

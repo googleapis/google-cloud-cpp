@@ -38,6 +38,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::AllOf;
@@ -346,6 +347,8 @@ TEST(AddUniverseDomainOption, ServiceAccountP12FileInGdu) {
   {
     std::shared_ptr<Credentials> creds =
         MakeServiceAccountCredentialsFromFile(p12_file.path);
+    EXPECT_THAT(GetUniverseDomain(*creds, Options{}),
+                IsOkAndHolds("googleapis.com"));
     StatusOr<Options> result_options = AddUniverseDomainOption(
         Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
     ASSERT_THAT(result_options, IsOk());
@@ -357,6 +360,8 @@ TEST(AddUniverseDomainOption, ServiceAccountP12FileInGdu) {
   {
     ScopedEnvironment const adc_env(oauth2_internal::GoogleAdcEnvVar(),
                                     p12_file.path);
+    EXPECT_THAT(GetUniverseDomain(*MakeGoogleDefaultCredentials(), Options{}),
+                IsOkAndHolds("googleapis.com"));
     StatusOr<Options> result_options = AddUniverseDomainOption(Options{});
     ASSERT_THAT(result_options, IsOk());
     EXPECT_THAT(result_options->get<UnifiedCredentialsOption>().get(),
@@ -401,6 +406,82 @@ TEST(AddUniverseDomainOption, ServiceAccountP12FileRejectsNonDefaultUniverse) {
     EXPECT_THAT(result_options,
                 StatusIs(StatusCode::kInvalidArgument,
                          AllOf(HasSubstr("PKCS#12"), HasSubstr("tpc.net"))));
+  }
+
+  // Caller-level non-default UniverseDomainOption with explicit .p12 creds.
+  {
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds =
+        MakeServiceAccountCredentialsFromFile(p12_file.path);
+    EXPECT_THAT(
+        GetUniverseDomain(
+            *creds, Options{}.set<internal::UniverseDomainOption>("tpc.net")),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("PKCS#12"), HasSubstr("tpc.net"))));
+    EXPECT_THAT(AddUniverseDomainOption(
+                    Options{}
+                        .set<UnifiedCredentialsOption>(std::move(creds))
+                        .set<internal::UniverseDomainOption>("tpc.net")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("tpc.net"))));
+  }
+
+  // Caller-level empty UniverseDomainOption with explicit .p12 creds.
+  {
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds =
+        MakeServiceAccountCredentialsFromFile(p12_file.path);
+    EXPECT_THAT(GetUniverseDomain(
+                    *creds, Options{}.set<internal::UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+    EXPECT_THAT(AddUniverseDomainOption(
+                    Options{}
+                        .set<UnifiedCredentialsOption>(std::move(creds))
+                        .set<internal::UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+  }
+
+  // Caller-level non-default and empty UniverseDomainOption with explicit ADC
+  // pointing to a .p12 file.
+  {
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    ScopedEnvironment const adc_env(oauth2_internal::GoogleAdcEnvVar(),
+                                    p12_file.path);
+    std::shared_ptr<Credentials> creds = MakeGoogleDefaultCredentials();
+    EXPECT_THAT(
+        GetUniverseDomain(
+            *creds, Options{}.set<internal::UniverseDomainOption>("tpc.net")),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("PKCS#12"), HasSubstr("tpc.net"))));
+    EXPECT_THAT(GetUniverseDomain(
+                    *creds, Options{}.set<internal::UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+    EXPECT_THAT(AddUniverseDomainOption(
+                    Options{}
+                        .set<UnifiedCredentialsOption>(creds)
+                        .set<internal::UniverseDomainOption>("tpc.net")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("tpc.net"))));
+    EXPECT_THAT(AddUniverseDomainOption(
+                    Options{}
+                        .set<UnifiedCredentialsOption>(std::move(creds))
+                        .set<internal::UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+    EXPECT_THAT(AddUniverseDomainOption(
+                    Options{}.set<internal::UniverseDomainOption>("tpc.net")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("PKCS#12"), HasSubstr("tpc.net"))));
+    EXPECT_THAT(AddUniverseDomainOption(
+                    Options{}.set<internal::UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
   }
 }
 
