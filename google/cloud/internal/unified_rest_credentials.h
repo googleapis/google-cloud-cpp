@@ -45,10 +45,17 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
  * `ComputeEngineCredentialsConfig`, and `AuthorizedUserConfig` merge and
  * validate `UniverseDomainOption` via
  * `internal::ResolveExplicitConfiguredUniverseDomain()`, failing closed with
- * `ErrorCredentials` when options are empty or disagree. `AccessTokenConfig`
- * defines its own universe domain at creation time and does not inherit caller
- * `UniverseDomainOption`, but still fails closed when its universe domain
- * disagrees with an explicitly configured universe domain.
+ * `ErrorCredentials` when options are empty or disagree. JSON-backed
+ * credentials (`ServiceAccountCredentials`, `ExternalAccountCredentials`,
+ * `AuthorizedUserCredentials`, and JSON ADC) additionally validate their JSON
+ * `universe_domain` against the configured universe domain in both
+ * `universe_domain()` and `GetToken()`. `ComputeEngineCredentials` validates
+ * the configured universe domain against the Metadata Server in
+ * `universe_domain()` (intentionally not in direct `GetToken()` calls, to avoid
+ * an extra MDS round-trip on token fetch). `AccessTokenConfig` defines its own
+ * universe domain at creation time and does not inherit caller
+ * `UniverseDomainOption`, but still fails closed at mapping time when its
+ * universe domain disagrees with an explicitly configured universe domain.
  */
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials, Options const& options);

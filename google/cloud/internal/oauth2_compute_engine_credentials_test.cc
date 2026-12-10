@@ -487,6 +487,7 @@ auto expected_universe_domain_request = []() {
 };
 
 TEST(ComputeEngineCredentialsTest, UniverseDomainSuccess) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const universe_domain_resp = std::string{R"""(my-ud.net)"""};
 
   auto client = std::make_unique<MockRestClient>();
@@ -512,6 +513,7 @@ TEST(ComputeEngineCredentialsTest, UniverseDomainSuccess) {
 }
 
 TEST(ComputeEngineCredentialsTest, UniverseDomainPermanentFailure) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto client = std::make_unique<MockRestClient>();
   EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
       .WillOnce([&](RestContext&, RestRequest const&) {
@@ -529,6 +531,7 @@ TEST(ComputeEngineCredentialsTest, UniverseDomainPermanentFailure) {
 }
 
 TEST(ComputeEngineCredentialsTest, UniverseDomainMDSResourceNotFound) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto client = std::make_unique<MockRestClient>();
   EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
       .WillOnce([&](RestContext&, RestRequest const&) {
@@ -549,6 +552,7 @@ TEST(ComputeEngineCredentialsTest, UniverseDomainMDSResourceNotFound) {
 }
 
 TEST(ComputeEngineCredentialsTest, UniverseDomainEmptyResponseFailsClosed) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto make_client = [](std::string body) {
     auto client = std::make_unique<MockRestClient>();
     EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
@@ -765,6 +769,7 @@ class TestUniverseDomainRetryPolicy
 
 TEST(ComputeEngineCredentialsTest,
      UniverseDomainCredentialsOptionsCustomRetryPolicy) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto client = std::make_unique<MockRestClient>();
   EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
       .Times(3)
@@ -784,6 +789,7 @@ TEST(ComputeEngineCredentialsTest,
 }
 
 TEST(ComputeEngineCredentialsTest, UniverseDomainCallOptionsCustomRetryPolicy) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto client = std::make_unique<MockRestClient>();
   EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
       .Times(4)

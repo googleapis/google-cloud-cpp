@@ -204,6 +204,7 @@ TEST(UnifiedRestCredentialsTest, Error) {
 }
 
 TEST(UnifiedRestCredentialsTest, AdcIsServiceAccount) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const expected_expires_in = std::chrono::seconds(3600);
   auto const contents = MakeServiceAccountContents();
 
@@ -230,6 +231,7 @@ TEST(UnifiedRestCredentialsTest, AdcIsServiceAccount) {
 }
 
 TEST(UnifiedRestCredentialsTest, AdcIsAuthorizedUser) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const token_uri = std::string{"https://user-refresh.example.com"};
   auto const contents = nlohmann::json{
       {"client_id", "a-client-id.example.com"},
@@ -343,6 +345,7 @@ TEST(UnifiedRestCredentialsTest, AdcIsComputeEngine) {
 }
 
 TEST(UnifiedRestCredentialsTest, AdcIsExternalAccount) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   // This sets up a mocked request for the subject token.
   auto const subject_url = std::string{"https://test-only-oidc.example.com/"};
   auto const subject_token = std::string{"test-subject-token"};
@@ -404,6 +407,7 @@ TEST(UnifiedRestCredentialsTest, AdcIsExternalAccount) {
 }
 
 TEST(UnifiedRestCredentialsTest, AdcIsExternalAccountAuthorizedUser) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const sts_url = std::string{"https://sts.example.com/v1/oauthtoken"};
   auto sts_client = [sts_url] {
     using FormDataType = std::vector<std::pair<std::string, std::string>>;
@@ -606,6 +610,7 @@ TEST(UnifiedRestCredentialsTest,
 
 TEST(UnifiedRestCredentialsTest,
      ImpersonateServiceAccountAuthorizedUserWithCustomUniverseDomain) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   std::string const token_uri = "https://oauth2.my-ud.net/token";
   nlohmann::json const contents = {
       {"client_id", "a-client-id.example.com"},
@@ -659,6 +664,7 @@ TEST(UnifiedRestCredentialsTest,
 }
 
 TEST(UnifiedRestCredentialsTest, ServiceAccount) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const expected_expires_in = std::chrono::seconds(3600);
   auto const contents = MakeServiceAccountContents();
   auto const now = std::chrono::system_clock::now();
@@ -681,6 +687,7 @@ TEST(UnifiedRestCredentialsTest, ServiceAccount) {
 }
 
 TEST(UnifiedRestCredentialsTest, AuthorizedUser) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const token_uri = std::string{"https://user-refresh.example.com"};
   auto const contents = nlohmann::json{
       {"client_id", "a-client-id.example.com"},
@@ -719,6 +726,7 @@ TEST(UnifiedRestCredentialsTest, AuthorizedUser) {
 }
 
 TEST(UnifiedRestCredentialsTest, ExternalAccount) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   // This sets up a mocked request for the subject token.
   auto const subject_url = std::string{"https://test-only-oidc.example.com/"};
   auto const subject_token = std::string{"test-subject-token"};
@@ -768,6 +776,7 @@ TEST(UnifiedRestCredentialsTest, ExternalAccount) {
 }
 
 TEST(UnifiedRestCredentialsTest, ExternalAccountAuthorizedUser) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const sts_url = std::string{"https://sts.example.com/v1/oauthtoken"};
   auto sts_client = [sts_url] {
     using FormDataType = std::vector<std::pair<std::string, std::string>>;
@@ -2117,6 +2126,190 @@ TEST(UnifiedRestCredentialsTest,
               StatusIs(StatusCode::kInvalidArgument,
                        AllOf(HasSubstr("Universe domain mismatch"),
                              HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+}
+
+TEST(UnifiedRestCredentialsTest,
+     JsonCredentialsRejectConfiguredUniverseDomainMismatch) {
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  Options const tpc_a_opts =
+      Options{}.set<internal::UniverseDomainOption>("tpc-a.net");
+
+  auto expect_mismatch = [&](Credentials const& creds, Options const& caller,
+                             std::string const& expected_a,
+                             std::string const& expected_b) {
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(creds, client_factory.AsStdFunction(), caller);
+    EXPECT_THAT(mapped->universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr(expected_a), HasSubstr(expected_b))));
+    EXPECT_THAT(mapped->GetToken(now),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr(expected_a), HasSubstr(expected_b))));
+  };
+
+  // ServiceAccountConfig (self-signed JWT JSON): mismatched cred option,
+  // caller option, and GOOGLE_CLOUD_UNIVERSE_DOMAIN env var.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    nlohmann::json sa_json = MakeServiceAccountContents();
+    sa_json["universe_domain"] = "tpc-b.net";
+    expect_mismatch(*MakeServiceAccountCredentials(sa_json.dump(), tpc_a_opts),
+                    Options{}, "tpc-b.net", "tpc-a.net");
+    expect_mismatch(*MakeServiceAccountCredentials(sa_json.dump()), tpc_a_opts,
+                    "tpc-b.net", "tpc-a.net");
+    expect_mismatch(
+        *MakeServiceAccountCredentials(MakeServiceAccountContents().dump()),
+        tpc_a_opts, "googleapis.com", "tpc-a.net");
+  }
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-a.net");
+    nlohmann::json sa_json = MakeServiceAccountContents();
+    sa_json["universe_domain"] = "tpc-b.net";
+    expect_mismatch(*MakeServiceAccountCredentials(sa_json.dump()), Options{},
+                    "tpc-b.net", "tpc-a.net");
+  }
+
+  // ExternalAccountConfig: mismatched cred option, caller option, and env var.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    std::string const ea_json = MakeExternalAccountContents("tpc-b.net").dump();
+    expect_mismatch(*MakeExternalAccountCredentials(ea_json, tpc_a_opts),
+                    Options{}, "tpc-b.net", "tpc-a.net");
+    expect_mismatch(*MakeExternalAccountCredentials(ea_json), tpc_a_opts,
+                    "tpc-b.net", "tpc-a.net");
+  }
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-a.net");
+    expect_mismatch(*MakeExternalAccountCredentials(
+                        MakeExternalAccountContents("tpc-b.net").dump()),
+                    Options{}, "tpc-b.net", "tpc-a.net");
+  }
+
+  // AuthorizedUserConfig: mismatched cred option, caller option, and env var.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    std::string const au_json = MakeAuthorizedUserContents("tpc-b.net").dump();
+    expect_mismatch(*internal::MakeUserAccountCredentials(au_json, tpc_a_opts),
+                    Options{}, "tpc-b.net", "tpc-a.net");
+    expect_mismatch(*internal::MakeUserAccountCredentials(au_json), tpc_a_opts,
+                    "tpc-b.net", "tpc-a.net");
+  }
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-a.net");
+    expect_mismatch(*internal::MakeUserAccountCredentials(
+                        MakeAuthorizedUserContents("tpc-b.net").dump()),
+                    Options{}, "tpc-b.net", "tpc-a.net");
+  }
+
+  // JSON GoogleDefaultCredentialsConfig (SA, ExternalAccount, AuthorizedUser,
+  // and impersonated_service_account ADC): mismatched cred/caller option & env.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    nlohmann::json sa_json = MakeServiceAccountContents();
+    sa_json["universe_domain"] = "tpc-b.net";
+    ScopedTempFile const sa_file(TempKeyFileName());
+    ScopedEnvironment const adc_env =
+        SetUpAdcFile(sa_file.path, sa_json.dump());
+    expect_mismatch(*MakeGoogleDefaultCredentials(tpc_a_opts), Options{},
+                    "tpc-b.net", "tpc-a.net");
+    expect_mismatch(*MakeGoogleDefaultCredentials(), tpc_a_opts, "tpc-b.net",
+                    "tpc-a.net");
+  }
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-a.net");
+    ScopedTempFile const ea_file(TempKeyFileName());
+    ScopedEnvironment const adc_env = SetUpAdcFile(
+        ea_file.path, MakeExternalAccountContents("tpc-b.net").dump());
+    expect_mismatch(*MakeGoogleDefaultCredentials(), Options{}, "tpc-b.net",
+                    "tpc-a.net");
+  }
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    ScopedTempFile const au_file(TempKeyFileName());
+    ScopedEnvironment const adc_env = SetUpAdcFile(
+        au_file.path, MakeAuthorizedUserContents("tpc-b.net").dump());
+    expect_mismatch(*MakeGoogleDefaultCredentials(tpc_a_opts), Options{},
+                    "tpc-b.net", "tpc-a.net");
+  }
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    nlohmann::json imp_adc = {
+        {"type", "impersonated_service_account"},
+        {"universe_domain", "tpc-b.net"},
+        {"service_account_impersonation_url",
+         absl::StrCat("https://iamcredentials.tpc-b.net/v1/projects/-/"
+                      "serviceAccounts/",
+                      kServiceAccountEmail, ":generateAccessToken")},
+        {"source_credentials", MakeServiceAccountContents()},
+    };
+    ScopedTempFile const imp_file(TempKeyFileName());
+    ScopedEnvironment const adc_env =
+        SetUpAdcFile(imp_file.path, imp_adc.dump());
+    expect_mismatch(*MakeGoogleDefaultCredentials(tpc_a_opts), Options{},
+                    "tpc-b.net", "tpc-a.net");
+  }
+}
+
+TEST(UnifiedRestCredentialsTest,
+     ImpersonateServiceAccountJsonBaseOptionMismatchFailsClosed) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  Options const base_opts =
+      Options{}.set<internal::UniverseDomainOption>("tpc-a.net");
+
+  auto expect_impersonation_fails = [&](std::shared_ptr<Credentials> base) {
+    std::shared_ptr<Credentials> impersonated =
+        MakeImpersonateServiceAccountCredentials(std::move(base),
+                                                 kServiceAccountEmail);
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(*impersonated, client_factory.AsStdFunction());
+    EXPECT_THAT(
+        mapped->universe_domain(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(
+        mapped->GetToken(now),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+  };
+
+  // ServiceAccount base with single-sided conflicting UniverseDomainOption.
+  {
+    nlohmann::json sa_json = MakeServiceAccountContents();
+    sa_json["universe_domain"] = "tpc-b.net";
+    expect_impersonation_fails(
+        MakeServiceAccountCredentials(sa_json.dump(), base_opts));
+  }
+
+  // ExternalAccount base with single-sided conflicting UniverseDomainOption.
+  expect_impersonation_fails(MakeExternalAccountCredentials(
+      MakeExternalAccountContents("tpc-b.net").dump(), base_opts));
+
+  // AuthorizedUser base with single-sided conflicting UniverseDomainOption.
+  expect_impersonation_fails(internal::MakeUserAccountCredentials(
+      MakeAuthorizedUserContents("tpc-b.net").dump(), base_opts));
+
+  // JSON ADC base with single-sided conflicting UniverseDomainOption.
+  {
+    nlohmann::json sa_json = MakeServiceAccountContents();
+    sa_json["universe_domain"] = "tpc-b.net";
+    ScopedTempFile const sa_file(TempKeyFileName());
+    ScopedEnvironment const adc_env =
+        SetUpAdcFile(sa_file.path, sa_json.dump());
+    expect_impersonation_fails(MakeGoogleDefaultCredentials(base_opts));
+  }
 }
 
 }  // namespace
