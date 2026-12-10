@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/multi_stream_manager.h"
-#include "google/cloud/status.h"
 #include <gmock/gmock.h>
 #include <memory>
 #include <unordered_map>
@@ -29,9 +28,7 @@ using ::testing::UnorderedElementsAre;
 
 struct FakeRange {
   bool done = false;
-  int finished = 0;
   bool IsDone() const { return done; }
-  void OnFinish(Status const&) { ++finished; }
 };
 
 struct FakeStream : public StreamBase {
@@ -153,7 +150,7 @@ TEST(MultiStreamManagerTest, CleanupDoneRangesRemovesFinished) {
   EXPECT_TRUE(it->active_ranges.count(1));
 }
 
-TEST(MultiStreamManagerTest, RemoveStreamAndExtractRangesDefersNotification) {
+TEST(MultiStreamManagerTest, RemoveStreamAndExtractRangesReturnsActiveRanges) {
   auto mgr = MultiStreamManagerTest::MakeManager();
   auto it = mgr.GetFirstStream();
   auto r1 = std::make_shared<FakeRange>();
@@ -166,8 +163,6 @@ TEST(MultiStreamManagerTest, RemoveStreamAndExtractRangesDefersNotification) {
   EXPECT_TRUE(mgr.Empty());
   EXPECT_EQ(mgr.Size(), 0U);
   EXPECT_THAT(extracted, UnorderedElementsAre(Pair(11, r1), Pair(22, r2)));
-  EXPECT_EQ(r1->finished, 0);
-  EXPECT_EQ(r2->finished, 0);
 }
 
 TEST(MultiStreamManagerTest, CancelAllInvokesCancel) {

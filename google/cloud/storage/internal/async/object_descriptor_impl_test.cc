@@ -5193,6 +5193,9 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
 
 TEST(ObjectDescriptorImpl, OnFinishReleasesMutexBeforeNotifyingRanges) {
   bool got_metadata = false;
+  bool is_open = true;
+  bool reentrant_ready = false;
+  std::optional<storage::AsyncReaderConnection::ReadResponse> reentrant_read;
   std::optional<storage::AsyncReaderConnection::ReadResponse> observed;
 
   auto mock = std::make_unique<MockStream>();
@@ -5224,8 +5227,18 @@ TEST(ObjectDescriptorImpl, OnFinishReleasesMutexBeforeNotifyingRanges) {
       [&](future<storage::AsyncReaderConnection::ReadResponse> f) {
         // Re-entering ObjectDescriptorImpl (acquiring `mu_`) inside the
         // ReadRange completion callback hangs (self-deadlocks) if OnFinish()
-        // still holds `mu_`.
+        // still holds `mu_`, and a re-entrant Read() would attach to the dead
+        // stream if it were not already detached from `stream_manager_`.
         got_metadata = tested->metadata().has_value();
+        is_open = tested->IsOpen();
+        std::unique_ptr<storage::AsyncReaderConnection> reentrant_reader =
+            tested->Read({0, 43});
+        future<storage::AsyncReaderConnection::ReadResponse> reentrant_future =
+            reentrant_reader->Read();
+        reentrant_ready = reentrant_future.is_ready();
+        if (reentrant_ready) {
+          reentrant_read = reentrant_future.get();
+        }
         observed = f.get();
       });
 
@@ -5234,6 +5247,11 @@ TEST(ObjectDescriptorImpl, OnFinishReleasesMutexBeforeNotifyingRanges) {
 
   read_done.get();
   EXPECT_TRUE(got_metadata);
+  EXPECT_FALSE(is_open);
+  EXPECT_TRUE(reentrant_ready);
+  EXPECT_THAT(
+      reentrant_read,
+      Optional(VariantWith<Status>(StatusIs(StatusCode::kFailedPrecondition))));
   EXPECT_THAT(observed,
               Optional(VariantWith<Status>(StatusIs(PermanentError().code()))));
 }

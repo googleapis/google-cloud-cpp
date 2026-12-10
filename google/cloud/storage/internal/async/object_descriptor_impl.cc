@@ -739,6 +739,7 @@ void ObjectDescriptorImpl::OnFinish(
       stream_manager_->RemoveStreamAndExtractRanges(it);
   // Since a stream died, we might want to ensure a replacement is queued.
   AssurePendingStreamQueued(lk);
+  // Release mu_ before notifying ranges to avoid deadlocks on re-entry.
   lk.unlock();
   for (auto const& [id, range] : ranges) {
     range->OnFinish(status);
