@@ -16,6 +16,7 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_PARSE_SERVICE_ACCOUNT_P12_FILE_H
 
 #include "google/cloud/internal/oauth2_service_account_credentials.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <string>
@@ -26,8 +27,14 @@ namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 /// Parses the contents of a P12 keyfile into a ServiceAccountCredentialsInfo.
+///
+/// Legacy PKCS#12 (`.p12`) service account keys do not contain
+/// `universe_domain` or `token_uri` metadata and are only supported in the
+/// Google Default Universe (`googleapis.com`). Returns an error if
+/// `GOOGLE_CLOUD_UNIVERSE_DOMAIN` or `internal::UniverseDomainOption` in
+/// @p options configures a non-default universe domain.
 StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
-    std::string const& source);
+    std::string const& source, Options const& options);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace oauth2_internal

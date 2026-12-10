@@ -372,6 +372,60 @@ class HubServiceConnection {
   virtual future<StatusOr<google::cloud::networkconnectivity::v1::Group>>
   UpdateGroup(google::longrunning::Operation const& operation);
 
+  virtual future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+  CreateGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          CreateGatewayAdvertisedRouteRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> CreateGatewayAdvertisedRoute(
+      NoAwaitTag, google::cloud::networkconnectivity::v1::
+                      CreateGatewayAdvertisedRouteRequest const& request);
+
+  virtual future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+  CreateGatewayAdvertisedRoute(google::longrunning::Operation const& operation);
+
+  virtual StatusOr<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+  GetGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          GetGatewayAdvertisedRouteRequest const& request);
+
+  virtual StreamRange<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+  ListGatewayAdvertisedRoutes(
+      google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesRequest
+          request);
+
+  virtual future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+  UpdateGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          UpdateGatewayAdvertisedRouteRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> UpdateGatewayAdvertisedRoute(
+      NoAwaitTag, google::cloud::networkconnectivity::v1::
+                      UpdateGatewayAdvertisedRouteRequest const& request);
+
+  virtual future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+  UpdateGatewayAdvertisedRoute(google::longrunning::Operation const& operation);
+
+  virtual future<
+      StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+  DeleteGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          DeleteGatewayAdvertisedRouteRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> DeleteGatewayAdvertisedRoute(
+      NoAwaitTag, google::cloud::networkconnectivity::v1::
+                      DeleteGatewayAdvertisedRouteRequest const& request);
+
+  virtual future<
+      StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+  DeleteGatewayAdvertisedRoute(google::longrunning::Operation const& operation);
+
   virtual StreamRange<google::cloud::location::Location> ListLocations(
       google::cloud::location::ListLocationsRequest request);
 

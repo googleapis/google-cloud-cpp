@@ -22,10 +22,13 @@
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/rest_response.h"
 #include "google/cloud/internal/sign_using_sha256.h"
+#include "google/cloud/universe_domain_options.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <string_view>
 
 namespace google {
@@ -93,21 +96,27 @@ StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountCredentials(
          if (l == credentials.end()) return;
          info.private_key_id = l->get<std::string>();
        }},
-      // Some credential formats (e.g. gcloud's ADC file) don't contain a
-      // "token_uri" attribute in the JSON object.  In this case, we try using
-      // the default value.
-      {"token_uri", non_empty_field,
-       [&](ServiceAccountCredentialsInfo& info,
-           nlohmann::json::iterator const& l) {
-         info.token_uri =
-             l == credentials.end() ? default_token_uri : l->get<std::string>();
-       }},
       {"universe_domain", non_empty_field,
        [&](ServiceAccountCredentialsInfo& info,
            nlohmann::json::iterator const& l) {
          info.universe_domain = l == credentials.end()
                                     ? GoogleDefaultUniverseDomain()
                                     : l->get<std::string>();
+       }},
+      // Some credential formats (e.g. gcloud's ADC file) don't contain a
+      // "token_uri" attribute in the JSON object. In this case, we use the
+      // default value for the Google Default Universe. Non-default universes
+      // only use self-signed JWTs and must not default to the GDU OAuth2
+      // endpoint.
+      {"token_uri", non_empty_field,
+       [&](ServiceAccountCredentialsInfo& info,
+           nlohmann::json::iterator const& l) {
+         if (l != credentials.end()) {
+           info.token_uri = l->get<std::string>();
+         } else if (info.universe_domain.has_value() &&
+                    IsGoogleDefaultUniverseDomain(*info.universe_domain)) {
+           info.token_uri = default_token_uri;
+         }
        }},
       {"project_id", non_empty_field,
        [&](ServiceAccountCredentialsInfo& info,
@@ -295,7 +304,8 @@ StatusOr<std::shared_ptr<Credentials>>
 CreateServiceAccountCredentialsFromP12FilePath(
     std::string const& path, Options const& options,
     HttpClientFactory client_factory) {
-  auto info = ParseServiceAccountP12File(path);
+  StatusOr<ServiceAccountCredentialsInfo> info =
+      ParseServiceAccountP12File(path, options);
   if (!info) return std::move(info).status();
   ApplyServiceAccountCredentialsInfoOverrides(options, *info);
   return StatusOr<std::shared_ptr<Credentials>>(
@@ -322,10 +332,21 @@ ServiceAccountCredentials::ServiceAccountCredentials(
           std::move(options),
           Options{}.set<ServiceAccountCredentialsTokenUriOption>(
               info_.token_uri))),
-      client_factory_(std::move(client_factory)) {}
+      client_factory_(std::move(client_factory)) {
+  std::optional<std::string> env_ud =
+      internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) {
+    options_.set<internal::UniverseDomainOption>(*std::move(env_ud));
+  }
+}
 
 StatusOr<AccessToken> ServiceAccountCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
+  if (info_.universe_domain.has_value() && info_.universe_domain->empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain field in ServiceAccountCredentials cannot be empty",
+        GCP_ERROR_INFO());
+  }
   if (UseOAuth()) return GetTokenOAuth(tp);
   return GetTokenSelfSigned(tp);
 }
@@ -347,6 +368,11 @@ StatusOr<std::string> ServiceAccountCredentials::universe_domain() const {
   if (!info_.universe_domain.has_value()) {
     return internal::NotFoundError(
         "universe_domain is not present in the credentials");
+  }
+  if (info_.universe_domain->empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain field in ServiceAccountCredentials cannot be empty",
+        GCP_ERROR_INFO());
   }
   return *info_.universe_domain;
 }
@@ -384,7 +410,7 @@ ServiceAccountCredentials::AllowedLocationsRequest() const {
 bool ServiceAccountUseOAuth(ServiceAccountCredentialsInfo const& info) {
   // Custom universe domains are only supported with JWT, not OAuth tokens.
   if (info.universe_domain.has_value() &&
-      info.universe_domain != GoogleDefaultUniverseDomain()) {
+      !IsGoogleDefaultUniverseDomain(*info.universe_domain)) {
     return false;
   }
   if (info.private_key_id == P12PrivateKeyIdMarker() ||
@@ -397,15 +423,41 @@ bool ServiceAccountUseOAuth(ServiceAccountCredentialsInfo const& info) {
 }
 
 bool ServiceAccountCredentials::UseOAuth() {
-  return options_.has<DisableSelfSignedJWTOption>() ||
-         ServiceAccountUseOAuth(info_);
+  // Custom universe domains are only supported with JWT, not OAuth tokens.
+  if (info_.universe_domain.has_value() &&
+      !IsGoogleDefaultUniverseDomain(*info_.universe_domain)) {
+    return false;
+  }
+  if (options_.has<DisableSelfSignedJWTOption>()) return true;
+  return ServiceAccountUseOAuth(info_);
 }
 
 StatusOr<AccessToken> ServiceAccountCredentials::GetTokenOAuth(
     std::chrono::system_clock::time_point tp) const {
+  // GetToken() rejects an empty info_.universe_domain and UseOAuth() only
+  // routes here when info_.universe_domain is unset or GDU. Still validate
+  // the configured environment/option universe domain so OAuth2 token
+  // exchange fails closed in non-default universes.
+  StatusOr<std::string> configured_ud =
+      ResolveConfiguredUniverseDomain(options_);
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (!IsGoogleDefaultUniverseDomain(*configured_ud)) {
+    return internal::InvalidArgumentError(
+        absl::StrCat("OAuth2 token exchange is not supported for non-default "
+                     "universe domain (",
+                     *configured_ud, ")"),
+        GCP_ERROR_INFO());
+  }
+  std::string const& token_uri =
+      options_.get<ServiceAccountCredentialsTokenUriOption>();
+  if (token_uri.empty()) {
+    return internal::InvalidArgumentError(
+        "token_uri cannot be empty for OAuth2 token exchange",
+        GCP_ERROR_INFO());
+  }
   auto client = client_factory_(options_);
   rest_internal::RestRequest request;
-  request.SetPath(options_.get<ServiceAccountCredentialsTokenUriOption>());
+  request.SetPath(token_uri);
   auto payload = CreateServiceAccountRefreshPayload(info_, tp);
   rest_internal::RestContext context;
   auto response = client->Post(context, request, payload);

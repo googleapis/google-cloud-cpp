@@ -19,6 +19,8 @@
 #include "google/cloud/internal/grpc_async_access_token_cache.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/options.h"
+#include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <chrono>
 #include <memory>
@@ -31,6 +33,43 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 
 class MinimalIamCredentialsStub;
+
+/**
+ * Resolves the universe domain for gRPC credentials given fallback caller
+ * @p options.
+ *
+ * Inspects @p credentials:
+ * - JSON `"universe_domain"` for `ServiceAccountConfig`,
+ *   `ExternalAccountConfig`, and Application Default Credentials files.
+ * - Credential `Options` / `GOOGLE_CLOUD_UNIVERSE_DOMAIN` for
+ *   `AccessTokenConfig` (which does not inherit caller `UniverseDomainOption`),
+ *   `ComputeEngineCredentialsConfig`, `InsecureCredentialsConfig` (resolving
+ *   explicit `Options`/env var with GDU fallback, unlike REST's
+ *   `AnonymousCredentials::universe_domain()`, which always returns
+ *   `"googleapis.com"`), and `ImpersonateServiceAccountConfig` (recursively).
+ *
+ * Fails closed on unsupported credential types (including non-default universe
+ * `authorized_user` ADC, because gRPC refresh token credentials hardcode
+ * `oauth2.googleapis.com`), malformed or empty `universe_domain` values, or
+ * mismatches across credentials, options, and `GOOGLE_CLOUD_UNIVERSE_DOMAIN`.
+ *
+ * @note `ComputeEngineCredentialsConfig` and GCE-fallback Application Default
+ * Credentials (`AdcSource::kNone`) do not query the GCE metadata server here
+ * (`google_cloud_cpp_grpc_utils` does not link `google_cloud_cpp_rest_internal`
+ * / `libcurl`). In non-default universes, metadata-backed credentials require
+ * `GOOGLE_CLOUD_UNIVERSE_DOMAIN` or `UniverseDomainOption` (for example, via
+ * `AddUniverseDomainOption()`); otherwise they default to `"googleapis.com"`.
+ */
+StatusOr<std::string> ResolveGrpcCredentialsUniverseDomain(
+    Credentials const& credentials, Options const& options);
+
+/**
+ * Computes the `Options` used for the internal IAM Credentials gRPC stub of
+ * `GrpcImpersonateServiceAccount`, resolving `EndpointOption` to
+ * `iamcredentials.<universe_domain>` from @p config and caller @p options.
+ */
+StatusOr<Options> MakeImpersonateIamCredentialsOptions(
+    ImpersonateServiceAccountConfig const& config, Options const& options);
 
 class GrpcImpersonateServiceAccount
     : public GrpcAuthenticationStrategy,
@@ -64,6 +103,7 @@ class GrpcImpersonateServiceAccount
     return shared_from_this();
   }
 
+  Status error_status_;
   std::shared_ptr<GrpcAsyncAccessTokenCache> cache_;
   std::mutex mu_;
   std::string access_token_;

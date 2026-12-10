@@ -149,6 +149,16 @@ Idempotency SqlInstancesServiceConnectionIdempotencyPolicy::Restart(
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency SqlInstancesServiceConnectionIdempotencyPolicy::Start(
+    google::cloud::sql::v1::SqlInstancesStartRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency SqlInstancesServiceConnectionIdempotencyPolicy::Stop(
+    google::cloud::sql::v1::SqlInstancesStopRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency SqlInstancesServiceConnectionIdempotencyPolicy::RestoreBackup(
     google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const&) {
   return Idempotency::kNonIdempotent;
@@ -236,6 +246,11 @@ SqlInstancesServiceConnectionIdempotencyPolicy::GetLatestRecoveryTime(
   return Idempotency::kIdempotent;
 }
 
+Idempotency SqlInstancesServiceConnectionIdempotencyPolicy::ExecuteSqlReadOnly(
+    google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency SqlInstancesServiceConnectionIdempotencyPolicy::ExecuteSql(
     google::cloud::sql::v1::SqlInstancesExecuteSqlRequest const&) {
   return Idempotency::kNonIdempotent;
@@ -260,6 +275,11 @@ SqlInstancesServiceConnectionIdempotencyPolicy::PreCheckMajorVersionUpgrade(
 
 Idempotency SqlInstancesServiceConnectionIdempotencyPolicy::PointInTimeRestore(
     google::cloud::sql::v1::SqlInstancesPointInTimeRestoreRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency SqlInstancesServiceConnectionIdempotencyPolicy::ReconcileNetworking(
+    google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&) {
   return Idempotency::kNonIdempotent;
 }
 
