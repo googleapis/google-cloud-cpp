@@ -17,6 +17,7 @@
 #include "google/cloud/storage/internal/hash_values.h"
 #include "google/cloud/storage/internal/hedged_object_read_source.h"
 #include "google/cloud/storage/internal/hedged_read_metrics.h"
+#include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/storage/internal/retry_logging.h"
 #include "google/cloud/storage/internal/retry_object_read_source.h"
 #include "google/cloud/storage/internal/tracked_features.h"
@@ -37,6 +38,7 @@
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -58,8 +60,7 @@ using ::google::cloud::storage_internal::TrackedFeature;
 void AppendUploadChunkDiagnostics(
     std::ostream& os, UploadChunkRequest const& request,
     QueryResumableUploadResponse const& response) {
-  os << " session_id="
-     << (request.upload_session_url().empty() ? "" : "[censored]")
+  os << " session_id=" << FormatSessionId(request.upload_session_url())
      << ", result=" << response << ", offset=" << request.offset()
      << ", range=<" << request.RangeHeader() << ">"
      << ", payload_size=" << request.payload_size() << ", known_object_hashes={"

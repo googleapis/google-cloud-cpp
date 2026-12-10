@@ -1321,6 +1321,20 @@ INSTANTIATE_TEST_SUITE_P(
       return std::string{info.param.name};
     });
 
+/// @test Verify `FormatSessionId()` preserves empty identifiers and replaces
+/// non-empty identifiers with `[censored]`.
+TEST(ObjectRequestsTest, FormatSessionId) {
+  EXPECT_THAT(FormatSessionId(std::string_view{}), Eq(""));
+  EXPECT_THAT(FormatSessionId(""), Eq(""));
+  EXPECT_THAT(
+      FormatSessionId("https://storage.googleapis.com/upload/storage/v1/b/"
+                      "myBucket/o?uploadType=resumable&upload_id=xa298sd"),
+      Eq("[censored]"));
+  EXPECT_THAT(FormatSessionId("projects/_/buckets/myBucket/tokens/tok-123"),
+              Eq("[censored]"));
+  EXPECT_THAT(FormatSessionId("opaque-token-99"), Eq("[censored]"));
+}
+
 /// @test Verify resumable upload request and response stream operators preserve
 /// empty session identifiers.
 TEST(ObjectRequestsTest, ResumableUploadFormatsEmptySessionId) {

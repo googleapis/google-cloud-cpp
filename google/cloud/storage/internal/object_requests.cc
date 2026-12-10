@@ -43,11 +43,6 @@ namespace storage {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 namespace {
-std::string_view FormatSessionId(std::string_view session_id) {
-  if (session_id.empty()) return "";
-  return "[censored]";
-}
-
 void DiffMetadata(ObjectMetadata const& original, ObjectMetadata const& updated,
                   ObjectMetadataPatchBuilder& builder) {
   if (original.metadata() == updated.metadata()) return;
@@ -477,6 +472,11 @@ std::ostream& operator<<(std::ostream& os, ResumableUploadRequest const& r) {
      << ", object_name=" << r.object_name();
   r.DumpOptions(os, ", ");
   return os << "}";
+}
+
+std::string_view FormatSessionId(std::string_view session_id) {
+  if (session_id.empty()) return "";
+  return "[censored]";
 }
 
 std::ostream& operator<<(std::ostream& os,
