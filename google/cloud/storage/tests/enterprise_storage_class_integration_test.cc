@@ -19,7 +19,6 @@
 #if GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
 #include "google/cloud/storage/async/bucket_name.h"
 #include "google/cloud/storage/async/client.h"
-#include "google/cloud/storage/async/options.h"
 #include "google/cloud/grpc_options.h"
 #endif  // GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
 #include "google/cloud/internal/getenv.h"
@@ -45,6 +44,7 @@ using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
 using ::testing::Optional;
@@ -491,7 +491,8 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
   StatusOr<BucketMetadata> created = client.CreateBucketForProject(
       bucket_name, project_id(), request_metadata, Projection::Full());
   if (created) ScheduleForDelete(*created);
-  EXPECT_THAT(created, StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(created,
+              StatusIs(StatusCode::kInvalidArgument, HasSubstr("Autoclass")));
 }
 
 #if GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
