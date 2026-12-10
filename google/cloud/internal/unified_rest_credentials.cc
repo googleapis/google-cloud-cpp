@@ -28,7 +28,10 @@
 #include "google/cloud/internal/oauth2_google_credentials.h"
 #include "google/cloud/internal/oauth2_impersonate_service_account_credentials.h"
 #include "google/cloud/internal/oauth2_service_account_credentials.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/universe_domain_options.h"
+#include <optional>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -129,8 +132,24 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     }
 
     void visit(ImpersonateServiceAccountConfig const& cfg) override {
-      Options const effective_options =
-          WithFallbackUniverseDomain(cfg.options(), options_);
+      if (!cfg.base_credentials()) {
+        result = MakeErrorCredentials(internal::InvalidArgumentError(
+            "ImpersonateServiceAccountCredentials base_credentials cannot be "
+            "null",
+            GCP_ERROR_INFO()));
+        return;
+      }
+      StatusOr<std::optional<std::string>> configured_ud =
+          internal::ResolveExplicitConfiguredUniverseDomain(cfg.options(),
+                                                            options_);
+      if (!configured_ud) {
+        result = MakeErrorCredentials(std::move(configured_ud).status());
+        return;
+      }
+      Options effective_options = cfg.options();
+      if (configured_ud->has_value()) {
+        effective_options.set<internal::UniverseDomainOption>(**configured_ud);
+      }
       ImpersonateServiceAccountConfig const effective_cfg(
           cfg.base_credentials(), cfg.target_service_account(),
           effective_options);
