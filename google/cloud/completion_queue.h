@@ -19,6 +19,7 @@
 #include "google/cloud/internal/async_read_stream_impl.h"
 #include "google/cloud/internal/async_rpc_details.h"
 #include "google/cloud/internal/completion_queue_impl.h"
+#include "google/cloud/internal/run_async_base.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <chrono>
@@ -246,16 +247,7 @@ class CompletionQueue {
             /// @endcond
             >
   void RunAsync(Functor&& functor) {
-    class Wrapper : public internal::RunAsyncBase {
-     public:
-      explicit Wrapper(Functor&& f) : fun_(std::forward<Functor>(f)) {}
-      ~Wrapper() override = default;
-      void exec() override { fun_(); }
-
-     private:
-      std::decay_t<Functor> fun_;
-    };
-    impl_->RunAsync(std::make_unique<Wrapper>(std::forward<Functor>(functor)));
+    impl_->RunAsync(internal::MakeRunAsync(std::forward<Functor>(functor)));
   }
 
   /**
@@ -317,17 +309,8 @@ future<StatusOr<Response>> MakeUnaryRpcImpl(
  */
 template <typename Functor>
 void RunAsyncOrInline(CompletionQueue const& cq, Functor&& functor) {
-  class Wrapper : public RunAsyncBase {
-   public:
-    explicit Wrapper(Functor&& f) : fun_(std::forward<Functor>(f)) {}
-    ~Wrapper() override = default;
-    void exec() override { fun_(); }
-
-   private:
-    std::decay_t<Functor> fun_;
-  };
   GetCompletionQueueImpl(cq)->RunAsyncOrInline(
-      std::make_unique<Wrapper>(std::forward<Functor>(functor)));
+      MakeRunAsync(std::forward<Functor>(functor)));
 }
 
 }  // namespace internal

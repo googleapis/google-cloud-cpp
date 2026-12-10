@@ -72,6 +72,10 @@ class CompletionQueueImpl {
    * run the queue. If `Shutdown()` was already called, @p function runs inside
    * this call, on the calling thread.
    *
+   * In all cases, @p function is destroyed on the thread that ran it, and both
+   * its execution and destruction run with the `CallContext` (`Options` and
+   * OpenTelemetry context) that was active when this method was called.
+   *
    * Prefer `RunAsync()` unless @p function must run even if the queue shuts
    * down, for example, because it satisfies a promise. Callers must not hold a
    * lock that @p function acquires.

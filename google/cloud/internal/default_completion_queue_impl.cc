@@ -133,7 +133,7 @@ class AsyncFunction : public AsyncGrpcOperation {
 
  private:
   bool Notify(bool /*ok*/) override {
-    ScopedCallContext scope(call_context_);
+    ScopedCallContext scope(std::move(call_context_));
     // Move the function out before running it so it is destroyed on the thread
     // that ran it (matching `RunAsync()`), even if the scheduling thread still
     // holds a `shared_ptr` to `*this`.

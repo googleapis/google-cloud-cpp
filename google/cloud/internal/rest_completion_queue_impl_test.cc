@@ -15,12 +15,16 @@
 #include "google/cloud/internal/rest_completion_queue_impl.h"
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
+#include "google/cloud/options.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -208,17 +212,156 @@ TEST(RestCompletionQueueImplTest, RunAsyncSingleRunner) {
   EXPECT_THAT(threads_joined, Eq(kIterations));
 }
 
-/// @test Verify `RunAsyncOrInline()` on a live queue runs its function on the
-/// thread running the queue.
+// Reports which threads run and destroy the owning function.
+class ThreadReporter {
+ public:
+  ThreadReporter(promise<std::thread::id> ran,
+                 promise<std::thread::id> destroyed)
+      : ran_(std::move(ran)), destroyed_(std::move(destroyed)) {}
+  ~ThreadReporter() { destroyed_.set_value(std::this_thread::get_id()); }
+
+  void ReportRun() { ran_.set_value(std::this_thread::get_id()); }
+
+ private:
+  promise<std::thread::id> ran_;
+  promise<std::thread::id> destroyed_;
+};
+
+// Runs a callback when the owning function is destroyed.
+class RunOnDestroy {
+ public:
+  explicit RunOnDestroy(std::function<void()> callback)
+      : callback_(std::move(callback)) {}
+  ~RunOnDestroy() { callback_(); }
+
+  RunOnDestroy(RunOnDestroy const&) = delete;
+  RunOnDestroy& operator=(RunOnDestroy const&) = delete;
+
+ private:
+  std::function<void()> callback_;
+};
+
+struct RunAsyncOrInlineTestOption {
+  using Type = std::string;
+};
+
+// Reports the `RunAsyncOrInlineTestOption` value in effect when the owning
+// function runs and when it is destroyed.
+class OptionReporter {
+ public:
+  OptionReporter(promise<std::string> ran, promise<std::string> destroyed)
+      : ran_(std::move(ran)), destroyed_(std::move(destroyed)) {}
+  ~OptionReporter() { destroyed_.set_value(CurrentValue()); }
+
+  void ReportRun() { ran_.set_value(CurrentValue()); }
+
+ private:
+  static std::string CurrentValue() {
+    return internal::CurrentOptions().get<RunAsyncOrInlineTestOption>();
+  }
+
+  promise<std::string> ran_;
+  promise<std::string> destroyed_;
+};
+
+/// @test Verify `RunAsyncOrInline()` on a live queue runs and destroys its
+/// function on the thread running the queue.
 TEST(RestCompletionQueueImplTest, RunAsyncOrInlineThread) {
   CompletionQueue cq(std::make_shared<RestCompletionQueueImpl>());
   std::thread runner([&cq] { cq.Run(); });
 
   promise<std::thread::id> ran_on;
-  internal::RunAsyncOrInline(
-      cq, [&ran_on] { ran_on.set_value(std::this_thread::get_id()); });
+  promise<std::thread::id> destroyed_on;
+  future<std::thread::id> ran_future = ran_on.get_future();
+  future<std::thread::id> destroyed_future = destroyed_on.get_future();
+  internal::RunAsyncOrInline(cq,
+                             [reporter = std::make_unique<ThreadReporter>(
+                                  std::move(ran_on), std::move(destroyed_on))] {
+                               reporter->ReportRun();
+                             });
 
-  EXPECT_THAT(ran_on.get_future().get(), Eq(runner.get_id()));
+  EXPECT_THAT(ran_future.get(), Eq(runner.get_id()));
+  EXPECT_THAT(destroyed_future.get(), Eq(runner.get_id()));
+  cq.Shutdown();
+  runner.join();
+}
+
+/// @test Verify the destructor of a function scheduled on a live queue can
+/// re-enter the queue without deadlocking.
+TEST(RestCompletionQueueImplTest, RunAsyncOrInlineDestructorCanReenter) {
+  CompletionQueue cq(std::make_shared<RestCompletionQueueImpl>());
+  std::thread runner([&cq] { cq.Run(); });
+
+  promise<std::thread::id> nested_ran_on;
+  future<std::thread::id> nested_future = nested_ran_on.get_future();
+  internal::RunAsyncOrInline(
+      cq, [guard = std::make_unique<RunOnDestroy>([&cq, &nested_ran_on] {
+             internal::RunAsyncOrInline(cq, [&nested_ran_on] {
+               nested_ran_on.set_value(std::this_thread::get_id());
+             });
+           })] { (void)guard; });
+
+  EXPECT_THAT(nested_future.get(), Eq(runner.get_id()));
+  cq.Shutdown();
+  runner.join();
+}
+
+/// @test Verify the destructor of a pending function drained during
+/// `Shutdown()` can re-enter the queue without deadlocking.
+TEST(RestCompletionQueueImplTest,
+     RunAsyncOrInlinePendingDestructorCanReenterOnShutdown) {
+  CompletionQueue cq(std::make_shared<RestCompletionQueueImpl>());
+  std::thread runner([&cq] { cq.Run(); });
+  std::thread::id const runner_id = runner.get_id();
+
+  // Park the queue thread so the function scheduled below drains after
+  // `Shutdown()` begins.
+  promise<void> parked;
+  promise<void> release;
+  internal::RunAsyncOrInline(
+      cq, [&parked, released = release.get_future()]() mutable {
+        parked.set_value();
+        released.get();
+      });
+  parked.get_future().get();
+
+  // Written by the queue thread and read only after it exits.
+  std::vector<std::thread::id> nested_ran_on;
+  internal::RunAsyncOrInline(
+      cq, [guard = std::make_unique<RunOnDestroy>([&cq, &nested_ran_on] {
+             internal::RunAsyncOrInline(cq, [&nested_ran_on] {
+               nested_ran_on.push_back(std::this_thread::get_id());
+             });
+           })] { (void)guard; });
+  cq.Shutdown();
+  release.set_value();
+  runner.join();
+
+  EXPECT_THAT(nested_ran_on, ElementsAre(runner_id));
+}
+
+/// @test Verify `RunAsyncOrInline()` runs and destroys its function with the
+/// options that were in effect when it was scheduled.
+TEST(RestCompletionQueueImplTest, RunAsyncOrInlineRestoresOptions) {
+  CompletionQueue cq(std::make_shared<RestCompletionQueueImpl>());
+  std::thread runner([&cq] { cq.Run(); });
+
+  promise<std::string> ran_promise;
+  promise<std::string> destroyed_promise;
+  future<std::string> ran_with = ran_promise.get_future();
+  future<std::string> destroyed_with = destroyed_promise.get_future();
+  {
+    internal::OptionsSpan span(
+        Options{}.set<RunAsyncOrInlineTestOption>("test-value"));
+    internal::RunAsyncOrInline(
+        cq, [reporter = std::make_unique<OptionReporter>(
+                 std::move(ran_promise), std::move(destroyed_promise))] {
+          reporter->ReportRun();
+        });
+  }
+
+  EXPECT_THAT(ran_with.get(), Eq("test-value"));
+  EXPECT_THAT(destroyed_with.get(), Eq("test-value"));
   cq.Shutdown();
   runner.join();
 }

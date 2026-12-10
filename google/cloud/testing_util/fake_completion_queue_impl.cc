@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/testing_util/fake_completion_queue_impl.h"
+#include "google/cloud/internal/call_context.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/options.h"
 
@@ -70,8 +71,9 @@ class FakeAsyncFunction : public internal::AsyncGrpcOperation {
   Options options_ = internal::CurrentOptions();
 };
 
-// Like `FakeAsyncFunction`, but runs its function on every notification,
-// including the `ok == false` notification delivered on shutdown.
+// Like `FakeAsyncFunction`, but runs its function on every notification
+// (including the `ok == false` notification delivered on shutdown) and
+// propagates the full `CallContext`.
 class FakeAsyncFunctionOrInline : public internal::AsyncGrpcOperation {
  public:
   explicit FakeAsyncFunctionOrInline(
@@ -81,7 +83,7 @@ class FakeAsyncFunctionOrInline : public internal::AsyncGrpcOperation {
   void Cancel() override {}
 
   bool Notify(bool /*ok*/) override {
-    internal::OptionsSpan span(options_);
+    internal::ScopedCallContext scope(std::move(call_context_));
     std::unique_ptr<internal::RunAsyncBase> function = std::move(function_);
     function->exec();
     return true;
@@ -89,7 +91,7 @@ class FakeAsyncFunctionOrInline : public internal::AsyncGrpcOperation {
 
  private:
   std::unique_ptr<internal::RunAsyncBase> function_;
-  Options options_ = internal::CurrentOptions();
+  internal::CallContext call_context_;
 };
 
 }  // namespace
