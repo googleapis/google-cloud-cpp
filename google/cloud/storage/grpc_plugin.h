@@ -27,6 +27,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /**
  * Create a `google::cloud::storage::Client` object configured to use gRPC.
  *
+ * @par Credentials
+ * Use `google::cloud::UnifiedCredentialsOption` to configure the credentials.
+ * The client also accepts `google::cloud::GrpcCredentialOption`. These gRPC
+ * credentials do not expose a service account, so creating signed URLs or
+ * signed policy documents with such a client requires the
+ * `google::cloud::storage::SigningAccount` option. The client then signs
+ * using the IAM Credentials API, authenticated with the configured
+ * credentials.
+ *
  * @param opts the configuration parameters for the Client.
  *
  * @par Example
@@ -55,6 +64,33 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * Sending this data does not incur any billing charges, and requires minimal
  * CPU (a single RPC every few minutes) or memory (a few KiB to batch the
  * telemetry).
+ *
+ * The exporter connects to Cloud Monitoring using the client's credentials, CA
+ * certificates file, and proxy configuration. Telemetry is exported only when
+ * the client's endpoint host belongs to the client's universe domain, the
+ * client does not use `google::cloud::MakeInsecureCredentials()`,
+ * `google::cloud::MakeApiKeyCredentials()`, or
+ * `google::cloud::MakeGDCHServiceAccountCredentials()`, and any credentials
+ * file's universe domain matches the client's universe domain. A credentials
+ * file without a `universe_domain` field defaults to `googleapis.com`; export
+ * is disabled if the file's universe domain cannot be determined. Credential
+ * types without a file (such as access tokens, metadata-server credentials, or
+ * `google::cloud::GrpcCredentialOption`) skip the universe-domain check. These
+ * requirements apply to `EnableGrpcMetricsOption`, `EnableOTelMetricsOption`,
+ * and `EnableOTelDebugMetricsOption`; setting any of those options to `true`
+ * does not override them.
+ *
+ * Clients with the same `google::cloud::AuthorityOption` (by default,
+ * `storage.` followed by the universe domain) share one Cloud Monitoring
+ * exporter for the life of the process. The first qualifying client creates
+ * the exporter, and subsequent clients sharing that authority reuse it without
+ * re-checking these requirements.
+ *
+ * Monitored resource attributes from the host (project, zone, and instance)
+ * are used when the client authenticates through the host's metadata server.
+ * For other credential types, the monitoring project comes from
+ * `google::cloud::storage::ProjectIdOption` or the credentials, and metrics
+ * export is skipped when neither specifies a project.
  *
  * [gRFC/66]: https://github.com/grpc/proposal/blob/master/A66-otel-stats.md
  * [gRFC/78]:

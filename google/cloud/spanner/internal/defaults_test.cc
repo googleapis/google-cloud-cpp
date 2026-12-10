@@ -32,6 +32,7 @@ namespace {
 using ::google::cloud::testing_util::TestCredentialsVisitor;
 using ::testing::AllOf;
 using ::testing::ElementsAre;
+using ::testing::Eq;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::StartsWith;
@@ -297,6 +298,53 @@ TEST(Options, AppendToUserAgent) {
   EXPECT_THAT(opts.get<UserAgentProductsOption>(),
               ElementsAre(gcloud_user_agent_matcher(), "product-a/1.2.3",
                           "product-b/4.5.6"));
+}
+
+TEST(Options, DefaultSessionPoolOptionsOnly) {
+  testing_util::ScopedEnvironment endpoint_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_ENDPOINT", "foo.bar.baz");
+  testing_util::ScopedEnvironment authority_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_AUTHORITY", "baz.bar.foo");
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               "localhost:9010");
+  testing_util::ScopedEnvironment universe_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                               "example.com");
+
+  Options const opts =
+      spanner_internal::DefaultSessionPoolOptionsOnly(Options{});
+  EXPECT_THAT(opts.get<SessionPoolMinSessionsOption>(), Eq(25 * 4));
+  EXPECT_THAT(opts.get<SessionPoolMaxSessionsPerChannelOption>(), Eq(100));
+  EXPECT_THAT(opts.get<SessionPoolMaxIdleSessionsOption>(), Eq(0));
+  EXPECT_THAT(opts.get<SessionPoolActionOnExhaustionOption>(),
+              Eq(ActionOnExhaustion::kBlock));
+  EXPECT_THAT(opts.get<SessionPoolKeepAliveIntervalOption>(),
+              Eq(std::chrono::minutes(55)));
+
+  EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+  EXPECT_FALSE(opts.has<GrpcCredentialOption>());
+  EXPECT_FALSE(opts.has<EndpointOption>());
+  EXPECT_FALSE(opts.has<AuthorityOption>());
+  EXPECT_FALSE(opts.has<GrpcNumChannelsOption>());
+  EXPECT_FALSE(opts.has<SpannerRetryPolicyOption>());
+  EXPECT_FALSE(opts.has<SpannerBackoffPolicyOption>());
+  EXPECT_FALSE(opts.has<EnableMultiplexedSessionOption>());
+  EXPECT_FALSE(opts.has<spanner_internal::SessionPoolClockOption>());
+
+  Options const scaled =
+      spanner_internal::DefaultSessionPoolOptionsOnly(Options{}, 2);
+  EXPECT_THAT(scaled.get<SessionPoolMinSessionsOption>(), Eq(25 * 2));
+  EXPECT_FALSE(scaled.has<GrpcNumChannelsOption>());
+  EXPECT_FALSE(scaled.has<UnifiedCredentialsOption>());
+
+  Options const clamped = spanner_internal::DefaultSessionPoolOptionsOnly(
+      Options{}
+          .set<SessionPoolMinSessionsOption>(10)
+          .set<SessionPoolMaxSessionsPerChannelOption>(0)
+          .set<SessionPoolMaxIdleSessionsOption>(-1),
+      0);
+  EXPECT_THAT(clamped.get<SessionPoolMaxSessionsPerChannelOption>(), Eq(1));
+  EXPECT_THAT(clamped.get<SessionPoolMinSessionsOption>(), Eq(1));
+  EXPECT_THAT(clamped.get<SessionPoolMaxIdleSessionsOption>(), Eq(0));
 }
 
 }  // namespace

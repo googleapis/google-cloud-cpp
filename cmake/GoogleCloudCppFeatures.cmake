@@ -44,6 +44,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "advisorynotifications"
     "agentidentity"
     "agentregistry"
+    "agentregistryendpoint"
     "aiplatform"
     "alloydb"
     "apigateway"
@@ -59,7 +60,6 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "backupdr"
     "baremetalsolution"
     "batch"
-    "beyondcorp"
     "biglake"
     "bigquery"
     "bigquerycontrol"
@@ -94,6 +94,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "datastore"
     "datastream"
     "deploy"
+    "designcenter"
     "developerconnect"
     "devicestreaming"
     "dialogflow_cx"
@@ -161,6 +162,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "resourcemanager"
     "retail"
     "run"
+    "saasservicemgmt"
     "scheduler"
     "secretmanager"
     "securesourcemanager"
@@ -188,6 +190,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "tpu"
     "trace"
     "translate"
+    "universalledger"
     "vectorsearch"
     "video"
     "videointelligence"
@@ -350,11 +353,20 @@ macro (google_cloud_cpp_enable_deps)
     list(FILTER GOOGLE_CLOUD_CPP_ENABLE EXCLUDE REGEX "^__")
     list(FILTER GOOGLE_CLOUD_CPP_ENABLE EXCLUDE REGEX "^compute_")
 
+    if (agentregistry IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
+        list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub)
+    endif ()
+    if (agentregistryendpoint IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
+        list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub agentregistry)
+    endif ()
     if (asset IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
         list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 accesscontextmanager osconfig)
     endif ()
     if (contentwarehouse IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
         list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 documentai)
+    endif ()
+    if (designcenter IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
+        list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub config)
     endif ()
     if (pubsub IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
         list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 iam)

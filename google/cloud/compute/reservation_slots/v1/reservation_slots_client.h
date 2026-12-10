@@ -38,7 +38,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Service for the reservationSlots resource.
 /// https://cloud.google.com/compute/docs/reference/rest/v1/reservationSlots
 ///
-/// This client uses ReservationSlots version 2026-09-01.
+/// This client uses ReservationSlots version 2026-11-01.
 ///
 /// @par Equality
 ///
@@ -524,7 +524,7 @@ class ReservationSlotsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.reservation_slots.v1.UpdateReservationSlotsGetResponseRequest]: @cloud_cpp_reference_link{google/cloud/compute/reservation_slots/v1/reservation_slots.proto#L304}
+  /// [google.cloud.cpp.compute.reservation_slots.v1.UpdateReservationSlotsGetResponseRequest]: @cloud_cpp_reference_link{google/cloud/compute/reservation_slots/v1/reservation_slots.proto#L313}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>
@@ -585,7 +585,7 @@ class ReservationSlotsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.reservation_slots.v1.UpdateReservationSlotsGetResponseRequest]: @cloud_cpp_reference_link{google/cloud/compute/reservation_slots/v1/reservation_slots.proto#L304}
+  /// [google.cloud.cpp.compute.reservation_slots.v1.UpdateReservationSlotsGetResponseRequest]: @cloud_cpp_reference_link{google/cloud/compute/reservation_slots/v1/reservation_slots.proto#L313}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>

@@ -39,7 +39,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Service for the regionInstantSnapshotGroups resource.
 /// https://cloud.google.com/compute/docs/reference/rest/v1/regionInstantSnapshotGroups
 ///
-/// This client uses RegionInstantSnapshotGroups version 2026-09-01.
+/// This client uses RegionInstantSnapshotGroups version 2026-11-01.
 ///
 /// @par Equality
 ///
@@ -509,7 +509,7 @@ class RegionInstantSnapshotGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.ListRegionInstantSnapshotGroupsRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L244}
+  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.ListRegionInstantSnapshotGroupsRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L243}
   /// [google.cloud.cpp.compute.v1.InstantSnapshotGroup]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_086.proto#L28}
   ///
   // clang-format on
@@ -551,7 +551,7 @@ class RegionInstantSnapshotGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.ListRegionInstantSnapshotGroupsRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L244}
+  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.ListRegionInstantSnapshotGroupsRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L243}
   /// [google.cloud.cpp.compute.v1.InstantSnapshotGroup]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_086.proto#L28}
   ///
   // clang-format on
@@ -584,7 +584,7 @@ class RegionInstantSnapshotGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.SetIamPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L342}
+  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.SetIamPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L350}
   /// [google.cloud.cpp.compute.v1.Policy]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_010.proto#L317}
   ///
   // clang-format on
@@ -620,7 +620,7 @@ class RegionInstantSnapshotGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.SetIamPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L342}
+  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.SetIamPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L350}
   /// [google.cloud.cpp.compute.v1.Policy]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_010.proto#L317}
   ///
   // clang-format on
@@ -651,7 +651,7 @@ class RegionInstantSnapshotGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.TestIamPermissionsRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L362}
+  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.TestIamPermissionsRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L370}
   /// [google.cloud.cpp.compute.v1.TestPermissionsResponse]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_177.proto#L30}
   ///
   // clang-format on
@@ -687,7 +687,7 @@ class RegionInstantSnapshotGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.TestIamPermissionsRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L362}
+  /// [google.cloud.cpp.compute.region_instant_snapshot_groups.v1.TestIamPermissionsRequest]: @cloud_cpp_reference_link{google/cloud/compute/region_instant_snapshot_groups/v1/region_instant_snapshot_groups.proto#L370}
   /// [google.cloud.cpp.compute.v1.TestPermissionsResponse]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_177.proto#L30}
   ///
   // clang-format on

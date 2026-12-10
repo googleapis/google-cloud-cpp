@@ -575,6 +575,13 @@ TEST(DetermineApiVersion, TargetApiVersionOptionNotPresent) {
   EXPECT_THAT(DetermineApiVersion("v1", options), Eq("v1"));
 }
 
+/// @test Verify `rest_stub_helpers.h` continues to provide `EncodePath` and
+/// `PathPiece` for generated REST stubs.
+TEST(RestStubHelpers, EncodePathAvailableThroughStubHelpersHeader) {
+  EXPECT_THAT(EncodePath("v1", "items", PathPiece::Verb("cancel")),
+              IsOkAndHolds(Eq("/v1/items:cancel")));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal

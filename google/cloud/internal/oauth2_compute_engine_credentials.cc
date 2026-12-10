@@ -296,6 +296,11 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
   auto payload =
       rest_internal::ReadAll((std::move(**response)).ExtractPayload());
   if (!payload.ok()) return payload.status();
+  if (payload->empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain returned by metadata server cannot be empty",
+        GCP_ERROR_INFO());
+  }
   universe_domain_ = *std::move(payload);
   return *universe_domain_;
 }

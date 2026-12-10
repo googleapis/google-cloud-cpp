@@ -1504,9 +1504,11 @@ TEST(ExternalAccountAuthorizedUser, Working) {
   ASSERT_STATUS_OK(access_token);
   EXPECT_EQ(access_token->expiration, now + expected_expires_in);
   EXPECT_EQ(access_token->token, expected_access_token);
-  auto ud = credentials.universe_domain(Options{});
+  StatusOr<std::string> ud = credentials.universe_domain(Options{});
   ASSERT_STATUS_OK(ud);
   EXPECT_EQ(*ud, "my-domain.net");
+  EXPECT_THAT(credentials.universe_domain(),
+              testing_util::IsOkAndHolds("my-domain.net"));
 }
 
 TEST(ExternalAccountAuthorizedUser, WorkingWithRefreshTokenRotation) {

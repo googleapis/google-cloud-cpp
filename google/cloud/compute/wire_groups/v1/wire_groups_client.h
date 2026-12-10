@@ -39,7 +39,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Service for the wireGroups resource.
 /// https://cloud.google.com/compute/docs/reference/rest/v1/wireGroups
 ///
-/// This client uses WireGroups version 2026-09-01.
+/// This client uses WireGroups version 2026-11-01.
 ///
 /// @par Equality
 ///
@@ -230,7 +230,7 @@ class WireGroupsClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.cpp.compute.v1.WireGroup]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_185.proto#L60}
-  /// [google.cloud.cpp.compute.wire_groups.v1.GetWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L139}
+  /// [google.cloud.cpp.compute.wire_groups.v1.GetWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L138}
   ///
   // clang-format on
   StatusOr<google::cloud::cpp::compute::v1::WireGroup> GetWireGroup(
@@ -262,7 +262,7 @@ class WireGroupsClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.cpp.compute.v1.WireGroup]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_185.proto#L60}
-  /// [google.cloud.cpp.compute.wire_groups.v1.GetWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L139}
+  /// [google.cloud.cpp.compute.wire_groups.v1.GetWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L138}
   ///
   // clang-format on
   StatusOr<google::cloud::cpp::compute::v1::WireGroup> GetWireGroup(
@@ -299,7 +299,7 @@ class WireGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.wire_groups.v1.InsertWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L153}
+  /// [google.cloud.cpp.compute.wire_groups.v1.InsertWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L152}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>> InsertWireGroup(
@@ -356,7 +356,7 @@ class WireGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.wire_groups.v1.InsertWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L153}
+  /// [google.cloud.cpp.compute.wire_groups.v1.InsertWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L152}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>> InsertWireGroup(
@@ -424,7 +424,7 @@ class WireGroupsClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.cpp.compute.v1.WireGroup]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_185.proto#L60}
-  /// [google.cloud.cpp.compute.wire_groups.v1.ListWireGroupsRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L189}
+  /// [google.cloud.cpp.compute.wire_groups.v1.ListWireGroupsRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L187}
   ///
   // clang-format on
   StreamRange<google::cloud::cpp::compute::v1::WireGroup> ListWireGroups(
@@ -465,7 +465,7 @@ class WireGroupsClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.cpp.compute.v1.WireGroup]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_185.proto#L60}
-  /// [google.cloud.cpp.compute.wire_groups.v1.ListWireGroupsRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L189}
+  /// [google.cloud.cpp.compute.wire_groups.v1.ListWireGroupsRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L187}
   ///
   // clang-format on
   StreamRange<google::cloud::cpp::compute::v1::WireGroup> ListWireGroups(
@@ -506,7 +506,7 @@ class WireGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.wire_groups.v1.PatchWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L286}
+  /// [google.cloud.cpp.compute.wire_groups.v1.PatchWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L293}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>> PatchWireGroup(
@@ -567,7 +567,7 @@ class WireGroupsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.wire_groups.v1.PatchWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L286}
+  /// [google.cloud.cpp.compute.wire_groups.v1.PatchWireGroupRequest]: @cloud_cpp_reference_link{google/cloud/compute/wire_groups/v1/wire_groups.proto#L293}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>> PatchWireGroup(

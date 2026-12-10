@@ -257,6 +257,17 @@ StatusOr<AccessToken> GDCHServiceAccountCredentials::GetToken(
   return ParseRefreshResponse(**response, tp);
 }
 
+StatusOr<std::string> GDCHServiceAccountCredentials::universe_domain() const {
+  return internal::UnimplementedError(
+      "GDCHServiceAccountCredentials do not support universe_domain",
+      GCP_ERROR_INFO());
+}
+
+StatusOr<std::string> GDCHServiceAccountCredentials::universe_domain(
+    Options const&) const {
+  return universe_domain();
+}
+
 StatusOr<std::string> GDCHServiceAccountCredentials::project_id() const {
   return info_.project_id;
 }

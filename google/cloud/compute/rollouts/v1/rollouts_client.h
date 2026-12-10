@@ -38,7 +38,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Service for the rollouts resource.
 /// https://cloud.google.com/compute/docs/reference/rest/v1/rollouts
 ///
-/// This client uses Rollouts version 2026-09-01.
+/// This client uses Rollouts version 2026-11-01.
 ///
 /// @par Equality
 ///
@@ -601,7 +601,7 @@ class RolloutsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.rollouts.v1.PauseRequest]: @cloud_cpp_reference_link{google/cloud/compute/rollouts/v1/rollouts.proto#L320}
+  /// [google.cloud.cpp.compute.rollouts.v1.PauseRequest]: @cloud_cpp_reference_link{google/cloud/compute/rollouts/v1/rollouts.proto#L329}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>> Pause(
@@ -654,7 +654,7 @@ class RolloutsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.rollouts.v1.PauseRequest]: @cloud_cpp_reference_link{google/cloud/compute/rollouts/v1/rollouts.proto#L320}
+  /// [google.cloud.cpp.compute.rollouts.v1.PauseRequest]: @cloud_cpp_reference_link{google/cloud/compute/rollouts/v1/rollouts.proto#L329}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>> Pause(
@@ -717,7 +717,7 @@ class RolloutsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.rollouts.v1.ResumeRequest]: @cloud_cpp_reference_link{google/cloud/compute/rollouts/v1/rollouts.proto#L354}
+  /// [google.cloud.cpp.compute.rollouts.v1.ResumeRequest]: @cloud_cpp_reference_link{google/cloud/compute/rollouts/v1/rollouts.proto#L363}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>> Resume(
@@ -770,7 +770,7 @@ class RolloutsClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.rollouts.v1.ResumeRequest]: @cloud_cpp_reference_link{google/cloud/compute/rollouts/v1/rollouts.proto#L354}
+  /// [google.cloud.cpp.compute.rollouts.v1.ResumeRequest]: @cloud_cpp_reference_link{google/cloud/compute/rollouts/v1/rollouts.proto#L363}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>> Resume(

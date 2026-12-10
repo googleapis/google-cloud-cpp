@@ -37,8 +37,10 @@
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 #include "google/cloud/bigtable/internal/client_schema_metrics.h"
 #include "google/cloud/monitoring/v3/metric_connection.h"
+#include "google/cloud/opentelemetry/resource_detector.h"
 #include "google/cloud/internal/random.h"
 #include <opentelemetry/context/runtime_context.h>
+#include <opentelemetry/sdk/resource/resource.h>
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 #include <memory>
 #include <mutex>
@@ -71,22 +73,34 @@ MakeOperationContextFactory(
   (void)instances;
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
   if (options.get<bigtable::EnableMetricsOption>()) {
-    std::shared_ptr<monitoring_v3::MetricServiceConnection> const
-        metric_service_connection = monitoring_v3::MakeMetricServiceConnection(
-            bigtable::internal::MetricsExporterConnectionOptions(options));
-    auto gen = google::cloud::internal::MakeDefaultPRNG();
-    std::string client_uid = google::cloud::internal::Sample(
-        gen, 16, "abcdefghijklmnopqrstuvwxyz0123456789");
+    bigtable::internal::MetricsExportMode const mode =
+        bigtable::internal::DetectMetricsExportMode(options);
+    if (mode != bigtable::internal::MetricsExportMode::kDisabled) {
+      opentelemetry::sdk::resource::Resource const detected_resource =
+          mode == bigtable::internal::MetricsExportMode::kWithHostResource
+              ? otel::MakeResourceDetector()->Detect()
+              : opentelemetry::sdk::resource::Resource::GetEmpty();
+      std::shared_ptr<monitoring_v3::MetricServiceConnection> const
+          metric_service_connection =
+              monitoring_v3::MakeMetricServiceConnection(
+                  bigtable::internal::MetricsExporterConnectionOptions(
+                      options));
+      auto gen = google::cloud::internal::MakeDefaultPRNG();
+      std::string client_uid = google::cloud::internal::Sample(
+          gen, 16, "abcdefghijklmnopqrstuvwxyz0123456789");
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_GRPC_OTEL_METRICS
-    if (bigtable::internal::IsDirectPath(options) && !instances.empty() &&
-        options.get<bigtable::experimental::DirectPathMetricsModeOption>() ==
-            bigtable::experimental::DirectPathMetricsMode::kEnabled) {
-      bigtable_internal::EnableGrpcMetrics(metric_service_connection, options,
-                                           client_uid);
-    }
+      if (bigtable::internal::IsDirectPath(options) && !instances.empty() &&
+          options.get<bigtable::experimental::DirectPathMetricsModeOption>() ==
+              bigtable::experimental::DirectPathMetricsMode::kEnabled) {
+        bigtable_internal::EnableGrpcMetrics(
+            detected_resource, metric_service_connection, options, client_uid);
+      }
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_GRPC_OTEL_METRICS
-    return std::make_unique<bigtable_internal::MetricsOperationContextFactory>(
-        std::move(client_uid), std::move(metric_service_connection), options);
+      return std::make_unique<
+          bigtable_internal::MetricsOperationContextFactory>(
+          std::move(client_uid), std::move(metric_service_connection),
+          detected_resource, options);
+    }
   }
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
   return std::make_unique<bigtable_internal::SimpleOperationContextFactory>();
@@ -129,6 +143,9 @@ DataConnectionComponents MakeDataConnectionComponents(
     options.set<bigtable_internal::InstanceChannelAffinityOption>(instances);
   }
   options = bigtable::internal::DefaultDataOptions(std::move(options));
+  options.set<bigtable_internal::EnableClientConfigurationManagerOption>(
+      options.get<
+          bigtable::experimental::EnableClientConfigurationPollingOption>());
   std::unique_ptr<BackgroundThreads> background =
       google::cloud::internal::MakeBackgroundThreadsFactory(options)();
   std::shared_ptr<google::cloud::internal::GrpcAuthenticationStrategy> auth =
@@ -199,28 +216,6 @@ std::shared_ptr<bigtable::DataConnection> MakeInstanceAffinityDataConnection(
           std::move(affinity_stubs), stub_creation_fn),
       std::move(components.operation_context_factory),
       std::move(components.limiter), std::move(components.options));
-}
-
-Options MakeDirectPathOptions(Options options) {
-  options.set<::google::cloud::bigtable_internal::DataEndpointOption>(
-      bigtable::internal::DefaultDirectPathDataEndpoint());
-  options.set<EndpointOption>(
-      bigtable::internal::DefaultDirectPathDataEndpoint());
-  options.set<AuthorityOption>(
-      bigtable::internal::DefaultDirectPathAuthority());
-  options.set<bigtable::experimental::DirectPathModeOption>(
-      bigtable::experimental::DirectPathMode::kEnabled);
-  return options;
-}
-
-Options MakeCloudPathOptions(Options options) {
-  options.set<::google::cloud::bigtable_internal::DataEndpointOption>(
-      "bigtable.googleapis.com");
-  options.set<EndpointOption>("bigtable.googleapis.com");
-  options.set<AuthorityOption>("bigtable.googleapis.com");
-  options.set<bigtable::experimental::DirectPathModeOption>(
-      bigtable::experimental::DirectPathMode::kDisabled);
-  return options;
 }
 
 std::shared_ptr<bigtable::DataConnection>
@@ -393,9 +388,10 @@ std::shared_ptr<bigtable::DataConnection> MakeDirectPathDataConnection(
   experimental::DirectPathInitializationMode const initialization_mode =
       components.options
           .get<bigtable::experimental::DirectPathInitializationModeOption>();
-  Options directpath_options = MakeDirectPathOptions(components.options);
+  Options directpath_options =
+      bigtable::internal::MakeDirectPathOptions(components.options);
   Options cloudpath_options =
-      MakeCloudPathOptions(std::move(components.options));
+      bigtable::internal::MakeCloudPathOptions(std::move(components.options));
 
   if (initialization_mode ==
       bigtable::experimental::DirectPathInitializationMode::kBlocking) {

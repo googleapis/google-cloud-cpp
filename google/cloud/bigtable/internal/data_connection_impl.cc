@@ -197,6 +197,25 @@ std::string_view InstanceNameFromTableName(std::string_view table_name) {
   if (pos == std::string_view::npos) return {};
   return table_name.substr(0, pos);
 }
+
+Status ValidateResultSetMetadata(
+    google::bigtable::v2::ResultSetMetadata const& metadata) {
+  google::bigtable::v2::ProtoSchema const& proto_schema =
+      metadata.proto_schema();
+  if (proto_schema.columns_size() == 0) {
+    return internal::InternalError("ResultSetMetadata columns cannot be empty",
+                                   GCP_ERROR_INFO());
+  }
+  for (google::bigtable::v2::ColumnMetadata const& column :
+       proto_schema.columns()) {
+    if (!column.has_type() ||
+        column.type().kind_case() == google::bigtable::v2::Type::KIND_NOT_SET) {
+      return internal::InternalError("Column type cannot be empty",
+                                     GCP_ERROR_INFO());
+    }
+  }
+  return Status{};
+}
 }  // namespace
 
 bigtable::Row TransformReadModifyWriteRowResponse(
@@ -228,9 +247,84 @@ DataConnectionImpl::DataConnectionImpl(
       stub_manager_(std::move(stub_manager)),
       operation_context_factory_(std::move(operation_context_factory)),
       limiter_(std::move(limiter)),
-      options_(MergeOptions(std::move(options), DataConnection::options())) {}
+      options_(MergeOptions(std::move(options), DataConnection::options())),
+      enable_config_polling_(
+          options_.get<EnableClientConfigurationManagerOption>()) {
+  if (enable_config_polling_ && options_.has<InstanceChannelAffinityOption>()) {
+    std::string const& default_app_profile = app_profile_id(options_);
+    for (bigtable::InstanceResource const& instance :
+         options_.get<InstanceChannelAffinityOption>()) {
+      (void)EnsureClientConfigurationManager(instance.FullName(),
+                                             default_app_profile);
+    }
+  }
+}
 
-DataConnectionImpl::~DataConnectionImpl() = default;
+DataConnectionImpl::~DataConnectionImpl() {
+  decltype(config_managers_) managers;
+  {
+    std::unique_lock<std::shared_mutex> lk(config_managers_mu_);
+    shutting_down_ = true;
+    managers.swap(config_managers_);
+  }
+  for (auto& [key, manager] : managers) {
+    manager->Shutdown();
+  }
+}
+
+std::shared_ptr<ClientConfigurationManager>
+DataConnectionImpl::GetClientConfigurationManager(
+    std::string_view instance_name, std::string_view app_profile) const {
+  if (!enable_config_polling_ || instance_name.empty()) return nullptr;
+  std::shared_lock<std::shared_mutex> lk(config_managers_mu_);
+  auto iter = config_managers_.find(std::make_pair(instance_name, app_profile));
+  if (iter == config_managers_.end()) return nullptr;
+  return iter->second;
+}
+
+std::shared_ptr<ClientConfigurationManager>
+DataConnectionImpl::EnsureClientConfigurationManager(
+    std::string_view instance_name, std::string_view app_profile) {
+  if (!enable_config_polling_ || instance_name.empty()) return nullptr;
+
+  std::pair<std::string_view, std::string_view> const lookup_key{instance_name,
+                                                                 app_profile};
+  {
+    std::shared_lock<std::shared_mutex> lk(config_managers_mu_);
+    if (shutting_down_) return nullptr;
+    if (auto iter = config_managers_.find(lookup_key);
+        iter != config_managers_.end()) {
+      return iter->second;
+    }
+  }
+
+  std::shared_ptr<BigtableStub> stub = stub_manager_->GetStub(instance_name);
+  std::shared_ptr<ClientConfigurationManager> candidate =
+      ClientConfigurationManager::Create(background_->cq(), std::move(stub),
+                                         std::string{instance_name},
+                                         std::string{app_profile}, options_);
+
+  std::shared_ptr<ClientConfigurationManager> manager;
+  bool inserted = false;
+  {
+    std::unique_lock<std::shared_mutex> lk(config_managers_mu_);
+    if (shutting_down_) return nullptr;
+    auto [iter, was_inserted] = config_managers_.emplace(
+        ConfigManagerKey{std::string{instance_name}, std::string{app_profile}},
+        std::move(candidate));
+    manager = iter->second;
+    inserted = was_inserted;
+  }
+
+  if (inserted) manager->Start();
+  return manager;
+}
+
+std::shared_ptr<BigtableStub> DataConnectionImpl::ResolveStubForOperation(
+    std::string_view instance_name, std::string_view app_profile) {
+  (void)EnsureClientConfigurationManager(instance_name, app_profile);
+  return stub_manager_->GetStub(instance_name);
+}
 
 DataConnectionImpl::DataConnectionImpl(
     std::unique_ptr<BackgroundThreads> background,
@@ -260,7 +354,8 @@ Status DataConnectionImpl::Apply(std::string const& table_name,
   auto operation_context = operation_context_factory_->MutateRow(
       table_name, app_profile_id(*current));
 
-  auto stub = stub_manager_->GetStub(InstanceNameFromTableName(table_name));
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      InstanceNameFromTableName(table_name), app_profile_id(*current));
   auto sor = google::cloud::internal::RetryLoop(
       retry_policy(*current), backoff_policy(*current),
       is_idempotent ? Idempotency::kIdempotent : Idempotency::kNonIdempotent,
@@ -297,14 +392,14 @@ future<Status> DataConnectionImpl::AsyncApply(std::string const& table_name,
       table_name, app_profile_id(*current));
   auto retry = retry_policy(*current);
   auto backoff = backoff_policy(*current);
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      InstanceNameFromTableName(table_name), app_profile_id(*current));
   return google::cloud::internal::AsyncRetryLoop(
              std::move(retry), std::move(backoff),
              is_idempotent ? Idempotency::kIdempotent
                            : Idempotency::kNonIdempotent,
              background_->cq(),
-             [stub =
-                  stub_manager_->GetStub(InstanceNameFromTableName(table_name)),
-              operation_context](
+             [stub = std::move(stub), operation_context](
                  CompletionQueue& cq,
                  std::shared_ptr<grpc::ClientContext> context,
                  google::cloud::internal::ImmutableOptions options,
@@ -343,7 +438,8 @@ std::vector<bigtable::FailedMutation> DataConnectionImpl::BulkApply(
   std::unique_ptr<bigtable::DataRetryPolicy> retry;
   std::unique_ptr<BackoffPolicy> backoff;
   Status status;
-  auto stub = stub_manager_->GetStub(InstanceNameFromTableName(table_name));
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      InstanceNameFromTableName(table_name), app_profile_id(*current));
   while (true) {
     status = mutator.MakeOneRequest(*stub, *limiter_, *current);
     if (!mutator.HasPendingMutations()) break;
@@ -367,8 +463,9 @@ DataConnectionImpl::AsyncBulkApply(std::string const& table_name,
       table_name, app_profile_id(*current));
   return AsyncBulkApplier::Create(
       background_->cq(),
-      stub_manager_->GetStub(InstanceNameFromTableName(table_name)), limiter_,
-      retry_policy(*current), backoff_policy(*current),
+      ResolveStubForOperation(InstanceNameFromTableName(table_name),
+                              app_profile_id(*current)),
+      limiter_, retry_policy(*current), backoff_policy(*current),
       enable_server_retries(*current), *idempotency_policy(*current),
       app_profile_id(*current), table_name, std::move(mut),
       std::move(operation_context));
@@ -379,8 +476,8 @@ bigtable::RowReader DataConnectionImpl::ReadRowsFull(
   auto current = google::cloud::internal::SaveCurrentOptions();
   auto operation_context = operation_context_factory_->ReadRows(
       params.table_name, params.app_profile_id);
-  auto stub =
-      stub_manager_->GetStub(InstanceNameFromTableName(params.table_name));
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      InstanceNameFromTableName(params.table_name), params.app_profile_id);
   return ReadRowsHelper(stub, current, std::move(params),
                         std::move(operation_context));
 }
@@ -396,7 +493,8 @@ StatusOr<std::pair<bool, bigtable::Row>> DataConnectionImpl::ReadRow(
   //  OperationContextFactory::ReadRow to create the operation_context.
   auto operation_context =
       operation_context_factory_->ReadRow(table_name, app_profile_id(*current));
-  auto stub = stub_manager_->GetStub(InstanceNameFromTableName(table_name));
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      InstanceNameFromTableName(table_name), app_profile_id(*current));
 
   auto reader =
       ReadRowsHelper(stub, current,
@@ -410,6 +508,7 @@ StatusOr<std::pair<bool, bigtable::Row>> DataConnectionImpl::ReadRow(
   if (!*it) return it->status();
   auto result = std::make_pair(true, std::move(**it));
   if (++it != reader.end()) {
+    if (!*it) return it->status();
     return internal::InternalError(
         "internal error - RowReader returned more than one row in ReadRow(, "
         ")",
@@ -439,7 +538,8 @@ StatusOr<bigtable::MutationBranch> DataConnectionImpl::CheckAndMutateRow(
                                : Idempotency::kNonIdempotent;
   auto operation_context = operation_context_factory_->CheckAndMutateRow(
       table_name, app_profile_id(*current));
-  auto stub = stub_manager_->GetStub(InstanceNameFromTableName(table_name));
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      InstanceNameFromTableName(table_name), app_profile_id(*current));
   auto sor = google::cloud::internal::RetryLoop(
       retry_policy(*current), backoff_policy(*current), idempotency,
       [stub, &operation_context](
@@ -485,7 +585,8 @@ DataConnectionImpl::AsyncCheckAndMutateRow(
   auto backoff = backoff_policy(*current);
   auto operation_context = operation_context_factory_->CheckAndMutateRow(
       table_name, app_profile_id(*current));
-  auto stub = stub_manager_->GetStub(InstanceNameFromTableName(table_name));
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      InstanceNameFromTableName(table_name), app_profile_id(*current));
   return google::cloud::internal::AsyncRetryLoop(
              std::move(retry), std::move(backoff), idempotency,
              background_->cq(),
@@ -532,13 +633,14 @@ StatusOr<std::vector<bigtable::RowKeySample>> DataConnectionImpl::SampleRows(
   std::unique_ptr<BackoffPolicy> backoff;
   auto operation_context = operation_context_factory_->SampleRowKeys(
       table_name, app_profile_id(*current));
-  auto stub = stub_manager_->GetStub(InstanceNameFromTableName(table_name));
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      InstanceNameFromTableName(table_name), app_profile_id(*current));
   while (true) {
     auto context = std::make_shared<grpc::ClientContext>();
-    internal::ConfigureContext(*context, internal::CurrentOptions());
+    internal::ConfigureContext(*context, *current);
     operation_context->PreCall(*context);
     auto stream =
-        stub->SampleRowKeys(context, Options{}, request, operation_context);
+        stub->SampleRowKeys(context, *current, request, operation_context);
 
     std::optional<Status> status;
     while (true) {
@@ -580,7 +682,8 @@ DataConnectionImpl::AsyncSampleRows(std::string const& table_name) {
       table_name, app_profile_id(*current));
   return AsyncRowSampler::Create(
       background_->cq(),
-      stub_manager_->GetStub(InstanceNameFromTableName(table_name)),
+      ResolveStubForOperation(InstanceNameFromTableName(table_name),
+                              app_profile_id(*current)),
       retry_policy(*current), backoff_policy(*current),
       enable_server_retries(*current), app_profile_id(*current), table_name,
       std::move(operation_context));
@@ -589,10 +692,14 @@ DataConnectionImpl::AsyncSampleRows(std::string const& table_name) {
 StatusOr<bigtable::Row> DataConnectionImpl::ReadModifyWriteRow(
     google::bigtable::v2::ReadModifyWriteRowRequest request) {
   auto current = google::cloud::internal::SaveCurrentOptions();
+  if (current->has<bigtable::AppProfileIdOption>()) {
+    request.set_app_profile_id(app_profile_id(*current));
+  }
   auto operation_context = operation_context_factory_->ReadModifyWriteRow(
-      request.table_name(), app_profile_id(*current));
+      request.table_name(), request.app_profile_id());
   auto stub =
-      stub_manager_->GetStub(InstanceNameFromTableName(request.table_name()));
+      ResolveStubForOperation(InstanceNameFromTableName(request.table_name()),
+                              request.app_profile_id());
   auto sor = google::cloud::internal::RetryLoop(
       retry_policy(*current), backoff_policy(*current),
       Idempotency::kNonIdempotent,
@@ -614,12 +721,16 @@ StatusOr<bigtable::Row> DataConnectionImpl::ReadModifyWriteRow(
 future<StatusOr<bigtable::Row>> DataConnectionImpl::AsyncReadModifyWriteRow(
     google::bigtable::v2::ReadModifyWriteRowRequest request) {
   auto current = google::cloud::internal::SaveCurrentOptions();
+  if (current->has<bigtable::AppProfileIdOption>()) {
+    request.set_app_profile_id(app_profile_id(*current));
+  }
   auto operation_context = operation_context_factory_->ReadModifyWriteRow(
-      request.table_name(), app_profile_id(*current));
+      request.table_name(), request.app_profile_id());
   auto retry = retry_policy(*current);
   auto backoff = backoff_policy(*current);
   auto stub =
-      stub_manager_->GetStub(InstanceNameFromTableName(request.table_name()));
+      ResolveStubForOperation(InstanceNameFromTableName(request.table_name()),
+                              request.app_profile_id());
   return google::cloud::internal::AsyncRetryLoop(
              std::move(retry), std::move(backoff), Idempotency::kNonIdempotent,
              background_->cq(),
@@ -661,7 +772,8 @@ void DataConnectionImpl::AsyncReadRowsHelper(
   auto reverse = internal::CurrentOptions().get<bigtable::ReverseScanOption>();
   bigtable_internal::AsyncRowReader::Create(
       background_->cq(),
-      stub_manager_->GetStub(InstanceNameFromTableName(table_name)),
+      ResolveStubForOperation(InstanceNameFromTableName(table_name),
+                              app_profile_id(*current)),
       app_profile_id(*current), table_name, std::move(on_row),
       std::move(on_finish), std::move(row_set), rows_limit, std::move(filter),
       reverse, retry_policy(*current), backoff_policy(*current),
@@ -693,35 +805,48 @@ DataConnectionImpl::AsyncReadRow(std::string const& table_name,
     }
 
     future<bool> OnRow(bigtable::Row row) {
-      // assert(!row_received_);
+      if (row_received_) {
+        extra_row_received_ = true;
+        return make_ready_future(false);
+      }
       row_ = std::move(row);
       row_received_ = true;
       // Don't satisfy the promise before `OnStreamFinished`.
       //
       // The `CompletionQueue`, which this object holds a reference to, should
       // not be shut down before `OnStreamFinished` is called. In order to make
-      // sure of that, satisying the `promise<>` is deferred until then - the
+      // sure of that, satisfying the `promise<>` is deferred until then - the
       // user shouldn't shutdown the `CompletionQueue` before this whole
       // operation is done.
-      return make_ready_future(false);
+      //
+      // Return `true` so `AsyncRowReader` drains the `rows_limit = 1` stream
+      // without recording a client-side `CANCELLED` status.
+      return make_ready_future(true);
     }
 
     void OnStreamFinished(Status status) {
+      if (extra_row_received_) {
+        row_promise_.set_value(internal::InternalError(
+            "internal error - AsyncRowReader returned more than one row in "
+            "AsyncReadRow(, )",
+            GCP_ERROR_INFO()));
+        return;
+      }
+      if (!status.ok()) {
+        row_promise_.set_value(std::move(status));
+        return;
+      }
       if (row_received_) {
-        // If we got a row we don't need to care about the stream status.
         row_promise_.set_value(std::make_pair(true, std::move(row_)));
         return;
       }
-      if (status.ok()) {
-        row_promise_.set_value(std::make_pair(false, bigtable::Row("", {})));
-      } else {
-        row_promise_.set_value(std::move(status));
-      }
+      row_promise_.set_value(std::make_pair(false, bigtable::Row("", {})));
     }
 
    private:
     bigtable::Row row_;
     bool row_received_{};
+    bool extra_row_received_{};
     promise<StatusOr<std::pair<bool, bigtable::Row>>> row_promise_;
   };
 
@@ -756,7 +881,8 @@ StatusOr<bigtable::PreparedQuery> DataConnectionImpl::PrepareQuery(
   }
   auto operation_context = operation_context_factory_->PrepareQuery(
       instance_full_name, app_profile_id(*current));
-  auto stub = stub_manager_->GetStub(params.instance.FullName());
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      params.instance.FullName(), app_profile_id(*current));
   auto response = google::cloud::internal::RetryLoop(
       retry_policy(*current), backoff_policy(*current),
       Idempotency::kIdempotent,
@@ -774,58 +900,67 @@ StatusOr<bigtable::PreparedQuery> DataConnectionImpl::PrepareQuery(
   if (!response) {
     return std::move(response).status();
   }
-  auto const& proto_schema = response->metadata().proto_schema();
-  auto const columns_size = proto_schema.columns_size();
-  if (columns_size == 0) {
-    return internal::InternalError("ResultSetMetadata columns cannot be empty",
-                                   GCP_ERROR_INFO());
+  if (Status metadata_status = ValidateResultSetMetadata(response->metadata());
+      !metadata_status.ok()) {
+    return metadata_status;
   }
-  for (auto const& column : proto_schema.columns()) {
-    if (!column.has_type() ||
-        column.type().kind_case() == google::bigtable::v2::Type::KIND_NOT_SET) {
-      return internal::InternalError("Column type cannot be empty",
-                                     GCP_ERROR_INFO());
-    }
-  }
-  auto const* func = __func__;
-  auto refresh_fn = [this, request, func]() mutable {
-    auto current = google::cloud::internal::SaveCurrentOptions();
-    auto retry = query_plan_refresh_function_retry_policy(*current);
-    auto backoff = backoff_policy(*current);
-    auto operation_context = operation_context_factory_->PrepareQuery(
-        request.instance_name(), app_profile_id(*current));
-    auto stub = stub_manager_->GetStub(request.instance_name());
+  char const* func = __func__;
+  auto refresh_fn = [this, request = std::move(request), current, func]() {
+    google::cloud::internal::OptionsSpan refresh_span(current);
+    std::unique_ptr<bigtable::DataRetryPolicy> retry =
+        query_plan_refresh_function_retry_policy(*current);
+    std::unique_ptr<BackoffPolicy> backoff = backoff_policy(*current);
+    std::shared_ptr<OperationContext> refresh_op_context =
+        operation_context_factory_->PrepareQuery(request.instance_name(),
+                                                 app_profile_id(*current));
+    std::shared_ptr<BigtableStub> refresh_stub =
+        stub_manager_->GetStub(request.instance_name());
     return google::cloud::internal::AsyncRetryLoop(
                std::move(retry), std::move(backoff), Idempotency::kIdempotent,
                background_->cq(),
-               [stub, operation_context](
+               [refresh_stub, refresh_op_context](
                    CompletionQueue& cq,
                    std::shared_ptr<grpc::ClientContext> context,
                    google::cloud::internal::ImmutableOptions options,
                    google::bigtable::v2::PrepareQueryRequest const& request) {
-                 operation_context->PreCall(*context);
-                 auto f =
-                     stub->AsyncPrepareQuery(cq, context, std::move(options),
-                                             request, operation_context);
+                 refresh_op_context->PreCall(*context);
+                 future<StatusOr<google::bigtable::v2::PrepareQueryResponse>>
+                     f = refresh_stub->AsyncPrepareQuery(
+                         cq, context, std::move(options), request,
+                         refresh_op_context);
                  return f.then(
-                     [operation_context, context = std::move(context)](auto f) {
-                       auto s = f.get();
-                       operation_context->PostCall(*context, s.status());
+                     [refresh_op_context, context = std::move(context)](
+                         future<StatusOr<
+                             google::bigtable::v2::PrepareQueryResponse>>
+                             f) {
+                       StatusOr<google::bigtable::v2::PrepareQueryResponse> s =
+                           f.get();
+                       refresh_op_context->PostCall(*context, s.status());
                        return s;
                      });
                },
-               std::move(current), request, func)
-        .then([operation_context](auto f) mutable {
-          StatusOr<google::bigtable::v2::PrepareQueryResponse> response =
-              f.get();
-          operation_context->OnDone(response.status());
-          return response;
+               current, request, func)
+        .then([refresh_op_context](
+                  future<StatusOr<google::bigtable::v2::PrepareQueryResponse>>
+                      refresh_future)
+                  -> StatusOr<google::bigtable::v2::PrepareQueryResponse> {
+          StatusOr<google::bigtable::v2::PrepareQueryResponse>
+              refresh_response = refresh_future.get();
+          refresh_op_context->OnDone(refresh_response.status());
+          if (!refresh_response) return refresh_response;
+          if (Status metadata_status =
+                  ValidateResultSetMetadata(refresh_response->metadata());
+              !metadata_status.ok()) {
+            return metadata_status;
+          }
+          return refresh_response;
         });
   };
-  auto query_plan = QueryPlan::Create(background_->cq(), *std::move(response),
-                                      std::move(refresh_fn));
-  return bigtable::PreparedQuery(
-      params.instance, std::move(params.sql_statement), std::move(query_plan));
+  google::cloud::internal::OptionsSpan span(current);
+  std::shared_ptr<QueryPlan> query_plan = QueryPlan::Create(
+      background_->cq(), *std::move(response), std::move(refresh_fn));
+  return bigtable::PreparedQuery(params.instance, params.sql_statement,
+                                 std::move(query_plan));
 }
 
 future<StatusOr<bigtable::PreparedQuery>> DataConnectionImpl::AsyncPrepareQuery(
@@ -843,13 +978,14 @@ future<StatusOr<bigtable::PreparedQuery>> DataConnectionImpl::AsyncPrepareQuery(
   auto backoff = backoff_policy(*current);
   auto operation_context = operation_context_factory_->PrepareQuery(
       instance_full_name, app_profile_id(*current));
-  auto const* func = __func__;
+  char const* func = __func__;
   auto instance_name = params.instance.FullName();
-  auto stub = stub_manager_->GetStub(instance_name);
+  std::shared_ptr<BigtableStub> stub =
+      ResolveStubForOperation(instance_name, app_profile_id(*current));
   return google::cloud::internal::AsyncRetryLoop(
              std::move(retry), std::move(backoff), Idempotency::kIdempotent,
              background_->cq(),
-             [stub, instance_name, operation_context](
+             [stub, operation_context](
                  CompletionQueue& cq,
                  std::shared_ptr<grpc::ClientContext> context,
                  google::cloud::internal::ImmutableOptions options,
@@ -865,70 +1001,86 @@ future<StatusOr<bigtable::PreparedQuery>> DataConnectionImpl::AsyncPrepareQuery(
                    });
              },
              current, request, func)
-      .then([this, instance_name, request, operation_context, current,
-             params = std::move(params),
+      .then([this, instance_name, request, operation_context, current, params,
              func](future<StatusOr<google::bigtable::v2::PrepareQueryResponse>>
-                       future) -> StatusOr<bigtable::PreparedQuery> {
-        auto response = future.get();
+                       result_future) mutable {
+        google::cloud::internal::OptionsSpan span(current);
+        StatusOr<google::bigtable::v2::PrepareQueryResponse> response =
+            result_future.get();
         operation_context->OnDone(response.status());
         if (!response) {
-          return std::move(response).status();
+          return StatusOr<bigtable::PreparedQuery>(
+              std::move(response).status());
         }
-        auto const& proto_schema = response->metadata().proto_schema();
-        auto const columns_size = proto_schema.columns_size();
-        if (columns_size == 0) {
-          return internal::InternalError(
-              "ResultSetMetadata columns cannot be empty", GCP_ERROR_INFO());
+        if (Status metadata_status =
+                ValidateResultSetMetadata(response->metadata());
+            !metadata_status.ok()) {
+          return StatusOr<bigtable::PreparedQuery>(std::move(metadata_status));
         }
-        for (auto const& column : proto_schema.columns()) {
-          if (!column.has_type() ||
-              column.type().kind_case() ==
-                  google::bigtable::v2::Type::KIND_NOT_SET) {
-            return StatusOr<bigtable::PreparedQuery>(internal::InternalError(
-                "Column type cannot be empty", GCP_ERROR_INFO()));
-          }
-        }
-        auto refresh_fn = [this, instance_name, request, func]() mutable {
-          auto current = google::cloud::internal::SaveCurrentOptions();
-          auto retry = query_plan_refresh_function_retry_policy(*current);
-          auto backoff = backoff_policy(*current);
-          auto operation_context = operation_context_factory_->PrepareQuery(
-              request.instance_name(), app_profile_id(*current));
+        auto refresh_fn = [this, instance_name = std::move(instance_name),
+                           request = std::move(request), current, func]() {
+          google::cloud::internal::OptionsSpan refresh_span(current);
+          std::unique_ptr<bigtable::DataRetryPolicy> retry =
+              query_plan_refresh_function_retry_policy(*current);
+          std::unique_ptr<BackoffPolicy> backoff = backoff_policy(*current);
+          std::shared_ptr<OperationContext> refresh_op_context =
+              operation_context_factory_->PrepareQuery(
+                  request.instance_name(), app_profile_id(*current));
           // Get a new stub here to take advantage of the pool.
-          auto stub = stub_manager_->GetStub(instance_name);
+          std::shared_ptr<BigtableStub> refresh_stub =
+              stub_manager_->GetStub(instance_name);
           return google::cloud::internal::AsyncRetryLoop(
                      std::move(retry), std::move(backoff),
                      Idempotency::kIdempotent, background_->cq(),
-                     [stub, instance_name, operation_context](
+                     [refresh_stub, refresh_op_context](
                          CompletionQueue& cq,
                          std::shared_ptr<grpc::ClientContext> context,
                          google::cloud::internal::ImmutableOptions options,
                          google::bigtable::v2::PrepareQueryRequest const&
                              request) {
-                       operation_context->PreCall(*context);
-                       auto f = stub->AsyncPrepareQuery(
-                           cq, context, std::move(options), request,
-                           operation_context);
-                       return f.then([operation_context,
-                                      context = std::move(context)](auto f) {
-                         auto s = f.get();
-                         operation_context->PostCall(*context, s.status());
-                         return s;
-                       });
+                       refresh_op_context->PreCall(*context);
+                       future<
+                           StatusOr<google::bigtable::v2::PrepareQueryResponse>>
+                           f = refresh_stub->AsyncPrepareQuery(
+                               cq, context, std::move(options), request,
+                               refresh_op_context);
+                       return f.then(
+                           [refresh_op_context, context = std::move(context)](
+                               future<StatusOr<
+                                   google::bigtable::v2::PrepareQueryResponse>>
+                                   f) {
+                             StatusOr<
+                                 google::bigtable::v2::PrepareQueryResponse>
+                                 s = f.get();
+                             refresh_op_context->PostCall(*context, s.status());
+                             return s;
+                           });
                      },
-                     std::move(current), request, func)
-              .then([operation_context](auto f) mutable {
-                StatusOr<google::bigtable::v2::PrepareQueryResponse> response =
-                    f.get();
-                operation_context->OnDone(response.status());
-                return response;
-              });
+                     current, request, func)
+              .then(
+                  [refresh_op_context](
+                      future<
+                          StatusOr<google::bigtable::v2::PrepareQueryResponse>>
+                          refresh_future)
+                      -> StatusOr<google::bigtable::v2::PrepareQueryResponse> {
+                    StatusOr<google::bigtable::v2::PrepareQueryResponse>
+                        refresh_response = refresh_future.get();
+                    refresh_op_context->OnDone(refresh_response.status());
+                    if (!refresh_response) return refresh_response;
+                    if (Status metadata_status = ValidateResultSetMetadata(
+                            refresh_response->metadata());
+                        !metadata_status.ok()) {
+                      return metadata_status;
+                    }
+                    return refresh_response;
+                  });
         };
 
-        auto query_plan = QueryPlan::Create(background_->cq(),
-                                            *std::move(response), refresh_fn);
-        return bigtable::PreparedQuery(params.instance, params.sql_statement,
-                                       std::move(query_plan));
+        std::shared_ptr<QueryPlan> query_plan = QueryPlan::Create(
+            background_->cq(), *std::move(response), std::move(refresh_fn));
+        return StatusOr<bigtable::PreparedQuery>(bigtable::PreparedQuery(
+            std::move(params.instance), std::move(params.sql_statement),
+            std::move(query_plan)));
       });
 }
 
@@ -1074,7 +1226,8 @@ bigtable::RowStream DataConnectionImpl::ExecuteQuery(
 
   auto const tracing_enabled = RpcStreamTracingEnabled();
   auto const& tracing_options = RpcTracingOptions();
-  auto stub = stub_manager_->GetStub(params.bound_query.instance().FullName());
+  std::shared_ptr<BigtableStub> stub = ResolveStubForOperation(
+      params.bound_query.instance().FullName(), app_profile_id(*current));
   auto source_fn =
       [stub, tracing_enabled, tracing_options](
           google::bigtable::v2::ExecuteQueryRequest& request,

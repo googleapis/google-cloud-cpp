@@ -38,6 +38,14 @@ service {
   retryable_status_codes: ["kUnavailable"]
 }
 
+# Agent Registry Endpoint
+service {
+  service_proto_path: "google/cloud/agentregistryendpoint/v1/agentregistryendpoint_service.proto"
+  product_path: "google/cloud/agentregistryendpoint/v1"
+  initial_copyright_year: "2026"
+  retryable_status_codes: ["kUnavailable"]
+}
+
 # Access Context Manager
 service {
   service_proto_path: "google/identity/accesscontextmanager/v1/access_context_manager.proto"
@@ -388,28 +396,6 @@ service {
   retryable_status_codes: ["kUnavailable"]
 }
 
-# BeyondCorp
-service {
-  service_proto_path: "google/cloud/beyondcorp/appconnectors/v1/app_connectors_service.proto"
-  product_path: "google/cloud/beyondcorp/appconnectors/v1"
-  initial_copyright_year: "2022"
-  retryable_status_codes: ["kUnavailable"]
-}
-
-service {
-  service_proto_path: "google/cloud/beyondcorp/appgateways/v1/app_gateways_service.proto"
-  product_path: "google/cloud/beyondcorp/appgateways/v1"
-  initial_copyright_year: "2022"
-  retryable_status_codes: ["kUnavailable"]
-}
-
-service {
-  service_proto_path: "google/cloud/beyondcorp/appconnections/v1/app_connections_service.proto"
-  product_path: "google/cloud/beyondcorp/appconnections/v1"
-  initial_copyright_year: "2022"
-  retryable_status_codes: ["kUnavailable"]
-}
-
 # BigLake
 service {
   service_proto_path: "google/cloud/biglake/hive/v1/hive_metastore.proto"
@@ -574,6 +560,7 @@ service {
   ]
   gen_async_rpcs: [
     "CheckAndMutateRow",
+    "GetClientConfiguration",
     "MutateRow",
     "MutateRows",
     "ReadModifyWriteRow",
@@ -2378,6 +2365,14 @@ service {
   retryable_status_codes: ["kUnavailable"]
 }
 
+# Design Center
+service {
+  service_proto_path: "google/cloud/designcenter/v1/designcenter.proto"
+  product_path: "google/cloud/designcenter/v1"
+  initial_copyright_year: "2026"
+  retryable_status_codes: ["kUnavailable"]
+}
+
 # Developer Connect
 service {
   service_proto_path: "google/cloud/developerconnect/v1/developer_connect.proto"
@@ -3807,6 +3802,21 @@ service {
   retryable_status_codes: ["kUnavailable"]
 }
 
+# App Lifecycle Manager
+service {
+  service_proto_path: "google/cloud/saasplatform/saasservicemgmt/v1/deployments_service.proto"
+  product_path: "google/cloud/saasservicemgmt/v1"
+  initial_copyright_year: "2026"
+  retryable_status_codes: ["kUnavailable"]
+}
+
+service {
+  service_proto_path: "google/cloud/saasplatform/saasservicemgmt/v1/rollouts_service.proto"
+  product_path: "google/cloud/saasservicemgmt/v1"
+  initial_copyright_year: "2026"
+  retryable_status_codes: ["kUnavailable"]
+}
+
 # Scheduler
 service {
   service_proto_path: "google/cloud/scheduler/v1/cloudscheduler.proto"
@@ -4354,6 +4364,14 @@ service {
   service_proto_path: "google/cloud/translate/v3/translation_service.proto"
   product_path: "google/cloud/translate/v3"
   initial_copyright_year: "2022"
+  retryable_status_codes: ["kUnavailable"]
+}
+
+# Universal Ledger
+service {
+  service_proto_path: "google/cloud/universalledger/v1/universalledger.proto"
+  product_path: "google/cloud/universalledger/v1"
+  initial_copyright_year: "2026"
   retryable_status_codes: ["kUnavailable"]
 }
 

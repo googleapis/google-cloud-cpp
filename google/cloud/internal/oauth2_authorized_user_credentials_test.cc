@@ -31,6 +31,7 @@ namespace {
 
 using ::google::cloud::rest_internal::RestRequest;
 using ::google::cloud::rest_internal::RestResponse;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
 using ::google::cloud::testing_util::MockRestClient;
 using ::google::cloud::testing_util::MockRestResponse;
@@ -38,6 +39,7 @@ using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::AllOf;
 using ::testing::ByMove;
+using ::testing::Eq;
 using ::testing::HasSubstr;
 using ::testing::IsSupersetOf;
 using ::testing::MatcherCast;
@@ -321,6 +323,159 @@ TEST_F(AuthorizedUserCredentialsTest, ParseAuthorizedUserRefreshResponse) {
   auto token = *status;
   EXPECT_EQ(token.expiration, now + expires_in);
   EXPECT_EQ(token.token, "access-token-r1");
+}
+
+TEST_F(AuthorizedUserCredentialsTest, UniverseDomainDefault) {
+  std::string const config = R"""({
+      "client_id": "a-client-id.example.com",
+      "client_secret": "a-123456ABCDEF",
+      "refresh_token": "1/THETOKEN",
+      "type": "authorized_user"
+})""";
+
+  StatusOr<AuthorizedUserCredentialsInfo> info =
+      ParseAuthorizedUserCredentials(config, "test-data");
+  ASSERT_STATUS_OK(info);
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+  AuthorizedUserCredentials credentials(*info, Options{},
+                                        client_factory.AsStdFunction());
+  EXPECT_THAT(credentials.universe_domain(),
+              IsOkAndHolds(GoogleDefaultUniverseDomain()));
+  EXPECT_THAT(credentials.universe_domain(Options{}),
+              IsOkAndHolds(GoogleDefaultUniverseDomain()));
+}
+
+TEST_F(AuthorizedUserCredentialsTest, UniverseDomainCustom) {
+  std::string const config = R"""({
+      "client_id": "a-client-id.example.com",
+      "client_secret": "a-123456ABCDEF",
+      "refresh_token": "1/THETOKEN",
+      "token_uri": "https://oauth2.my-ud.net/token",
+      "type": "authorized_user",
+      "universe_domain": "my-ud.net"
+})""";
+
+  StatusOr<AuthorizedUserCredentialsInfo> info =
+      ParseAuthorizedUserCredentials(config, "test-data");
+  ASSERT_STATUS_OK(info);
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+  AuthorizedUserCredentials credentials(*info, Options{},
+                                        client_factory.AsStdFunction());
+  EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("my-ud.net"));
+  EXPECT_THAT(credentials.universe_domain(Options{}),
+              IsOkAndHolds("my-ud.net"));
+}
+
+TEST_F(AuthorizedUserCredentialsTest,
+       ParseNonDefaultUniverseDomainRequiresTokenUri) {
+  std::string const config = R"""({
+      "client_id": "a-client-id.example.com",
+      "client_secret": "a-123456ABCDEF",
+      "refresh_token": "1/THETOKEN",
+      "type": "authorized_user",
+      "universe_domain": "my-ud.net"
+})""";
+
+  StatusOr<AuthorizedUserCredentialsInfo> actual =
+      ParseAuthorizedUserCredentials(config, "test-data");
+  EXPECT_THAT(actual,
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("token_uri"), HasSubstr("my-ud.net"),
+                             HasSubstr("test-data"))));
+
+  StatusOr<AuthorizedUserCredentialsInfo> actual_with_default =
+      ParseAuthorizedUserCredentials(config, "test-data",
+                                     "https://oauth2.googleapis.com/token");
+  EXPECT_THAT(actual_with_default,
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("token_uri"), HasSubstr("my-ud.net"),
+                             HasSubstr("test-data"))));
+}
+
+TEST_F(AuthorizedUserCredentialsTest,
+       ParseDefaultUniverseDomainCaseInsensitiveAllowsMissingTokenUri) {
+  std::string const config = R"""({
+      "client_id": "a-client-id.example.com",
+      "client_secret": "a-123456ABCDEF",
+      "refresh_token": "1/THETOKEN",
+      "type": "authorized_user",
+      "universe_domain": "GOOGLEAPIS.COM"
+})""";
+
+  StatusOr<AuthorizedUserCredentialsInfo> actual =
+      ParseAuthorizedUserCredentials(config, "test-data");
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(actual->universe_domain, Eq("GOOGLEAPIS.COM"));
+  EXPECT_THAT(actual->token_uri, Eq(std::string(GoogleOAuthRefreshEndpoint())));
+}
+
+TEST_F(AuthorizedUserCredentialsTest, ParseEmptyTokenUriFails) {
+  std::string const config = R"""({
+      "client_id": "a-client-id.example.com",
+      "client_secret": "a-123456ABCDEF",
+      "refresh_token": "1/THETOKEN",
+      "token_uri": "",
+      "type": "authorized_user"
+})""";
+
+  StatusOr<AuthorizedUserCredentialsInfo> actual =
+      ParseAuthorizedUserCredentials(config, "test-data");
+  EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
+                               AllOf(HasSubstr("token_uri"), HasSubstr("empty"),
+                                     HasSubstr("test-data"))));
+}
+
+TEST_F(AuthorizedUserCredentialsTest, ParseNonStringTokenUriFails) {
+  for (char const* const bad_value : {"123", "null", "[]", "{}"}) {
+    std::string const config = std::string(R"""({
+        "client_id": "a-client-id.example.com",
+        "client_secret": "a-123456ABCDEF",
+        "refresh_token": "1/THETOKEN",
+        "token_uri": )""") + bad_value +
+                               R"""(,
+        "type": "authorized_user"
+    })""";
+
+    StatusOr<AuthorizedUserCredentialsInfo> actual =
+        ParseAuthorizedUserCredentials(config, "test-data");
+    EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
+                                 AllOf(HasSubstr("token_uri"),
+                                       HasSubstr("not a string"),
+                                       HasSubstr("test-data"))));
+  }
+}
+
+TEST_F(AuthorizedUserCredentialsTest, ParseNonObjectJsonFails) {
+  StatusOr<AuthorizedUserCredentialsInfo> actual =
+      ParseAuthorizedUserCredentials("[]", "test-data");
+  EXPECT_THAT(actual,
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("Invalid AuthorizedUserCredentials"),
+                             HasSubstr("test-data"))));
+}
+
+TEST_F(AuthorizedUserCredentialsTest, UniverseDomainEmptyInfoError) {
+  AuthorizedUserCredentialsInfo info;
+  info.client_id = "a-client-id.example.com";
+  info.client_secret = "a-123456ABCDEF";
+  info.refresh_token = "1/THETOKEN";
+  info.token_uri = std::string(GoogleOAuthRefreshEndpoint());
+  info.universe_domain = "";
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+  AuthorizedUserCredentials credentials(info, Options{},
+                                        client_factory.AsStdFunction());
+  EXPECT_THAT(
+      credentials.universe_domain(),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  EXPECT_THAT(
+      credentials.universe_domain(Options{}),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
 }
 
 }  // namespace

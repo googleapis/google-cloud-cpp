@@ -112,6 +112,8 @@ add_library(
     internal/rest_client.h
     internal/rest_context.cc
     internal/rest_context.h
+    internal/rest_encode_path.cc
+    internal/rest_encode_path.h
     internal/rest_lro_helpers.cc
     internal/rest_lro_helpers.h
     internal/rest_opentelemetry.cc
@@ -149,7 +151,7 @@ add_library(
 target_link_libraries(
     google_cloud_cpp_rest_internal
     PUBLIC absl::span google-cloud-cpp::common CURL::libcurl
-           absl::flat_hash_map nlohmann_json::nlohmann_json)
+           absl::flat_hash_map nlohmann_json::nlohmann_json absl::strings)
 if (WIN32)
     target_compile_definitions(google_cloud_cpp_rest_internal
                                PRIVATE WIN32_LEAN_AND_MEAN)
@@ -300,6 +302,7 @@ if (BUILD_TESTING)
         internal/populate_rest_options_test.cc
         internal/rest_carrier_test.cc
         internal/rest_context_test.cc
+        internal/rest_encode_path_test.cc
         internal/rest_lro_helpers_test.cc
         internal/rest_opentelemetry_test.cc
         internal/rest_parse_json_error_test.cc

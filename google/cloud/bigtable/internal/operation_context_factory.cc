@@ -190,14 +190,33 @@ MetricsOperationContextFactory::MetricsOperationContextFactory(
     std::string client_uid,
     std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
     std::shared_ptr<OperationContext::Clock> clock,
+    opentelemetry::sdk::resource::Resource const& detected_resource,
     Options options)  // NOLINT(performance-unnecessary-value-param)
     : client_uid_(std::move(client_uid)),
       clock_(std::move(clock)),
       client_resource_labels_(MakeClientResourceLabels(
           /*project_id=*/"", /*instance=*/"", /*app_profile=*/"", options,
-          client_uid_, otel::MakeResourceDetector()->Detect())) {
+          client_uid_, detected_resource)) {
   InitializeProvider(std::move(conn), std::move(options));
 }
+
+MetricsOperationContextFactory::MetricsOperationContextFactory(
+    std::string client_uid,
+    std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
+    opentelemetry::sdk::resource::Resource const& detected_resource,
+    Options options)
+    : MetricsOperationContextFactory(
+          std::move(client_uid), std::move(conn),
+          std::make_shared<OperationContext::Clock>(), detected_resource,
+          std::move(options)) {}
+
+MetricsOperationContextFactory::MetricsOperationContextFactory(
+    std::string client_uid,
+    std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
+    std::shared_ptr<OperationContext::Clock> clock, Options options)
+    : MetricsOperationContextFactory(
+          std::move(client_uid), std::move(conn), std::move(clock),
+          otel::MakeResourceDetector()->Detect(), std::move(options)) {}
 
 MetricsOperationContextFactory::MetricsOperationContextFactory(
     std::string client_uid,
@@ -205,7 +224,8 @@ MetricsOperationContextFactory::MetricsOperationContextFactory(
     Options options)
     : MetricsOperationContextFactory(
           std::move(client_uid), std::move(conn),
-          std::make_shared<OperationContext::Clock>(), std::move(options)) {}
+          std::make_shared<OperationContext::Clock>(),
+          otel::MakeResourceDetector()->Detect(), std::move(options)) {}
 
 MetricsOperationContextFactory::MetricsOperationContextFactory(
     std::string client_uid, std::shared_ptr<Metric const> const& metric)
@@ -371,6 +391,8 @@ void MetricsOperationContextFactory::InitializeProvider(
       std::move(context));
   direct_access_compatibility_ = std::make_shared<DirectAccessCompatibility>(
       kBigtableMetricNamePath, provider_, client_resource_labels_);
+  outstanding_rpcs_ =
+      std::make_shared<OutstandingRpcs>(kBigtableMetricNamePath, provider_);
 }
 
 std::shared_ptr<OperationContext> MetricsOperationContextFactory::ReadRow(
@@ -386,7 +408,7 @@ std::shared_ptr<OperationContext> MetricsOperationContextFactory::ReadRow(
         std::make_shared<ApplicationBlockingLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(read_row_metrics_.metrics, v);
   });
 
@@ -410,7 +432,7 @@ std::shared_ptr<OperationContext> MetricsOperationContextFactory::ReadRows(
         std::make_shared<ApplicationBlockingLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(read_rows_metrics_.metrics, v);
   });
 
@@ -433,7 +455,7 @@ std::shared_ptr<OperationContext> MetricsOperationContextFactory::MutateRow(
         std::make_shared<ApplicationBlockingLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(mutate_row_metrics_.metrics, v);
   });
 
@@ -456,7 +478,7 @@ std::shared_ptr<OperationContext> MetricsOperationContextFactory::MutateRows(
         std::make_shared<ApplicationBlockingLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(mutate_rows_metrics_.metrics, v);
   });
 
@@ -480,7 +502,7 @@ MetricsOperationContextFactory::CheckAndMutateRow(
         std::make_shared<ApplicationBlockingLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(check_and_mutate_row_metrics_.metrics, v);
   });
 
@@ -503,7 +525,7 @@ std::shared_ptr<OperationContext> MetricsOperationContextFactory::SampleRowKeys(
         std::make_shared<ApplicationBlockingLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(sample_row_keys_metrics_.metrics, v);
   });
 
@@ -527,7 +549,7 @@ MetricsOperationContextFactory::ReadModifyWriteRow(
         std::make_shared<ApplicationBlockingLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(read_modify_write_row_metrics_.metrics, v);
   });
 
@@ -548,7 +570,7 @@ std::shared_ptr<OperationContext> MetricsOperationContextFactory::PrepareQuery(
     v.emplace_back(std::make_shared<RetryCount>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(prepare_query_metrics_.metrics, v);
   });
 
@@ -572,7 +594,7 @@ std::shared_ptr<OperationContext> MetricsOperationContextFactory::ExecuteQuery(
         std::make_shared<ApplicationBlockingLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ServerLatency>(kRpc, provider_));
     v.emplace_back(std::make_shared<ConnectivityErrorCount>(kRpc, provider_));
-    v.emplace_back(std::make_shared<OutstandingRpcs>(kRpc, provider_));
+    v.emplace_back(outstanding_rpcs_);
     swap(execute_query_metrics_.metrics, v);
   });
 

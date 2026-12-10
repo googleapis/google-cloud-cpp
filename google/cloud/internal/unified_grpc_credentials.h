@@ -18,6 +18,7 @@
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/future.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
@@ -25,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -74,14 +76,36 @@ struct AdcLookup {
 /**
  * Finds and reads the Application Default Credentials file.
  *
- * Uses the same search order as the REST credentials:
- * `GOOGLE_APPLICATION_CREDENTIALS`, then the gcloud file (the
- * `GOOGLE_GCLOUD_ADC_PATH_OVERRIDE` path or the well-known location), which
- * is used only if it exists. gRPC's Google Default credentials search the same
- * locations, minus the override. Returns an error only when a configured file
- * cannot be opened; every other outcome is described by `AdcLookup::source`.
+ * Uses the same search order as the REST credentials and gRPC's Google Default
+ * credentials: `GOOGLE_APPLICATION_CREDENTIALS`, then the gcloud file at the
+ * well-known location, which is used only if it exists. Returns an error only
+ * when a configured file cannot be opened; every other outcome is described by
+ * `AdcLookup::source`.
  */
 StatusOr<AdcLookup> LookupApplicationDefaultCredentials();
+
+/**
+ * Resolves and validates the `universe_domain` of a JSON credential payload
+ * against any explicitly configured universe domain
+ * (`GOOGLE_CLOUD_UNIVERSE_DOMAIN`, @p cred_options, or @p caller_options).
+ */
+StatusOr<std::string> ResolveJsonCredentialUniverseDomain(
+    std::string const& contents, std::string_view source,
+    Options const& cred_options, Options const& caller_options);
+
+/**
+ * Validates that an `authorized_user` Application Default Credentials payload
+ * is restricted to the Google Default Universe (`googleapis.com`) and matches
+ * any explicitly configured universe domain.
+ *
+ * Fails closed with `InvalidArgumentError` on non-default, empty, or invalid
+ * `universe_domain` values (whether in JSON, `GOOGLE_CLOUD_UNIVERSE_DOMAIN`,
+ * @p cred_options, or @p caller_options), because gRPC's refresh token
+ * credentials always send requests to `oauth2.googleapis.com`.
+ */
+StatusOr<std::string> ResolveAuthorizedUserAdcUniverseDomain(
+    std::string const& contents, std::string_view source,
+    Options const& cred_options, Options const& caller_options);
 
 class GrpcAuthenticationStrategy {
  public:
