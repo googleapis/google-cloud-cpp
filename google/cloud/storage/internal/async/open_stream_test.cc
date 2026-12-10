@@ -16,9 +16,12 @@
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/testing_util/async_sequencer.h"
+#include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/storage/v2/storage.pb.h"
 #include <gmock/gmock.h>
+#include <chrono>
+#include <memory>
 
 namespace google {
 namespace cloud {
@@ -27,6 +30,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::testing_util::AsyncSequencer;
+using ::google::cloud::testing_util::MockCompletionQueueImpl;
 using ::google::cloud::testing_util::StatusIs;
 using ReadType = ::google::cloud::storage_internal::OpenStream::ReadType;
 
@@ -370,6 +374,200 @@ TEST(OpenStream, CancelDuringWriteReturnsFalseAndDefersFinish) {
   EXPECT_EQ(finish_name, "Finish");
   pending_finish.set_value(true);
   EXPECT_THAT(actual->Finish().get(), StatusIs(StatusCode::kCancelled));
+}
+
+StatusOr<std::chrono::system_clock::time_point> MakeTimerResult(
+    future<bool> f) {
+  if (!f.get()) return internal::CancelledError("test-only", GCP_ERROR_INFO());
+  return std::chrono::system_clock::now();
+}
+
+/// Returns an `OpenStream` whose timers are named "Timer" in @p sequencer.
+std::shared_ptr<OpenStream> MakeStreamWithReadTimeout(
+    AsyncSequencer<bool>& sequencer, std::unique_ptr<MockStream> mock,
+    std::chrono::milliseconds read_timeout) {
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([&sequencer] {
+    return sequencer.PushBack("Timer").then(MakeTimerResult);
+  });
+  return std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)), read_timeout);
+}
+
+void ExpectRead(AsyncSequencer<bool>& sequencer, MockStream& mock) {
+  EXPECT_CALL(mock, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read").then([](future<bool> f) {
+      if (!f.get()) return ReadType(std::nullopt);
+      return ReadType(google::storage::v2::BidiReadObjectResponse{});
+    });
+  });
+}
+
+TEST(OpenStream, ReadTimeoutCancelsStream) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  ExpectRead(sequencer, *mock);
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+  auto actual = MakeStreamWithReadTimeout(sequencer, std::move(mock),
+                                          std::chrono::seconds(1));
+
+  auto read = actual->Read();
+  auto timer = sequencer.PopFrontWithName();
+  EXPECT_EQ(timer.second, "Timer");
+  auto rs = sequencer.PopFrontWithName();
+  EXPECT_EQ(rs.second, "Read");
+  timer.first.set_value(true);
+  rs.first.set_value(true);
+  EXPECT_FALSE(read.get().has_value());
+}
+
+TEST(OpenStream, SetReadActiveControlsReadTimeout) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  ExpectRead(sequencer, *mock);
+  EXPECT_CALL(*mock, Cancel).Times(0);
+  auto actual = MakeStreamWithReadTimeout(sequencer, std::move(mock),
+                                          std::chrono::seconds(1));
+
+  // Without a pending `Read()` there is nothing to time out.
+  actual->SetReadActive(false, 1);
+  actual->SetReadActive(true, 2);
+  actual->SetReadActive(false, 3);
+  EXPECT_TRUE(sequencer.empty());
+
+  auto read = actual->Read();
+  auto rs = sequencer.PopFrontWithName();
+  EXPECT_EQ(rs.second, "Read");
+  EXPECT_TRUE(sequencer.empty());
+
+  // An active `Read()` has a timeout. Repeating the state keeps the timer, but
+  // records the sequence, so older updates are ignored.
+  actual->SetReadActive(true, 4);
+  auto t1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(t1.second, "Timer");
+  actual->SetReadActive(true, 6);
+  EXPECT_TRUE(sequencer.empty());
+  actual->SetReadActive(false, 5);
+  EXPECT_EQ(sequencer.CancelCount("Timer"), 0);
+
+  // An idle `Read()` has no timeout.
+  actual->SetReadActive(false, 7);
+  EXPECT_EQ(sequencer.CancelCount("Timer"), 1);
+  t1.first.set_value(true);
+
+  // Completing the `Read()` disarms the timer.
+  actual->SetReadActive(true, 8);
+  auto t2 = sequencer.PopFrontWithName();
+  EXPECT_EQ(t2.second, "Timer");
+  rs.first.set_value(true);
+  EXPECT_EQ(sequencer.CancelCount("Timer"), 1);
+  EXPECT_TRUE(read.get().has_value());
+  t2.first.set_value(true);
+
+  // The `Read()` is no longer pending.
+  actual->SetReadActive(false, 9);
+  actual->SetReadActive(true, 10);
+  EXPECT_TRUE(sequencer.empty());
+}
+
+TEST(OpenStream, CancelDisarmsReadTimeout) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  ExpectRead(sequencer, *mock);
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+  auto actual = MakeStreamWithReadTimeout(sequencer, std::move(mock),
+                                          std::chrono::seconds(1));
+
+  auto read = actual->Read();
+  auto timer = sequencer.PopFrontWithName();
+  EXPECT_EQ(timer.second, "Timer");
+  auto rs = sequencer.PopFrontWithName();
+  EXPECT_EQ(rs.second, "Read");
+  actual->Cancel();
+  EXPECT_EQ(sequencer.CancelCount("Timer"), 1);
+  timer.first.set_value(false);
+
+  // A cancelled stream does not arm new timers.
+  actual->SetReadActive(false, 1);
+  actual->SetReadActive(true, 2);
+  EXPECT_TRUE(sequencer.empty());
+  rs.first.set_value(true);
+  EXPECT_FALSE(read.get().has_value());
+}
+
+TEST(OpenStream, CancelWhileArmingReadTimeout) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  ExpectRead(sequencer, *mock);
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+  std::shared_ptr<OpenStream> actual;
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([&] {
+    actual->Cancel();
+    return sequencer.PushBack("Timer").then(MakeTimerResult);
+  });
+  actual = std::make_shared<OpenStream>(std::move(mock),
+                                        CompletionQueue(std::move(mock_cq)),
+                                        std::chrono::seconds(1));
+
+  auto read = actual->Read();
+  auto timer = sequencer.PopFrontWithName();
+  EXPECT_EQ(timer.second, "Timer");
+  EXPECT_EQ(sequencer.CancelCount("Timer"), 1);
+  timer.first.set_value(false);
+  auto rs = sequencer.PopFrontWithName();
+  EXPECT_EQ(rs.second, "Read");
+  rs.first.set_value(true);
+  EXPECT_FALSE(read.get().has_value());
+}
+
+TEST(OpenStream, ZeroReadTimeoutDisablesReadTimer) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  ExpectRead(sequencer, *mock);
+  auto actual = MakeStreamWithReadTimeout(sequencer, std::move(mock),
+                                          std::chrono::milliseconds(0));
+
+  auto read = actual->Read();
+  auto rs = sequencer.PopFrontWithName();
+  EXPECT_EQ(rs.second, "Read");
+  EXPECT_TRUE(sequencer.empty());
+  rs.first.set_value(true);
+  EXPECT_TRUE(read.get().has_value());
+}
+
+TEST(OpenStream, ReadTimeoutExpiringInlineCancelsStream) {
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Read).WillOnce([] {
+    return make_ready_future(
+        ReadType(google::storage::v2::BidiReadObjectResponse{}));
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1));
+
+  EXPECT_FALSE(actual->Read().get().has_value());
 }
 
 }  // namespace
