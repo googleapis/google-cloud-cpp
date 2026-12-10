@@ -50,6 +50,19 @@ class SqlSslCertsServiceTracingConnection
   StatusOr<google::cloud::sql::v1::SslCertsListResponse> List(
       google::cloud::sql::v1::SqlSslCertsListRequest const& request) override;
 
+  StatusOr<google::cloud::sql::v1::Operation> UpdateCustomerManagedCertificate(
+      google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+          request) override;
+
+  StatusOr<google::cloud::sql::v1::Operation> DeleteCustomerManagedCertificate(
+      google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+          request) override;
+
+  StatusOr<google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>
+  ListCustomerManagedCertificates(
+      google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+          request) override;
+
  private:
   std::shared_ptr<sql_v1::SqlSslCertsServiceConnection> child_;
 };

@@ -181,6 +181,177 @@ class AgentRegistryMetadata : public AgentRegistryStub {
       google::cloud::agentregistry::v1::FetchAvailableBindingsRequest const&
           request) override;
 
+  future<StatusOr<google::longrunning::Operation>> AsyncCreateSkill(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::agentregistry::v1::CreateSkillRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> CreateSkill(
+      grpc::ClientContext& context, Options options,
+      google::cloud::agentregistry::v1::CreateSkillRequest const& request)
+      override;
+
+  StatusOr<google::cloud::agentregistry::v1::Skill> GetSkill(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetSkillRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncUpdateSkill(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::agentregistry::v1::UpdateSkillRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateSkill(
+      grpc::ClientContext& context, Options options,
+      google::cloud::agentregistry::v1::UpdateSkillRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncDeleteSkill(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::agentregistry::v1::DeleteSkillRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> DeleteSkill(
+      grpc::ClientContext& context, Options options,
+      google::cloud::agentregistry::v1::DeleteSkillRequest const& request)
+      override;
+
+  StatusOr<google::cloud::agentregistry::v1::ListSkillsResponse> ListSkills(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::ListSkillsRequest const& request)
+      override;
+
+  StatusOr<google::cloud::agentregistry::v1::SearchSkillsResponse> SearchSkills(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::SearchSkillsRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncCreateSkillRevision(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> CreateSkillRevision(
+      grpc::ClientContext& context, Options options,
+      google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+          request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::SkillRevision> GetSkillRevision(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncDeleteSkillRevision(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> DeleteSkillRevision(
+      grpc::ClientContext& context, Options options,
+      google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+          request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::ListSkillRevisionsResponse>
+  ListSkillRevisions(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::ListSkillRevisionsRequest const&
+          request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::Publisher> GetPublisher(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetPublisherRequest const& request)
+      override;
+
+  StatusOr<google::cloud::agentregistry::v1::ListPublishersResponse>
+  ListPublishers(grpc::ClientContext& context, Options const& options,
+                 google::cloud::agentregistry::v1::ListPublishersRequest const&
+                     request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::AiApplication> GetAiApplication(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetAiApplicationRequest const& request)
+      override;
+
+  StatusOr<google::cloud::agentregistry::v1::ListAiApplicationsResponse>
+  ListAiApplications(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::ListAiApplicationsRequest const&
+          request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::Agent> GetAiApplicationAgent(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+          request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::ListAiApplicationAgentsResponse>
+  ListAiApplicationAgents(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest const&
+          request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::McpServer>
+  GetAiApplicationMcpServer(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+          request) override;
+
+  StatusOr<
+      google::cloud::agentregistry::v1::ListAiApplicationMcpServersResponse>
+  ListAiApplicationMcpServers(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::
+          ListAiApplicationMcpServersRequest const& request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::Finding> GetFinding(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetFindingRequest const& request)
+      override;
+
+  StatusOr<google::cloud::agentregistry::v1::ListFindingsResponse> ListFindings(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::ListFindingsRequest const& request)
+      override;
+
+  StatusOr<google::cloud::agentregistry::v1::Endpoint> GetAiApplicationEndpoint(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+          request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::ListAiApplicationEndpointsResponse>
+  ListAiApplicationEndpoints(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest const&
+          request) override;
+
+  StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+  GetSkillEncryptionSpec(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+          request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateSkillEncryptionSpec(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateSkillEncryptionSpec(
+      grpc::ClientContext& context, Options options,
+      google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+          request) override;
+
   StatusOr<google::cloud::location::ListLocationsResponse> ListLocations(
       grpc::ClientContext& context, Options const& options,
       google::cloud::location::ListLocationsRequest const& request) override;

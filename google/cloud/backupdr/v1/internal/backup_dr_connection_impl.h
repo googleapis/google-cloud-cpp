@@ -448,6 +448,193 @@ class BackupDRConnectionImpl : public backupdr_v1::BackupDRConnection {
       google::cloud::backupdr::v1::ListBindingMatchingResourcesRequest request)
       override;
 
+  future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+  CreateRestoreTemplate(
+      google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> CreateRestoreTemplate(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+  CreateRestoreTemplate(
+      google::longrunning::Operation const& operation) override;
+
+  StatusOr<google::cloud::backupdr::v1::RestoreTemplate> GetRestoreTemplate(
+      google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request)
+      override;
+
+  StreamRange<google::cloud::backupdr::v1::RestoreTemplate>
+  ListRestoreTemplates(google::cloud::backupdr::v1::ListRestoreTemplatesRequest
+                           request) override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+  UpdateRestoreTemplate(
+      google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateRestoreTemplate(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+  UpdateRestoreTemplate(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreTemplate(
+      google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> DeleteRestoreTemplate(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreTemplate(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+  RunRestoreTemplate(
+      google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> RunRestoreTemplate(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+  RunRestoreTemplate(google::longrunning::Operation const& operation) override;
+
+  StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+  GetRestoreTemplateExecution(
+      google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+          request) override;
+
+  StreamRange<google::cloud::backupdr::v1::RestoreTemplateExecution>
+  ListRestoreTemplateExecutions(
+      google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest request)
+      override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+  TriggerRestoreCleanup(
+      google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> TriggerRestoreCleanup(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+  TriggerRestoreCleanup(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+  CreateRestoreVerificationPlan(
+      google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> CreateRestoreVerificationPlan(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+          request) override;
+
+  future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+  CreateRestoreVerificationPlan(
+      google::longrunning::Operation const& operation) override;
+
+  future<
+      StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+  CreateRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          CreateRestoreVerificationPlanAssociationRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation>
+  CreateRestoreVerificationPlanAssociation(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::
+          CreateRestoreVerificationPlanAssociationRequest const& request)
+      override;
+
+  future<
+      StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+  CreateRestoreVerificationPlanAssociation(
+      google::longrunning::Operation const& operation) override;
+
+  StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+  GetRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          GetRestoreVerificationPlanAssociationRequest const& request) override;
+
+  StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+  ListRestoreVerificationPlanAssociations(
+      google::cloud::backupdr::v1::
+          ListRestoreVerificationPlanAssociationsRequest request) override;
+
+  future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          DeleteRestoreVerificationPlanAssociationRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation>
+  DeleteRestoreVerificationPlanAssociation(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::
+          DeleteRestoreVerificationPlanAssociationRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreVerificationPlanAssociation(
+      google::longrunning::Operation const& operation) override;
+
+  future<
+      StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+  TriggerRestoreVerification(
+      google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> TriggerRestoreVerification(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+          request) override;
+
+  future<
+      StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+  TriggerRestoreVerification(
+      google::longrunning::Operation const& operation) override;
+
+  StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+  GetRestoreVerificationPlan(
+      google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+          request) override;
+
+  StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlan>
+  ListRestoreVerificationPlans(
+      google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest request)
+      override;
+
+  future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreVerificationPlan(
+      google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> DeleteRestoreVerificationPlan(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+          request) override;
+
+  future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreVerificationPlan(
+      google::longrunning::Operation const& operation) override;
+
   StreamRange<google::cloud::location::Location> ListLocations(
       google::cloud::location::ListLocationsRequest request) override;
 

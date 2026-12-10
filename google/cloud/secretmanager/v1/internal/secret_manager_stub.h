@@ -24,6 +24,7 @@
 #include "google/cloud/options.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
+#include "google/longrunning/operations.grpc.pb.h"
 #include <memory>
 #include <utility>
 
@@ -135,6 +136,18 @@ class SecretManagerServiceStub {
   virtual StatusOr<google::cloud::location::Location> GetLocation(
       grpc::ClientContext& context, Options const& options,
       google::cloud::location::GetLocationRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::ListOperationsResponse> ListOperations(
+      grpc::ClientContext& context, Options const& options,
+      google::longrunning::ListOperationsRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> GetOperation(
+      grpc::ClientContext& context, Options const& options,
+      google::longrunning::GetOperationRequest const& request) = 0;
+
+  virtual Status CancelOperation(
+      grpc::ClientContext& context, Options const& options,
+      google::longrunning::CancelOperationRequest const& request) = 0;
 };
 
 class DefaultSecretManagerServiceStub : public SecretManagerServiceStub {
@@ -143,9 +156,12 @@ class DefaultSecretManagerServiceStub : public SecretManagerServiceStub {
       std::unique_ptr<
           google::cloud::secretmanager::v1::SecretManagerService::StubInterface>
           grpc_stub,
+      std::unique_ptr<google::longrunning::Operations::StubInterface>
+          operations_stub,
       std::unique_ptr<google::cloud::location::Locations::StubInterface>
           locations_stub)
       : grpc_stub_(std::move(grpc_stub)),
+        operations_stub_(std::move(operations_stub)),
         locations_stub_(std::move(locations_stub)) {}
 
   StatusOr<google::cloud::secretmanager::v1::ListSecretsResponse> ListSecrets(
@@ -243,10 +259,24 @@ class DefaultSecretManagerServiceStub : public SecretManagerServiceStub {
       grpc::ClientContext& context, Options const& options,
       google::cloud::location::GetLocationRequest const& request) override;
 
+  StatusOr<google::longrunning::ListOperationsResponse> ListOperations(
+      grpc::ClientContext& context, Options const& options,
+      google::longrunning::ListOperationsRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> GetOperation(
+      grpc::ClientContext& context, Options const& options,
+      google::longrunning::GetOperationRequest const& request) override;
+
+  Status CancelOperation(
+      grpc::ClientContext& context, Options const& options,
+      google::longrunning::CancelOperationRequest const& request) override;
+
  private:
   std::unique_ptr<
       google::cloud::secretmanager::v1::SecretManagerService::StubInterface>
       grpc_stub_;
+  std::unique_ptr<google::longrunning::Operations::StubInterface>
+      operations_stub_;
   std::unique_ptr<google::cloud::location::Locations::StubInterface>
       locations_stub_;
 };

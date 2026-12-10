@@ -56,6 +56,13 @@ OracleDatabaseConnectionIdempotencyPolicy::CreateCloudExadataInfrastructure(
 }
 
 Idempotency
+OracleDatabaseConnectionIdempotencyPolicy::UpdateCloudExadataInfrastructure(
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
 OracleDatabaseConnectionIdempotencyPolicy::DeleteCloudExadataInfrastructure(
     google::cloud::oracledatabase::v1::
         DeleteCloudExadataInfrastructureRequest const&) {
@@ -84,13 +91,51 @@ Idempotency OracleDatabaseConnectionIdempotencyPolicy::CreateCloudVmCluster(
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::UpdateCloudVmCluster(
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency OracleDatabaseConnectionIdempotencyPolicy::DeleteCloudVmCluster(
     google::cloud::oracledatabase::v1::DeleteCloudVmClusterRequest const&) {
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::
+    EnableCloudVmClusterIdentityConnector(
+        google::cloud::oracledatabase::v1::
+            EnableCloudVmClusterIdentityConnectorRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::
+    DisableCloudVmClusterIdentityConnector(
+        google::cloud::oracledatabase::v1::
+            DisableCloudVmClusterIdentityConnectorRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::
+    EnableExadbVmClusterIdentityConnector(
+        google::cloud::oracledatabase::v1::
+            EnableExadbVmClusterIdentityConnectorRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::
+    DisableExadbVmClusterIdentityConnector(
+        google::cloud::oracledatabase::v1::
+            DisableExadbVmClusterIdentityConnectorRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency OracleDatabaseConnectionIdempotencyPolicy::ListEntitlements(
     google::cloud::oracledatabase::v1::ListEntitlementsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::ListFlexComponents(
+    google::cloud::oracledatabase::v1::ListFlexComponentsRequest) {  // NOLINT
   return Idempotency::kIdempotent;
 }
 
@@ -239,6 +284,11 @@ Idempotency OracleDatabaseConnectionIdempotencyPolicy::CreateOdbNetwork(
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::UpdateOdbNetwork(
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency OracleDatabaseConnectionIdempotencyPolicy::DeleteOdbNetwork(
     google::cloud::oracledatabase::v1::DeleteOdbNetworkRequest const&) {
   return Idempotency::kNonIdempotent;
@@ -259,6 +309,11 @@ Idempotency OracleDatabaseConnectionIdempotencyPolicy::CreateOdbSubnet(
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::UpdateOdbSubnet(
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency OracleDatabaseConnectionIdempotencyPolicy::DeleteOdbSubnet(
     google::cloud::oracledatabase::v1::DeleteOdbSubnetRequest const&) {
   return Idempotency::kNonIdempotent;
@@ -276,6 +331,11 @@ Idempotency OracleDatabaseConnectionIdempotencyPolicy::GetOdbDnsZone(
 
 Idempotency OracleDatabaseConnectionIdempotencyPolicy::CreateOdbDnsZone(
     google::cloud::oracledatabase::v1::CreateOdbDnsZoneRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::UpdateOdbDnsZone(
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&) {
   return Idempotency::kNonIdempotent;
 }
 
@@ -338,6 +398,13 @@ OracleDatabaseConnectionIdempotencyPolicy::CreateExascaleDbStorageVault(
 }
 
 Idempotency
+OracleDatabaseConnectionIdempotencyPolicy::UpdateExascaleDbStorageVault(
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
 OracleDatabaseConnectionIdempotencyPolicy::DeleteExascaleDbStorageVault(
     google::cloud::oracledatabase::v1::
         DeleteExascaleDbStorageVaultRequest const&) {
@@ -348,6 +415,13 @@ Idempotency
 OracleDatabaseConnectionIdempotencyPolicy::ListDbSystemInitialStorageSizes(
     google::cloud::oracledatabase::v1::
         ListDbSystemInitialStorageSizesRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency
+OracleDatabaseConnectionIdempotencyPolicy::ListDbSystemComputePerformances(
+    google::cloud::oracledatabase::v1::
+        ListDbSystemComputePerformancesRequest) {  // NOLINT
   return Idempotency::kIdempotent;
 }
 
@@ -387,6 +461,11 @@ Idempotency OracleDatabaseConnectionIdempotencyPolicy::CreateDbSystem(
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::UpdateDbSystem(
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency OracleDatabaseConnectionIdempotencyPolicy::DeleteDbSystem(
     google::cloud::oracledatabase::v1::DeleteDbSystemRequest const&) {
   return Idempotency::kNonIdempotent;
@@ -408,6 +487,13 @@ Idempotency
 OracleDatabaseConnectionIdempotencyPolicy::CreateGoldengateDeployment(
     google::cloud::oracledatabase::v1::
         CreateGoldengateDeploymentRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
+OracleDatabaseConnectionIdempotencyPolicy::UpdateGoldengateDeployment(
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateDeploymentRequest const&) {
   return Idempotency::kNonIdempotent;
 }
 
@@ -446,6 +532,13 @@ Idempotency
 OracleDatabaseConnectionIdempotencyPolicy::CreateGoldengateConnection(
     google::cloud::oracledatabase::v1::
         CreateGoldengateConnectionRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
+OracleDatabaseConnectionIdempotencyPolicy::UpdateGoldengateConnection(
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionRequest const&) {
   return Idempotency::kNonIdempotent;
 }
 
@@ -518,6 +611,13 @@ OracleDatabaseConnectionIdempotencyPolicy::CreateGoldengateConnectionAssignment(
 }
 
 Idempotency
+OracleDatabaseConnectionIdempotencyPolicy::UpdateGoldengateConnectionAssignment(
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
 OracleDatabaseConnectionIdempotencyPolicy::DeleteGoldengateConnectionAssignment(
     google::cloud::oracledatabase::v1::
         DeleteGoldengateConnectionAssignmentRequest const&) {
@@ -528,6 +628,42 @@ Idempotency
 OracleDatabaseConnectionIdempotencyPolicy::TestGoldengateConnectionAssignment(
     google::cloud::oracledatabase::v1::
         TestGoldengateConnectionAssignmentRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::ListDatabaseConnections(
+    google::cloud::oracledatabase::v1::
+        ListDatabaseConnectionsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::GetDatabaseConnection(
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::CreateDatabaseConnection(
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::UpdateDatabaseConnection(
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::DeleteDatabaseConnection(
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::TestDatabaseConnection(
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency OracleDatabaseConnectionIdempotencyPolicy::ExecuteSql(
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const&) {
   return Idempotency::kNonIdempotent;
 }
 

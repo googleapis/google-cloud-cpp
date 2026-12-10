@@ -44,6 +44,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "advisorynotifications"
     "agentidentity"
     "agentregistry"
+    "agentregistryendpoint"
     "aiplatform"
     "alloydb"
     "apigateway"
@@ -189,6 +190,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "tpu"
     "trace"
     "translate"
+    "universalledger"
     "vectorsearch"
     "video"
     "videointelligence"
@@ -351,6 +353,12 @@ macro (google_cloud_cpp_enable_deps)
     list(FILTER GOOGLE_CLOUD_CPP_ENABLE EXCLUDE REGEX "^__")
     list(FILTER GOOGLE_CLOUD_CPP_ENABLE EXCLUDE REGEX "^compute_")
 
+    if (agentregistry IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
+        list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub)
+    endif ()
+    if (agentregistryendpoint IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
+        list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub agentregistry)
+    endif ()
     if (asset IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
         list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 accesscontextmanager osconfig)
     endif ()

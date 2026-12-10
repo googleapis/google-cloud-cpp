@@ -15,6 +15,7 @@
 #ifndef _WIN32
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_universe_domain.h"
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/pkcs12.h>
@@ -27,7 +28,7 @@ namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
-    std::string const& source) {
+    std::string const& source, Options const& options) {
   OpenSSL_add_all_algorithms();
 
   PKCS12* p12_raw = [](std::string const& source) {
@@ -72,6 +73,9 @@ StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
   std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey(pkey_raw,
                                                            &EVP_PKEY_free);
   std::unique_ptr<X509, decltype(&X509_free)> cert(cert_raw, &X509_free);
+
+  Status ud_status = ValidateP12UniverseDomain(source, options);
+  if (!ud_status.ok()) return ud_status;
 
   if (pkey_raw == nullptr) {
     return internal::InvalidArgumentError(
