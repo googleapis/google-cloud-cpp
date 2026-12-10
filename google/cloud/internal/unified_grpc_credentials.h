@@ -23,6 +23,7 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <grpcpp/grpcpp.h>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -49,6 +50,33 @@ namespace internal {
  * intended for applications.
  */
 struct GrpcGoogleDefaultTlsOnlyOption {
+  using Type = bool;
+};
+
+/**
+ * Use `grpc::GoogleDefaultCredentials()` for `MakeComputeEngineCredentials()`.
+ *
+ * The authentication strategy for Compute Engine credentials creates TLS
+ * channels and attaches the metadata server's tokens to each RPC. DirectPath
+ * backends require ALTS, and the channel credentials from
+ * `grpc::GoogleDefaultCredentials()` negotiate it with them. With this option
+ * the strategy uses those channel credentials when
+ * `ComputeEngineGoogleDefaultFallbackReason()` returns `std::nullopt`:
+ *
+ * - neither `GOOGLE_APPLICATION_CREDENTIALS` nor the well-known gcloud
+ *   Application Default Credentials file can be loaded by gRPC, so gRPC's
+ *   lookup ends at the metadata server and the identity does not change,
+ * - `CARootsFilePathOption` is not set, because
+ *   `grpc::GoogleDefaultCredentials()` cannot use custom roots, and
+ * - `GrpcGoogleDefaultTlsOnlyOption` is not enabled, because it requires TLS.
+ *
+ * In any other case, or if gRPC cannot create the credentials, the strategy
+ * logs a warning with the reason and keeps the default TLS-only strategy.
+ *
+ * Libraries set this option for endpoints known to require ALTS; it is not
+ * intended for applications.
+ */
+struct GrpcComputeEngineUseGoogleDefaultOption {
   using Type = bool;
 };
 
@@ -140,6 +168,27 @@ StatusOr<std::string> ResolveAuthorizedUserAdcUniverseDomain(
     std::string const& contents, std::string_view source,
     Options const& cred_options, Options const& caller_options);
 
+/**
+ * Returns a diagnostic reason if @p options or the environment prevent Compute
+ * Engine credentials from using `grpc::GoogleDefaultCredentials()`, or
+ * `std::nullopt` if all guards pass.
+ *
+ * Checks the conditions listed for `GrpcComputeEngineUseGoogleDefaultOption`
+ * (assuming that option is enabled): `GrpcGoogleDefaultTlsOnlyOption`,
+ * `CARootsFilePathOption`, and whether gRPC's Google Default credentials may
+ * load an Application Default Credentials file from
+ * `GOOGLE_APPLICATION_CREDENTIALS` or the well-known gcloud location instead
+ * of the metadata server. The file check is conservative: it treats any
+ * non-empty `GOOGLE_APPLICATION_CREDENTIALS` value (even a missing path) and
+ * any inconclusive filesystem check as present, and does not open either
+ * file.
+ *
+ * Even when this returns `std::nullopt`, the authentication strategy still
+ * falls back to its default if gRPC cannot create the credentials.
+ */
+std::optional<std::string> ComputeEngineGoogleDefaultFallbackReason(
+    Options const& options);
+
 class GrpcAuthenticationStrategy {
  public:
   virtual ~GrpcAuthenticationStrategy() = default;
@@ -160,6 +209,28 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
 
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     std::shared_ptr<grpc::ChannelCredentials> const& credentials);
+
+/**
+ * Creates the authentication strategy for `MakeComputeEngineCredentials()`.
+ *
+ * Returns the default strategy, TLS channels with the metadata server's tokens
+ * attached to each RPC, unless `GrpcComputeEngineUseGoogleDefaultOption` is
+ * enabled in @p options. With the option, and if
+ * `ComputeEngineGoogleDefaultFallbackReason()` finds no reason against it, the
+ * strategy uses the channel credentials @p google_default_credentials_factory
+ * returns, or the default strategy if the factory returns null.
+ *
+ * `CreateAuthenticationStrategy()` passes `grpc::GoogleDefaultCredentials()`
+ * as the factory. What that function returns depends on the host, so the
+ * factory is a parameter and tests can supply each outcome. The factory must
+ * not be empty. It is called only if the option is enabled and no other
+ * condition rules its credentials out.
+ */
+std::shared_ptr<GrpcAuthenticationStrategy>
+MakeComputeEngineAuthenticationStrategy(
+    Options const& options,
+    std::function<std::shared_ptr<grpc::ChannelCredentials>()> const&
+        google_default_credentials_factory);
 
 std::optional<std::string> LoadCAInfo(Options const& opts);
 

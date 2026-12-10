@@ -25,6 +25,7 @@
 #include "google/cloud/internal/grpc_service_account_authentication.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/log.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
@@ -309,6 +310,47 @@ std::shared_ptr<GrpcAuthenticationStrategy> MakeTlsGoogleDefaultStrategy(
       GCP_ERROR_INFO()));
 }
 
+// Returns a diagnostic reason if gRPC's Google Default credentials may load
+// an Application Default Credentials file instead of using the metadata
+// server, or `std::nullopt` if no such file can be loaded.
+std::optional<std::string> AmbientGrpcAdcFileReason() {
+  // gRPC skips a `GOOGLE_APPLICATION_CREDENTIALS` file it cannot load. Treat
+  // any value as a file anyway, so the result does not depend on how gRPC
+  // validates the file.
+  if (!AdcFilePathFromEnvVarOrEmpty().empty()) {
+    return "GOOGLE_APPLICATION_CREDENTIALS is set";
+  }
+  std::string const path = AdcFilePathFromWellKnownPathOrEmpty();
+  if (path.empty()) return std::nullopt;
+  std::error_code ec;
+  file_status const gcloud_file_status = status(path, ec);
+  // A home directory that is not a directory, such as `HOME=/dev/null`, cannot
+  // hold the file. After any other error the file may still be there.
+  if (ec) {
+    if (ec == std::errc::not_a_directory) return std::nullopt;
+    return absl::StrCat(
+        "cannot inspect the well-known gcloud Application Default Credentials "
+        "path (",
+        ec.message(), ")");
+  }
+  // `status()` reports a path under a directory the process cannot search as
+  // `file_type::unknown`, which `exists()` counts as present.
+  if (gcloud_file_status.type() == file_type::unknown) {
+    return "cannot determine whether the well-known gcloud Application "
+           "Default Credentials file exists";
+  }
+  if (exists(gcloud_file_status)) {
+#ifdef _WIN32
+    return "the well-known gcloud Application Default Credentials file exists "
+           "under %APPDATA%/gcloud";
+#else
+    return "the well-known gcloud Application Default Credentials file exists "
+           "under $HOME/.config/gcloud";
+#endif
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 StatusOr<AdcLookup> LookupApplicationDefaultCredentials() {
@@ -427,6 +469,55 @@ StatusOr<std::string> ResolveAuthorizedUserAdcUniverseDomain(
   return ud;
 }
 
+std::optional<std::string> ComputeEngineGoogleDefaultFallbackReason(
+    Options const& options) {
+  if (options.get<GrpcGoogleDefaultTlsOnlyOption>()) {
+    return "GrpcGoogleDefaultTlsOnlyOption is enabled";
+  }
+  // Like `LoadCAInfo()`, treat any `CARootsFilePathOption` as a request for
+  // custom roots.
+  if (options.has<CARootsFilePathOption>()) {
+    return "CARootsFilePathOption is set";
+  }
+  // Check the filesystem last because it is the only guard that does I/O.
+  return AmbientGrpcAdcFileReason();
+}
+
+std::shared_ptr<GrpcAuthenticationStrategy>
+MakeComputeEngineAuthenticationStrategy(
+    Options const& options,
+    std::function<std::shared_ptr<grpc::ChannelCredentials>()> const&
+        google_default_credentials_factory) {
+  if (!options.get<GrpcComputeEngineUseGoogleDefaultOption>()) {
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  if (std::optional<std::string> const reason =
+          ComputeEngineGoogleDefaultFallbackReason(options)) {
+    GCP_LOG(WARNING) << "Compute Engine credentials cannot use "
+                        "grpc::GoogleDefaultCredentials() for ALTS; falling "
+                        "back to TLS-only: "
+                     << *reason;
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  // gRPC returns null when it finds no credentials, for example on a host
+  // without a metadata server. Keep the default strategy then: a channel
+  // created with null credentials fails every RPC.
+  std::shared_ptr<grpc::ChannelCredentials> credentials =
+      google_default_credentials_factory();
+  if (!credentials) {
+    GCP_LOG(WARNING)
+        << "Compute Engine credentials cannot use "
+           "grpc::GoogleDefaultCredentials() for ALTS; falling back to "
+           "TLS-only: grpc::GoogleDefaultCredentials() returned null";
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  GCP_LOG(INFO) << "Compute Engine credentials using "
+                   "grpc::GoogleDefaultCredentials() for ALTS-capable channel "
+                   "credentials";
+  return std::make_shared<GrpcChannelCredentialsAuthentication>(
+      std::move(credentials));
+}
+
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     google::cloud::CompletionQueue cq, Options const& options) {
   if (options.has<google::cloud::UnifiedCredentialsOption>()) {
@@ -518,7 +609,10 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
       result = std::make_unique<GrpcApiKeyAuthentication>(cfg.api_key());
     }
     void visit(ComputeEngineCredentialsConfig const&) override {
-      result = std::make_unique<GrpcComputeEngineAuthentication>(options);
+      // A lambda, not the function: some gRPC versions declare it with a
+      // defaulted parameter.
+      result = MakeComputeEngineAuthenticationStrategy(
+          options, [] { return grpc::GoogleDefaultCredentials(); });
     }
     void visit(AuthorizedUserConfig const&) override {
       result = std::make_unique<GrpcErrorCredentialsAuthentication>(

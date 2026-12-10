@@ -20,6 +20,7 @@
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/random.h"
+#include "google/cloud/log.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
@@ -64,14 +65,19 @@ using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ValidateMetadataFixture;
 using ::testing::AllOf;
+using ::testing::ByMove;
 using ::testing::Contains;
+using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::Field;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::IsNull;
+using ::testing::MockFunction;
 using ::testing::NotNull;
 using ::testing::Optional;
 using ::testing::Pair;
+using ::testing::Return;
 using ::testing::StartsWith;
 
 TEST(UnifiedGrpcCredentialsTest, GrpcCredentialOption) {
@@ -1678,6 +1684,565 @@ TEST(UnifiedGrpcCredentialsTest,
     grpc::ClientContext context;
     EXPECT_THAT(auth->ConfigureContext(context), IsOk());
   }
+}
+
+// An empty directory that `HOME` and `APPDATA` name while the object is alive:
+// a home directory without the gcloud file. Create it after `AdcEnvironment`,
+// which points both variables at a directory that does not exist.
+class ScopedEmptyHome {
+ public:
+  ScopedEmptyHome()
+      : path_(CreateRandomFileName()),
+        home_env_("HOME", path_),
+        appdata_env_("APPDATA", path_) {
+    EXPECT_EQ(MakeDir(path_), 0) << "path=" << path_;
+  }
+  ~ScopedEmptyHome() { (void)RemoveDir(path_); }
+
+  ScopedEmptyHome(ScopedEmptyHome const&) = delete;
+  ScopedEmptyHome& operator=(ScopedEmptyHome const&) = delete;
+
+  std::string const& path() const { return path_; }
+
+ private:
+  std::string path_;
+  ScopedEnvironment home_env_;
+  ScopedEnvironment appdata_env_;
+};
+
+/// @test Verify any `GOOGLE_APPLICATION_CREDENTIALS` value blocks delegation,
+/// even a path that does not exist. gRPC would skip such a file, but the check
+/// must not depend on how gRPC validates it.
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonEnvVarMissingFile) {
+  AdcEnvironment adc(CreateRandomFileName());
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Optional(HasSubstr("GOOGLE_APPLICATION_CREDENTIALS is set")));
+}
+
+/// @test Verify an empty `GOOGLE_APPLICATION_CREDENTIALS` is treated as unset,
+/// as gRPC does. The home directory does not exist, so there is no gcloud file
+/// either.
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonEmptyEnvVar) {
+  AdcEnvironment adc("");
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Eq(std::nullopt));
+}
+
+/// @test Verify there is no file to find when the environment names no home
+/// directory, which is where gRPC looks for the gcloud file.
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonNoHome) {
+  AdcEnvironment adc(std::nullopt);
+  ScopedEnvironment home("HOME", std::nullopt);
+  ScopedEnvironment appdata("APPDATA", std::nullopt);
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Eq(std::nullopt));
+}
+
+/// @test Verify a home directory without the gcloud file reports no fallback
+/// reason.
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonNoGcloudFile) {
+  AdcEnvironment adc(std::nullopt);
+  ScopedEmptyHome home;
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Eq(std::nullopt));
+}
+
+/// @test Verify the gcloud file in the home directory is reported.
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonGcloudFileInHome) {
+  AdcEnvironment adc(std::nullopt);
+  ScopedGcloudAdcFile const gcloud(kAuthorizedUserContents);
+  EXPECT_THAT(
+      ComputeEngineGoogleDefaultFallbackReason(Options{}),
+      Optional(HasSubstr(
+          "well-known gcloud Application Default Credentials file exists")));
+}
+
+// The next three tests depend on POSIX error codes, permissions and path
+// limits.
+#ifndef _WIN32
+
+/// @test Verify a home directory that is not a directory, as with
+/// `HOME=/dev/null` in some containers, reports no fallback reason: nothing can
+/// exist below it.
+TEST(UnifiedGrpcCredentialsTest,
+     ComputeEngineFallbackReasonHomeIsNotADirectory) {
+  std::string const filename = WriteTempFile("not a directory");
+  AdcEnvironment adc(std::nullopt);
+  ScopedEnvironment home("HOME", filename);
+  std::optional<std::string> const reason =
+      ComputeEngineGoogleDefaultFallbackReason(Options{});
+  (void)std::remove(filename.c_str());
+  EXPECT_THAT(reason, Eq(std::nullopt));
+}
+
+/// @test Verify the check assumes the gcloud file is there when it cannot look
+/// inside the home directory, for example when a service runs with the home
+/// directory of another user.
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonUnsearchableHome) {
+  if (::geteuid() == 0) GTEST_SKIP() << "root can search any directory";
+  AdcEnvironment adc(std::nullopt);
+  ScopedEmptyHome home;
+  ASSERT_EQ(0, ::chmod(home.path().c_str(), 0));
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Optional(HasSubstr(
+                  "cannot determine whether the well-known gcloud Application "
+                  "Default Credentials file exists")));
+}
+
+/// @test Verify the check assumes the gcloud file is there when querying it
+/// fails for a reason other than a missing path. The home directory is longer
+/// than any path the system accepts.
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineFallbackReasonStatusError) {
+  std::string const home_dir =
+      PathAppend(::testing::TempDir(), std::string(8192, 'a'));
+  AdcEnvironment adc(std::nullopt);
+  ScopedEnvironment home("HOME", home_dir);
+  EXPECT_THAT(ComputeEngineGoogleDefaultFallbackReason(Options{}),
+              Optional(HasSubstr("cannot inspect the well-known gcloud "
+                                 "Application Default Credentials path")));
+}
+
+#endif  // _WIN32
+
+Options ComputeEngineUseGoogleDefaultOptions() {
+  return Options{}.set<GrpcComputeEngineUseGoogleDefaultOption>(true);
+}
+
+struct ComputeEngineFallbackReasonTestCase {
+  std::string test_name;
+  Options options;
+  std::optional<std::string> expected_reason;
+};
+
+class UnifiedGrpcCredentialsComputeEngineOptionsTest
+    : public ::testing::TestWithParam<ComputeEngineFallbackReasonTestCase> {};
+
+/// @test Verify the option guards of
+/// `ComputeEngineGoogleDefaultFallbackReason()`. With no credentials file in
+/// the environment it returns `std::nullopt` unless `CARootsFilePathOption` is
+/// set, which gRPC's credentials cannot honor (an empty path counts, as it
+/// does for `LoadCAInfo()`), or `GrpcGoogleDefaultTlsOnlyOption` is enabled.
+/// This does not depend on gRPC or on the host, so every option guard is
+/// verified on every platform.
+TEST_P(UnifiedGrpcCredentialsComputeEngineOptionsTest,
+       ComputeEngineGoogleDefaultFallbackReason) {
+  AdcEnvironment adc(std::nullopt);
+  std::optional<std::string> const reason =
+      ComputeEngineGoogleDefaultFallbackReason(GetParam().options);
+  if (GetParam().expected_reason) {
+    EXPECT_THAT(reason, Optional(HasSubstr(*GetParam().expected_reason)));
+  } else {
+    EXPECT_THAT(reason, Eq(std::nullopt));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    UnifiedGrpcCredentialsTest, UnifiedGrpcCredentialsComputeEngineOptionsTest,
+    ::testing::Values(
+        ComputeEngineFallbackReasonTestCase{"Clean", Options{}, std::nullopt},
+        ComputeEngineFallbackReasonTestCase{
+            "CARootsFilePath",
+            Options{}.set<CARootsFilePathOption>("test-only-roots.pem"),
+            "CARootsFilePathOption is set"},
+        ComputeEngineFallbackReasonTestCase{
+            "EmptyCARootsFilePath", Options{}.set<CARootsFilePathOption>(""),
+            "CARootsFilePathOption is set"},
+        ComputeEngineFallbackReasonTestCase{
+            "GoogleDefaultTlsOnly",
+            Options{}.set<GrpcGoogleDefaultTlsOnlyOption>(true),
+            "GrpcGoogleDefaultTlsOnlyOption is enabled"},
+        ComputeEngineFallbackReasonTestCase{
+            "GoogleDefaultTlsOnlyFalse",
+            Options{}.set<GrpcGoogleDefaultTlsOnlyOption>(false),
+            std::nullopt}),
+    [](::testing::TestParamInfo<ComputeEngineFallbackReasonTestCase> const&
+           info) { return info.param.test_name; });
+
+// Captures log records with their severity, unlike `testing_util::ScopedLog`
+// which retains only the message text.
+class ScopedLogRecords {
+ public:
+  ScopedLogRecords()
+      : backend_(std::make_shared<Backend>()),
+        id_(LogSink::Instance().AddBackend(backend_)) {}
+  ~ScopedLogRecords() { LogSink::Instance().RemoveBackend(id_); }
+
+  std::vector<LogRecord> ExtractRecords() { return backend_->ExtractRecords(); }
+
+ private:
+  class Backend : public LogBackend {
+   public:
+    std::vector<LogRecord> ExtractRecords() {
+      std::scoped_lock<std::mutex> lk(mu_);
+      std::vector<LogRecord> result;
+      result.swap(records_);
+      return result;
+    }
+
+    void Process(LogRecord const& lr) override {
+      std::scoped_lock<std::mutex> lk(mu_);
+      records_.push_back(lr);
+    }
+
+    void ProcessWithOwnership(LogRecord lr) override {
+      std::scoped_lock<std::mutex> lk(mu_);
+      records_.push_back(std::move(lr));
+    }
+
+   private:
+    std::mutex mu_;
+    std::vector<LogRecord> records_;
+  };
+
+  std::shared_ptr<Backend> backend_;
+  LogSink::BackendId id_;
+};
+
+/// @test Verify Compute Engine credentials attach the metadata server's
+/// credentials to each RPC by default and emit no diagnostic log when the
+/// opt-in option is unset or explicitly false. The environment has no
+/// credentials file, so only the disabled option keeps
+/// `grpc::GoogleDefaultCredentials()` out of the strategy.
+TEST(UnifiedGrpcCredentialsTest, WithComputeEngineCredentials) {
+  AdcEnvironment adc(std::nullopt);
+  CompletionQueue cq;
+  {
+    ScopedLogRecords log;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
+                                     Options{});
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+    EXPECT_THAT(log.ExtractRecords(), IsEmpty());
+  }
+  {
+    ScopedLogRecords log;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(), cq,
+            Options{}.set<GrpcComputeEngineUseGoogleDefaultOption>(false));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+    EXPECT_THAT(log.ExtractRecords(), IsEmpty());
+  }
+}
+
+/// @test Verify the factory `CreateAuthenticationStrategy()` passes for
+/// Compute Engine credentials agrees with `grpc::GoogleDefaultCredentials()`
+/// on this host: the strategy uses channel credentials exactly when a direct
+/// call returns some. Only gRPC can produce those credentials, so this test
+/// alone depends on what gRPC returns here. On a host where gRPC returns none
+/// it cannot tell that factory from one that always returns null. The
+/// `MakeComputeEngineAuthenticationStrategy*` tests below cover each outcome
+/// on every host with a factory the test controls.
+TEST(UnifiedGrpcCredentialsTest, WithComputeEngineCredentialsUseGoogleDefault) {
+  AdcEnvironment adc(std::nullopt);
+  bool const grpc_has_credentials = grpc::GoogleDefaultCredentials() != nullptr;
+  CompletionQueue cq;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
+                                   ComputeEngineUseGoogleDefaultOptions());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_EQ(auth->RequiresConfigureContext(), !grpc_has_credentials);
+}
+
+using MockGoogleDefaultCredentialsFactory =
+    MockFunction<std::shared_ptr<grpc::ChannelCredentials>()>;
+
+/// @test Verify `GrpcComputeEngineUseGoogleDefaultOption` selects the channel
+/// credentials the factory returns when no credentials file can change their
+/// identity, and logs that at `INFO`. Insecure credentials stand in for those
+/// of `grpc::GoogleDefaultCredentials()`: the strategy only hands them to gRPC
+/// when it creates a channel. The factory gives up its only reference, so the
+/// credentials outlive the call only if the strategy keeps them.
+TEST(UnifiedGrpcCredentialsTest,
+     MakeComputeEngineAuthenticationStrategyUsesGoogleDefault) {
+  AdcEnvironment adc(std::nullopt);
+  std::shared_ptr<grpc::ChannelCredentials> credentials =
+      grpc::InsecureChannelCredentials();
+  std::weak_ptr<grpc::ChannelCredentials> const factory_credentials =
+      credentials;
+  MockGoogleDefaultCredentialsFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce(Return(ByMove(std::move(credentials))));
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      MakeComputeEngineAuthenticationStrategy(
+          ComputeEngineUseGoogleDefaultOptions(), factory.AsStdFunction());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_FALSE(factory_credentials.expired());
+  EXPECT_FALSE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), IsNull());
+  EXPECT_THAT(
+      log.ExtractRecords(),
+      ElementsAre(AllOf(Field(&LogRecord::severity, Severity::GCP_LS_INFO),
+                        Field(&LogRecord::message,
+                              HasSubstr("Compute Engine credentials using "
+                                        "grpc::GoogleDefaultCredentials()")))));
+}
+
+/// @test Verify the strategy keeps the default for Compute Engine credentials
+/// and logs a warning when the factory returns null, as
+/// `grpc::GoogleDefaultCredentials()` does on a host where gRPC finds no
+/// metadata server.
+TEST(UnifiedGrpcCredentialsTest,
+     MakeComputeEngineAuthenticationStrategyNullGoogleDefault) {
+  AdcEnvironment adc(std::nullopt);
+  MockGoogleDefaultCredentialsFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce(Return(nullptr));
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      MakeComputeEngineAuthenticationStrategy(
+          ComputeEngineUseGoogleDefaultOptions(), factory.AsStdFunction());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), NotNull());
+  EXPECT_THAT(
+      log.ExtractRecords(),
+      ElementsAre(AllOf(
+          Field(&LogRecord::severity, Severity::GCP_LS_WARNING),
+          Field(&LogRecord::message,
+                AllOf(HasSubstr("falling back to TLS-only"),
+                      HasSubstr("grpc::GoogleDefaultCredentials() returned "
+                                "null"))))));
+}
+
+struct ComputeEngineOptionDisabledTestCase {
+  std::string test_name;
+  Options options;
+};
+
+class UnifiedGrpcCredentialsComputeEngineFactoryTest
+    : public ::testing::TestWithParam<ComputeEngineOptionDisabledTestCase> {};
+
+/// @test Verify the factory is not called while the option is disabled.
+/// `grpc::GoogleDefaultCredentials()` reads credentials files and may wait for
+/// the metadata server, a cost clients that keep the default strategy must not
+/// pay.
+TEST_P(UnifiedGrpcCredentialsComputeEngineFactoryTest,
+       KeepsDefaultStrategyWithoutCallingFactory) {
+  AdcEnvironment adc(std::nullopt);
+  MockGoogleDefaultCredentialsFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      MakeComputeEngineAuthenticationStrategy(GetParam().options,
+                                              factory.AsStdFunction());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    UnifiedGrpcCredentialsTest, UnifiedGrpcCredentialsComputeEngineFactoryTest,
+    ::testing::Values(
+        ComputeEngineOptionDisabledTestCase{"OptionUnset", Options{}},
+        ComputeEngineOptionDisabledTestCase{
+            "OptionFalse",
+            Options{}.set<GrpcComputeEngineUseGoogleDefaultOption>(false)}),
+    [](::testing::TestParamInfo<ComputeEngineOptionDisabledTestCase> const&
+           info) { return info.param.test_name; });
+
+/// @test Verify the strategy keeps the default for Compute Engine credentials
+/// and logs a warning naming `GOOGLE_APPLICATION_CREDENTIALS` when that
+/// variable is set. The credentials file is one gRPC accepts on any host, so
+/// `grpc::GoogleDefaultCredentials()` would return credentials for the
+/// identity in that file if the strategy called it.
+TEST(UnifiedGrpcCredentialsTest,
+     WithComputeEngineCredentialsUseGoogleDefaultAdcFile) {
+  std::string const filename = WriteTempFile(kAuthorizedUserContents);
+  AdcEnvironment adc(filename);
+  CompletionQueue cq;
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
+                                   ComputeEngineUseGoogleDefaultOptions());
+  (void)std::remove(filename.c_str());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), NotNull());
+  EXPECT_THAT(
+      log.ExtractRecords(),
+      ElementsAre(AllOf(
+          Field(&LogRecord::severity, Severity::GCP_LS_WARNING),
+          Field(&LogRecord::message,
+                AllOf(HasSubstr("falling back to TLS-only"),
+                      HasSubstr("GOOGLE_APPLICATION_CREDENTIALS is set"))))));
+}
+
+/// @test Verify the strategy keeps the default for Compute Engine credentials
+/// and logs a warning naming the well-known gcloud location when that file
+/// exists.
+TEST(UnifiedGrpcCredentialsTest,
+     WithComputeEngineCredentialsUseGoogleDefaultGcloudAdcFile) {
+  AdcEnvironment adc(std::nullopt);
+  ScopedGcloudAdcFile const gcloud(kAuthorizedUserContents);
+  CompletionQueue cq;
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
+                                   ComputeEngineUseGoogleDefaultOptions());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), NotNull());
+  EXPECT_THAT(log.ExtractRecords(),
+              ElementsAre(AllOf(
+                  Field(&LogRecord::severity, Severity::GCP_LS_WARNING),
+                  Field(&LogRecord::message,
+                        AllOf(HasSubstr("falling back to TLS-only"),
+                              HasSubstr("well-known gcloud Application Default "
+                                        "Credentials file exists"))))));
+}
+
+struct ComputeEngineFallbackLogTestCase {
+  std::string test_name;
+  Options options;
+  std::string expected_reason;
+};
+
+class UnifiedGrpcCredentialsComputeEngineFallbackLogTest
+    : public ::testing::TestWithParam<ComputeEngineFallbackLogTestCase> {};
+
+/// @test Verify each option-level guard keeps Compute Engine credentials on
+/// the TLS-only strategy, logs a warning naming the blocking option, and does
+/// not call the factory.
+TEST_P(UnifiedGrpcCredentialsComputeEngineFallbackLogTest,
+       LogsWarningWhenOptionGuardBlocksGoogleDefault) {
+  AdcEnvironment adc(std::nullopt);
+  MockGoogleDefaultCredentialsFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      MakeComputeEngineAuthenticationStrategy(GetParam().options,
+                                              factory.AsStdFunction());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), NotNull());
+  EXPECT_THAT(
+      log.ExtractRecords(),
+      ElementsAre(AllOf(Field(&LogRecord::severity, Severity::GCP_LS_WARNING),
+                        Field(&LogRecord::message,
+                              AllOf(HasSubstr("falling back to TLS-only"),
+                                    HasSubstr(GetParam().expected_reason))))));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    UnifiedGrpcCredentialsTest,
+    UnifiedGrpcCredentialsComputeEngineFallbackLogTest,
+    ::testing::Values(
+        ComputeEngineFallbackLogTestCase{
+            "CARootsFilePath",
+            ComputeEngineUseGoogleDefaultOptions().set<CARootsFilePathOption>(
+                "test-only-roots.pem"),
+            "CARootsFilePathOption is set"},
+        ComputeEngineFallbackLogTestCase{"EmptyCARootsFilePath",
+                                         ComputeEngineUseGoogleDefaultOptions()
+                                             .set<CARootsFilePathOption>(""),
+                                         "CARootsFilePathOption is set"},
+        ComputeEngineFallbackLogTestCase{
+            "GoogleDefaultTlsOnly",
+            ComputeEngineUseGoogleDefaultOptions()
+                .set<GrpcGoogleDefaultTlsOnlyOption>(true),
+            "GrpcGoogleDefaultTlsOnlyOption is enabled"}),
+    [](::testing::TestParamInfo<ComputeEngineFallbackLogTestCase> const& info) {
+      return info.param.test_name;
+    });
+
+#ifndef _WIN32
+
+/// @test Verify an unsearchable home directory keeps Compute Engine
+/// credentials on TLS-only and logs a warning explaining that the well-known
+/// gcloud file could not be checked.
+TEST(UnifiedGrpcCredentialsTest,
+     WithComputeEngineCredentialsUseGoogleDefaultUnsearchableHome) {
+  if (::geteuid() == 0) GTEST_SKIP() << "root can search any directory";
+  AdcEnvironment adc(std::nullopt);
+  ScopedEmptyHome home;
+  ASSERT_EQ(0, ::chmod(home.path().c_str(), 0));
+  CompletionQueue cq;
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
+                                   ComputeEngineUseGoogleDefaultOptions());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), NotNull());
+  EXPECT_THAT(
+      log.ExtractRecords(),
+      ElementsAre(AllOf(
+          Field(&LogRecord::severity, Severity::GCP_LS_WARNING),
+          Field(&LogRecord::message,
+                AllOf(HasSubstr("falling back to TLS-only"),
+                      HasSubstr("cannot determine whether the well-known "
+                                "gcloud Application Default Credentials file "
+                                "exists"))))));
+}
+
+/// @test Verify an unexpected `status()` error keeps Compute Engine
+/// credentials on TLS-only and logs a warning explaining that the well-known
+/// gcloud path could not be inspected.
+TEST(UnifiedGrpcCredentialsTest,
+     WithComputeEngineCredentialsUseGoogleDefaultStatusError) {
+  std::string const home_dir =
+      PathAppend(::testing::TempDir(), std::string(8192, 'a'));
+  AdcEnvironment adc(std::nullopt);
+  ScopedEnvironment home("HOME", home_dir);
+  CompletionQueue cq;
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
+                                   ComputeEngineUseGoogleDefaultOptions());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), NotNull());
+  EXPECT_THAT(
+      log.ExtractRecords(),
+      ElementsAre(AllOf(
+          Field(&LogRecord::severity, Severity::GCP_LS_WARNING),
+          Field(&LogRecord::message,
+                AllOf(HasSubstr("falling back to TLS-only"),
+                      HasSubstr("cannot inspect the well-known gcloud "
+                                "Application Default Credentials path"))))));
+}
+
+#endif  // _WIN32
+
+/// @test Verify the option only affects Compute Engine credentials: another
+/// credential type keeps its per-call strategy and emits no diagnostic log.
+TEST(UnifiedGrpcCredentialsTest,
+     WithAccessTokenCredentialsIgnoresComputeEngineUseGoogleDefaultOption) {
+  AdcEnvironment adc(std::nullopt);
+  CompletionQueue cq;
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(
+          *MakeAccessTokenCredentials(
+              "test-token",
+              std::chrono::system_clock::now() + std::chrono::minutes(15)),
+          cq, ComputeEngineUseGoogleDefaultOptions());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  EXPECT_THAT(context.credentials(), NotNull());
+  EXPECT_THAT(log.ExtractRecords(), IsEmpty());
 }
 
 }  // namespace

@@ -18,6 +18,7 @@
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/testing_util/mock_minimal_iam_credentials_stub.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/scoped_environment.h"
@@ -377,6 +378,22 @@ TEST(MakeMinimalIamCredentialsOptions, WithUniverseDomainEnvVar) {
   Options const o = MakeMinimalIamCredentialsOptions(
       Options{}.set<EndpointOption>("storage.googleapis.com."));
   EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.env-ud.net"));
+}
+
+/// @test Verify the options for the IAM Credentials channel drop
+/// `GrpcComputeEngineUseGoogleDefaultOption`, which a service sets for its own
+/// endpoint, and keep the other credential settings of the service.
+TEST(MakeMinimalIamCredentialsOptions, UnsetsComputeEngineUseGoogleDefault) {
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  Options const o = MakeMinimalIamCredentialsOptions(
+      Options{}
+          .set<EndpointOption>("google-c2p:///storage.googleapis.com")
+          .set<GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<GrpcGoogleDefaultTlsOnlyOption>(true));
+  EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.googleapis.com"));
+  EXPECT_FALSE(o.has<GrpcComputeEngineUseGoogleDefaultOption>());
+  EXPECT_TRUE(o.get<GrpcGoogleDefaultTlsOnlyOption>());
 }
 
 }  // namespace
