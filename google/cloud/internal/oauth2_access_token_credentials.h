@@ -32,13 +32,13 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * A `Credentials` type representing Bearer Token OAuth 2.0 credentials.
  *
  * Because raw access tokens do not carry universe domain metadata, the
- * universe domain is resolved at construction time using the following
- * precedence:
- * 1. A non-empty `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable.
- * 2. `internal::UniverseDomainOption` in the `Options` passed to the
- *    constructor (an empty value causes `universe_domain()` to return
- *    `StatusCode::kInvalidArgument`).
- * 3. The Google Default Universe (`"googleapis.com"`).
+ * universe domain is determined from `internal::UniverseDomainOption` in the
+ * `Options` passed to the constructor (an empty value causes
+ * `universe_domain()` to return `StatusCode::kInvalidArgument`), defaulting to
+ * the Google Default Universe (`"googleapis.com"`). Callers creating access
+ * token credentials via `MakeAccessTokenCredentials()` capture
+ * `GOOGLE_CLOUD_UNIVERSE_DOMAIN` into `AccessTokenConfig::options()` at
+ * creation time.
  */
 class AccessTokenCredentials : public oauth2_internal::Credentials {
  public:
@@ -49,7 +49,7 @@ class AccessTokenCredentials : public oauth2_internal::Credentials {
   StatusOr<AccessToken> GetToken(
       std::chrono::system_clock::time_point tp) override;
 
-  /// Returns the universe domain resolved when these credentials were created.
+  /// Returns the universe domain configured for these credentials.
   StatusOr<std::string> universe_domain() const override;
   StatusOr<std::string> universe_domain(Options const& options) const override;
 

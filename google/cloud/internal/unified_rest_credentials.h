@@ -36,14 +36,19 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
 
 /**
  * Maps a GUAC `google::cloud::Credentials` type to its corresponding OAuth 2.0
- * `google::cloud::oauth2_internal::Credentials` type, using @p options as a
- * fallback source of `internal::UniverseDomainOption` when unset on
- * @p credentials.
+ * `google::cloud::oauth2_internal::Credentials` type, resolving
+ * `internal::UniverseDomainOption` consistently with @p options and
+ * `GOOGLE_CLOUD_UNIVERSE_DOMAIN`.
  *
- * Only `GoogleDefaultCredentialsConfig`, `ServiceAccountConfig`, and
- * `ImpersonateServiceAccountConfig` inherit caller `UniverseDomainOption`;
- * `AccessTokenConfig` intentionally does not because raw access tokens define
- * their own universe domain.
+ * `GoogleDefaultCredentialsConfig`, `ImpersonateServiceAccountConfig`,
+ * `ServiceAccountConfig`, `ExternalAccountConfig`,
+ * `ComputeEngineCredentialsConfig`, and `AuthorizedUserConfig` merge and
+ * validate `UniverseDomainOption` via
+ * `internal::ResolveExplicitConfiguredUniverseDomain()`, failing closed with
+ * `ErrorCredentials` when options are empty or disagree. `AccessTokenConfig`
+ * defines its own universe domain at creation time and does not inherit caller
+ * `UniverseDomainOption`, but still fails closed when its universe domain
+ * disagrees with an explicitly configured universe domain.
  */
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials, Options const& options);
