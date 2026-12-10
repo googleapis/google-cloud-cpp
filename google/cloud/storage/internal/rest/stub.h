@@ -48,6 +48,7 @@ class RestStub : public storage_internal::GenericStub {
 
   static Options ResolveStorageAuthority(Options const& options);
   static Options ResolveIamAuthority(Options const& options);
+  static Options MakeIamRestClientOptions(Options const& options);
 
   RestStub(RestStub const& rhs) = delete;
   RestStub(RestStub&& rhs) = delete;

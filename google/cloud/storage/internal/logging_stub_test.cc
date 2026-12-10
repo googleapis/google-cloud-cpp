@@ -17,11 +17,14 @@
 #include "google/cloud/storage/internal/bucket_metadata_parser.h"
 #include "google/cloud/storage/internal/generic_stub_factory.h"
 #include "google/cloud/storage/internal/object_metadata_parser.h"
+#include "google/cloud/storage/internal/sign_blob_requests.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_generic_stub.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/log.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <memory>
 #include <string>
@@ -38,6 +41,7 @@ namespace {
 
 using ::google::cloud::storage::testing::MockGenericStub;
 using ::google::cloud::storage::testing::canonical_errors::TransientError;
+using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::testing::HasSubstr;
 using ::testing::Not;
@@ -290,6 +294,40 @@ TEST_F(LoggingStubTest, ReadObjectSuccessLogsOnlyTheRequest) {
   rest_internal::RestContext context;
   client.ReadObject(context, Options{},
                     ReadObjectRangeRequest("my-bucket", "my-object"));
+}
+
+TEST_F(LoggingStubTest, SignBlob) {
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, SignBlob)
+      .WillOnce(Return(
+          make_status_or(SignBlobResponse{"test-key-id", "test-signed-blob"})));
+
+  EXPECT_CALL(*log_backend_, ProcessWithOwnership)
+      .WillOnce([](LogRecord const& lr) {
+        EXPECT_THAT(lr.message, HasSubstr(" << "));
+        EXPECT_THAT(lr.message, HasSubstr("SignBlobRequest={"));
+        EXPECT_THAT(lr.message, HasSubstr("service_account=test-sa"));
+        EXPECT_THAT(lr.message, HasSubstr("base64_encoded_blob=[censored]"));
+        EXPECT_THAT(lr.message, HasSubstr("delegates=delegate-1, delegate-2"));
+        EXPECT_THAT(lr.message, Not(HasSubstr("blob-to-sign")));
+      })
+      .WillOnce([](LogRecord const& lr) {
+        EXPECT_THAT(lr.message, HasSubstr(" >> "));
+        EXPECT_THAT(lr.message, HasSubstr("payload={"));
+        EXPECT_THAT(lr.message, HasSubstr("SignBlobResponse={"));
+        EXPECT_THAT(lr.message, HasSubstr("key_id=test-key-id"));
+        EXPECT_THAT(lr.message, HasSubstr("signed_blob=[censored]"));
+        EXPECT_THAT(lr.message, Not(HasSubstr("test-signed-blob")));
+      });
+
+  LoggingStub client(std::move(mock));
+  rest_internal::RestContext context;
+  StatusOr<SignBlobResponse> const response = client.SignBlob(
+      context, Options{},
+      SignBlobRequest("test-sa", "blob-to-sign", {"delegate-1", "delegate-2"}));
+  ASSERT_THAT(response, IsOk());
+  EXPECT_EQ(response->key_id, "test-key-id");
+  EXPECT_EQ(response->signed_blob, "test-signed-blob");
 }
 
 class LoggingStubComponentTest
