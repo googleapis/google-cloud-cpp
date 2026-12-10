@@ -26,23 +26,42 @@ namespace cloud {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 
-void CheckExpectedOptionsImpl(std::set<std::type_index> const& expected,
-                              Options const& opts, char const* const caller) {
-  for (auto const& p : opts.m_) {
-    if (!Contains(expected, p.first)) {
-      GCP_LOG(WARNING) << caller << ": Unexpected option (mangled name): "
-                       << p.first.name();
+void OptionsInternals::CheckExpectedOptionsImpl(
+    std::set<std::type_index> const& expected, Options const& opts,
+    char const* const caller) {
+  for (auto const& [type, value] : opts.m_) {
+    (void)value;
+    if (!Contains(expected, type)) {
+      GCP_LOG(WARNING) << caller
+                       << ": Unexpected option (mangled name): " << type.name();
     }
   }
 }
 
-bool IsEmpty(Options const& options) { return options.m_.empty(); }
+bool OptionsInternals::IsEmpty(Options const& options) {
+  return options.m_.empty();
+}
 
-Options MergeOptions(Options preferred, Options alternatives) {
+Options OptionsInternals::MergeOptions(Options preferred,
+                                       Options alternatives) {
   if (preferred.m_.empty()) return alternatives;
   preferred.m_.insert(std::make_move_iterator(alternatives.m_.begin()),
                       std::make_move_iterator(alternatives.m_.end()));
   return preferred;
+}
+
+void CheckExpectedOptionsImpl(std::set<std::type_index> const& expected,
+                              Options const& opts, char const* const caller) {
+  OptionsInternals::CheckExpectedOptionsImpl(expected, opts, caller);
+}
+
+bool IsEmpty(Options const& options) {
+  return OptionsInternals::IsEmpty(options);
+}
+
+Options MergeOptions(Options preferred, Options alternatives) {
+  return OptionsInternals::MergeOptions(std::move(preferred),
+                                        std::move(alternatives));
 }
 
 namespace {
