@@ -1026,7 +1026,9 @@ TEST_F(GoogleCredentialsTest, LoadP12CredentialsSucceedsInGdu) {
   ASSERT_THAT(creds, IsOk());
   EXPECT_THAT(creds->get(),
               WhenDynamicCastTo<ServiceAccountCredentials*>(NotNull()));
-  EXPECT_THAT((*creds)->universe_domain(), StatusIs(StatusCode::kNotFound));
+  EXPECT_THAT((*creds)->universe_domain(), IsOkAndHolds("googleapis.com"));
+  EXPECT_THAT((*creds)->universe_domain(Options{}),
+              IsOkAndHolds("googleapis.com"));
 }
 
 TEST_F(GoogleCredentialsTest,

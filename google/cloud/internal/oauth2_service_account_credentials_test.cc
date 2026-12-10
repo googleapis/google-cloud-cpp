@@ -65,6 +65,7 @@ using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::MatcherCast;
 using ::testing::Not;
+using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::Property;
 using ::testing::Return;
@@ -1347,7 +1348,49 @@ TEST(ServiceAccountCredentialsTest, ParseP12FileSucceedsInGdu) {
     EXPECT_THAT(info->private_key_id, Eq(P12PrivateKeyIdMarker()));
     EXPECT_THAT(info->token_uri, Eq(GoogleOAuthRefreshEndpoint()));
     EXPECT_FALSE(info->enable_self_signed_jwt);
-    EXPECT_FALSE(info->universe_domain.has_value());
+    EXPECT_THAT(info->universe_domain,
+                Optional(Eq(GoogleDefaultUniverseDomain())));
+    EXPECT_TRUE(ServiceAccountUseOAuth(*info));
+
+    std::string const post_response = R"""({
+        "token_type": "Bearer",
+        "access_token": "p12-oauth-access-token",
+        "expires_in": 3600
+    })""";
+    auto token_client = [post_response]() {
+      using FormDataType = std::vector<std::pair<std::string, std::string>>;
+      auto mock = std::make_unique<MockRestClient>();
+      auto expected_request =
+          Property(&RestRequest::path, GoogleOAuthRefreshEndpoint());
+      auto expected_form_data = MatcherCast<FormDataType const&>(
+          Contains(Pair("grant_type", kGrantParamUnescaped)));
+      EXPECT_CALL(*mock, Post(_, expected_request, expected_form_data))
+          .WillOnce([post_response]() {
+            auto response = std::make_unique<MockRestResponse>();
+            EXPECT_CALL(*response, StatusCode)
+                .WillRepeatedly(Return(rest_internal::HttpStatusCode::kOk));
+            EXPECT_CALL(std::move(*response), ExtractPayload)
+                .WillOnce(
+                    Return(ByMove(MakeMockHttpPayloadSuccess(post_response))));
+            return std::unique_ptr<rest_internal::RestResponse>(
+                std::move(response));
+          });
+      return mock;
+    }();
+    MockHttpClientFactory mock_client_factory;
+    EXPECT_CALL(mock_client_factory, Call)
+        .WillOnce(Return(ByMove(std::move(token_client))));
+
+    ServiceAccountCredentials credentials(*info, Options{},
+                                          mock_client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.universe_domain(),
+                IsOkAndHolds(GoogleDefaultUniverseDomain()));
+    EXPECT_THAT(credentials.universe_domain(Options{}),
+                IsOkAndHolds(GoogleDefaultUniverseDomain()));
+    StatusOr<AccessToken> token =
+        credentials.GetToken(std::chrono::system_clock::now());
+    ASSERT_THAT(token, IsOk());
+    EXPECT_THAT(token->token, Eq("p12-oauth-access-token"));
   }
 
   {
@@ -1358,6 +1401,8 @@ TEST(ServiceAccountCredentialsTest, ParseP12FileSucceedsInGdu) {
         Options{}.set<internal::UniverseDomainOption>(kUniverseDomain));
     ASSERT_THAT(info, IsOk());
     EXPECT_THAT(info->client_email, Eq(kP12ServiceAccountId));
+    EXPECT_THAT(info->universe_domain,
+                Optional(Eq(GoogleDefaultUniverseDomain())));
   }
 }
 

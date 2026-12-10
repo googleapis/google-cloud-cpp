@@ -30,9 +30,11 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 ///
 /// Legacy PKCS#12 (`.p12`) service account keys do not contain
 /// `universe_domain` or `token_uri` metadata and are only supported in the
-/// Google Default Universe (`googleapis.com`). Returns an error if
-/// `GOOGLE_CLOUD_UNIVERSE_DOMAIN` or `internal::UniverseDomainOption` in
-/// @p options configures a non-default universe domain.
+/// Google Default Universe (`googleapis.com`). On success in the Google Default
+/// Universe, the returned `ServiceAccountCredentialsInfo` has `universe_domain`
+/// set to `GoogleDefaultUniverseDomain()` (`"googleapis.com"`). Returns an
+/// error if `GOOGLE_CLOUD_UNIVERSE_DOMAIN` or `internal::UniverseDomainOption`
+/// in @p options configures an empty or non-default universe domain.
 StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
     std::string const& source, Options const& options);
 
