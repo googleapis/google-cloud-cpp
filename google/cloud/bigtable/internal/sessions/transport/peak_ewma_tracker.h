@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -49,10 +50,19 @@ class PeakEwmaTracker {
   void OnRequestFailed();
 
   /// Records request completion and updates the latency EWMA.
+  ///
+  /// For in-order timestamps (`now > last_update_time`), follows standard
+  /// Peak-EWMA: immediately adopts latencies greater than the current estimate,
+  /// and otherwise blends `ewma * w + latency * (1 - w)` with
+  /// `w = exp(-dt / decay_time)`. Out-of-order completions forward-decay the
+  /// incoming sample to `last_update_time` and retain the maximum without
+  /// moving `last_update_time` backward. Negative latencies are clamped to
+  /// zero, and non-positive `decay_time` disables exponential decay.
   void OnRequestComplete(std::chrono::nanoseconds latency);
   void OnRequestComplete(std::chrono::nanoseconds latency, TimePoint now);
 
-  /// Computes the current load score (`decayed_ewma * (active_requests + 1)`).
+  /// Computes the current load score
+  /// (`max(decayed_ewma, 1ms) * (active_requests + 1)`).
   double GetScore() const;
   double GetScore(TimePoint now) const;
 
@@ -63,13 +73,13 @@ class PeakEwmaTracker {
   int active_requests() const;
 
  private:
+  void DecrementActiveRequests();
   double GetDecayedEwmaNsLocked(TimePoint now) const;
-  static std::int64_t ToNanos(TimePoint tp);
 
   mutable std::mutex mu_;
   std::int64_t decay_time_ns_;
   double ewma_ns_{0.0};
-  std::int64_t last_update_time_ns_{0};
+  std::optional<TimePoint> last_update_time_;
   std::atomic<int> active_requests_{0};
 };
 

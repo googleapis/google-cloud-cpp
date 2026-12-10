@@ -86,27 +86,74 @@ TEST(PeakEwmaTrackerTest, PeakBehaviorAndOutOfOrderTimestamps) {
 
   tracker.OnRequestComplete(std::chrono::milliseconds(100), t0);
 
+  // Lower in-order sample blends toward the sample using standard Peak-EWMA.
   PeakEwmaTracker::TimePoint const t1 = t0 + std::chrono::seconds(1);
+  double const weight = std::exp(-1.0);
   tracker.OnRequestComplete(std::chrono::milliseconds(10), t1);
-  double const expected_decayed_ms = 100.0 * std::exp(-1.0);
-  EXPECT_NEAR(ToDoubleMs(tracker.GetCurrentEwma(t1)), expected_decayed_ms,
+  double const expected_blended_ms = 100.0 * weight + 10.0 * (1.0 - weight);
+  EXPECT_NEAR(ToDoubleMs(tracker.GetCurrentEwma(t1)), expected_blended_ms,
               0.01);
 
   // Older timestamp does not regress the stored update time or decay backward,
-  // and decays incoming out-of-order latency forward to last_update_time_ns_.
+  // and decays incoming out-of-order latency forward to last_update_time_.
   PeakEwmaTracker::TimePoint const earlier = t0;
   tracker.OnRequestComplete(std::chrono::milliseconds(5), earlier);
-  EXPECT_NEAR(ToDoubleMs(tracker.GetCurrentEwma(t1)), expected_decayed_ms,
+  EXPECT_NEAR(ToDoubleMs(tracker.GetCurrentEwma(t1)), expected_blended_ms,
               0.01);
 
   tracker.OnRequestComplete(std::chrono::milliseconds(200), earlier);
-  double const expected_out_of_order_ms = 200.0 * std::exp(-1.0);
+  double const expected_out_of_order_ms = 200.0 * weight;
   EXPECT_NEAR(ToDoubleMs(tracker.GetCurrentEwma(t1)), expected_out_of_order_ms,
               0.01);
 
+  // Higher in-order sample immediately supersedes the current estimate.
   PeakEwmaTracker::TimePoint const t2 = t1 + std::chrono::seconds(1);
   tracker.OnRequestComplete(std::chrono::milliseconds(200), t2);
   EXPECT_EQ(tracker.GetCurrentEwma(t2), std::chrono::milliseconds(200));
+}
+
+TEST(PeakEwmaTrackerTest, ScoreFloorAcrossIdleDecayAndSubMillisecondSamples) {
+  PeakEwmaTracker::TimePoint const t0(std::chrono::seconds(100));
+  PeakEwmaTracker tracker(std::chrono::seconds(1));
+
+  tracker.OnRequestComplete(std::chrono::nanoseconds(0), t0);
+  EXPECT_DOUBLE_EQ(tracker.GetScore(t0), MsToDoubleNs(1.0));
+  tracker.OnRequestComplete(std::chrono::nanoseconds(1), t0);
+  EXPECT_DOUBLE_EQ(tracker.GetScore(t0), MsToDoubleNs(1.0));
+
+  tracker.OnRequestComplete(std::chrono::milliseconds(100), t0);
+  tracker.OnRequestStart();
+  for (int const idle_seconds : {30, 100, 1000}) {
+    PeakEwmaTracker::TimePoint const later =
+        t0 + std::chrono::seconds(idle_seconds);
+    EXPECT_DOUBLE_EQ(tracker.GetScore(later), MsToDoubleNs(2.0))
+        << "idle_seconds=" << idle_seconds;
+  }
+}
+
+TEST(PeakEwmaTrackerTest, NegativeInputsExtremeTimePointsAndDefaultClock) {
+  PeakEwmaTracker::TimePoint const t0 = PeakEwmaTracker::TimePoint::min();
+  PeakEwmaTracker::TimePoint const t1 = PeakEwmaTracker::TimePoint::max();
+  PeakEwmaTracker tracker(std::chrono::seconds(-1));
+
+  tracker.OnRequestComplete(std::chrono::milliseconds(-5), t0);
+  EXPECT_EQ(tracker.GetCurrentEwma(t0), std::chrono::nanoseconds(0));
+
+  // Negative decay time disables exponential decay without overflowing across
+  // extreme TimePoint bounds.
+  tracker.OnRequestComplete(std::chrono::milliseconds(50), t0);
+  EXPECT_EQ(tracker.GetCurrentEwma(t1), std::chrono::milliseconds(50));
+
+  tracker.SetDecayTime(std::chrono::seconds(1));
+  tracker.OnRequestComplete(std::chrono::milliseconds(20), t1);
+  EXPECT_EQ(tracker.GetCurrentEwma(t1), std::chrono::milliseconds(20));
+
+  tracker.Reset();
+  tracker.SetDecayTime(std::chrono::minutes(1));
+  tracker.OnRequestStart();
+  tracker.OnRequestComplete(std::chrono::milliseconds(100));
+  EXPECT_EQ(tracker.active_requests(), 0);
+  EXPECT_GT(tracker.GetCurrentEwma(), std::chrono::nanoseconds(0));
 }
 
 TEST(PeakEwmaTrackerTest, ScoreAccountsForActiveRequestsSetDecayAndReset) {
@@ -132,7 +179,9 @@ TEST(PeakEwmaTrackerTest, ScoreAccountsForActiveRequestsSetDecayAndReset) {
 TEST(PeakEwmaTrackerTest, ConcurrentUpdateAndReadDoesNotDoubleDecay) {
   PeakEwmaTracker::TimePoint const t0(std::chrono::seconds(100));
   PeakEwmaTracker::TimePoint const t1 = t0 + std::chrono::seconds(1);
-  double const expected_decayed_ms = 100.0 * std::exp(-1.0);
+  double const weight = std::exp(-1.0);
+  double const expected_before_ms = 100.0 * weight;
+  double const expected_after_ms = 100.0 * weight + 10.0 * (1.0 - weight);
 
   constexpr std::size_t kNumTrackers = 256;
   std::vector<std::unique_ptr<PeakEwmaTracker>> trackers;
@@ -143,16 +192,23 @@ TEST(PeakEwmaTrackerTest, ConcurrentUpdateAndReadDoesNotDoubleDecay) {
     trackers.push_back(std::move(tracker));
   }
 
+  std::atomic<bool> reader_ready{false};
   std::atomic<std::size_t> current_idx{0};
   std::thread reader([&] {
+    reader_ready.store(true, std::memory_order_release);
     while (true) {
       std::size_t const idx = current_idx.load(std::memory_order_acquire);
       if (idx >= kNumTrackers) break;
       double const observed_ms = ToDoubleMs(trackers[idx]->GetCurrentEwma(t1));
-      EXPECT_NEAR(observed_ms, expected_decayed_ms, 0.01);
+      EXPECT_TRUE(std::abs(observed_ms - expected_before_ms) <= 0.01 ||
+                  std::abs(observed_ms - expected_after_ms) <= 0.01)
+          << "observed_ms=" << observed_ms;
     }
   });
 
+  while (!reader_ready.load(std::memory_order_acquire)) {
+    std::this_thread::yield();
+  }
   for (std::size_t i = 0; i < kNumTrackers; ++i) {
     current_idx.store(i, std::memory_order_release);
     trackers[i]->OnRequestComplete(std::chrono::milliseconds(10), t1);
