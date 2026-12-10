@@ -83,6 +83,34 @@ std::string_view CacheStatusToString(InitialReadRangesCacheStatus status) {
   return "INVALID_STATUS";
 }
 
+// Calculate the download limit (number of bytes to read) based on GCS range
+// read semantics:
+// 1. If `length < 0`, the range is invalid and the service rejects it with
+//    `OUT_OF_RANGE`. Keep `length` as is, so a resume sends the same range
+//    instead of turning it into a full-object or tail read.
+// 2. If `start < 0`, this is a tail read starting `|start|` bytes before EOF
+//    (clamping `INT64_MIN` to `INT64_MAX` to avoid signed overflow). If
+//    `length > 0`, read at most `min(length, |start|)` bytes; otherwise read
+//    through EOF (`|start|` bytes).
+// 3. If `start >= 0` and `length > 0`, this is a bounded range request. The
+//    limit is `length`.
+// 4. Otherwise (`start >= 0` and `length == 0`), the read is unbounded (read to
+//    end of object) and the limit is unset (`std::nullopt`).
+std::optional<std::int64_t> NormalizeReadLimit(std::int64_t start,
+                                               std::int64_t length) {
+  if (length < 0) return length;
+  if (start < 0) {
+    std::int64_t const tail =
+        start == (std::numeric_limits<std::int64_t>::min)()
+            ? (std::numeric_limits<std::int64_t>::max)()
+            : -start;
+    if (length > 0) return (std::min)(length, tail);
+    return tail;
+  }
+  if (length > 0) return length;
+  return std::nullopt;
+}
+
 }  // namespace
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
@@ -134,8 +162,9 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
       for (auto const& dr : deduped_ranges) {
         auto range_key = std::make_pair(dr.config.offset, dr.config.length);
         auto range = std::make_shared<ReadRange>(
-            dr.config.offset, dr.config.length, read_object_spec_.bucket(),
-            read_object_spec_.object());
+            dr.config.offset,
+            NormalizeReadLimit(dr.config.offset, dr.config.length),
+            read_object_spec_.bucket(), read_object_spec_.object());
         // Registering on the stream allows `OnRead` to route incoming data to
         // these ranges.
         it->active_ranges.emplace(dr.read_id, range);
@@ -323,25 +352,7 @@ void ObjectDescriptorImpl::OnSubsequentStream(
 
 std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     ReadParams p) {
-  // Calculate the download limit (number of bytes to read) based on GCS range
-  // read options:
-  // 1. If `p.start < 0`, this is a tail read (ReadLast). The limit is the
-  // absolute value of `p.start`.
-  //    We handle the overflow edge case where `p.start` is the minimum signed
-  //    value.
-  // 2. If `p.start >= 0` and `p.length > 0`, this is a standard range request
-  // (ReadRange). The limit is `p.length`.
-  // 3. Otherwise, the limit is not set (unlimited / read to end).
-  std::optional<std::int64_t> limit;
-  if (p.start < 0) {
-    if (p.start == (std::numeric_limits<std::int64_t>::min)()) {
-      limit = (std::numeric_limits<std::int64_t>::max)();
-    } else {
-      limit = -p.start;
-    }
-  } else if (p.length > 0) {
-    limit = p.length;
-  }
+  std::optional<std::int64_t> limit = NormalizeReadLimit(p.start, p.length);
 
   std::unique_lock<std::mutex> lk(mu_);
   // Check if this range matches a pre-warmed range.
