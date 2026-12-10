@@ -28,6 +28,7 @@
 #include "google/cloud/internal/oauth2_google_credentials.h"
 #include "google/cloud/internal/oauth2_impersonate_service_account_credentials.h"
 #include "google/cloud/internal/oauth2_service_account_credentials.h"
+#include "google/cloud/universe_domain_options.h"
 
 namespace google {
 namespace cloud {
@@ -54,22 +55,45 @@ std::shared_ptr<oauth2_internal::Credentials> MakeErrorCredentials(
   return std::make_shared<oauth2_internal::ErrorCredentials>(std::move(status));
 }
 
+Options WithFallbackUniverseDomain(Options cred_options,
+                                   Options const& caller_options) {
+  if (!cred_options.has<internal::UniverseDomainOption>() &&
+      caller_options.has<internal::UniverseDomainOption>()) {
+    cred_options.set<internal::UniverseDomainOption>(
+        caller_options.get<internal::UniverseDomainOption>());
+  }
+  return cred_options;
+}
+
 }  // namespace
 
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials) {
-  return MapCredentials(credentials, [](Options const& options) {
-    return MakeDefaultRestClient("", options);
-  });
+  return MapCredentials(credentials, Options{});
+}
+
+std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
+    google::cloud::Credentials const& credentials, Options const& options) {
+  return MapCredentials(
+      credentials,
+      [](Options const& opts) { return MakeDefaultRestClient("", opts); },
+      options);
 }
 
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials,
     oauth2_internal::HttpClientFactory client_factory) {
+  return MapCredentials(credentials, std::move(client_factory), Options{});
+}
+
+std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
+    google::cloud::Credentials const& credentials,
+    oauth2_internal::HttpClientFactory client_factory, Options const& options) {
   class Visitor : public CredentialsVisitor {
    public:
-    explicit Visitor(oauth2_internal::HttpClientFactory client_factory)
-        : client_factory_(std::move(client_factory)) {}
+    Visitor(oauth2_internal::HttpClientFactory client_factory,
+            Options const& options)
+        : client_factory_(std::move(client_factory)), options_(options) {}
 
     std::shared_ptr<oauth2_internal::Credentials> result;
 
@@ -83,39 +107,51 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     }
 
     void visit(GoogleDefaultCredentialsConfig const& cfg) override {
+      Options const effective_options =
+          WithFallbackUniverseDomain(cfg.options(), options_);
       auto credentials =
           google::cloud::oauth2_internal::GoogleDefaultCredentials(
-              cfg.options(), client_factory_);
+              effective_options, client_factory_);
       if (credentials) {
         result = Decorate(*std::move(credentials), std::move(client_factory_),
-                          cfg.options());
+                          effective_options);
         return;
       }
       result = MakeErrorCredentials(std::move(credentials).status());
     }
 
     void visit(AccessTokenConfig const& cfg) override {
+      // Do not forward caller UniverseDomainOption here: raw access tokens
+      // carry no universe metadata and define their own universe domain via
+      // GOOGLE_CLOUD_UNIVERSE_DOMAIN or explicit credential Options.
       result = std::make_shared<oauth2_internal::AccessTokenCredentials>(
-          cfg.access_token());
+          cfg.access_token(), cfg.options());
     }
 
     void visit(ImpersonateServiceAccountConfig const& cfg) override {
+      Options const effective_options =
+          WithFallbackUniverseDomain(cfg.options(), options_);
+      ImpersonateServiceAccountConfig const effective_cfg(
+          cfg.base_credentials(), cfg.target_service_account(),
+          effective_options);
       result = std::make_shared<
           oauth2_internal::ImpersonateServiceAccountCredentials>(
-          cfg, client_factory_);
+          effective_cfg, client_factory_);
       result = Decorate(std::move(result), std::move(client_factory_),
-                        cfg.options());
+                        effective_options);
     }
 
     void visit(ServiceAccountConfig const& cfg) override {
+      Options const effective_options =
+          WithFallbackUniverseDomain(cfg.options(), options_);
       StatusOr<std::shared_ptr<oauth2_internal::Credentials>> creds;
       if (cfg.file_path().has_value()) {
         creds = oauth2_internal::CreateServiceAccountCredentialsFromFilePath(
-            *cfg.file_path(), cfg.options(), client_factory_);
+            *cfg.file_path(), effective_options, client_factory_);
       } else if (cfg.json_object().has_value()) {
         creds =
             oauth2_internal::CreateServiceAccountCredentialsFromJsonContents(
-                *cfg.json_object(), cfg.options(), client_factory_);
+                *cfg.json_object(), effective_options, client_factory_);
       } else {
         creds = MakeErrorCredentials(internal::InternalError(
             "ServiceAccountConfig has neither json_object nor file_path",
@@ -123,7 +159,8 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
       }
 
       if (creds.ok()) {
-        result = Decorate(*creds, std::move(client_factory_), cfg.options());
+        result =
+            Decorate(*creds, std::move(client_factory_), effective_options);
       } else {
         result = MakeErrorCredentials(std::move(creds).status());
       }
@@ -196,9 +233,10 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
 
    private:
     oauth2_internal::HttpClientFactory client_factory_;
+    Options const& options_;
   };
 
-  Visitor visitor(std::move(client_factory));
+  Visitor visitor(std::move(client_factory), options);
   CredentialsVisitor::dispatch(credentials, visitor);
   return std::move(visitor.result);
 }

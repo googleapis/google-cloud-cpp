@@ -565,6 +565,156 @@ class MockHubServiceConnection
               UpdateGroup, (google::longrunning::Operation const& operation),
               (override));
 
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateGatewayAdvertisedRoute(Matcher<google::cloud::networkconnectivity::v1::CreateGatewayAdvertisedRouteRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>,
+      CreateGatewayAdvertisedRoute,
+      (google::cloud::networkconnectivity::v1::
+           CreateGatewayAdvertisedRouteRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, CreateGatewayAdvertisedRoute(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              CreateGatewayAdvertisedRoute,
+              (NoAwaitTag,
+               google::cloud::networkconnectivity::v1::
+                   CreateGatewayAdvertisedRouteRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateGatewayAdvertisedRoute(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>,
+      CreateGatewayAdvertisedRoute,
+      (google::longrunning::Operation const& operation), (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>,
+      GetGatewayAdvertisedRoute,
+      (google::cloud::networkconnectivity::v1::
+           GetGatewayAdvertisedRouteRequest const& request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>),
+      ListGatewayAdvertisedRoutes,
+      (google::cloud::networkconnectivity::v1::
+           ListGatewayAdvertisedRoutesRequest request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateGatewayAdvertisedRoute(Matcher<google::cloud::networkconnectivity::v1::UpdateGatewayAdvertisedRouteRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>,
+      UpdateGatewayAdvertisedRoute,
+      (google::cloud::networkconnectivity::v1::
+           UpdateGatewayAdvertisedRouteRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateGatewayAdvertisedRoute(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              UpdateGatewayAdvertisedRoute,
+              (NoAwaitTag,
+               google::cloud::networkconnectivity::v1::
+                   UpdateGatewayAdvertisedRouteRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateGatewayAdvertisedRoute(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>,
+      UpdateGatewayAdvertisedRoute,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteGatewayAdvertisedRoute(Matcher<google::cloud::networkconnectivity::v1::DeleteGatewayAdvertisedRouteRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<
+          StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>,
+      DeleteGatewayAdvertisedRoute,
+      (google::cloud::networkconnectivity::v1::
+           DeleteGatewayAdvertisedRouteRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, DeleteGatewayAdvertisedRoute(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              DeleteGatewayAdvertisedRoute,
+              (NoAwaitTag,
+               google::cloud::networkconnectivity::v1::
+                   DeleteGatewayAdvertisedRouteRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteGatewayAdvertisedRoute(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<
+          StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>,
+      DeleteGatewayAdvertisedRoute,
+      (google::longrunning::Operation const& operation), (override));
+
   MOCK_METHOD((StreamRange<google::cloud::location::Location>), ListLocations,
               (google::cloud::location::ListLocationsRequest request),
               (override));

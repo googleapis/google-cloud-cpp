@@ -171,6 +171,17 @@ SqlInstancesServiceConnection::Restart(
 }
 
 StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceConnection::Start(
+    google::cloud::sql::v1::SqlInstancesStartRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StatusOr<google::cloud::sql::v1::Operation> SqlInstancesServiceConnection::Stop(
+    google::cloud::sql::v1::SqlInstancesStopRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
 SqlInstancesServiceConnection::RestoreBackup(
     google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const&) {
   return Status(StatusCode::kUnimplemented, "not implemented");
@@ -268,6 +279,12 @@ SqlInstancesServiceConnection::GetLatestRecoveryTime(
   return Status(StatusCode::kUnimplemented, "not implemented");
 }
 
+StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+SqlInstancesServiceConnection::ExecuteSqlReadOnly(
+    google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
 StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>
 SqlInstancesServiceConnection::ExecuteSql(
     google::cloud::sql::v1::SqlInstancesExecuteSqlRequest const&) {
@@ -296,6 +313,12 @@ SqlInstancesServiceConnection::PreCheckMajorVersionUpgrade(
 StatusOr<google::cloud::sql::v1::Operation>
 SqlInstancesServiceConnection::PointInTimeRestore(
     google::cloud::sql::v1::SqlInstancesPointInTimeRestoreRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceConnection::ReconcileNetworking(
+    google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&) {
   return Status(StatusCode::kUnimplemented, "not implemented");
 }
 

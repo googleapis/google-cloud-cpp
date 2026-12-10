@@ -235,6 +235,22 @@ SqlInstancesServiceRestMetadata::Restart(
 }
 
 StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestMetadata::Start(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::SqlInstancesStartRequest const& request) {
+  SetMetadata(rest_context, options);
+  return child_->Start(rest_context, options, request);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestMetadata::Stop(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::SqlInstancesStopRequest const& request) {
+  SetMetadata(rest_context, options);
+  return child_->Stop(rest_context, options, request);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
 SqlInstancesServiceRestMetadata::RestoreBackup(
     rest_internal::RestContext& rest_context, Options const& options,
     google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const& request) {
@@ -372,6 +388,15 @@ SqlInstancesServiceRestMetadata::GetLatestRecoveryTime(
   return child_->GetLatestRecoveryTime(rest_context, options, request);
 }
 
+StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+SqlInstancesServiceRestMetadata::ExecuteSqlReadOnly(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+        request) {
+  SetMetadata(rest_context, options);
+  return child_->ExecuteSqlReadOnly(rest_context, options, request);
+}
+
 StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>
 SqlInstancesServiceRestMetadata::ExecuteSql(
     rest_internal::RestContext& rest_context, Options const& options,
@@ -414,6 +439,15 @@ SqlInstancesServiceRestMetadata::PointInTimeRestore(
         request) {
   SetMetadata(rest_context, options);
   return child_->PointInTimeRestore(rest_context, options, request);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestMetadata::ReconcileNetworking(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
+        request) {
+  SetMetadata(rest_context, options);
+  return child_->ReconcileNetworking(rest_context, options, request);
 }
 
 void SqlInstancesServiceRestMetadata::SetMetadata(

@@ -258,6 +258,7 @@ if (BUILD_TESTING)
         internal/grpc_async_access_token_cache_test.cc
         internal/grpc_channel_credentials_authentication_test.cc
         internal/grpc_compute_engine_authentication_test.cc
+        internal/grpc_impersonate_service_account_test.cc
         internal/grpc_opentelemetry_test.cc
         internal/grpc_request_metadata_test.cc
         internal/grpc_service_account_authentication_test.cc

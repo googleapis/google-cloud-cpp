@@ -23,7 +23,9 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
+#include <chrono>
 #include <fstream>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -52,8 +54,8 @@ std::string TempFileName() {
           ".json");
 }
 
-/// @test AuthorizedUser credentials do not support universe_domain and should
-/// always return the google default universe (GDU).
+/// @test AuthorizedUser credentials without an explicit universe_domain should
+/// return the Google Default Universe (GDU).
 TEST(AddUniverseDomainOption, GoogleDefaultCredentialsAuthorizedUser) {
   auto const filename = TempFileName();
   std::ofstream(filename) << kAuthorizedUserCredContents;
@@ -148,6 +150,99 @@ TEST(AddUniverseDomainOption,
   EXPECT_THAT(result_options->get<internal::UniverseDomainOption>(),
               Eq("test-tpc.net"));
 }
+
+auto constexpr kAuthorizedUserCustomUniverseDomainCredContents = R"""({
+  "client_id": "test-invalid-test-invalid.apps.googleusercontent.com",
+  "client_secret": "invalid-invalid-invalid",
+  "refresh_token": "1/test-test-test",
+  "token_uri": "https://oauth2.test-ud.net/token",
+  "type": "authorized_user",
+  "universe_domain": "test-ud.net"
+})""";
+
+TEST(AddUniverseDomainOption,
+     GoogleDefaultCredentialsAuthorizedUserWithUniverseDomain) {
+  std::string const filename = TempFileName();
+  std::ofstream(filename) << kAuthorizedUserCustomUniverseDomainCredContents;
+  ScopedEnvironment const env(oauth2_internal::GoogleAdcEnvVar(),
+                              filename.c_str());
+  StatusOr<Options> result_options = AddUniverseDomainOption(Options{});
+  (void)std::remove(filename.c_str());
+
+  ASSERT_STATUS_OK(result_options);
+  EXPECT_THAT(result_options->get<UnifiedCredentialsOption>().get(), NotNull());
+  EXPECT_THAT(result_options->get<internal::UniverseDomainOption>(),
+              Eq("test-ud.net"));
+}
+
+TEST(AddUniverseDomainOption, AccessTokenCredentialsDefaultUniverse) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
+      "test-token", std::chrono::system_clock::now() + std::chrono::hours(1));
+  StatusOr<Options> result_options = AddUniverseDomainOption(
+      Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+
+  ASSERT_STATUS_OK(result_options);
+  EXPECT_THAT(result_options->get<internal::UniverseDomainOption>(),
+              Eq("googleapis.com"));
+}
+
+TEST(AddUniverseDomainOption, AccessTokenCredentialsWithUniverseDomainEnvVar) {
+  std::shared_ptr<Credentials> creds;
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+    creds = MakeAccessTokenCredentials(
+        "test-token", std::chrono::system_clock::now() + std::chrono::hours(1));
+  }
+  ScopedEnvironment const unset_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  StatusOr<Options> result_options = AddUniverseDomainOption(
+      Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+
+  ASSERT_STATUS_OK(result_options);
+  EXPECT_THAT(result_options->get<internal::UniverseDomainOption>(),
+              Eq("env-ud.net"));
+}
+
+TEST(AddUniverseDomainOption, AccessTokenCredentialsWithUniverseDomain) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
+      "test-token", std::chrono::system_clock::now() + std::chrono::hours(1),
+      Options{}.set<internal::UniverseDomainOption>("test-ud.net"));
+  StatusOr<Options> result_options = AddUniverseDomainOption(
+      Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+
+  ASSERT_STATUS_OK(result_options);
+  EXPECT_THAT(result_options->get<internal::UniverseDomainOption>(),
+              Eq("test-ud.net"));
+}
+
+TEST(AddUniverseDomainOption, ApiKeyCredentials) {
+  std::shared_ptr<Credentials> creds = MakeApiKeyCredentials("test-api-key");
+  StatusOr<Options> result_options = AddUniverseDomainOption(
+      Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+  EXPECT_THAT(result_options, StatusIs(StatusCode::kUnimplemented));
+}
+
+// TODO(#16172): GDCH is not currently supported on Windows.
+#ifndef _WIN32
+auto constexpr kGdchServiceAccountCredContents = R"""({
+  "project": "test-project-id",
+  "private_key_id": "a1a111aa1111a11a11a11aa111a111a1a1111111",
+  "private_key": "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIDGD4hNeIBG3lo4BKS1k4jpYhbnJSZwAuUwyK8wEiOP5oAoGCCqGSM49\nAwEHoUQDQgAEWK7gDAGAAzOfl6pHhpmvjbTeUPyclQk7+HgAWE6uGUtox/U8/sQQ\nX3IM7YomoAWiNKWwBVskpXWj7L9dLkqhyQ==\n-----END EC PRIVATE KEY-----\n",
+  "name": "test-service-identity",
+  "ca_cert_path": "/test/ca.crt",
+  "token_uri": "https://gdc.token.uri/v1/token"
+})""";
+
+TEST(AddUniverseDomainOption, GDCHServiceAccountCredentials) {
+  std::shared_ptr<Credentials> creds = MakeGDCHServiceAccountCredentials(
+      kGdchServiceAccountCredContents, "test-audience", Options{});
+  StatusOr<Options> result_options = AddUniverseDomainOption(
+      Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+  EXPECT_THAT(result_options, StatusIs(StatusCode::kUnimplemented));
+}
+#endif
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
