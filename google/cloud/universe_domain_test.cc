@@ -57,6 +57,7 @@ std::string TempFileName() {
 /// @test AuthorizedUser credentials without an explicit universe_domain should
 /// return the Google Default Universe (GDU).
 TEST(AddUniverseDomainOption, GoogleDefaultCredentialsAuthorizedUser) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const filename = TempFileName();
   std::ofstream(filename) << kAuthorizedUserCredContents;
   auto const env =
@@ -88,6 +89,7 @@ auto constexpr kServiceAccountCredContents = R"""({
 /// @test ServiceAccount credentials support universe_domain and should
 /// return the universe_domain, if present.
 TEST(AddUniverseDomainOption, GoogleDefaultCredentialsServiceAccount) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const filename = TempFileName();
   std::ofstream(filename) << kServiceAccountCredContents;
   auto const env =
@@ -138,6 +140,7 @@ auto constexpr kTpcImpersonatedServiceAccountCredContents = R"""({
 
 TEST(AddUniverseDomainOption,
      GoogleDefaultCredentialsTpcImpersonatedServiceAccount) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   std::string const filename = TempFileName();
   std::ofstream(filename) << kTpcImpersonatedServiceAccountCredContents;
   ScopedEnvironment const env(oauth2_internal::GoogleAdcEnvVar(),
@@ -162,6 +165,7 @@ auto constexpr kAuthorizedUserCustomUniverseDomainCredContents = R"""({
 
 TEST(AddUniverseDomainOption,
      GoogleDefaultCredentialsAuthorizedUserWithUniverseDomain) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   std::string const filename = TempFileName();
   std::ofstream(filename) << kAuthorizedUserCustomUniverseDomainCredContents;
   ScopedEnvironment const env(oauth2_internal::GoogleAdcEnvVar(),

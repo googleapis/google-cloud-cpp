@@ -15,9 +15,12 @@
 #include "google/cloud/internal/oauth2_authorized_user_credentials.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include <nlohmann/json.hpp>
+#include <optional>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -128,6 +131,20 @@ AuthorizedUserCredentials::AuthorizedUserCredentials(
 
 StatusOr<AccessToken> AuthorizedUserCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, Options{});
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    if (info_.universe_domain.empty()) {
+      return internal::InvalidArgumentError(
+          "universe_domain field in AuthorizedUserCredentials cannot be empty",
+          GCP_ERROR_INFO());
+    }
+    Status match = internal::CheckUniverseDomainMatch(
+        info_.universe_domain, "AuthorizedUserCredentials universe_domain",
+        **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
   rest_internal::RestRequest request;
   request.SetPath(info_.token_uri);
   request.AddHeader("content-type", "application/x-www-form-urlencoded");
@@ -145,18 +162,26 @@ StatusOr<AccessToken> AuthorizedUserCredentials::GetToken(
 }
 
 StatusOr<std::string> AuthorizedUserCredentials::universe_domain() const {
+  return universe_domain(Options{});
+}
+
+StatusOr<std::string> AuthorizedUserCredentials::universe_domain(
+    Options const& options) const {
   if (info_.universe_domain.empty()) {
     return internal::InvalidArgumentError(
         "universe_domain field in AuthorizedUserCredentials cannot be empty",
         GCP_ERROR_INFO());
   }
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    Status match = internal::CheckUniverseDomainMatch(
+        info_.universe_domain, "AuthorizedUserCredentials universe_domain",
+        **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
   return info_.universe_domain;
-}
-
-StatusOr<std::string> AuthorizedUserCredentials::universe_domain(
-    Options const&) const {
-  // universe_domain is stored locally, so any retry options are unnecessary.
-  return universe_domain();
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
