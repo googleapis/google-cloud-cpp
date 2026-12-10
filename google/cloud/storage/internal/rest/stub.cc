@@ -79,6 +79,21 @@ StatusOr<std::string> ObjectPath(Options const& options,
                     rest::PathPiece::EncodeSlashes(object), pieces...);
 }
 
+StatusOr<std::string> UploadPath(Options const& options,
+                                 std::string_view bucket) {
+  return EncodeStoragePath("upload", "storage",
+                           options.get<TargetApiVersionOption>(), "b", bucket,
+                           "o");
+}
+
+template <typename... Pieces>
+StatusOr<std::string> ProjectPath(Options const& options,
+                                  std::string_view project_id,
+                                  Pieces const&... pieces) {
+  return EncodeStoragePath("storage", options.get<TargetApiVersionOption>(),
+                           "projects", project_id, pieces...);
+}
+
 bool IsHttpError(rest::HttpStatusCode code) {
   return code >= rest::kMinNotSuccess;
 }
@@ -386,9 +401,7 @@ std::string RestStub::MakeBoundary() {
 StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
     rest_internal::RestContext& context, Options const& options,
     InsertObjectMediaRequest const& request) {
-  StatusOr<std::string> path = EncodeStoragePath(
-      "upload", "storage", options.get<TargetApiVersionOption>(), "b",
-      request.bucket_name(), "o");
+  StatusOr<std::string> path = UploadPath(options, request.bucket_name());
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
@@ -464,9 +477,7 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
 StatusOr<ObjectMetadata> RestStub::InsertObjectMediaSimple(
     rest_internal::RestContext& context, Options const& options,
     InsertObjectMediaRequest const& request) {
-  StatusOr<std::string> path = EncodeStoragePath(
-      "upload", "storage", options.get<TargetApiVersionOption>(), "b",
-      request.bucket_name(), "o");
+  StatusOr<std::string> path = UploadPath(options, request.bucket_name());
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
@@ -740,9 +751,7 @@ StatusOr<ObjectMetadata> RestStub::RestoreObject(
 StatusOr<CreateResumableUploadResponse> RestStub::CreateResumableUpload(
     rest_internal::RestContext& context, Options const& options,
     ResumableUploadRequest const& request) {
-  StatusOr<std::string> path = EncodeStoragePath(
-      "upload", "storage", options.get<TargetApiVersionOption>(), "b",
-      request.bucket_name(), "o");
+  StatusOr<std::string> path = UploadPath(options, request.bucket_name());
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
@@ -1188,8 +1197,7 @@ StatusOr<ServiceAccount> RestStub::GetServiceAccount(
     rest_internal::RestContext& context, Options const& options,
     GetProjectServiceAccountRequest const& request) {
   StatusOr<std::string> path =
-      EncodeStoragePath("storage", options.get<TargetApiVersionOption>(),
-                        "projects", request.project_id(), "serviceAccount");
+      ProjectPath(options, request.project_id(), "serviceAccount");
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
@@ -1203,8 +1211,7 @@ StatusOr<ListHmacKeysResponse> RestStub::ListHmacKeys(
     rest_internal::RestContext& context, Options const& options,
     ListHmacKeysRequest const& request) {
   StatusOr<std::string> path =
-      EncodeStoragePath("storage", options.get<TargetApiVersionOption>(),
-                        "projects", request.project_id(), "hmacKeys");
+      ProjectPath(options, request.project_id(), "hmacKeys");
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
@@ -1218,8 +1225,7 @@ StatusOr<CreateHmacKeyResponse> RestStub::CreateHmacKey(
     rest_internal::RestContext& context, Options const& options,
     CreateHmacKeyRequest const& request) {
   StatusOr<std::string> path =
-      EncodeStoragePath("storage", options.get<TargetApiVersionOption>(),
-                        "projects", request.project_id(), "hmacKeys");
+      ProjectPath(options, request.project_id(), "hmacKeys");
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
@@ -1235,9 +1241,8 @@ StatusOr<CreateHmacKeyResponse> RestStub::CreateHmacKey(
 StatusOr<EmptyResponse> RestStub::DeleteHmacKey(
     rest_internal::RestContext& context, Options const& options,
     DeleteHmacKeyRequest const& request) {
-  StatusOr<std::string> path = EncodeStoragePath(
-      "storage", options.get<TargetApiVersionOption>(), "projects",
-      request.project_id(), "hmacKeys", request.access_id());
+  StatusOr<std::string> path = ProjectPath(options, request.project_id(),
+                                           "hmacKeys", request.access_id());
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
@@ -1250,9 +1255,8 @@ StatusOr<EmptyResponse> RestStub::DeleteHmacKey(
 StatusOr<HmacKeyMetadata> RestStub::GetHmacKey(
     rest_internal::RestContext& context, Options const& options,
     GetHmacKeyRequest const& request) {
-  StatusOr<std::string> path = EncodeStoragePath(
-      "storage", options.get<TargetApiVersionOption>(), "projects",
-      request.project_id(), "hmacKeys", request.access_id());
+  StatusOr<std::string> path = ProjectPath(options, request.project_id(),
+                                           "hmacKeys", request.access_id());
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
@@ -1265,9 +1269,8 @@ StatusOr<HmacKeyMetadata> RestStub::GetHmacKey(
 StatusOr<HmacKeyMetadata> RestStub::UpdateHmacKey(
     rest_internal::RestContext& context, Options const& options,
     UpdateHmacKeyRequest const& request) {
-  StatusOr<std::string> path = EncodeStoragePath(
-      "storage", options.get<TargetApiVersionOption>(), "projects",
-      request.project_id(), "hmacKeys", request.access_id());
+  StatusOr<std::string> path = ProjectPath(options, request.project_id(),
+                                           "hmacKeys", request.access_id());
   if (!path.ok()) return std::move(path).status();
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);

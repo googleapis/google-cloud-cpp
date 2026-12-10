@@ -19,6 +19,7 @@
 #include "google/cloud/testing_util/mock_rest_client.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <nlohmann/json.hpp>
 #include <functional>
 #include <memory>
 #include <ostream>
@@ -2044,6 +2045,22 @@ TEST(RestStubPathEncodingTest, UploadObjectNameStaysOutOfPath) {
                                   Contains(Pair("name", ".."))))),
                   ExpectedPayload()))
       .WillOnce(Return(PermanentError()));
+  Matcher<std::vector<absl::Span<char const>> const&> const
+      resumable_json_name = ResultOf(
+          "JSON payload name",
+          [](std::vector<absl::Span<char const>> const& payload) {
+            std::string body;
+            for (absl::Span<char const> chunk : payload) {
+              body.append(chunk.data(), chunk.size());
+            }
+            nlohmann::json const parsed = nlohmann::json::parse(
+                body, nullptr, /*allow_exceptions=*/false);
+            if (!parsed.is_object()) return std::string{};
+            auto const it = parsed.find("name");
+            if (it == parsed.end() || !it->is_string()) return std::string{};
+            return it->get<std::string>();
+          },
+          Eq(".."));
   EXPECT_CALL(
       *mock, Post(_,
                   AllOf(RequestHasPath("upload/storage/vTest/b/my-bucket/o"),
@@ -2052,7 +2069,7 @@ TEST(RestStubPathEncodingTest, UploadObjectNameStaysOutOfPath) {
                             [](RestRequest const& r) { return r.parameters(); },
                             AllOf(Contains(Pair("uploadType", "resumable")),
                                   Not(Contains(Pair("name", _)))))),
-                  ExpectedPayload()))
+                  resumable_json_name))
       .WillOnce(Return(PermanentError()));
 
   RestStub stub(Options{}, mock, mock);
