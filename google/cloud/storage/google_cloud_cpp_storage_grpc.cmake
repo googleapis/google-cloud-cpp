@@ -438,6 +438,7 @@ set(storage_client_grpc_unit_tests
     internal/async/object_descriptor_reader_tracing_test.cc
     internal/async/open_object_test.cc
     internal/async/open_stream_test.cc
+    internal/async/operation_metrics_state_test.cc
     internal/async/partial_upload_test.cc
     internal/async/read_payload_impl_test.cc
     internal/async/read_range_test.cc

@@ -26,7 +26,7 @@
 #include "google/cloud/status_or.h"
 #include "google/storage/v2/storage.pb.h"
 #include <memory>
-#include <string_view>
+#include <string>
 #include <utility>
 
 namespace google {
@@ -34,6 +34,13 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
+
+Status const& ExtractStatus(Status const& status) { return status; }
+
+template <typename T>
+Status const& ExtractStatus(StatusOr<T> const& result) {
+  return result.status();
+}
 
 class AsyncMetricsConnection : public storage::AsyncConnection {
  public:
@@ -47,7 +54,7 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
 
   future<StatusOr<google::storage::v2::Bucket>> GetBucket(
       GetBucketParams p) override {
-    return WrapUnaryStatusOr<google::storage::v2::Bucket>(
+    return WrapUnary<StatusOr<google::storage::v2::Bucket>>(
         "GetBucket", "AsyncClient::GetBucket",
         "google.storage.v2.Storage/GetBucket",
         [&] { return impl_->GetBucket(std::move(p)); });
@@ -55,7 +62,7 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
 
   future<StatusOr<google::storage::v2::Object>> InsertObject(
       InsertObjectParams p) override {
-    return WrapUnaryStatusOr<google::storage::v2::Object>(
+    return WrapUnary<StatusOr<google::storage::v2::Object>>(
         "WriteObject", "AsyncClient::InsertObject",
         "google.storage.v2.Storage/WriteObject",
         [&] { return impl_->InsertObject(std::move(p)); });
@@ -75,7 +82,7 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
 
   future<StatusOr<storage::ReadPayload>> ReadObjectRange(
       ReadObjectParams p) override {
-    return WrapUnaryStatusOr<storage::ReadPayload>(
+    return WrapUnary<StatusOr<storage::ReadPayload>>(
         "ReadObject", "AsyncClient::ReadObjectRange",
         "google.storage.v2.Storage/ReadObject",
         [&] { return impl_->ReadObjectRange(std::move(p)); });
@@ -113,23 +120,16 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
 
   future<StatusOr<google::storage::v2::Object>> ComposeObject(
       ComposeObjectParams p) override {
-    return WrapUnaryStatusOr<google::storage::v2::Object>(
+    return WrapUnary<StatusOr<google::storage::v2::Object>>(
         "ComposeObject", "AsyncClient::ComposeObject",
         "google.storage.v2.Storage/ComposeObject",
         [&] { return impl_->ComposeObject(std::move(p)); });
   }
 
   future<Status> DeleteObject(DeleteObjectParams p) override {
-    std::shared_ptr<AsyncOperationState> state =
-        std::make_shared<AsyncOperationState>(
-            metrics_, "DeleteObject", "AsyncClient::DeleteObject",
-            "google.storage.v2.Storage/DeleteObject");
-    return impl_->DeleteObject(std::move(p))
-        .then([state = std::move(state)](future<Status> f) -> Status {
-          Status status = f.get();
-          state->RecordOnce(status);
-          return status;
-        });
+    return WrapUnary<Status>("DeleteObject", "AsyncClient::DeleteObject",
+                             "google.storage.v2.Storage/DeleteObject",
+                             [&] { return impl_->DeleteObject(std::move(p)); });
   }
 
   std::shared_ptr<storage::AsyncRewriterConnection> RewriteObject(
@@ -138,18 +138,17 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
   }
 
  private:
-  template <typename T, typename Fn>
-  future<StatusOr<T>> WrapUnaryStatusOr(std::string_view operation,
-                                        std::string_view client_method,
-                                        std::string_view rpc_method,
-                                        Fn&& start_fn) const {
+  template <typename Result, typename Fn>
+  future<Result> WrapUnary(std::string operation, std::string client_method,
+                           std::string rpc_method, Fn&& start_fn) const {
     std::shared_ptr<AsyncOperationState> state =
-        std::make_shared<AsyncOperationState>(metrics_, operation,
-                                              client_method, rpc_method);
+        std::make_shared<AsyncOperationState>(metrics_, std::move(operation),
+                                              std::move(client_method),
+                                              std::move(rpc_method));
     return std::forward<Fn>(start_fn)().then(
-        [state = std::move(state)](future<StatusOr<T>> f) -> StatusOr<T> {
-          StatusOr<T> result = f.get();
-          state->RecordOnce(result.status());
+        [state = std::move(state)](future<Result> f) -> Result {
+          Result result = f.get();
+          state->RecordOnce(ExtractStatus(result));
           return result;
         });
   }
