@@ -30,6 +30,7 @@
 #include "google/cloud/storage/internal/retry_logging.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/grpc_error_delegate.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/rpc/status.pb.h"
 #include <algorithm>
@@ -37,6 +38,7 @@
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -81,6 +83,13 @@ std::string_view CacheStatusToString(InitialReadRangesCacheStatus status) {
       return "";
   }
   return "INVALID_STATUS";
+}
+
+bool IsIdleEstablishedStream(
+    MultiStreamManager<ReadStream, ReadRange>::Stream const& s) {
+  auto const* rs = s.stream.get();
+  return rs != nullptr && s.active_ranges.empty() && !rs->write_pending &&
+         !rs->resuming && !rs->opening;
 }
 
 }  // namespace
@@ -180,14 +189,28 @@ void ObjectDescriptorImpl::Cancel() {
   std::unique_lock<std::mutex> lk(mu_);
   if (cancelled_) return;
   cancelled_ = true;
-  if (stream_manager_) stream_manager_->CancelAll();
+  std::unordered_map<std::int64_t, std::shared_ptr<ReadRange>> opening_ranges;
+  if (stream_manager_) {
+    stream_manager_->CancelAll();
+    opening_ranges = stream_manager_->RemoveStreamsAndExtractRangesIf(
+        [](StreamManager::Stream const& s) {
+          return s.stream && s.stream->opening;
+        });
+  }
   std::unordered_map<std::int64_t, future<void>> pending_opens;
   pending_opens.swap(pending_opens_);
-  // Cancelling a future may run its continuation inline, and the continuations
-  // acquire `mu_`.
+  // Cancelling a future or notifying ranges may run continuations inline, and
+  // the continuations may acquire `mu_`.
   lk.unlock();
   for (auto& [id, open] : pending_opens) {
     if (open.valid()) open.cancel();
+  }
+  if (!opening_ranges.empty()) {
+    Status cancelled = google::cloud::internal::CancelledError(
+        "ObjectDescriptor cancelled while opening stream", GCP_ERROR_INFO());
+    for (auto& [id, range] : opening_ranges) {
+      range->OnFinish(cancelled);
+    }
   }
 }
 
@@ -237,6 +260,25 @@ void ObjectDescriptorImpl::TrackPendingOpen(
   if (it != pending_opens_.end()) it->second = std::move(done);
 }
 
+ObjectDescriptorImpl::StreamIterator
+ObjectDescriptorImpl::SelectStreamForReadLocked() {
+  // Prefer an already-open idle stream (zero open RTT and zero contention).
+  auto it = stream_manager_->GetLeastBusyStream(IsIdleEstablishedStream);
+  if (it != stream_manager_->End()) return it;
+  // Next prefer an unclaimed opening placeholder or the least-busy established
+  // non-resuming stream. Once a placeholder claims its triggering range,
+  // subsequent reads skip it in favor of already-open streams.
+  it = stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
+    auto const* rs = s.stream.get();
+    return rs != nullptr && !rs->resuming &&
+           (!rs->opening || s.active_ranges.empty());
+  });
+  if (it != stream_manager_->End()) return it;
+  // Fall back to the least-busy stream when all streams are resuming or
+  // non-empty opening placeholders.
+  return stream_manager_->GetLeastBusyStream();
+}
+
 void ObjectDescriptorImpl::MakeSubsequentStream() {
   if (!options_.get<storage::EnableMultiStreamOptimizationOption>()) {
     // Do nothing if multi-stream optimization is disabled.
@@ -244,20 +286,22 @@ void ObjectDescriptorImpl::MakeSubsequentStream() {
   }
 
   std::unique_lock<std::mutex> lk(mu_);
-  if (cancelled_) return;
-  // Reuse an idle stream if possible. A stream undergoing reconnection
-  // (resuming == true) must not be treated as idle, as it cannot accept new
-  // read ranges immediately.
-  if (stream_manager_->ReuseIdleStreamToFront(
-          [](StreamManager::Stream const& s) {
-            auto const* rs = s.stream.get();
-            return rs != nullptr && s.active_ranges.empty() &&
-                   !rs->write_pending && !rs->resuming;
-          })) {
+  // Do not open new streams if the descriptor was cancelled or all existing
+  // streams have already failed permanently.
+  if (cancelled_ || stream_manager_->Empty()) return;
+  // Reuse an idle established stream if possible. Streams undergoing
+  // reconnection (`resuming`) or still opening (`opening`) are not reused here.
+  if (stream_manager_->ReuseIdleStreamToFront(IsIdleEstablishedStream)) {
     return;
   }
-  // Open a subsequent stream lazily on demand rather than eagerly pre-opening
-  // speculative streams on `Start()`, completion, or `OnFinish()`.
+  // Register an opening placeholder in `stream_manager_` so the triggering
+  // `Read()` routes to the new stream instead of piling onto an existing busy
+  // stream.
+  std::shared_ptr<ReadStream> placeholder =
+      std::make_shared<ReadStream>(nullptr, resume_policy_prototype_->clone());
+  placeholder->opening = true;
+  stream_manager_->AddStream(placeholder);
+
   google::storage::v2::BidiReadObjectRequest request;
   *request.mutable_read_object_spec() = read_object_spec_;
   // Defensively keep `*this` alive across `make_stream_()` before calling
@@ -265,37 +309,79 @@ void ObjectDescriptorImpl::MakeSubsequentStream() {
   std::shared_ptr<ObjectDescriptorImpl> self = shared_from_this();
   lk.unlock();
 
-  self->TrackPendingOpen(
-      make_stream_(std::move(request)),
-      [](ObjectDescriptorImpl& descriptor,
-         StatusOr<OpenStreamResult> stream_result) {
-        descriptor.OnSubsequentStream(std::move(stream_result));
-      });
+  self->TrackPendingOpen(make_stream_(std::move(request)),
+                         [placeholder = std::move(placeholder)](
+                             ObjectDescriptorImpl& descriptor,
+                             StatusOr<OpenStreamResult> stream_result) {
+                           descriptor.OnSubsequentStream(
+                               placeholder, std::move(stream_result));
+                         });
 }
 
-void ObjectDescriptorImpl::OnSubsequentStream(
-    StatusOr<OpenStreamResult> stream_result) {
-  if (!stream_result) {
-    // Stream creation failed; the next `MakeSubsequentStream()` call may retry.
+void ObjectDescriptorImpl::OnSubsequentStreamFailure(
+    std::unique_lock<std::mutex> lk, StreamIterator it, Status const& status) {
+  std::unordered_map<std::int64_t, std::shared_ptr<ReadRange>> ranges =
+      stream_manager_->RemoveStreamAndExtractRanges(it);
+  std::vector<std::pair<std::int64_t, std::shared_ptr<ReadRange>>> pending;
+  pending.reserve(ranges.size());
+  for (auto& [id, range] : ranges) {
+    if (!range->IsDone()) pending.emplace_back(id, std::move(range));
+  }
+  if (pending.empty()) return;
+
+  if (stream_manager_->Empty()) {
+    lk.unlock();
+    for (auto& [id, range] : pending) {
+      range->OnFinish(status);
+    }
     return;
   }
 
+  auto target = SelectStreamForReadLocked();
+  std::shared_ptr<ReadStream> target_stream = target->stream;
+  for (auto& [id, range] : pending) {
+    std::optional<google::storage::v2::ReadRange> rr =
+        range->RangeForResume(id);
+    if (!rr) continue;
+    target->active_ranges.emplace(id, std::move(range));
+    if (!target_stream->opening) {
+      *target_stream->next_request.add_read_ranges() = *std::move(rr);
+    }
+  }
+  Flush(std::move(lk), target_stream);
+}
+
+void ObjectDescriptorImpl::OnSubsequentStream(
+    std::shared_ptr<ReadStream> const& placeholder,
+    StatusOr<OpenStreamResult> stream_result) {
   std::unique_lock<std::mutex> lk(mu_);
-  if (cancelled_) {
+  auto it = stream_manager_->Find(placeholder);
+  if (cancelled_ || it == stream_manager_->End()) {
     lk.unlock();
     CloseUnusedStream(stream_result);
     return;
   }
 
-  std::shared_ptr<ReadStream> read_stream = std::make_shared<ReadStream>(
-      std::move(stream_result->stream), resume_policy_prototype_->clone());
-  read_stream->resume_policy->OnStartSuccess();
+  if (!stream_result) {
+    OnSubsequentStreamFailure(std::move(lk), it, stream_result.status());
+    return;
+  }
 
-  stream_manager_->AddStream(read_stream);
-
-  std::shared_ptr<OpenStream> new_stream = read_stream->stream;
-  lk.unlock();
-  OnRead(read_stream, new_stream, std::move(stream_result->first_response));
+  placeholder->stream = std::move(stream_result->stream);
+  placeholder->opening = false;
+  placeholder->resume_policy->OnStartSuccess();
+  stream_manager_->CleanupDoneRanges(it);
+  for (auto const& [id, range] : it->active_ranges) {
+    std::optional<google::storage::v2::ReadRange> rr =
+        range->RangeForResume(id);
+    if (!rr) continue;
+    *placeholder->next_request.add_read_ranges() = *std::move(rr);
+  }
+  std::shared_ptr<OpenStream> new_stream = placeholder->stream;
+  // Flush queued ranges onto the newly opened stream before processing the
+  // first response, matching `OnResume()`.
+  Flush(std::move(lk), placeholder);
+  OnRead(placeholder, new_stream, std::move(stream_result->first_response));
 }
 
 std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
@@ -392,26 +478,21 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
                                              CacheStatusToString(cache_status));
   }
 
-  // Prioritize selecting a healthy stream that is not undergoing reconnection.
-  // If all streams are currently reconnecting, fall back to the least busy
-  // resuming stream so that the range is queued in next_request and dispatched
-  // upon reconnection completion in OnResume().
-  auto it =
-      stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
-        auto const* rs = s.stream.get();
-        return rs != nullptr && !rs->resuming;
-      });
-  if (it == stream_manager_->End()) {
-    it = stream_manager_->GetLeastBusyStream();
-  }
+  auto it = SelectStreamForReadLocked();
   std::shared_ptr<ReadStream> read_stream = it->stream;
   std::int64_t const id = ++read_id_generator_;
   it->active_ranges.emplace(id, range);
-  auto& read_range = *read_stream->next_request.add_read_ranges();
-  read_range.set_read_id(id);
-  read_range.set_read_offset(p.start);
-  read_range.set_read_length(p.length);
-  Flush(std::move(lk), read_stream);
+  if (read_stream->opening) {
+    // Defer populating `next_request` until `OnSubsequentStream()` so any range
+    // cancelled while the stream is still opening is never sent on the wire.
+    lk.unlock();
+  } else {
+    auto& read_range = *read_stream->next_request.add_read_ranges();
+    read_range.set_read_id(id);
+    read_range.set_read_offset(p.start);
+    read_range.set_read_length(p.length);
+    Flush(std::move(lk), read_stream);
+  }
 
   if (!internal::TracingEnabled(options_)) {
     return std::unique_ptr<storage::AsyncReaderConnection>(
@@ -499,7 +580,8 @@ ObjectDescriptorImpl::CreateHashValidator(
 void ObjectDescriptorImpl::Flush(
     std::unique_lock<std::mutex> lk,
     std::shared_ptr<ReadStream> const& read_stream) {
-  if (!read_stream || read_stream->resuming || read_stream->write_pending ||
+  if (!read_stream || read_stream->opening || !read_stream->stream ||
+      read_stream->resuming || read_stream->write_pending ||
       read_stream->next_request.read_ranges().empty()) {
     return;
   }
@@ -884,7 +966,11 @@ ObjectDescriptorImpl::ResumeKind ObjectDescriptorImpl::ClassifyFinish(
 
 std::size_t ObjectDescriptorImpl::StreamSize() const {
   std::scoped_lock<std::mutex> lk(mu_);
-  return stream_manager_->Size();
+  // Count established streams only; opening placeholders remain in
+  // `stream_manager_` so `Empty()` / `IsOpen()` stay true until an open fails.
+  return stream_manager_->CountIf([](StreamManager::Stream const& s) {
+    return s.stream && !s.stream->opening;
+  });
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

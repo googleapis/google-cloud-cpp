@@ -56,6 +56,7 @@ struct ReadStream : public storage_internal::StreamBase {
   bool write_pending = false;
   bool read_pending = false;
   bool resuming = false;
+  bool opening = false;
   // Consecutive resume attempts for *this* stream, used only for diagnostics.
   // Guarded by the descriptor's `mu_`.
   //
@@ -145,7 +146,13 @@ class ObjectDescriptorImpl
   // `mu_`.
   void TrackPendingOpen(future<StatusOr<OpenStreamResult>> pending,
                         OnOpen on_open);
-  void OnSubsequentStream(StatusOr<OpenStreamResult> result);
+  void OnSubsequentStream(std::shared_ptr<ReadStream> const& placeholder,
+                          StatusOr<OpenStreamResult> result);
+  void OnSubsequentStreamFailure(std::unique_lock<std::mutex> lk,
+                                 StreamIterator it, Status const& status);
+  // Selects a stream for a new or failed-over range. Must be called with `mu_`
+  // held and `stream_manager_` non-empty.
+  StreamIterator SelectStreamForReadLocked();
 
   void Flush(std::unique_lock<std::mutex> lk,
              std::shared_ptr<ReadStream> const& read_stream);
