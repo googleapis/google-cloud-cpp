@@ -455,9 +455,9 @@ INSTANTIATE_TEST_SUITE_P(
                             "notgoogleapis.com"},
         IamEndpointTestCase{"https://googleapis.com.example.com/v1",
                             "googleapis.com.example.com"},
-        // A gRPC URI, a value with a non-numeric port, a schemeless value with
-        // a path, query, or fragment, and a URL with user info are used as
-        // written.
+        // The `googleapis.com` rule does not apply to a gRPC URI, a value with
+        // a non-numeric port, a schemeless value with a path, query, or
+        // fragment, or a URL with user info.
         IamEndpointTestCase{"dns:///private.googleapis.com",
                             "dns:///private.googleapis.com"},
         IamEndpointTestCase{"dns:///private.googleapis.com:443",
