@@ -19,6 +19,7 @@
 #if GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
 #include "google/cloud/storage/async/bucket_name.h"
 #include "google/cloud/storage/async/client.h"
+#include "google/cloud/storage/async/read_all.h"
 #include "google/cloud/grpc_options.h"
 #endif  // GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
 #include "google/cloud/internal/getenv.h"
@@ -60,16 +61,6 @@ bool IsEnterpriseTestEnabled() {
   std::string const enabled = GetEnv(kEnableEnvVar).value_or("");
   return enabled == "1" || absl::EqualsIgnoreCase(enabled, "true");
 }
-
-#if GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
-std::string CollectPayload(ReadPayload const& payload) {
-  std::string result;
-  for (std::string_view chunk : payload.contents()) {
-    result.append(chunk.data(), chunk.size());
-  }
-  return result;
-}
-#endif  // GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
 
 /**
  * End-to-end integration tests for GCS Enterprise storage classes
@@ -184,20 +175,20 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
   EXPECT_THAT(explicit_lr_meta->storage_class(),
               Eq(storage_class::LrStandardEnterprise()));
 
-  // Resumable upload with explicit STANDARD_ENTERPRISE storage class.
+  // Resumable upload with explicit LR_STANDARD_ENTERPRISE storage class.
   std::string const resumable_name = MakeRandomObjectName();
   ObjectWriteStream writer = client.WriteObject(
       bucket_name, resumable_name, IfGenerationMatch(0),
       WithObjectMetadata(
           ObjectMetadata{}
               .set_content_type("text/plain")
-              .set_storage_class(storage_class::StandardEnterprise())));
+              .set_storage_class(storage_class::LrStandardEnterprise())));
   writer.write(kPayload.data(), static_cast<std::streamsize>(kPayload.size()));
   writer.Close();
   StatusOr<ObjectMetadata> resumable_meta = writer.metadata();
   ASSERT_THAT(resumable_meta, IsOk());
   EXPECT_THAT(resumable_meta->storage_class(),
-              Eq(storage_class::StandardEnterprise()));
+              Eq(storage_class::LrStandardEnterprise()));
 
   {
     ObjectReadStream reader = client.ReadObject(
@@ -236,10 +227,11 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
   EXPECT_THAT(rewritten_se->storage_class(),
               Eq(storage_class::StandardEnterprise()));
 
-  // Compose two objects into a STANDARD_ENTERPRISE destination object.
+  // Compose two LR_STANDARD_ENTERPRISE objects into an LR_STANDARD_ENTERPRISE
+  // destination object.
   std::string const composed_name = MakeRandomObjectName();
   std::vector<ComposeSourceObject> const sources = {
-      {inherited_name, rewritten_se->generation(), {}},
+      {explicit_lr_name, explicit_lr->generation(), {}},
       {resumable_name, resumable_meta->generation(), {}},
   };
   StatusOr<ObjectMetadata> composed = client.ComposeObject(
@@ -247,10 +239,10 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
       WithObjectMetadata(
           ObjectMetadata{}
               .set_content_type("text/plain")
-              .set_storage_class(storage_class::StandardEnterprise())));
+              .set_storage_class(storage_class::LrStandardEnterprise())));
   ASSERT_THAT(composed, IsOk());
   EXPECT_THAT(composed->storage_class(),
-              Eq(storage_class::StandardEnterprise()));
+              Eq(storage_class::LrStandardEnterprise()));
   EXPECT_THAT(composed->size(), Eq(kPayload.size() * 2));
 
   // Soft-delete and restore object, verifying Enterprise storage class is
@@ -409,16 +401,10 @@ TEST_F(EnterpriseStorageClassIntegrationTest, HnsBucketWithStandardEnterprise) {
     AsyncToken token;
     std::tie(reader, token) =
         descriptor->Read(0, static_cast<std::int64_t>(kPayload.size()));
-    std::string bidi_contents;
-    while (token.valid()) {
-      StatusOr<std::pair<ReadPayload, AsyncToken>> read =
-          reader.Read(std::move(token)).get();
-      ASSERT_THAT(read, IsOk());
-      ReadPayload chunk;
-      std::tie(chunk, token) = *std::move(read);
-      bidi_contents += CollectPayload(chunk);
-    }
-    EXPECT_THAT(bidi_contents, Eq(kPayload));
+    StatusOr<ReadPayload> bidi_read =
+        ReadAll(std::move(reader), std::move(token)).get();
+    ASSERT_THAT(bidi_read, IsOk());
+    EXPECT_THAT(bidi_read->cord_contents(), Eq(kPayload));
   }
 #endif  // GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC
 }
@@ -536,7 +522,7 @@ TEST_F(EnterpriseStorageClassIntegrationTest,
                            static_cast<std::int64_t>(kPayload.size()))
           .get();
   ASSERT_THAT(read_inherited, IsOk());
-  EXPECT_THAT(CollectPayload(*read_inherited), Eq(kPayload));
+  EXPECT_THAT(read_inherited->cord_contents(), Eq(kPayload));
   ASSERT_TRUE(read_inherited->metadata().has_value());
   EXPECT_THAT(read_inherited->metadata()->storage_class(),
               Eq(storage_class::StandardEnterprise()));
