@@ -20,18 +20,25 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
 #include "google/showcase/v1beta1/echo_client.h"
+#include "google/showcase/v1beta1/echo_options.h"
 #include "google/showcase/v1beta1/internal/echo_connection_impl.h"
 #include "google/showcase/v1beta1/internal/echo_metadata_decorator.h"
 #include "google/showcase/v1beta1/internal/echo_option_defaults.h"
 #include "google/showcase/v1beta1/internal/echo_stub.h"
 #include "google/showcase/v1beta1/internal/echo_stub_factory.h"
+#include <grpc/grpc_security_constants.h>
 #include <gmock/gmock.h>
+#include <grpcpp/security/credentials.h>
+#include <grpcpp/security/tls_certificate_provider.h>
+#include <grpcpp/security/tls_credentials_options.h>
 #include <gtest/gtest.h>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -43,9 +50,8 @@ namespace v1beta1 {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
-using ::google::cloud::testing_util::IsOkAndHolds;
+using ::testing::Contains;
 using ::testing::Eq;
-using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
 using ::testing::NotNull;
@@ -197,39 +203,47 @@ class HeaderInterceptingEchoStub : public v1beta1_internal::EchoStub {
       metadata_callback_;
 };
 
-TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithPqcVerification) {
-  std::string ca_path;
-  if (auto* ca_env = std::getenv("SHOWCASE_CA_CERT")) {
-    ca_path = ca_env;
-  } else {
-    auto* test_srcdir = std::getenv("TEST_SRCDIR");
-    ASSERT_THAT(test_srcdir, NotNull());
-    ca_path = std::string(test_srcdir) + "/_main/ci/showcase/showcase.pem";
+std::string ResolveCaPath(char const* env_var,
+                          std::string const& default_filename) {
+  if (auto const* ca_env = std::getenv(env_var)) {
+    return ca_env;
   }
+  auto const* test_srcdir = std::getenv("TEST_SRCDIR");
+  if (test_srcdir == nullptr) return {};
+  return absl::StrCat(test_srcdir, "/_main/ci/showcase/", default_filename);
+}
 
-  std::ifstream ca_file(ca_path);
-  ASSERT_TRUE(ca_file.good()) << "Failed to open CA file at " << ca_path;
-
-  std::string port = "7469";
-  if (auto* port_env = std::getenv("SHOWCASE_PORT")) {
-    port = port_env;
+std::string ResolvePort(char const* env_var, std::string const& default_port) {
+  if (auto const* port_env = std::getenv(env_var)) {
+    return port_env;
   }
-  std::string endpoint = absl::StrCat("localhost:", port);
+  return default_port;
+}
 
-  auto credentials = MakeAccessTokenCredentials(
-      "dummy-token", std::chrono::system_clock::now() + std::chrono::hours(1));
+std::string GetMetadataValue(
+    std::multimap<std::string, std::string> const& metadata,
+    std::string const& key) {
+  for (auto const& pair : metadata) {
+    if (absl::EqualsIgnoreCase(pair.first, key)) {
+      return pair.second;
+    }
+  }
+  return {};
+}
 
-  auto options = Options{}
-                     .set<EndpointOption>(endpoint)
-                     .set<CARootsFilePathOption>(ca_path)
-                     .set<UnifiedCredentialsOption>(credentials);
+std::vector<std::string> SplitGroups(std::string const& header) {
+  return absl::StrSplit(header, ',', absl::SkipEmpty());
+}
+
+EchoClient MakeInterceptingEchoClient(
+    Options options,
+    std::multimap<std::string, std::string>& intercepted_metadata) {
   options = v1beta1_internal::EchoDefaultOptions(std::move(options));
 
   auto background = internal::MakeBackgroundThreadsFactory(options)();
   auto auth = internal::CreateAuthenticationStrategy(background->cq(), options);
   auto real_stub = v1beta1_internal::CreateDefaultEchoStub(auth, options);
 
-  std::multimap<std::string, std::string> intercepted_metadata;
   auto metadata_callback =
       [&intercepted_metadata](
           std::multimap<std::string, std::string> const& metadata) {
@@ -244,9 +258,32 @@ TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithPqcVerification) {
       std::move(stub), std::multimap<std::string, std::string>{});
 
   auto connection = std::make_shared<v1beta1_internal::EchoConnectionImpl>(
-      std::move(background), std::move(stub), options);
+      std::move(background), std::move(stub), std::move(options));
 
-  auto client = EchoClient(connection);
+  return EchoClient(std::move(connection));
+}
+
+TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithPqcVerification) {
+  std::string const ca_path = ResolveCaPath("SHOWCASE_CA_CERT", "showcase.pem");
+  ASSERT_THAT(ca_path, Not(IsEmpty())) << "SHOWCASE_CA_CERT/TEST_SRCDIR unset";
+
+  std::ifstream ca_file(ca_path);
+  ASSERT_TRUE(ca_file.good()) << "Failed to open CA file at " << ca_path;
+
+  std::string const endpoint =
+      absl::StrCat("localhost:", ResolvePort("SHOWCASE_PORT", "7469"));
+
+  auto credentials = MakeAccessTokenCredentials(
+      "dummy-token", std::chrono::system_clock::now() + std::chrono::hours(1));
+
+  auto options = Options{}
+                     .set<EndpointOption>(endpoint)
+                     .set<CARootsFilePathOption>(ca_path)
+                     .set<UnifiedCredentialsOption>(credentials);
+
+  std::multimap<std::string, std::string> intercepted_metadata;
+  auto client =
+      MakeInterceptingEchoClient(std::move(options), intercepted_metadata);
 
   ::google::showcase::v1beta1::EchoRequest request;
   request.set_content("Hello from C++ GAPIC gRPC!");
@@ -255,20 +292,9 @@ TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithPqcVerification) {
   ASSERT_STATUS_OK(response);
   EXPECT_THAT(response->content(), Eq("Hello from C++ GAPIC gRPC!"));
 
-  auto get_metadata_value =
-      [](std::multimap<std::string, std::string> const& metadata,
-         std::string const& key) -> std::string {
-    for (auto const& pair : metadata) {
-      if (absl::EqualsIgnoreCase(pair.first, key)) {
-        return pair.second;
-      }
-    }
-    return "";
-  };
-
-  std::string tls_group =
-      get_metadata_value(intercepted_metadata, "x-showcase-tls-group");
-  std::string supported_groups = get_metadata_value(
+  std::string const tls_group =
+      GetMetadataValue(intercepted_metadata, "x-showcase-tls-group");
+  std::string const supported_groups = GetMetadataValue(
       intercepted_metadata, "x-showcase-tls-client-supported-groups");
 
   EXPECT_THAT(tls_group, Not(IsEmpty()))
@@ -276,9 +302,101 @@ TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithPqcVerification) {
   EXPECT_THAT(supported_groups, Not(IsEmpty()))
       << "x-showcase-tls-client-supported-groups metadata not found";
 
-  // Assert PQC was used.
+  // Assert hybrid PQC was used by default.
   EXPECT_THAT(tls_group, Eq("X25519MLKEM768"));
-  EXPECT_THAT(supported_groups, HasSubstr("X25519MLKEM768"));
+  EXPECT_THAT(SplitGroups(supported_groups), Contains("X25519MLKEM768"));
+}
+
+TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithMlKem1024OptIn) {
+  std::string const ca_path =
+      ResolveCaPath("SHOWCASE_MLKEM1024_CA_CERT", "showcase_mlkem1024.pem");
+  ASSERT_THAT(ca_path, Not(IsEmpty()))
+      << "SHOWCASE_MLKEM1024_CA_CERT/TEST_SRCDIR unset";
+
+  std::ifstream ca_file(ca_path);
+  ASSERT_TRUE(ca_file.good()) << "Failed to open CA file at " << ca_path;
+  std::string const ca_pem((std::istreambuf_iterator<char>(ca_file)),
+                           std::istreambuf_iterator<char>());
+  ASSERT_THAT(ca_pem, Not(IsEmpty()));
+
+  std::string const endpoint = absl::StrCat(
+      "localhost:", ResolvePort("SHOWCASE_MLKEM1024_PORT", "7471"));
+
+  auto cert_provider =
+      std::make_shared<grpc::experimental::StaticDataCertificateProvider>(
+          ca_pem);
+  grpc::experimental::TlsChannelCredentialsOptions tls_options;
+  tls_options.set_certificate_provider(std::move(cert_provider));
+  tls_options.watch_root_certs();
+  tls_options.set_key_exchange_groups({GRPC_TLS_GROUP_MLKEM1024});
+
+  auto grpc_creds = grpc::experimental::TlsCredentials(tls_options);
+  ASSERT_THAT(grpc_creds, NotNull());
+
+  auto options =
+      Options{}.set<EndpointOption>(endpoint).set<GrpcCredentialOption>(
+          std::move(grpc_creds));
+
+  std::multimap<std::string, std::string> intercepted_metadata;
+  auto client =
+      MakeInterceptingEchoClient(std::move(options), intercepted_metadata);
+
+  ::google::showcase::v1beta1::EchoRequest request;
+  request.set_content("Hello ML-KEM-1024 from C++ GAPIC gRPC!");
+
+  auto response = client.Echo(request);
+  ASSERT_STATUS_OK(response);
+  EXPECT_THAT(response->content(),
+              Eq("Hello ML-KEM-1024 from C++ GAPIC gRPC!"));
+
+  std::string const tls_group =
+      GetMetadataValue(intercepted_metadata, "x-showcase-tls-group");
+  std::string const supported_groups = GetMetadataValue(
+      intercepted_metadata, "x-showcase-tls-client-supported-groups");
+
+  EXPECT_THAT(tls_group, Eq("MLKEM1024"));
+  EXPECT_THAT(SplitGroups(supported_groups), Contains("MLKEM1024"));
+}
+
+TEST(EchoGrpcIntegrationTest,
+     EchoFailsGrpcDefaultClientAgainstMlKem1024OnlyServer) {
+  std::string const ca_path =
+      ResolveCaPath("SHOWCASE_MLKEM1024_CA_CERT", "showcase_mlkem1024.pem");
+  ASSERT_THAT(ca_path, Not(IsEmpty()))
+      << "SHOWCASE_MLKEM1024_CA_CERT/TEST_SRCDIR unset";
+
+  std::ifstream ca_file(ca_path);
+  ASSERT_TRUE(ca_file.good()) << "Failed to open CA file at " << ca_path;
+
+  std::string const endpoint = absl::StrCat(
+      "localhost:", ResolvePort("SHOWCASE_MLKEM1024_PORT", "7471"));
+
+  auto credentials = MakeAccessTokenCredentials(
+      "dummy-token", std::chrono::system_clock::now() + std::chrono::hours(1));
+
+  // Unconfigured default client should not advertise ML-KEM-1024 by default and
+  // therefore must fail the TLS handshake against a server pinned to 0x0202.
+  auto options = Options{}
+                     .set<EndpointOption>(endpoint)
+                     .set<CARootsFilePathOption>(ca_path)
+                     .set<UnifiedCredentialsOption>(credentials)
+                     .set<EchoRetryPolicyOption>(
+                         EchoLimitedErrorCountRetryPolicy(0).clone());
+
+  std::multimap<std::string, std::string> intercepted_metadata;
+  auto client =
+      MakeInterceptingEchoClient(std::move(options), intercepted_metadata);
+
+  ::google::showcase::v1beta1::EchoRequest request;
+  request.set_content("Should fail handshake");
+
+  auto response = client.Echo(request);
+  ASSERT_FALSE(response.ok())
+      << "Default gRPC client unexpectedly succeeded against ML-KEM-1024-only "
+         "server";
+  EXPECT_TRUE(
+      absl::StrContainsIgnoreCase(response.status().message(), "handshake"))
+      << "Expected TLS handshake failure, got: " << response.status();
 }
 
 }  // namespace

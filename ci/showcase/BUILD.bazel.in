@@ -108,7 +108,9 @@ cc_test(
         "//:common",
         "//:grpc_utils",
         "//google/cloud/testing_util:google_cloud_cpp_testing_private",
+        "@abseil-cpp//absl/strings",
         "@googletest//:gtest_main",
+        "@grpc//:grpc++",
     ],
 )
 
@@ -126,6 +128,8 @@ cc_test(
         "//google/cloud:google_cloud_cpp_rest_internal",
         "//google/cloud/testing_util:google_cloud_cpp_testing_private",
         "//google/cloud/testing_util:google_cloud_cpp_testing_rest_private",
+        "@abseil-cpp//absl/strings",
+        "@boringssl//:ssl",
         "@googletest//:gtest_main",
     ],
 )

@@ -28,11 +28,14 @@ mapfile -t args < <(bazel::common_args)
 
 io::log_h1 "Running Showcase PQC tests with Bazel"
 
-# Ensure server and temporary files are cleaned up on script exit
+# Ensure servers and temporary files are cleaned up on script exit
 cleanup() {
-  rm -f ci/showcase/BUILD.bazel
+  rm -f ci/showcase/BUILD.bazel "${SHOWCASE_CA_CERT:-}" "${SHOWCASE_MLKEM1024_CA_CERT:-}"
   if [[ -n "${showcase_pid:-}" ]]; then
     kill "${showcase_pid}" || true
+  fi
+  if [[ -n "${showcase_mlkem1024_pid:-}" ]]; then
+    kill "${showcase_mlkem1024_pid}" || true
   fi
 }
 trap cleanup EXIT
@@ -92,9 +95,37 @@ for _ in $(seq 1 30); do
   sleep 0.5
 done
 
+SHOWCASE_MLKEM1024_PORT="${SHOWCASE_MLKEM1024_PORT:-7471}"
+SHOWCASE_MLKEM1024_FALLBACK_PORT="${SHOWCASE_MLKEM1024_FALLBACK_PORT:-1339}"
+SHOWCASE_MLKEM1024_CA_CERT="${PROJECT_ROOT}/ci/showcase/showcase_mlkem1024.pem"
+rm -f "${SHOWCASE_MLKEM1024_CA_CERT}"
+
+io::log_h2 "Starting gapic-showcase server on port ${SHOWCASE_MLKEM1024_PORT} with TLS ML-KEM-1024 (0x0202)"
+"${PROJECT_ROOT}/ci/showcase/bin/gapic-showcase" run \
+  --port=":${SHOWCASE_MLKEM1024_PORT}" \
+  --fallback-port=":${SHOWCASE_MLKEM1024_FALLBACK_PORT}" \
+  --tls \
+  --tls-groups=0x0202 \
+  --ca-cert-output-file="${SHOWCASE_MLKEM1024_CA_CERT}" >/dev/null 2>&1 &
+showcase_mlkem1024_pid=$!
+
+# Wait up to 15 seconds for the ML-KEM-1024 server CA cert and listener.
+# Plain curl without --curves MLKEM1024 will fail the TLS handshake, so probe
+# with --curves MLKEM1024 and fall back to a TCP readiness check.
+for _ in $(seq 1 30); do
+  if [[ -r "${SHOWCASE_MLKEM1024_CA_CERT}" ]] &&
+    (curl --insecure --http1.1 --curves MLKEM1024 -s "https://localhost:${SHOWCASE_MLKEM1024_PORT}/hello" >/dev/null 2>&1 ||
+      (exec 3<>/dev/tcp/127.0.0.1/"${SHOWCASE_MLKEM1024_PORT}") 2>/dev/null); then
+    break
+  fi
+  sleep 0.5
+done
+
 io::log_h2 "Running showcase tests"
 bazel test --test_env=SHOWCASE_PORT="${SHOWCASE_PORT}" \
   --test_env=SHOWCASE_CA_CERT="${SHOWCASE_CA_CERT}" \
+  --test_env=SHOWCASE_MLKEM1024_PORT="${SHOWCASE_MLKEM1024_PORT}" \
+  --test_env=SHOWCASE_MLKEM1024_CA_CERT="${SHOWCASE_MLKEM1024_CA_CERT}" \
   --test_output=errors \
   //ci/showcase:rest_pqc_test \
   //ci/showcase:grpc_pqc_test
