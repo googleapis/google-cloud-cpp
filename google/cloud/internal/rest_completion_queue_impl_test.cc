@@ -228,6 +228,10 @@ class ThreadReporter {
 };
 
 // Runs a callback when the owning function is destroyed.
+//
+// Create the callback and the guard in local variables before capturing the
+// guard. MSVC 2022 fails with an internal compiler error (C1001) when the
+// callback's lambdas are nested inside a lambda init-capture.
 class RunOnDestroy {
  public:
   explicit RunOnDestroy(std::function<void()> callback)
@@ -294,12 +298,13 @@ TEST(RestCompletionQueueImplTest, RunAsyncOrInlineDestructorCanReenter) {
 
   promise<std::thread::id> nested_ran_on;
   future<std::thread::id> nested_future = nested_ran_on.get_future();
-  internal::RunAsyncOrInline(
-      cq, [guard = std::make_unique<RunOnDestroy>([&cq, &nested_ran_on] {
-             internal::RunAsyncOrInline(cq, [&nested_ran_on] {
-               nested_ran_on.set_value(std::this_thread::get_id());
-             });
-           })] { (void)guard; });
+  std::function<void()> on_destroy = [&cq, &nested_ran_on] {
+    internal::RunAsyncOrInline(cq, [&nested_ran_on] {
+      nested_ran_on.set_value(std::this_thread::get_id());
+    });
+  };
+  auto guard = std::make_unique<RunOnDestroy>(std::move(on_destroy));
+  internal::RunAsyncOrInline(cq, [guard = std::move(guard)] { (void)guard; });
 
   EXPECT_THAT(nested_future.get(), Eq(runner.get_id()));
   cq.Shutdown();
@@ -327,12 +332,13 @@ TEST(RestCompletionQueueImplTest,
 
   // Written by the queue thread and read only after it exits.
   std::vector<std::thread::id> nested_ran_on;
-  internal::RunAsyncOrInline(
-      cq, [guard = std::make_unique<RunOnDestroy>([&cq, &nested_ran_on] {
-             internal::RunAsyncOrInline(cq, [&nested_ran_on] {
-               nested_ran_on.push_back(std::this_thread::get_id());
-             });
-           })] { (void)guard; });
+  std::function<void()> on_destroy = [&cq, &nested_ran_on] {
+    internal::RunAsyncOrInline(cq, [&nested_ran_on] {
+      nested_ran_on.push_back(std::this_thread::get_id());
+    });
+  };
+  auto guard = std::make_unique<RunOnDestroy>(std::move(on_destroy));
+  internal::RunAsyncOrInline(cq, [guard = std::move(guard)] { (void)guard; });
   cq.Shutdown();
   release.set_value();
   runner.join();
