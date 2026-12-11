@@ -396,6 +396,19 @@ GrpcImpersonateServiceAccount::GrpcImpersonateServiceAccount(
     error_status_ = std::move(resolved).status();
     return;
   }
+  StatusOr<std::string> client_ud = ResolveConfiguredUniverseDomain(opts);
+  if (!client_ud) {
+    error_status_ = std::move(client_ud).status();
+    return;
+  }
+  Status match = CheckUniverseDomainMatch(
+      resolved->universe_domain,
+      "ImpersonateServiceAccountCredentials universe_domain", *client_ud,
+      "configured universe_domain");
+  if (!match.ok()) {
+    error_status_ = std::move(match);
+    return;
+  }
 
   // For the target-service channel, prefer caller `CARootsFilePathOption` over
   // `config.options()` to preserve existing client behavior while still

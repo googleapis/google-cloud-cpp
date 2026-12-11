@@ -25,6 +25,7 @@
 #include "google/cloud/internal/grpc_service_account_authentication.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
 #include <grpcpp/security/credentials.h>
 #if __has_include(<grpcpp/version_info.h>)
@@ -175,6 +176,20 @@ StatusOr<std::string> ParseJsonCredentialUniverseDomain(
   return ExtractUniverseDomainFromJson(json);
 }
 
+// Resolves the client's effective universe domain
+// (`GOOGLE_CLOUD_UNIVERSE_DOMAIN` > @p caller_options > GDU) and validates
+// @p cred_options against it. Credential-only `UniverseDomainOption` cannot
+// override the client's default GDU target because `PopulateCommonOptions()`
+// never reads options from `UnifiedCredentialsOption`.
+StatusOr<std::string> ResolveClientAndCredentialUniverseDomain(
+    Options const& cred_options, Options const& caller_options) {
+  StatusOr<std::string> client_ud =
+      ResolveConfiguredUniverseDomain(caller_options);
+  if (!client_ud) return std::move(client_ud).status();
+  return ResolveConfiguredOrDefaultUniverseDomain(
+      cred_options, Options{}.set<UniverseDomainOption>(*std::move(client_ud)));
+}
+
 Status ValidateJsonCredentialMatchesConfiguredOrDefaultUniverseDomain(
     std::string const& contents, std::string_view source,
     Options const& cred_options, Options const& caller_options) {
@@ -182,7 +197,7 @@ Status ValidateJsonCredentialMatchesConfiguredOrDefaultUniverseDomain(
       ParseJsonCredentialUniverseDomain(contents, source);
   if (!cred_ud) return std::move(cred_ud).status();
   StatusOr<std::string> configured_ud =
-      ResolveConfiguredOrDefaultUniverseDomain(cred_options, caller_options);
+      ResolveClientAndCredentialUniverseDomain(cred_options, caller_options);
   if (!configured_ud) return std::move(configured_ud).status();
   return CheckUniverseDomainMatch(*cred_ud, "credentials universe_domain",
                                   *configured_ud, "configured universe_domain");
@@ -202,7 +217,7 @@ Status ValidateAccessTokenMatchesConfiguredOrDefaultUniverseDomain(
   // Raw access tokens do not inherit caller UniverseDomainOption; verify
   // consistency against the configured (or default GDU) universe domain.
   StatusOr<std::string> configured_ud =
-      ResolveConfiguredOrDefaultUniverseDomain(Options{}, caller_options);
+      ResolveConfiguredUniverseDomain(caller_options);
   if (!configured_ud) return std::move(configured_ud).status();
   return CheckUniverseDomainMatch(token_ud,
                                   "AccessTokenCredentials universe_domain",
@@ -301,7 +316,7 @@ Status ValidateGoogleDefaultCredentialsUniverseDomain(
   if (!well_known_adc.has_value() ||
       !HasValidatableAdcSource(*well_known_adc)) {
     if (validated_env_adc) return Status{};
-    return ResolveConfiguredOrDefaultUniverseDomain(cfg.options(), options)
+    return ResolveClientAndCredentialUniverseDomain(cfg.options(), options)
         .status();
   }
   Status well_known_status =
@@ -356,7 +371,7 @@ std::shared_ptr<GrpcAuthenticationStrategy> MakeTlsGoogleDefaultStrategy(
   switch (adc->source) {
     case AdcSource::kNone: {
       StatusOr<std::string> ud =
-          ResolveConfiguredOrDefaultUniverseDomain(cfg.options(), options);
+          ResolveClientAndCredentialUniverseDomain(cfg.options(), options);
       if (!ud) return ErrorStrategy(std::move(ud).status());
       return TlsWithCallCredentials(
           options, grpc::GoogleComputeEngineCredentials(),
@@ -582,7 +597,13 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     void visit(ApiKeyConfig const& cfg) override {
       result = std::make_unique<GrpcApiKeyAuthentication>(cfg.api_key());
     }
-    void visit(ComputeEngineCredentialsConfig const&) override {
+    void visit(ComputeEngineCredentialsConfig const& cfg) override {
+      StatusOr<std::string> ud =
+          ResolveClientAndCredentialUniverseDomain(cfg.options(), options);
+      if (!ud) {
+        result = ErrorStrategy(std::move(ud).status());
+        return;
+      }
       result = std::make_unique<GrpcComputeEngineAuthentication>(options);
     }
     void visit(AuthorizedUserConfig const&) override {
