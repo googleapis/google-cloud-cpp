@@ -66,6 +66,7 @@ class AsyncReaderConnectionResume::State
       StatusOr<std::unique_ptr<AsyncReaderConnection>> connection);
   std::int64_t NextOpenId();
   void TrackPendingOpen(std::int64_t id, future<void> open);
+  void CancelPendingOpen();
   std::shared_ptr<AsyncReaderConnection> CurrentImpl(
       std::unique_lock<std::mutex> const&);
   std::shared_ptr<AsyncReaderConnection> CurrentImpl();
@@ -238,7 +239,12 @@ future<ReadResponse> AsyncReaderConnectionResume::State::Reconnect() {
     return make_ready_future(ReadResponse(Status()));
   }
   std::int64_t const id = NextOpenId();
-  promise<ReadResponse> p;
+  // Cancelling the returned future stops the retry loop in `reader_factory_`.
+  // Only one `Read()` is pending at a time, so the pending open belongs to it.
+  std::weak_ptr<State> w = shared_from_this();
+  promise<ReadResponse> p([w = std::move(w)] {
+    if (std::shared_ptr<State> self = w.lock()) self->CancelPendingOpen();
+  });
   future<ReadResponse> result = p.get_future();
   std::shared_ptr<State> self = shared_from_this();
   // Keep a handle on the open, separate from `result`, so `Cancel()` can stop
@@ -274,6 +280,13 @@ void AsyncReaderConnectionResume::State::TrackPendingOpen(std::int64_t id,
   // The open completed inline and a newer one already started.
   if (id != open_id_) return;
   pending_open_ = std::move(open);
+}
+
+void AsyncReaderConnectionResume::State::CancelPendingOpen() {
+  std::unique_lock<std::mutex> lk(mu_);
+  future<void> open = std::move(pending_open_);
+  lk.unlock();
+  if (open.valid()) open.cancel();
 }
 
 future<ReadResponse> AsyncReaderConnectionResume::State::OnResume(

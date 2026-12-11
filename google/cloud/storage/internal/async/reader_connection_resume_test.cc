@@ -753,6 +753,58 @@ TEST(AsyncReaderConnectionResume, CancelStopsPendingOpen) {
               VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
 }
 
+TEST(AsyncReaderConnectionResume, CancelWhileOpenStarts) {
+  AsyncSequencer<bool> sequencer;
+  MockAsyncReaderConnectionFactory mock_factory;
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  // `Cancel()` runs after the open starts, but before it is tracked.
+  EXPECT_CALL(mock_factory, Call).WillOnce([&] {
+    tested.Cancel();
+    return sequencer.PushBack("Open").then([](future<bool>) {
+      return StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>(
+          Status(StatusCode::kCancelled, "cancelled"));
+    });
+  });
+  auto pending = tested.Read();
+  EXPECT_EQ(sequencer.CancelCount("Open"), 1);
+
+  sequencer.PopFront().set_value(false);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
+TEST(AsyncReaderConnectionResume, CancelReadStopsPendingOpen) {
+  AsyncSequencer<bool> sequencer;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([&sequencer] {
+    return sequencer.PushBack("Open").then([](future<bool>) {
+      return StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>(
+          Status(StatusCode::kCancelled, "cancelled"));
+    });
+  });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+  auto pending = tested.Read();
+  // Cancelling the `Read()` future stops the retry loop that opens the stream.
+  pending.cancel();
+  EXPECT_EQ(sequencer.CancelCount("Open"), 1);
+
+  sequencer.PopFront().set_value(false);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
 TEST(AsyncReaderConnectionResume, CancelDuringResume) {
   AsyncSequencer<bool> sequencer;
   MockAsyncReaderConnectionFactory mock_factory;
