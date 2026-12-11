@@ -13,14 +13,18 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/object_descriptor_reader_tracing.h"
+#include "google/cloud/storage/async/reader.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock-matchers.h>
 #include <gmock/gmock.h>
 #include <opentelemetry/semconv/incubating/thread_attributes.h>
+#include <memory>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -37,6 +41,7 @@ using ::google::cloud::testing_util::SpanHasAttributes;
 using ::google::cloud::testing_util::SpanHasEvents;
 using ::google::cloud::testing_util::SpanNamed;
 using ::google::cloud::testing_util::SpanWithParent;
+using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
 using ::testing::_;
 using ::testing::AllOf;
@@ -160,6 +165,34 @@ TEST(ObjectDescriptorReaderTracing, ReadWithParentSpan) {
       spans, ElementsAre(AllOf(SpanNamed("storage::AsyncConnection::ReadRange"),
                                SpanWithParent(parent_span)),
                          SpanNamed("test-parent-span")));
+}
+
+TEST(ObjectDescriptorReaderTracing,
+     AsyncReaderDestructorWithPendingReadCreatesSingleSpan) {
+  auto span_catcher = InstallSpanCatcher();
+  auto impl = std::make_shared<ReadRange>(10000, 30);
+  auto conn = MakeTracingObjectDescriptorReader(impl, "TEST");
+  storage::AsyncToken token = MakeAsyncToken(conn.get());
+
+  future<StatusOr<std::pair<storage::ReadPayload, storage::AsyncToken>>>
+      pending;
+  {
+    storage::AsyncReader reader(std::move(conn));
+    pending = reader.Read(std::move(token));
+    EXPECT_FALSE(pending.is_ready());
+  }
+
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+  auto spans = span_catcher->GetSpans();
+  EXPECT_THAT(
+      spans,
+      ElementsAre(AllOf(
+          SpanNamed("storage::AsyncConnection::ReadRange"),
+          SpanHasAttributes(
+              OTelAttribute<std::string>("gl-cpp.status_code", "CANCELLED"),
+              OTelAttribute<std::string>(
+                  "gl-cpp.initial-read-ranges.cache-status", "TEST")))));
 }
 
 }  // namespace
