@@ -42,13 +42,16 @@ AttemptMetrics::AttemptMetrics(
       provider->GetMeter(kStorageMeterName, google::cloud::version_string());
   if (!meter_) return;
   attempts_ = meter_->CreateUInt64Counter(
-      "gcp.storage.client.attempts",
+      ToNostd(kAttemptsMetric),
       "Total number of individual backend attempts made during operations.",
       "{attempt}");
   errors_ = meter_->CreateUInt64Counter(
-      "gcp.storage.client.errors",
+      ToNostd(kErrorsMetric),
       "Number of failed backend attempts encountered by the client.",
       "{error}");
+  retries_ = meter_->CreateUInt64Counter(
+      ToNostd(kRetriesMetric),
+      "Number of retry attempts initiated by the client.", "{retry}");
 }
 
 void AttemptMetrics::RecordGrpcAttempt(
@@ -92,6 +95,31 @@ void AttemptMetrics::RecordAttemptImpl(
                  opentelemetry::common::MakeKeyValueIterableView(err_attrs),
                  ctx);
   }
+}
+
+void AttemptMetrics::RecordGrpcRetry(
+    RetryLabels const& labels,
+    opentelemetry::context::Context const& ctx) const {
+  RecordRetryImpl("grpc", labels, ctx);
+}
+
+void AttemptMetrics::RecordHttpRetry(
+    RetryLabels const& labels,
+    opentelemetry::context::Context const& ctx) const {
+  RecordRetryImpl("http", labels, ctx);
+}
+
+void AttemptMetrics::RecordRetryImpl(
+    std::string_view rpc_system, RetryLabels const& labels,
+    opentelemetry::context::Context const& ctx) const {
+  if (!retries_) return;
+  std::array<MetricAttribute, 8> const attrs = MakeStorageMetricAttributes(
+      client_version_, server_address_, rpc_system,
+      MetricAttribute{"gcp.storage.operation", ToNostd(labels.operation)},
+      MetricAttribute{"error.type", ToNostd(labels.error_type)},
+      MetricAttribute{"network.path", ToNostd(labels.network_path)});
+  retries_->Add(std::uint64_t{1},
+                opentelemetry::common::MakeKeyValueIterableView(attrs), ctx);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
