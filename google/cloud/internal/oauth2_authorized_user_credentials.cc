@@ -23,6 +23,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string_view>
@@ -50,25 +51,23 @@ bool IsValidHostname(std::string_view host) {
 
 bool IsValidPort(std::string_view port) {
   if (port.empty()) return false;
-  for (char const c : port) {
-    if (!absl::ascii_isdigit(static_cast<unsigned char>(c))) return false;
-  }
-  return true;
+  return std::all_of(port.begin(), port.end(), [](char c) {
+    return absl::ascii_isdigit(static_cast<unsigned char>(c));
+  });
 }
 
 bool IsValidIpv6Literal(std::string_view literal) {
   if (literal.empty()) return false;
-  for (char const c : literal) {
-    unsigned char const uc = static_cast<unsigned char>(c);
-    if (!absl::ascii_isxdigit(uc) && c != ':' && c != '.') return false;
-  }
-  return true;
+  return std::all_of(literal.begin(), literal.end(), [](char c) {
+    auto const uc = static_cast<unsigned char>(c);
+    return absl::ascii_isxdigit(uc) || c == ':' || c == '.';
+  });
 }
 
 std::optional<std::string_view> ExtractValidatedTokenUriHost(
     std::string_view uri) {
   for (char const c : uri) {
-    unsigned char const uc = static_cast<unsigned char>(c);
+    auto const uc = static_cast<unsigned char>(c);
     if (uc <= 0x20 || uc == 0x7f) return std::nullopt;
   }
 
