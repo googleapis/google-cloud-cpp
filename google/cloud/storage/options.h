@@ -354,6 +354,12 @@ struct RestEndpointOption {
 /**
  * Configure the IAM endpoint for the GCS client library.
  *
+ * For gRPC clients (`MakeGrpcClient()`), an `http://` or `https://` URL is
+ * reduced to its authority (typically `host[:port]`), and any other value is
+ * used as the gRPC target unchanged; the URL scheme selects neither the port
+ * nor the channel credentials. A host under `googleapis.com` connects to
+ * `iamcredentials.googleapis.com`.
+ *
  * @ingroup storage-options
  */
 struct IamEndpointOption {
