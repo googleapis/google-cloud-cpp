@@ -24,6 +24,7 @@
 #include <unordered_map>
 #endif  // UINTPTR_MAX == UINT64_MAX
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace google {
@@ -169,6 +170,9 @@ using HttpHeaders = absl::flat_hash_map<HttpHeaderName, HttpHeader>;
 // 32-bit architecture
 using HttpHeaders = std::unordered_map<HttpHeaderName, HttpHeader>;
 #endif  // UINTPTR_MAX == UINT64_MAX
+
+/// Returns true for header names whose values are formatted as `[censored]`.
+bool IsCensoredHeader(std::string_view name);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal

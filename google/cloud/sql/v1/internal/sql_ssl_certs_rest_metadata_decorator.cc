@@ -70,6 +70,36 @@ SqlSslCertsServiceRestMetadata::List(
   return child_->List(rest_context, options, request);
 }
 
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceRestMetadata::UpdateCustomerManagedCertificate(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+        request) {
+  SetMetadata(rest_context, options);
+  return child_->UpdateCustomerManagedCertificate(rest_context, options,
+                                                  request);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceRestMetadata::DeleteCustomerManagedCertificate(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+        request) {
+  SetMetadata(rest_context, options);
+  return child_->DeleteCustomerManagedCertificate(rest_context, options,
+                                                  request);
+}
+
+StatusOr<google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>
+SqlSslCertsServiceRestMetadata::ListCustomerManagedCertificates(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+        request) {
+  SetMetadata(rest_context, options);
+  return child_->ListCustomerManagedCertificates(rest_context, options,
+                                                 request);
+}
+
 void SqlSslCertsServiceRestMetadata::SetMetadata(
     rest_internal::RestContext& rest_context, Options const& options,
     std::vector<std::string> const& params) {

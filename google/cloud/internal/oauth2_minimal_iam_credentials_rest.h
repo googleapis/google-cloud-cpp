@@ -103,9 +103,7 @@ class MinimalIamCredentialsRestStub : public MinimalIamCredentialsRest {
   StatusOr<AllowedLocationsResponse> AllowedLocations(
       WorkforceIdentityAllowedLocationsRequest const& request) override;
 
-  StatusOr<std::string> universe_domain(Options const& options) const override {
-    return credentials_->universe_domain(options);
-  }
+  StatusOr<std::string> universe_domain(Options const& options) const override;
 
  private:
   StatusOr<std::string> MakeRequestPath(

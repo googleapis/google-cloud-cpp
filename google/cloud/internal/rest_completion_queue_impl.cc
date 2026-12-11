@@ -13,11 +13,36 @@
 // limitations under the License.
 
 #include "google/cloud/internal/rest_completion_queue_impl.h"
+#include "google/cloud/internal/call_context.h"
+#include <memory>
+#include <utility>
 
 namespace google {
 namespace cloud {
 namespace rest_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace {
+
+// Propagates the caller's `CallContext` and releases both the wrapped function
+// and the context before returning, so `TimerQueue::Service()` does not destroy
+// them after re-acquiring `TimerQueue::mu_`.
+class RestAsyncFunction final : public internal::RunAsyncBase {
+ public:
+  explicit RestAsyncFunction(std::unique_ptr<internal::RunAsyncBase> function)
+      : function_(std::move(function)) {}
+
+  void exec() override {
+    internal::ScopedCallContext scope(std::move(call_context_));
+    std::unique_ptr<internal::RunAsyncBase> function = std::move(function_);
+    function->exec();
+  }
+
+ private:
+  std::unique_ptr<internal::RunAsyncBase> function_;
+  internal::CallContext call_context_;
+};
+
+}  // namespace
 
 RestCompletionQueueImpl::RestCompletionQueueImpl()
     : impl_(std::make_shared<RestPureCompletionQueueImpl>()) {}
@@ -42,6 +67,14 @@ RestCompletionQueueImpl::MakeRelativeTimer(std::chrono::nanoseconds duration) {
 void RestCompletionQueueImpl::RunAsync(
     std::unique_ptr<internal::RunAsyncBase> function) {
   impl_->RunAsync(std::move(function));
+}
+
+// `RestPureCompletionQueueImpl::RunAsync()` attaches the function before
+// inserting the timer via `TimerQueue::Schedule(Functor&&)`, runs inline if the
+// queue is already shut down, and drains pending timers on shutdown.
+void RestCompletionQueueImpl::RunAsyncOrInline(
+    std::unique_ptr<internal::RunAsyncBase> function) {
+  impl_->RunAsync(std::make_unique<RestAsyncFunction>(std::move(function)));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

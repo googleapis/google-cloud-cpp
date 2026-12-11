@@ -27,8 +27,9 @@ StatusOr<ListProjectsResponse> DefaultProjectRestStub::ListProjects(
     rest_internal::RestContext& rest_context,
     ListProjectsRequest const& request) {
   // Prepare the RestRequest from ListProjectsRequest.
-  auto rest_request =
+  StatusOr<rest_internal::RestRequest> rest_request =
       PrepareRestRequest<ListProjectsRequest>(rest_context, request);
+  if (!rest_request) return std::move(rest_request).status();
 
   // Call the rest stub and parse the RestResponse.
   return ParseFromRestResponse<ListProjectsResponse>(

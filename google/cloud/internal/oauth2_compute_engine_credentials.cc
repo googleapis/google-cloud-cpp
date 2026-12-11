@@ -22,12 +22,15 @@
 #include "google/cloud/internal/rest_response.h"
 #include "google/cloud/internal/rest_retry_loop.h"
 #include "google/cloud/internal/retry_policy_impl.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include <nlohmann/json.hpp>
 #include <array>
+#include <optional>
 #include <set>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -256,8 +259,22 @@ ComputeEngineCredentials::AllowedLocationsRequest() const {
 
 StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
     std::lock_guard<std::mutex> const&, Options const& options) const {
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, options);
+  if (!configured_ud) return std::move(configured_ud).status();
+
+  auto validate = [&](std::string ud) -> StatusOr<std::string> {
+    if (configured_ud->has_value()) {
+      Status match = internal::CheckUniverseDomainMatch(
+          ud, "metadata server universe_domain", **configured_ud,
+          "configured universe_domain");
+      if (!match.ok()) return match;
+    }
+    return ud;
+  };
+
   // Fetch the universe domain only once.
-  if (universe_domain_.has_value()) return *universe_domain_;
+  if (universe_domain_.has_value()) return validate(*universe_domain_);
 
   Options merged_options = internal::MergeOptions(
       options, internal::MergeOptions(
@@ -288,7 +305,7 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
   if (IsHttpError(**response)) {
     // MDS could be an older version that does not support universe_domain.
     if ((*response)->StatusCode() == rest_internal::HttpStatusCode::kNotFound) {
-      return GoogleDefaultUniverseDomain();
+      return validate(GoogleDefaultUniverseDomain());
     }
     return AsStatus(std::move(**response));
   }
@@ -296,8 +313,13 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
   auto payload =
       rest_internal::ReadAll((std::move(**response)).ExtractPayload());
   if (!payload.ok()) return payload.status();
+  if (payload->empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain returned by metadata server cannot be empty",
+        GCP_ERROR_INFO());
+  }
   universe_domain_ = *std::move(payload);
-  return *universe_domain_;
+  return validate(*universe_domain_);
 }
 
 std::string ComputeEngineCredentials::service_account_email() const {

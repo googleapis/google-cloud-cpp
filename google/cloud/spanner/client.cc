@@ -406,12 +406,38 @@ std::shared_ptr<spanner::Connection> MakeConnection(spanner::Database const& db,
       std::move(db), std::move(background), std::move(stubs), std::move(opts));
 }
 
+namespace {
+
+template <typename OptionType>
+void MoveOptionIfPresent(Options& src, Options& dst) {
+  std::optional<typename OptionType::Type> value =
+      internal::ExtractOption<OptionType>(src);
+  if (value.has_value()) dst.set<OptionType>(*std::move(value));
+}
+
+// Moves only the session-pool options so unrelated defaults (such as
+// `UnifiedCredentialsOption`) can never leak into `MakeConnection()` even if a
+// caller inlined an older `SessionPoolOptions` header.
+Options ExtractSessionPoolOptions(SessionPoolOptions pool_options) {
+  Options src = spanner_internal::MakeOptions(std::move(pool_options));
+  Options dst;
+  MoveOptionIfPresent<SessionPoolMinSessionsOption>(src, dst);
+  MoveOptionIfPresent<SessionPoolMaxSessionsPerChannelOption>(src, dst);
+  MoveOptionIfPresent<SessionPoolMaxIdleSessionsOption>(src, dst);
+  MoveOptionIfPresent<SessionPoolActionOnExhaustionOption>(src, dst);
+  MoveOptionIfPresent<SessionPoolKeepAliveIntervalOption>(src, dst);
+  MoveOptionIfPresent<SessionPoolLabelsOption>(src, dst);
+  return dst;
+}
+
+}  // namespace
+
 std::shared_ptr<Connection> MakeConnection(
     Database const& db, ConnectionOptions const& connection_options,
     SessionPoolOptions session_pool_options) {
-  auto opts = internal::MergeOptions(
+  Options opts = internal::MergeOptions(
       internal::MakeOptions(connection_options),
-      spanner_internal::MakeOptions(std::move(session_pool_options)));
+      ExtractSessionPoolOptions(std::move(session_pool_options)));
   return MakeConnection(db, std::move(opts));
 }
 
@@ -420,9 +446,9 @@ std::shared_ptr<Connection> MakeConnection(
     SessionPoolOptions session_pool_options,
     std::unique_ptr<RetryPolicy> retry_policy,
     std::unique_ptr<BackoffPolicy> backoff_policy) {
-  auto opts = internal::MergeOptions(
+  Options opts = internal::MergeOptions(
       internal::MakeOptions(connection_options),
-      spanner_internal::MakeOptions(std::move(session_pool_options)));
+      ExtractSessionPoolOptions(std::move(session_pool_options)));
   opts.set<SpannerRetryPolicyOption>(retry_policy->clone());
   opts.set<SpannerBackoffPolicyOption>(backoff_policy->clone());
   return MakeConnection(db, std::move(opts));

@@ -49,8 +49,8 @@ std::string ChannelCreationLatencyInstrument();
 inline constexpr std::array<std::string_view, 9>
     kStorageLatencyHistogramInstruments = {{
         kRequestDurationMetric,
-        "gcp.storage.client.ttfb",
-        "rpc.client.call.duration",
+        kTtfbMetric,
+        kRpcCallDurationMetric,
         "gcp.storage.client.stall.duration",
         "gcp.storage.client.server.duration",
         "gcp.storage.client.network.tls.handshake.duration",
@@ -63,8 +63,8 @@ inline constexpr std::array<std::string_view, 9>
 /// buckets.
 inline constexpr std::array<std::string_view, 2>
     kStorageSizeHistogramInstruments = {{
-        "gcp.storage.client.request.body.size",
-        "gcp.storage.client.response.body.size",
+        kRequestBodySizeMetric,
+        kResponseBodySizeMetric,
     }};
 
 /**

@@ -29,8 +29,9 @@ StatusOr<GetDatasetResponse> DefaultDatasetRestStub::GetDataset(
     rest_internal::RestContext& rest_context,
     GetDatasetRequest const& request) {
   // Prepare the RestRequest from GetDatasetRequest.
-  auto rest_request =
+  StatusOr<rest_internal::RestRequest> rest_request =
       PrepareRestRequest<GetDatasetRequest>(rest_context, request);
+  if (!rest_request) return std::move(rest_request).status();
 
   // Call the rest stub and parse the RestResponse.
   return ParseFromRestResponse<GetDatasetResponse>(
@@ -41,8 +42,9 @@ StatusOr<ListDatasetsResponse> DefaultDatasetRestStub::ListDatasets(
     rest_internal::RestContext& rest_context,
     ListDatasetsRequest const& request) {
   // Prepare the RestRequest from ListDatasetsRequest.
-  auto rest_request =
+  StatusOr<rest_internal::RestRequest> rest_request =
       PrepareRestRequest<ListDatasetsRequest>(rest_context, request);
+  if (!rest_request) return std::move(rest_request).status();
 
   // Call the rest stub and parse the RestResponse.
   return ParseFromRestResponse<ListDatasetsResponse>(
