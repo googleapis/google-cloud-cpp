@@ -34,10 +34,18 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/rest_options.h"
 #include "google/cloud/internal/url_encode.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <sstream>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -137,14 +145,206 @@ std::string IamEndpoint(Options const& options) {
   return options.get<IamEndpointOption>();
 }
 
+std::optional<std::uint16_t> ParsePort(std::string_view port_str) {
+  if (port_str.empty()) return std::nullopt;
+  std::uint32_t value = 0;
+  for (char const ch : port_str) {
+    if (ch < '0' || ch > '9') return std::nullopt;
+    value = value * 10 + static_cast<std::uint32_t>(ch - '0');
+    if (value > 65535) return std::nullopt;
+  }
+  if (value == 0) return std::nullopt;
+  return static_cast<std::uint16_t>(value);
+}
+
+struct ParsedScheme {
+  std::string_view scheme;
+  std::uint16_t default_port = 0;
+  std::string_view rest;
+};
+
+struct ParsedHostPort {
+  std::string_view host;
+  std::uint16_t port = 0;
+};
+
+std::optional<ParsedScheme> ParseSchemeAndRest(std::string_view url) {
+  if (absl::StartsWithIgnoreCase(url, "https://")) {
+    return ParsedScheme{"https", 443, url.substr(8)};
+  }
+  if (absl::StartsWithIgnoreCase(url, "http://")) {
+    return ParsedScheme{"http", 80, url.substr(7)};
+  }
+  return std::nullopt;
+}
+
+bool HasInvalidAuthorityChars(std::string_view authority) {
+  return std::any_of(authority.begin(), authority.end(), [](unsigned char ch) {
+    return ch <= 0x20 || ch == 0x7f || ch == '@' || ch == '\\';
+  });
+}
+
+std::optional<ParsedHostPort> ParseBracketedAuthority(
+    std::string_view authority, std::uint16_t default_port) {
+  std::size_t const close_bracket = authority.find(']');
+  if (close_bracket == std::string_view::npos || close_bracket <= 1) {
+    return std::nullopt;
+  }
+  std::string_view const host = authority.substr(0, close_bracket + 1);
+  if (absl::StrContains(host.substr(1, host.size() - 2), '[')) {
+    return std::nullopt;
+  }
+  std::string_view const suffix = authority.substr(close_bracket + 1);
+  if (suffix.empty()) return ParsedHostPort{host, default_port};
+  if (suffix.front() != ':') return std::nullopt;
+  std::optional<std::uint16_t> port = ParsePort(suffix.substr(1));
+  if (!port) return std::nullopt;
+  return ParsedHostPort{host, *port};
+}
+
+std::optional<ParsedHostPort> ParseUnbracketedAuthority(
+    std::string_view authority, std::uint16_t default_port) {
+  if (absl::StrContains(authority, '[') || absl::StrContains(authority, ']')) {
+    return std::nullopt;
+  }
+  std::size_t const colon = authority.find(':');
+  std::string_view const host =
+      colon == std::string_view::npos ? authority : authority.substr(0, colon);
+  if (host.empty()) return std::nullopt;
+  if (colon == std::string_view::npos) {
+    return ParsedHostPort{host, default_port};
+  }
+  std::optional<std::uint16_t> port = ParsePort(authority.substr(colon + 1));
+  if (!port) return std::nullopt;
+  return ParsedHostPort{host, *port};
+}
+
+// Parses an http:// or https:// URL into its normalized "scheme://host:port"
+// origin string.
+std::optional<std::string> ParseOrigin(std::string_view url) {
+  std::optional<ParsedScheme> parsed_scheme = ParseSchemeAndRest(url);
+  if (!parsed_scheme) return std::nullopt;
+
+  std::size_t const authority_end = parsed_scheme->rest.find_first_of("/?#");
+  std::string_view const authority =
+      parsed_scheme->rest.substr(0, authority_end);
+  if (authority.empty() || HasInvalidAuthorityChars(authority)) {
+    return std::nullopt;
+  }
+
+  std::optional<ParsedHostPort> host_port =
+      authority.front() == '['
+          ? ParseBracketedAuthority(authority, parsed_scheme->default_port)
+          : ParseUnbracketedAuthority(authority, parsed_scheme->default_port);
+  if (!host_port) return std::nullopt;
+
+  return absl::StrCat(parsed_scheme->scheme, "://",
+                      absl::AsciiStrToLower(host_port->host), ":",
+                      host_port->port);
+}
+
+// Treats a non-empty endpoint without a scheme (e.g. "localhost:9000") as
+// http://, matching libcurl's default for scheme-less URLs.
+std::optional<std::string> ParseEndpointOrigin(std::string_view endpoint) {
+  if (endpoint.empty()) return std::nullopt;
+  std::size_t const scheme_sep = endpoint.find("://");
+  std::size_t const delim = endpoint.find_first_of("/?#");
+  if (scheme_sep != std::string_view::npos && scheme_sep < delim) {
+    return ParseOrigin(endpoint);
+  }
+  return ParseOrigin(absl::StrCat("http://", endpoint));
+}
+
+bool HasLineBreakOrNul(std::string_view url) {
+  return std::any_of(url.begin(), url.end(), [](unsigned char ch) {
+    return ch == '\r' || ch == '\n' || ch == '\0';
+  });
+}
+
+std::string EffectiveStorageAuthority(Options const& options) {
+  Options const resolved_options = RestStub::ResolveStorageAuthority(options);
+  if (resolved_options.has<AuthorityOption>()) {
+    return resolved_options.get<AuthorityOption>();
+  }
+  return {};
+}
+
+std::vector<std::string> ComputeAllowedUploadOrigins(Options const& options) {
+  std::optional<std::string> endpoint_origin =
+      ParseEndpointOrigin(RestEndpoint(options));
+  if (!endpoint_origin) return {};
+
+  std::vector<std::string> origins;
+  origins.push_back(std::move(*endpoint_origin));
+
+  std::string const authority = EffectiveStorageAuthority(options);
+  if (authority.empty()) return origins;
+
+  std::string_view const scheme =
+      absl::StartsWith(origins.front(), "https://") ? "https" : "http";
+  std::optional<std::string> authority_origin =
+      ParseOrigin(absl::StrCat(scheme, "://", authority));
+  if (authority_origin && *authority_origin != origins.front()) {
+    origins.push_back(std::move(*authority_origin));
+  }
+  return origins;
+}
+
 }  // namespace
+
+// Validates that an absolute resumable upload session URL matches the
+// precomputed REST endpoint origin (or resolved storage authority with matching
+// scheme). Relative session paths are permitted.
+Status RestStub::ValidateUploadSessionUrl(
+    std::string_view upload_session_url) const {
+  if (HasLineBreakOrNul(upload_session_url)) {
+    return google::cloud::internal::InvalidArgumentError(
+        "upload session URL contains invalid line break or NUL characters",
+        GCP_ERROR_INFO());
+  }
+  if (absl::StartsWith(upload_session_url, "//")) {
+    return google::cloud::internal::InvalidArgumentError(
+        "upload session URL must not use a protocol-relative authority",
+        GCP_ERROR_INFO());
+  }
+  if (!ParseSchemeAndRest(upload_session_url)) {
+    std::size_t const scheme_sep = upload_session_url.find("://");
+    std::size_t const delim = upload_session_url.find_first_of("/?#");
+    if (scheme_sep != std::string_view::npos && scheme_sep < delim) {
+      return google::cloud::internal::InvalidArgumentError(
+          "upload session URL uses an unsupported scheme", GCP_ERROR_INFO());
+    }
+    return Status{};
+  }
+
+  std::optional<std::string> session_origin = ParseOrigin(upload_session_url);
+  if (!session_origin) {
+    return google::cloud::internal::InvalidArgumentError(
+        "malformed upload session URL", GCP_ERROR_INFO());
+  }
+
+  if (allowed_upload_origins_.empty()) {
+    return google::cloud::internal::InvalidArgumentError(
+        "upload session URL cannot be validated without a valid REST endpoint",
+        GCP_ERROR_INFO());
+  }
+  if (std::find(allowed_upload_origins_.begin(), allowed_upload_origins_.end(),
+                *session_origin) != allowed_upload_origins_.end()) {
+    return Status{};
+  }
+
+  return google::cloud::internal::InvalidArgumentError(
+      "upload session URL origin does not match configured endpoint",
+      GCP_ERROR_INFO());
+}
 
 RestStub::RestStub(Options options)
     : options_(std::move(options)),
       storage_rest_client_(rest::MakePooledRestClient(
           RestEndpoint(options_), ResolveStorageAuthority(options_))),
       iam_rest_client_(rest::MakePooledRestClient(
-          IamEndpoint(options_), ResolveIamAuthority(options_))) {
+          IamEndpoint(options_), ResolveIamAuthority(options_))),
+      allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)) {
   rest_internal::CurlInitializeOnce(options_);
 }
 
@@ -155,7 +355,8 @@ RestStub::RestStub(
     std::shared_ptr<google::cloud::rest_internal::RestClient> iam_rest_client)
     : options_(std::move(options)),
       storage_rest_client_(std::move(storage_rest_client)),
-      iam_rest_client_(std::move(iam_rest_client)) {
+      iam_rest_client_(std::move(iam_rest_client)),
+      allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)) {
   rest_internal::CurlInitializeOnce(options_);
 }
 
@@ -739,14 +940,27 @@ StatusOr<CreateResumableUploadResponse> RestStub::CreateResumableUpload(
   std::string request_payload;
   if (!resource.empty()) request_payload = resource.dump();
 
-  return ParseFromRestResponse<CreateResumableUploadResponse>(
-      storage_rest_client_->Post(context, std::move(builder).BuildRequest(),
-                                 {absl::MakeConstSpan(request_payload)}));
+  StatusOr<CreateResumableUploadResponse> response =
+      ParseFromRestResponse<CreateResumableUploadResponse>(
+          storage_rest_client_->Post(context, std::move(builder).BuildRequest(),
+                                     {absl::MakeConstSpan(request_payload)}));
+  if (!response.ok()) return response;
+  Status valid = ValidateUploadSessionUrl(response->upload_id);
+  if (!valid.ok()) {
+    return google::cloud::internal::UnknownError(
+        absl::StrCat(
+            "invalid Location header in CreateResumableUpload response: ",
+            valid.message()),
+        GCP_ERROR_INFO());
+  }
+  return response;
 }
 
 StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
     rest_internal::RestContext& context, Options const& options,
     QueryResumableUploadRequest const& request) {
+  Status valid = ValidateUploadSessionUrl(request.upload_session_url());
+  if (!valid.ok()) return valid;
   RestRequestBuilder builder(request.upload_session_url());
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
@@ -767,6 +981,8 @@ StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
 StatusOr<EmptyResponse> RestStub::DeleteResumableUpload(
     rest_internal::RestContext& context, Options const& options,
     DeleteResumableUploadRequest const& request) {
+  Status valid = ValidateUploadSessionUrl(request.upload_session_url());
+  if (!valid.ok()) return valid;
   RestRequestBuilder builder(request.upload_session_url());
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
@@ -785,6 +1001,8 @@ StatusOr<EmptyResponse> RestStub::DeleteResumableUpload(
 StatusOr<QueryResumableUploadResponse> RestStub::UploadChunk(
     rest_internal::RestContext& context, Options const& options,
     UploadChunkRequest const& request) {
+  Status valid = ValidateUploadSessionUrl(request.upload_session_url());
+  if (!valid.ok()) return valid;
   RestRequestBuilder builder(request.upload_session_url());
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
@@ -1289,4 +1507,3 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace google
 
 #include "google/cloud/internal/diagnostics_pop.inc"
-#include <string_view>

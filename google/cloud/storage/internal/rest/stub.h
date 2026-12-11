@@ -24,6 +24,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -232,6 +234,8 @@ class RestStub : public storage_internal::GenericStub {
   std::vector<std::string> InspectStackStructure() const override;
 
  private:
+  Status ValidateUploadSessionUrl(std::string_view upload_session_url) const;
+
   StatusOr<ObjectMetadata> InsertObjectMediaMultipart(
       rest_internal::RestContext& context, Options const& options,
       InsertObjectMediaRequest const& request);
@@ -246,6 +250,7 @@ class RestStub : public storage_internal::GenericStub {
   std::shared_ptr<google::cloud::rest_internal::RestClient>
       storage_rest_client_;
   std::shared_ptr<google::cloud::rest_internal::RestClient> iam_rest_client_;
+  std::vector<std::string> allowed_upload_origins_;
   std::mutex mu_;
   google::cloud::internal::DefaultPRNG generator_;  // GUARDED_BY(mu_);
 };
