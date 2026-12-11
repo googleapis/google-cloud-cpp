@@ -119,6 +119,7 @@ add_library(
     internal/hash_validator_impl.h
     internal/hash_values.cc
     internal/hash_values.h
+    internal/hedge_limiter.h
     internal/hedged_object_read_source.cc
     internal/hedged_object_read_source.h
     internal/hedged_read_metrics.cc
@@ -169,6 +170,8 @@ add_library(
     internal/patch_builder.h
     internal/patch_builder_details.cc
     internal/patch_builder_details.h
+    internal/payload_metrics.cc
+    internal/payload_metrics.h
     internal/policy_document_request.cc
     internal/policy_document_request.h
     internal/request_project_id.cc
@@ -368,6 +371,7 @@ if (BUILD_TESTING)
         testing/client_unit_test.h
         testing/constants.h
         testing/detect_sanitizers.h
+        testing/metrics_test_utils.h
         testing/mock_client.h
         testing/mock_generic_stub.h
         testing/mock_hash_function.h
@@ -465,6 +469,7 @@ if (BUILD_TESTING)
         internal/hash_function_impl_test.cc
         internal/hash_validator_test.cc
         internal/hash_values_test.cc
+        internal/hedge_limiter_test.cc
         internal/hedged_object_read_source_test.cc
         internal/hedged_read_metrics_test.cc
         internal/hedging_thread_pool_test.cc
@@ -483,6 +488,7 @@ if (BUILD_TESTING)
         internal/object_write_streambuf_test.cc
         internal/operation_metrics_test.cc
         internal/patch_builder_test.cc
+        internal/payload_metrics_test.cc
         internal/policy_document_request_test.cc
         internal/request_project_id_test.cc
         internal/rest/object_read_source_test.cc

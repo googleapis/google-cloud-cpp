@@ -32,9 +32,13 @@ cc_library(
     hdrs = google_cloud_cpp_opentelemetry_hdrs,
     visibility = ["//:__pkg__"],
     deps = [
+        "//:common",
+        "//:grpc_utils",
         "//:monitoring",
         "//:trace",
         "//google/cloud:google_cloud_cpp_rest_internal",
+        "@abseil-cpp//absl/strings",
+        "@nlohmann_json//:json",
         "@opentelemetry-cpp//sdk/src/metrics",
         "@opentelemetry-cpp//sdk/src/trace",
     ],
@@ -45,11 +49,14 @@ cc_library(
     srcs = [test],
     deps = [
         ":google_cloud_cpp_opentelemetry",
+        "//:common",
+        "//:grpc_utils",
         "//:monitoring_mocks",
         "//:trace_mocks",
         "//google/cloud/testing_util:google_cloud_cpp_testing_grpc_private",
         "//google/cloud/testing_util:google_cloud_cpp_testing_private",
         "//google/cloud/testing_util:google_cloud_cpp_testing_rest_private",
         "@googletest//:gtest_main",
+        "@nlohmann_json//:json",
     ],
 ) for test in opentelemetry_unit_tests]

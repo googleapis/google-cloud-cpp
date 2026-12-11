@@ -23,6 +23,12 @@
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
 #include "google/cloud/internal/make_status.h"
+#include "absl/strings/cord.h"
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <utility>
 #include <variant>
 
 namespace google {
@@ -49,16 +55,474 @@ auto HandleFinishAfterError(Status s) {
 
 }  // namespace
 
+class AsyncWriterConnectionImpl::State
+    : public std::enable_shared_from_this<AsyncWriterConnectionImpl::State> {
+ public:
+  State(google::cloud::internal::ImmutableOptions options,
+        google::storage::v2::BidiWriteObjectRequest request,
+        std::unique_ptr<StreamingRpc> impl,
+        std::shared_ptr<storage::internal::HashFunction> hash_function,
+        PersistedStateType persisted_state, std::int64_t offset,
+        bool first_request)
+      : options_(std::move(options)),
+        impl_(std::move(impl)),
+        request_(std::move(request)),
+        hash_function_(std::move(hash_function)),
+        persisted_state_(std::move(persisted_state)),
+        offset_(offset),
+        first_request_(first_request) {
+    request_.clear_object_checksums();
+    request_.set_state_lookup(false);
+    request_.set_flush(false);
+    request_.set_finish_write(false);
+  }
+
+  void Shutdown() {
+    // Cancel the streaming RPC before setting `shutdown_` so `Cancel()` always
+    // happens-before `Finish()` (even if an in-flight callback sees
+    // `shutdown_` immediately after we release `mu_`).
+    impl_->Cancel();
+
+    std::unique_lock<std::mutex> lk(mu_);
+    shutdown_ = true;
+    // It is safe to call Finish() only when no `Write()`, `Finalize()`,
+    // `Flush()`, or `Close()` operation is currently in flight. If an
+    // operation is still in flight, its completion handler will call
+    // `Finish()` once `in_flight_` reaches 0.
+    if (in_flight_ == 0) {
+      (void)FinishLocked(std::move(lk));
+    }
+  }
+
+  void Cancel() { impl_->Cancel(); }
+
+  std::string UploadId() const { return request_.upload_id(); }
+
+  std::optional<google::storage::v2::BidiWriteHandle> WriteHandle() const {
+    std::unique_lock<std::mutex> lk(mu_);
+    return latest_write_handle_;
+  }
+
+  PersistedStateType PersistedState() const {
+    std::unique_lock<std::mutex> lk(mu_);
+    return persisted_state_;
+  }
+
+  future<Status> Write(storage::WritePayload const& payload) {
+    std::unique_lock<std::mutex> lk(mu_);
+    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
+    ++in_flight_;
+    lk.unlock();
+
+    absl::Cord p = WritePayloadImpl::GetImpl(payload);
+    std::size_t const size = p.size();
+    std::shared_ptr<PartialUpload> coro =
+        PartialUpload::Call(impl_, hash_function_, std::move(write),
+                            std::move(p), PartialUpload::kNone);
+
+    return coro->Start().then([coro, size, self = shared_from_this()](
+                                  future<StatusOr<bool>> f) mutable {
+      coro.reset();  // breaks the cycle between the completion queue and coro
+      return self->OnPartialUpload(size, f.get());
+    });
+  }
+
+  future<StatusOr<google::storage::v2::Object>> Finalize(
+      storage::WritePayload const& payload) {
+    std::unique_lock<std::mutex> lk(mu_);
+    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
+    ++in_flight_;
+    lk.unlock();
+
+    write.set_finish_write(true);
+
+    absl::Cord p = WritePayloadImpl::GetImpl(payload);
+    std::size_t const size = p.size();
+    bool const is_append = request_.has_append_object_spec() ||
+                           request_.write_object_spec().appendable();
+    Options const& current_options = google::cloud::internal::CurrentOptions();
+    Options merged = google::cloud::internal::MergeOptions(
+        current_options, options_ ? *options_ : google::cloud::Options{});
+
+    // Default to letting the internal hash function compute and send the
+    // checksum.
+    PartialUpload::LastMessageAction action =
+        PartialUpload::kFinalizeWithChecksum;
+
+    if (is_append) {
+      // For appendable uploads, the internal hash function only sees the chunks
+      // uploaded in this stream, not the full object. We use `kFinalize` to
+      // avoid sending this partial hash, which would otherwise fail validation.
+      if (merged.has<google::cloud::storage::UseCrc32cValueOption>()) {
+        write.mutable_object_checksums()->set_crc32c(
+            merged.get<google::cloud::storage::UseCrc32cValueOption>());
+      }
+      action = PartialUpload::kFinalize;
+    } else if (current_options
+                   .has<google::cloud::storage::UseCrc32cValueOption>() ||
+               current_options
+                   .has<google::cloud::storage::UseMD5ValueOption>()) {
+      // If the user specified a manual expected checksum dynamically at
+      // Finalize() via current_options, we manually inject it and use
+      // `kFinalize` so the internal hash function doesn't overwrite it with its
+      // own computed hash.
+      if (current_options.has<google::cloud::storage::UseCrc32cValueOption>()) {
+        write.mutable_object_checksums()->set_crc32c(
+            current_options
+                .get<google::cloud::storage::UseCrc32cValueOption>());
+      }
+      if (current_options.has<google::cloud::storage::UseMD5ValueOption>()) {
+        write.mutable_object_checksums()->set_md5_hash(
+            current_options.get<google::cloud::storage::UseMD5ValueOption>());
+      }
+      action = PartialUpload::kFinalize;
+    }
+
+    std::shared_ptr<PartialUpload> coro = PartialUpload::Call(
+        impl_, hash_function_, std::move(write), std::move(p), action);
+    return coro->Start().then([coro, size, self = shared_from_this()](
+                                  future<StatusOr<bool>> f) mutable {
+      coro.reset();  // breaks the cycle between the completion queue and coro
+      return self->OnFinalUpload(size, f.get());
+    });
+  }
+
+  future<Status> Flush(storage::WritePayload const& payload) {
+    std::unique_lock<std::mutex> lk(mu_);
+    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
+    ++in_flight_;
+    lk.unlock();
+
+    absl::Cord p = WritePayloadImpl::GetImpl(payload);
+    std::size_t const size = p.size();
+    std::shared_ptr<PartialUpload> coro =
+        PartialUpload::Call(impl_, hash_function_, std::move(write),
+                            std::move(p), PartialUpload::kFlush);
+
+    return coro->Start().then([coro, size, self = shared_from_this()](
+                                  future<StatusOr<bool>> f) mutable {
+      coro.reset();  // breaks the cycle between the completion queue and coro
+      return self->OnFlush(size, f.get());
+    });
+  }
+
+  future<Status> Close(storage::WritePayload const& payload) {
+    std::unique_lock<std::mutex> lk(mu_);
+    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
+    ++in_flight_;
+    lk.unlock();
+
+    absl::Cord p = WritePayloadImpl::GetImpl(payload);
+    std::size_t const size = p.size();
+    std::shared_ptr<PartialUpload> coro =
+        PartialUpload::Call(impl_, hash_function_, std::move(write),
+                            std::move(p), PartialUpload::kFlushAndClose);
+
+    return coro->Start().then([coro, size, self = shared_from_this()](
+                                  future<StatusOr<bool>> f) mutable {
+      coro.reset();  // breaks the cycle between the completion queue and coro
+      return self->OnClose(size, f.get());
+    });
+  }
+
+  future<StatusOr<std::int64_t>> Query() {
+    std::unique_lock<std::mutex> lk(mu_);
+    if (auto* size = std::get_if<std::int64_t>(&persisted_state_)) {
+      return make_ready_future(make_status_or(*size));
+    }
+    if (auto* meta =
+            std::get_if<google::storage::v2::Object>(&persisted_state_)) {
+      return make_ready_future(
+          make_status_or(static_cast<std::int64_t>(meta->size())));
+    }
+    return make_ready_future(make_status_or(static_cast<std::int64_t>(0)));
+  }
+
+  RpcMetadata GetRequestMetadata() { return impl_->GetRequestMetadata(); }
+
+ private:
+  google::storage::v2::BidiWriteObjectRequest MakeRequestLocked() {
+    google::storage::v2::BidiWriteObjectRequest request = request_;
+    if (first_request_) {
+      first_request_ = false;
+      if (latest_write_handle_.has_value() &&
+          request.has_append_object_spec()) {
+        *request.mutable_append_object_spec()->mutable_write_handle() =
+            *latest_write_handle_;
+      }
+    } else {
+      request.clear_upload_id();
+      request.clear_write_object_spec();
+      request.clear_append_object_spec();
+    }
+    request.set_write_offset(offset_);
+    return request;
+  }
+
+  future<Status> OnPartialUpload(std::size_t upload_size,
+                                 StatusOr<bool> success) {
+    if (!success) {
+      return FinishAndCompleteOp().then(
+          HandleFinishAfterError(std::move(success).status()));
+    }
+    if (!*success) {
+      return FinishAndCompleteOp().then(HandleFinishAfterError(
+          "Expected Finish() error after non-ok Write()"));
+    }
+    std::unique_lock<std::mutex> lk(mu_);
+    offset_ += upload_size;
+    CompleteOpLocked(std::move(lk));
+    return make_ready_future(Status{});
+  }
+
+  future<Status> OnFlush(std::size_t upload_size, StatusOr<bool> success) {
+    if (!success) {
+      return FinishAndCompleteOp().then(
+          HandleFinishAfterError(std::move(success).status()));
+    }
+    if (!*success) {
+      return FinishAndCompleteOp().then(HandleFinishAfterError(
+          "Expected Finish() error after non-ok Write()"));
+    }
+    std::unique_lock<std::mutex> lk(mu_);
+    offset_ += upload_size;
+    if (shutdown_) {
+      return FinishOnShutdownLocked(std::move(lk));
+    }
+    lk.unlock();
+
+    // The service answers a `state_lookup` with one response carrying the
+    // persisted size (or the object resource), possibly preceded by responses
+    // that only refresh the write handle. The persisted size "might lag behind
+    // the number of bytes written by the client" (`BidiWriteObjectRequest` in
+    // `google/storage/v2/storage.proto`), e.g., regular buckets only persist
+    // 256 KiB multiples until the upload is finalized. The service sends no
+    // further response, so waiting for a size that covers `offset_` would block
+    // until the stream is cancelled.
+    struct ConsumeLoop {
+      std::shared_ptr<State> self;
+
+      future<Status> operator()(
+          future<std::optional<google::storage::v2::BidiWriteObjectResponse>>
+              f) {
+        std::optional<google::storage::v2::BidiWriteObjectResponse> response =
+            std::move(f).get();
+        if (!response.has_value()) {
+          return self->FinishAndCompleteOp().then(HandleFinishAfterError(
+              "Expected error in Finish() after non-ok Read()"));
+        }
+        std::unique_lock<std::mutex> lk(self->mu_);
+        if (response->has_write_handle()) {
+          self->latest_write_handle_ = response->write_handle();
+        }
+        if (response->has_persisted_size()) {
+          self->persisted_state_ = response->persisted_size();
+          self->CompleteOpLocked(std::move(lk));
+          return make_ready_future(Status{});
+        }
+        if (response->has_resource()) {
+          self->persisted_state_ = response->resource();
+          self->CompleteOpLocked(std::move(lk));
+          return make_ready_future(Status{});
+        }
+        if (self->shutdown_) {
+          return self->FinishOnShutdownLocked(std::move(lk));
+        }
+        lk.unlock();
+        std::shared_ptr<StreamingRpc> impl = self->impl_;
+        return impl->Read().then(std::move(*this));
+      }
+    };
+    return impl_->Read().then(ConsumeLoop{shared_from_this()});
+  }
+
+  future<Status> OnClose(std::size_t upload_size, StatusOr<bool> success) {
+    if (!success) {
+      return FinishAndCompleteOp().then(
+          HandleFinishAfterError(std::move(success).status()));
+    }
+    if (!*success) {
+      return FinishAndCompleteOp().then(HandleFinishAfterError(
+          "Expected Finish() error after non-ok Write()"));
+    }
+    std::unique_lock<std::mutex> lk(mu_);
+    offset_ += upload_size;
+    if (shutdown_) {
+      return FinishOnShutdownLocked(std::move(lk));
+    }
+    lk.unlock();
+
+    struct ConsumeLoop {
+      std::shared_ptr<StreamingRpc> impl;
+
+      future<void> operator()(
+          future<std::optional<google::storage::v2::BidiWriteObjectResponse>>
+              f) {
+        std::optional<google::storage::v2::BidiWriteObjectResponse> response =
+            std::move(f).get();
+        if (!response.has_value()) return make_ready_future();
+        return impl->Read().then(*this);
+      }
+    };
+
+    return impl_->Read()
+        .then(ConsumeLoop{impl_})
+        .then([self = shared_from_this()](future<void> f) {
+          f.get();
+          return self->FinishAndCompleteOp();
+        });
+  }
+
+  future<StatusOr<google::storage::v2::Object>> OnFinalUpload(
+      std::size_t upload_size, StatusOr<bool> success) {
+    auto transform = [](future<Status> f) {
+      return StatusOr<google::storage::v2::Object>(f.get());
+    };
+    if (!success) {
+      return FinishAndCompleteOp()
+          .then(HandleFinishAfterError(std::move(success).status()))
+          .then(transform);
+    }
+    if (!*success) {
+      return FinishAndCompleteOp()
+          .then(HandleFinishAfterError(
+              "Expected error in Finish() after non-ok Write()"))
+          .then(transform);
+    }
+    std::unique_lock<std::mutex> lk(mu_);
+    offset_ += upload_size;
+    if (shutdown_) {
+      return FinishOnShutdownLocked(std::move(lk)).then(transform);
+    }
+    lk.unlock();
+
+    struct ConsumeLoop {
+      std::shared_ptr<State> self;
+
+      future<void> operator()(
+          future<std::optional<google::storage::v2::BidiWriteObjectResponse>>
+              f) {
+        std::optional<google::storage::v2::BidiWriteObjectResponse> response =
+            std::move(f).get();
+        if (!response.has_value()) return make_ready_future();
+        {
+          std::unique_lock<std::mutex> lk(self->mu_);
+          if (response->has_write_handle()) {
+            self->latest_write_handle_ = response->write_handle();
+          }
+          if (response->has_persisted_size()) {
+            self->persisted_state_ = response->persisted_size();
+          }
+          if (response->has_resource()) {
+            self->persisted_state_ = response->resource();
+          }
+        }
+        std::shared_ptr<StreamingRpc> impl = self->impl_;
+        return impl->Read().then(std::move(*this));
+      }
+    };
+
+    return impl_->Read()
+        .then(ConsumeLoop{shared_from_this()})
+        .then([self = shared_from_this()](future<void> f) {
+          std::move(f).get();
+          return self->FinishAndCompleteOp().then(
+              [self](
+                  future<Status> f2) -> StatusOr<google::storage::v2::Object> {
+                Status status = f2.get();
+                if (!status.ok()) return status;
+                std::unique_lock<std::mutex> lk(self->mu_);
+                if (!std::holds_alternative<google::storage::v2::Object>(
+                        self->persisted_state_)) {
+                  return internal::InternalError(
+                      "no object metadata returned after finalizing upload",
+                      GCP_ERROR_INFO());
+                }
+                return std::get<google::storage::v2::Object>(
+                    self->persisted_state_);
+              });
+        });
+  }
+
+  future<Status> FinishOnShutdownLocked(std::unique_lock<std::mutex> lk) {
+    // At most one operation is in flight (see `in_flight_`), so this is the
+    // last one and `Finish()` can be called now.
+    --in_flight_;
+    return FinishLocked(std::move(lk)).then([](future<Status> f) {
+      Status status = f.get();
+      if (!status.ok()) return status;
+      // The writer was destroyed before the operation could read its
+      // response, so never report OK (and avoid constructing
+      // StatusOr<Object>(Status{}) on the Finalize() path).
+      return internal::CancelledError("writer destroyed", GCP_ERROR_INFO());
+    });
+  }
+
+  void CompleteOpLocked(std::unique_lock<std::mutex> lk) {
+    --in_flight_;
+    if (shutdown_ && in_flight_ == 0) {
+      (void)FinishLocked(std::move(lk));
+    }
+  }
+
+  future<Status> FinishAndCompleteOp() {
+    std::unique_lock<std::mutex> lk(mu_);
+    --in_flight_;
+    return FinishLocked(std::move(lk));
+  }
+
+  future<Status> FinishLocked(std::unique_lock<std::mutex> lk) {
+    if (std::exchange(finish_called_, true)) {
+      return make_ready_future(
+          internal::CancelledError("already finished", GCP_ERROR_INFO()));
+    }
+    lk.unlock();
+
+    // Extend the lifetime of `*this` (and therefore `impl_`) until
+    // `impl_->Finish()` completes.
+    return impl_->Finish().then(
+        [self = shared_from_this()](future<Status> f) mutable {
+          // Break any ownership cycle between the completion queue and this
+          // callback.
+          self.reset();
+          return f.get();
+        });
+  }
+
+  google::cloud::internal::ImmutableOptions const options_;
+  std::shared_ptr<StreamingRpc> const impl_;
+  google::storage::v2::BidiWriteObjectRequest request_;
+  std::shared_ptr<storage::internal::HashFunction> const hash_function_;
+  PersistedStateType persisted_state_;
+  std::int64_t offset_ = 0;
+  bool first_request_;
+
+  // `Finish()` must be called exactly once. If it has not been called by the
+  // time the destructor is reached, then `Shutdown()` (or the last in-flight
+  // operation to complete after `Shutdown()`) will arrange for a call.
+  bool finish_called_ = false;
+  bool shutdown_ = false;
+  // The number of `Write()`, `Finalize()`, `Flush()`, or `Close()` operations
+  // in flight. The `AsyncWriterConnection` contract allows at most one such
+  // operation at a time, so this is always 0 or 1.
+  std::size_t in_flight_ = 0;
+
+  // Track the latest write handle seen in responses.
+  std::optional<google::storage::v2::BidiWriteHandle> latest_write_handle_;
+
+  mutable std::mutex mu_;
+};
+
 AsyncWriterConnectionImpl::AsyncWriterConnectionImpl(
     google::cloud::internal::ImmutableOptions options,
     google::storage::v2::BidiWriteObjectRequest request,
     std::unique_ptr<StreamingRpc> impl,
     std::shared_ptr<storage::internal::HashFunction> hash_function,
     std::int64_t persisted_size, bool first_request)
-    : AsyncWriterConnectionImpl(
-          std::move(options), std::move(request), std::move(impl),
-          std::move(hash_function), PersistedStateType(persisted_size),
-          /*offset=*/persisted_size, std::move(first_request)) {}
+    : AsyncWriterConnectionImpl(std::move(options), std::move(request),
+                                std::move(impl), std::move(hash_function),
+                                PersistedStateType(persisted_size),
+                                /*offset=*/persisted_size, first_request) {}
 
 AsyncWriterConnectionImpl::AsyncWriterConnectionImpl(
     google::cloud::internal::ImmutableOptions options,
@@ -66,10 +530,10 @@ AsyncWriterConnectionImpl::AsyncWriterConnectionImpl(
     std::unique_ptr<StreamingRpc> impl,
     std::shared_ptr<storage::internal::HashFunction> hash_function,
     google::storage::v2::Object metadata, bool first_request)
-    : AsyncWriterConnectionImpl(
-          std::move(options), std::move(request), std::move(impl),
-          std::move(hash_function), PersistedStateType(metadata),
-          /*offset=*/metadata.size(), std::move(first_request)) {}
+    : AsyncWriterConnectionImpl(std::move(options), std::move(request),
+                                std::move(impl), std::move(hash_function),
+                                PersistedStateType(metadata),
+                                /*offset=*/metadata.size(), first_request) {}
 
 AsyncWriterConnectionImpl::AsyncWriterConnectionImpl(
     google::cloud::internal::ImmutableOptions options,
@@ -77,354 +541,52 @@ AsyncWriterConnectionImpl::AsyncWriterConnectionImpl(
     std::unique_ptr<StreamingRpc> impl,
     std::shared_ptr<storage::internal::HashFunction> hash_function,
     PersistedStateType persisted_state, std::int64_t offset, bool first_request)
-    : options_(std::move(options)),
-      impl_(std::move(impl)),
-      request_(std::move(request)),
-      hash_function_(std::move(hash_function)),
-      persisted_state_(std::move(persisted_state)),
-      offset_(offset),
-      first_request_(std::move(first_request)),
-      finished_(on_finish_.get_future()) {
-  request_.clear_object_checksums();
-  request_.set_state_lookup(false);
-  request_.set_flush(false);
-  request_.set_finish_write(false);
-}
+    : state_(std::make_shared<State>(std::move(options), std::move(request),
+                                     std::move(impl), std::move(hash_function),
+                                     std::move(persisted_state), offset,
+                                     first_request)) {}
 
-AsyncWriterConnectionImpl::~AsyncWriterConnectionImpl() {
-  // Cancel the streaming RPC.
-  impl_->Cancel();
-  // It is safe to call Finish() because:
-  // (1) this is a no-op if it was already called.
-  // (2) calls to `Write()`, `Finalize()`, and `Query()` must have completed
-  //     by the time the destructor is called
-  Finish();
+AsyncWriterConnectionImpl::~AsyncWriterConnectionImpl() { state_->Shutdown(); }
 
-  // We use a local copy of `impl` moved under lock to avoid
-  // data races with concurrent calls to `Finish()` from callbacks.
-  std::unique_lock<std::mutex> lk(mu_);
-  auto impl = std::move(impl_);
-  lk.unlock();
-
-  // When `impl_->Finish()` is satisfied then `finished_` is satisfied too.
-  // This extends the lifetime of `impl_` until it is safe to delete.
-  finished_.then([impl = std::move(impl)](auto) mutable {
-    // Break the ownership cycle between the completion queue and this callback.
-    impl.reset();
-  });
-}
+void AsyncWriterConnectionImpl::Cancel() { state_->Cancel(); }
 
 std::string AsyncWriterConnectionImpl::UploadId() const {
-  return request_.upload_id();
+  return state_->UploadId();
+}
+
+std::optional<google::storage::v2::BidiWriteHandle>
+AsyncWriterConnectionImpl::WriteHandle() const {
+  return state_->WriteHandle();
 }
 
 std::variant<std::int64_t, google::storage::v2::Object>
 AsyncWriterConnectionImpl::PersistedState() const {
-  std::unique_lock<std::mutex> lk(mu_);
-  return persisted_state_;
+  return state_->PersistedState();
 }
 
 future<Status> AsyncWriterConnectionImpl::Write(storage::WritePayload payload) {
-  auto write = MakeRequest();
-  auto p = WritePayloadImpl::GetImpl(payload);
-  auto size = p.size();
-  auto coro = PartialUpload::Call(impl_, hash_function_, std::move(write),
-                                  std::move(p), PartialUpload::kNone);
-
-  return coro->Start().then([coro, size, this](auto f) mutable {
-    coro.reset();  // breaks the cycle between the completion queue and coro
-    return OnPartialUpload(size, f.get());
-  });
+  return state_->Write(payload);
 }
 
 future<StatusOr<google::storage::v2::Object>>
 AsyncWriterConnectionImpl::Finalize(storage::WritePayload payload) {
-  auto write = MakeRequest();
-  write.set_finish_write(true);
-
-  auto p = WritePayloadImpl::GetImpl(payload);
-  auto size = p.size();
-  auto is_append = request_.has_append_object_spec() ||
-                   request_.write_object_spec().appendable();
-  auto const& current_options = google::cloud::internal::CurrentOptions();
-  auto merged = google::cloud::internal::MergeOptions(
-      current_options, options_ ? *options_ : google::cloud::Options{});
-
-  // Default to letting the internal hash function compute and send the
-  // checksum.
-  auto action = PartialUpload::kFinalizeWithChecksum;
-
-  if (is_append) {
-    // For appendable uploads, the internal hash function only sees the chunks
-    // uploaded in this stream, not the full object. We use `kFinalize` to avoid
-    // sending this partial hash, which would otherwise fail validation.
-    if (merged.has<google::cloud::storage::UseCrc32cValueOption>()) {
-      write.mutable_object_checksums()->set_crc32c(
-          merged.get<google::cloud::storage::UseCrc32cValueOption>());
-    }
-    action = PartialUpload::kFinalize;
-  } else if (current_options
-                 .has<google::cloud::storage::UseCrc32cValueOption>() ||
-             current_options.has<google::cloud::storage::UseMD5ValueOption>()) {
-    // If the user specified a manual expected checksum dynamically at
-    // Finalize() via current_options, we manually inject it and use `kFinalize`
-    // so the internal hash function doesn't overwrite it with its own computed
-    // hash.
-    if (current_options.has<google::cloud::storage::UseCrc32cValueOption>()) {
-      write.mutable_object_checksums()->set_crc32c(
-          current_options.get<google::cloud::storage::UseCrc32cValueOption>());
-    }
-    if (current_options.has<google::cloud::storage::UseMD5ValueOption>()) {
-      write.mutable_object_checksums()->set_md5_hash(
-          current_options.get<google::cloud::storage::UseMD5ValueOption>());
-    }
-    action = PartialUpload::kFinalize;
-  }
-
-  auto coro = PartialUpload::Call(impl_, hash_function_, std::move(write),
-                                  std::move(p), std::move(action));
-  return coro->Start().then([coro, size, this](auto f) mutable {
-    coro.reset();  // breaks the cycle between the completion queue and coro
-    return OnFinalUpload(size, f.get());
-  });
+  return state_->Finalize(payload);
 }
 
 future<Status> AsyncWriterConnectionImpl::Flush(storage::WritePayload payload) {
-  auto write = MakeRequest();
-  auto p = WritePayloadImpl::GetImpl(payload);
-  auto size = p.size();
-  auto coro = PartialUpload::Call(impl_, hash_function_, std::move(write),
-                                  std::move(p), PartialUpload::kFlush);
-
-  return coro->Start().then([coro, size, this](auto f) mutable {
-    coro.reset();  // breaks the cycle between the completion queue and coro
-    return OnFlush(size, f.get());
-  });
+  return state_->Flush(payload);
 }
 
 future<Status> AsyncWriterConnectionImpl::Close(storage::WritePayload payload) {
-  auto write = MakeRequest();
-  auto p = WritePayloadImpl::GetImpl(payload);
-  auto size = p.size();
-  auto coro = PartialUpload::Call(impl_, hash_function_, std::move(write),
-                                  std::move(p), PartialUpload::kFlushAndClose);
-
-  return coro->Start().then([coro, size, this](auto f) mutable {
-    coro.reset();  // breaks the cycle between the completion queue and coro
-    return OnClose(size, f.get());
-  });
+  return state_->Close(payload);
 }
 
 future<StatusOr<std::int64_t>> AsyncWriterConnectionImpl::Query() {
-  std::unique_lock<std::mutex> lk(mu_);
-  if (auto* size = std::get_if<std::int64_t>(&persisted_state_)) {
-    return make_ready_future(make_status_or(*size));
-  }
-  if (auto* meta =
-          std::get_if<google::storage::v2::Object>(&persisted_state_)) {
-    return make_ready_future(
-        make_status_or(static_cast<std::int64_t>(meta->size())));
-  }
-  return make_ready_future(make_status_or(static_cast<std::int64_t>(0)));
+  return state_->Query();
 }
 
 RpcMetadata AsyncWriterConnectionImpl::GetRequestMetadata() {
-  return impl_->GetRequestMetadata();
-}
-
-google::storage::v2::BidiWriteObjectRequest
-AsyncWriterConnectionImpl::MakeRequest() {
-  auto request = request_;
-  if (first_request_) {
-    first_request_ = false;
-    if (latest_write_handle_.has_value() && request.has_append_object_spec()) {
-      *request.mutable_append_object_spec()->mutable_write_handle() =
-          *latest_write_handle_;
-    }
-  } else {
-    request.clear_upload_id();
-    request.clear_write_object_spec();
-    request.clear_append_object_spec();
-  }
-  request.set_write_offset(offset_);
-  return request;
-}
-
-future<Status> AsyncWriterConnectionImpl::OnPartialUpload(
-    std::size_t upload_size, StatusOr<bool> success) {
-  if (!success) {
-    return Finish().then(HandleFinishAfterError(std::move(success).status()));
-  }
-  if (!*success) {
-    return Finish().then(
-        HandleFinishAfterError("Expected Finish() error after non-ok Write()"));
-  }
-  std::unique_lock<std::mutex> lk(mu_);
-  offset_ += upload_size;
-  lk.unlock();
-  return make_ready_future(Status{});
-}
-
-future<Status> AsyncWriterConnectionImpl::OnFlush(std::size_t upload_size,
-                                                  StatusOr<bool> success) {
-  if (!success) {
-    return Finish().then(HandleFinishAfterError(std::move(success).status()));
-  }
-  if (!*success) {
-    return Finish().then(
-        HandleFinishAfterError("Expected Finish() error after non-ok Write()"));
-  }
-  std::unique_lock<std::mutex> lk(mu_);
-  offset_ += upload_size;
-  auto impl = impl_;
-  lk.unlock();
-
-  // The service answers a `state_lookup` with one response carrying the
-  // persisted size (or the object resource), possibly preceded by responses
-  // that only refresh the write handle. The persisted size "might lag behind
-  // the number of bytes written by the client" (`BidiWriteObjectRequest` in
-  // `google/storage/v2/storage.proto`), e.g., regular buckets only persist
-  // 256 KiB multiples until the upload is finalized. The service sends no
-  // further response, so waiting for a size that covers `offset_` would block
-  // until the stream is cancelled.
-  struct ConsumeLoop {
-    AsyncWriterConnectionImpl* self;
-    std::shared_ptr<StreamingRpc> impl;
-
-    future<Status> operator()(
-        future<std::optional<google::storage::v2::BidiWriteObjectResponse>> f) {
-      auto response = std::move(f).get();
-      if (!response.has_value()) {
-        return self->Finish().then(HandleFinishAfterError(
-            "Expected error in Finish() after non-ok Read()"));
-      }
-      std::unique_lock<std::mutex> lk(self->mu_);
-      if (response->has_write_handle()) {
-        self->latest_write_handle_ = response->write_handle();
-      }
-      if (response->has_persisted_size()) {
-        self->persisted_state_ = response->persisted_size();
-        return make_ready_future(Status{});
-      }
-      if (response->has_resource()) {
-        self->persisted_state_ = response->resource();
-        return make_ready_future(Status{});
-      }
-      lk.unlock();
-      return impl->Read().then(std::move(*this));
-    }
-  };
-  return impl->Read().then(ConsumeLoop{this, impl});
-}
-
-future<Status> AsyncWriterConnectionImpl::OnClose(std::size_t upload_size,
-                                                  StatusOr<bool> success) {
-  if (!success) {
-    return Finish().then(HandleFinishAfterError(std::move(success).status()));
-  }
-  if (!*success) {
-    return Finish().then(
-        HandleFinishAfterError("Expected Finish() error after non-ok Write()"));
-  }
-  std::unique_lock<std::mutex> lk(mu_);
-  offset_ += upload_size;
-  auto impl = impl_;
-  lk.unlock();
-
-  struct ConsumeLoop {
-    std::shared_ptr<StreamingRpc> impl;
-
-    future<void> operator()(
-        future<std::optional<google::storage::v2::BidiWriteObjectResponse>> f) {
-      auto response = std::move(f).get();
-      if (!response.has_value()) return make_ready_future();
-      return impl->Read().then(*this);
-    }
-  };
-
-  return impl->Read().then(ConsumeLoop{impl}).then([this](auto f) {
-    f.get();
-    return Finish();
-  });
-}
-
-future<StatusOr<google::storage::v2::Object>>
-AsyncWriterConnectionImpl::OnFinalUpload(std::size_t upload_size,
-                                         StatusOr<bool> success) {
-  auto transform = [](future<Status> f) {
-    return StatusOr<google::storage::v2::Object>(f.get());
-  };
-  if (!success) {
-    return Finish()
-        .then(HandleFinishAfterError(std::move(success).status()))
-        .then(transform);
-  }
-  if (!*success) {
-    return Finish()
-        .then(HandleFinishAfterError(
-            "Expected error in Finish() after non-ok Write()"))
-        .then(transform);
-  }
-  std::unique_lock<std::mutex> lk(mu_);
-  offset_ += upload_size;
-
-  auto impl = impl_;
-  lk.unlock();
-
-  struct ConsumeLoop {
-    AsyncWriterConnectionImpl* self;
-    std::shared_ptr<StreamingRpc> impl;
-
-    future<void> operator()(
-        future<std::optional<google::storage::v2::BidiWriteObjectResponse>> f) {
-      auto response = std::move(f).get();
-      if (!response.has_value()) return make_ready_future();
-      {
-        std::unique_lock<std::mutex> lk(self->mu_);
-        if (response->has_write_handle()) {
-          self->latest_write_handle_ = response->write_handle();
-        }
-        if (response->has_persisted_size()) {
-          self->persisted_state_ = response->persisted_size();
-        }
-        if (response->has_resource()) {
-          self->persisted_state_ = response->resource();
-        }
-      }
-      return impl->Read().then(std::move(*this));
-    }
-  };
-
-  return impl->Read().then(ConsumeLoop{this, impl}).then([this](auto f) {
-    std::move(f).get();
-    return Finish().then(
-        [this](auto f2) -> StatusOr<google::storage::v2::Object> {
-          auto status = f2.get();
-          if (!status.ok()) return status;
-          if (!std::holds_alternative<google::storage::v2::Object>(
-                  persisted_state_)) {
-            return internal::InternalError(
-                "no object metadata returned after finalizing upload",
-                GCP_ERROR_INFO());
-          }
-          return std::get<google::storage::v2::Object>(persisted_state_);
-        });
-  });
-}
-
-future<Status> AsyncWriterConnectionImpl::Finish() {
-  std::unique_lock<std::mutex> lk(mu_);
-  if (std::exchange(finish_called_, true)) {
-    return make_ready_future(
-        internal::CancelledError("already finished", GCP_ERROR_INFO()));
-  }
-  auto impl = impl_;
-  lk.unlock();
-
-  return impl->Finish().then([p = std::move(on_finish_)](auto f) mutable {
-    p.set_value();
-    return f.get();
-  });
+  return state_->GetRequestMetadata();
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

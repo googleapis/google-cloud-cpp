@@ -484,6 +484,136 @@ HubServiceTracingConnection::UpdateGroup(
   return internal::EndSpan(std::move(span), child_->UpdateGroup(operation));
 }
 
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceTracingConnection::CreateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "CreateGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateGatewayAdvertisedRoute(request));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceTracingConnection::CreateGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    CreateGatewayAdvertisedRouteRequest const& request) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "CreateGatewayAdvertisedRoute");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->CreateGatewayAdvertisedRoute(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceTracingConnection::CreateGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "CreateGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateGatewayAdvertisedRoute(operation));
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceTracingConnection::GetGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const& request) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "GetGatewayAdvertisedRoute");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetGatewayAdvertisedRoute(request));
+}
+
+StreamRange<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceTracingConnection::ListGatewayAdvertisedRoutes(
+    google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesRequest
+        request) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "ListGatewayAdvertisedRoutes");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListGatewayAdvertisedRoutes(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>(
+      std::move(span), std::move(sr));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceTracingConnection::UpdateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "UpdateGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateGatewayAdvertisedRoute(request));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceTracingConnection::UpdateGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    UpdateGatewayAdvertisedRouteRequest const& request) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "UpdateGatewayAdvertisedRoute");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->UpdateGatewayAdvertisedRoute(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceTracingConnection::UpdateGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "UpdateGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateGatewayAdvertisedRoute(operation));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceTracingConnection::DeleteGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "DeleteGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteGatewayAdvertisedRoute(request));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceTracingConnection::DeleteGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    DeleteGatewayAdvertisedRouteRequest const& request) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "DeleteGatewayAdvertisedRoute");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->DeleteGatewayAdvertisedRoute(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceTracingConnection::DeleteGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "networkconnectivity_v1::HubServiceConnection::"
+      "DeleteGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteGatewayAdvertisedRoute(operation));
+}
+
 StreamRange<google::cloud::location::Location>
 HubServiceTracingConnection::ListLocations(
     google::cloud::location::ListLocationsRequest request) {

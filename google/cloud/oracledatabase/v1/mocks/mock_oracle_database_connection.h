@@ -113,6 +113,51 @@ class MockOracleDatabaseConnection
   /// using ::testing::_;
   /// using ::testing::Matcher;
   /// EXPECT_CALL(*mock,
+  /// UpdateCloudExadataInfrastructure(Matcher<google::cloud::oracledatabase::v1::UpdateCloudExadataInfrastructureRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>,
+      UpdateCloudExadataInfrastructure,
+      (google::cloud::oracledatabase::v1::
+           UpdateCloudExadataInfrastructureRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateCloudExadataInfrastructure(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              UpdateCloudExadataInfrastructure,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::
+                   UpdateCloudExadataInfrastructureRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateCloudExadataInfrastructure(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>,
+      UpdateCloudExadataInfrastructure,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
   /// DeleteCloudExadataInfrastructure(Matcher<google::cloud::oracledatabase::v1::DeleteCloudExadataInfrastructureRequest
   /// const&>(_)))
   /// @endcode
@@ -257,6 +302,48 @@ class MockOracleDatabaseConnection
   /// using ::testing::_;
   /// using ::testing::Matcher;
   /// EXPECT_CALL(*mock,
+  /// UpdateCloudVmCluster(Matcher<google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>,
+      UpdateCloudVmCluster,
+      (google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateCloudVmCluster(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, UpdateCloudVmCluster,
+      (NoAwaitTag,
+       google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateCloudVmCluster(Matcher<google::longrunning::Operation const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>,
+      UpdateCloudVmCluster, (google::longrunning::Operation const& operation),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
   /// DeleteCloudVmCluster(Matcher<google::cloud::oracledatabase::v1::DeleteCloudVmClusterRequest
   /// const&>(_)))
   /// @endcode
@@ -293,10 +380,190 @@ class MockOracleDatabaseConnection
       DeleteCloudVmCluster, (google::longrunning::Operation const& operation),
       (override));
 
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// EnableCloudVmClusterIdentityConnector(Matcher<google::cloud::oracledatabase::v1::EnableCloudVmClusterIdentityConnectorRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>,
+      EnableCloudVmClusterIdentityConnector,
+      (google::cloud::oracledatabase::v1::
+           EnableCloudVmClusterIdentityConnectorRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, EnableCloudVmClusterIdentityConnector(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              EnableCloudVmClusterIdentityConnector,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::
+                   EnableCloudVmClusterIdentityConnectorRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// EnableCloudVmClusterIdentityConnector(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>,
+      EnableCloudVmClusterIdentityConnector,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DisableCloudVmClusterIdentityConnector(Matcher<google::cloud::oracledatabase::v1::DisableCloudVmClusterIdentityConnectorRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>,
+      DisableCloudVmClusterIdentityConnector,
+      (google::cloud::oracledatabase::v1::
+           DisableCloudVmClusterIdentityConnectorRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, DisableCloudVmClusterIdentityConnector(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>,
+      DisableCloudVmClusterIdentityConnector,
+      (NoAwaitTag,
+       google::cloud::oracledatabase::v1::
+           DisableCloudVmClusterIdentityConnectorRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DisableCloudVmClusterIdentityConnector(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>,
+      DisableCloudVmClusterIdentityConnector,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// EnableExadbVmClusterIdentityConnector(Matcher<google::cloud::oracledatabase::v1::EnableExadbVmClusterIdentityConnectorRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>,
+      EnableExadbVmClusterIdentityConnector,
+      (google::cloud::oracledatabase::v1::
+           EnableExadbVmClusterIdentityConnectorRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, EnableExadbVmClusterIdentityConnector(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              EnableExadbVmClusterIdentityConnector,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::
+                   EnableExadbVmClusterIdentityConnectorRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// EnableExadbVmClusterIdentityConnector(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>,
+      EnableExadbVmClusterIdentityConnector,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DisableExadbVmClusterIdentityConnector(Matcher<google::cloud::oracledatabase::v1::DisableExadbVmClusterIdentityConnectorRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>,
+      DisableExadbVmClusterIdentityConnector,
+      (google::cloud::oracledatabase::v1::
+           DisableExadbVmClusterIdentityConnectorRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, DisableExadbVmClusterIdentityConnector(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>,
+      DisableExadbVmClusterIdentityConnector,
+      (NoAwaitTag,
+       google::cloud::oracledatabase::v1::
+           DisableExadbVmClusterIdentityConnectorRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DisableExadbVmClusterIdentityConnector(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>,
+      DisableExadbVmClusterIdentityConnector,
+      (google::longrunning::Operation const& operation), (override));
+
   MOCK_METHOD(
       (StreamRange<google::cloud::oracledatabase::v1::Entitlement>),
       ListEntitlements,
       (google::cloud::oracledatabase::v1::ListEntitlementsRequest request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::oracledatabase::v1::FlexComponent>),
+      ListFlexComponents,
+      (google::cloud::oracledatabase::v1::ListFlexComponentsRequest request),
       (override));
 
   MOCK_METHOD((StreamRange<google::cloud::oracledatabase::v1::DbServer>),
@@ -861,6 +1128,45 @@ class MockOracleDatabaseConnection
   /// using ::testing::_;
   /// using ::testing::Matcher;
   /// EXPECT_CALL(*mock,
+  /// UpdateOdbNetwork(Matcher<google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>,
+              UpdateOdbNetwork,
+              (google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateOdbNetwork(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>, UpdateOdbNetwork,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock, UpdateOdbNetwork(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>,
+              UpdateOdbNetwork,
+              (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
   /// DeleteOdbNetwork(Matcher<google::cloud::oracledatabase::v1::DeleteOdbNetworkRequest
   /// const&>(_)))
   /// @endcode
@@ -952,6 +1258,45 @@ class MockOracleDatabaseConnection
   /// using ::testing::_;
   /// using ::testing::Matcher;
   /// EXPECT_CALL(*mock,
+  /// UpdateOdbSubnet(Matcher<google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>,
+              UpdateOdbSubnet,
+              (google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateOdbSubnet(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>, UpdateOdbSubnet,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock, UpdateOdbSubnet(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>,
+              UpdateOdbSubnet,
+              (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
   /// DeleteOdbSubnet(Matcher<google::cloud::oracledatabase::v1::DeleteOdbSubnetRequest
   /// const&>(_)))
   /// @endcode
@@ -1035,6 +1380,45 @@ class MockOracleDatabaseConnection
   /// @endcode
   MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>,
               CreateOdbDnsZone,
+              (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateOdbDnsZone(Matcher<google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>,
+              UpdateOdbDnsZone,
+              (google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateOdbDnsZone(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>, UpdateOdbDnsZone,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock, UpdateOdbDnsZone(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>,
+              UpdateOdbDnsZone,
               (google::longrunning::Operation const& operation), (override));
 
   /// To disambiguate calls, use:
@@ -1325,6 +1709,51 @@ class MockOracleDatabaseConnection
   /// using ::testing::_;
   /// using ::testing::Matcher;
   /// EXPECT_CALL(*mock,
+  /// UpdateExascaleDbStorageVault(Matcher<google::cloud::oracledatabase::v1::UpdateExascaleDbStorageVaultRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<
+          StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>,
+      UpdateExascaleDbStorageVault,
+      (google::cloud::oracledatabase::v1::
+           UpdateExascaleDbStorageVaultRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateExascaleDbStorageVault(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              UpdateExascaleDbStorageVault,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::
+                   UpdateExascaleDbStorageVaultRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateExascaleDbStorageVault(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<
+          StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>,
+      UpdateExascaleDbStorageVault,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
   /// DeleteExascaleDbStorageVault(Matcher<google::cloud::oracledatabase::v1::DeleteExascaleDbStorageVaultRequest
   /// const&>(_)))
   /// @endcode
@@ -1367,6 +1796,14 @@ class MockOracleDatabaseConnection
           google::cloud::oracledatabase::v1::DbSystemInitialStorageSize>),
       ListDbSystemInitialStorageSizes,
       (google::cloud::oracledatabase::v1::ListDbSystemInitialStorageSizesRequest
+           request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<
+          google::cloud::oracledatabase::v1::DbSystemComputePerformance>),
+      ListDbSystemComputePerformances,
+      (google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesRequest
            request),
       (override));
 
@@ -1441,6 +1878,45 @@ class MockOracleDatabaseConnection
   /// @endcode
   MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>,
               CreateDbSystem, (google::longrunning::Operation const& operation),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateDbSystem(Matcher<google::cloud::oracledatabase::v1::UpdateDbSystemRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>,
+      UpdateDbSystem,
+      (google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateDbSystem(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, UpdateDbSystem,
+      (NoAwaitTag,
+       google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock, UpdateDbSystem(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>,
+              UpdateDbSystem, (google::longrunning::Operation const& operation),
               (override));
 
   /// To disambiguate calls, use:
@@ -1538,6 +2014,49 @@ class MockOracleDatabaseConnection
   MOCK_METHOD(
       future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>,
       CreateGoldengateDeployment,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateGoldengateDeployment(Matcher<google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>,
+      UpdateGoldengateDeployment,
+      (google::cloud::oracledatabase::v1::
+           UpdateGoldengateDeploymentRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateGoldengateDeployment(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              UpdateGoldengateDeployment,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::
+                   UpdateGoldengateDeploymentRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateGoldengateDeployment(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>,
+      UpdateGoldengateDeployment,
       (google::longrunning::Operation const& operation), (override));
 
   /// To disambiguate calls, use:
@@ -1731,6 +2250,49 @@ class MockOracleDatabaseConnection
   /// using ::testing::_;
   /// using ::testing::Matcher;
   /// EXPECT_CALL(*mock,
+  /// UpdateGoldengateConnection(Matcher<google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>,
+      UpdateGoldengateConnection,
+      (google::cloud::oracledatabase::v1::
+           UpdateGoldengateConnectionRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateGoldengateConnection(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              UpdateGoldengateConnection,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::
+                   UpdateGoldengateConnectionRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateGoldengateConnection(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>,
+      UpdateGoldengateConnection,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
   /// DeleteGoldengateConnection(Matcher<google::cloud::oracledatabase::v1::DeleteGoldengateConnectionRequest
   /// const&>(_)))
   /// @endcode
@@ -1880,6 +2442,51 @@ class MockOracleDatabaseConnection
   /// using ::testing::_;
   /// using ::testing::Matcher;
   /// EXPECT_CALL(*mock,
+  /// UpdateGoldengateConnectionAssignment(Matcher<google::cloud::oracledatabase::v1::UpdateGoldengateConnectionAssignmentRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>,
+      UpdateGoldengateConnectionAssignment,
+      (google::cloud::oracledatabase::v1::
+           UpdateGoldengateConnectionAssignmentRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateGoldengateConnectionAssignment(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              UpdateGoldengateConnectionAssignment,
+              (NoAwaitTag,
+               google::cloud::oracledatabase::v1::
+                   UpdateGoldengateConnectionAssignmentRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateGoldengateConnectionAssignment(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>,
+      UpdateGoldengateConnectionAssignment,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
   /// DeleteGoldengateConnectionAssignment(Matcher<google::cloud::oracledatabase::v1::DeleteGoldengateConnectionAssignmentRequest
   /// const&>(_)))
   /// @endcode
@@ -1923,6 +2530,163 @@ class MockOracleDatabaseConnection
               (google::cloud::oracledatabase::v1::
                    TestGoldengateConnectionAssignmentRequest const& request),
               (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>),
+      ListDatabaseConnections,
+      (google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest
+           request),
+      (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>,
+      GetDatabaseConnection,
+      (google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateDatabaseConnection(Matcher<google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>,
+      CreateDatabaseConnection,
+      (google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, CreateDatabaseConnection(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, CreateDatabaseConnection,
+      (NoAwaitTag,
+       google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateDatabaseConnection(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>,
+      CreateDatabaseConnection,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateDatabaseConnection(Matcher<google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>,
+      UpdateDatabaseConnection,
+      (google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateDatabaseConnection(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, UpdateDatabaseConnection,
+      (NoAwaitTag,
+       google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateDatabaseConnection(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>,
+      UpdateDatabaseConnection,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteDatabaseConnection(Matcher<google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>,
+      DeleteDatabaseConnection,
+      (google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, DeleteDatabaseConnection(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, DeleteDatabaseConnection,
+      (NoAwaitTag,
+       google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteDatabaseConnection(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>,
+      DeleteDatabaseConnection,
+      (google::longrunning::Operation const& operation), (override));
+
+  MOCK_METHOD(
+      StatusOr<
+          google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>,
+      TestDatabaseConnection,
+      (google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+           request),
+      (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>,
+      ExecuteSql,
+      (google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request),
+      (override));
 
   MOCK_METHOD((StreamRange<google::cloud::location::Location>), ListLocations,
               (google::cloud::location::ListLocationsRequest request),

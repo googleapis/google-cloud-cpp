@@ -23,11 +23,12 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::testing::Pair;
+using ::testing::UnorderedElementsAre;
+
 struct FakeRange {
   bool done = false;
-  int finished = 0;
   bool IsDone() const { return done; }
-  void OnFinish(Status const&) { ++finished; }
 };
 
 struct FakeStream : public StreamBase {
@@ -149,17 +150,19 @@ TEST(MultiStreamManagerTest, CleanupDoneRangesRemovesFinished) {
   EXPECT_TRUE(it->active_ranges.count(1));
 }
 
-TEST(MultiStreamManagerTest, RemoveStreamAndNotifyRangesCallsOnFinish) {
+TEST(MultiStreamManagerTest, RemoveStreamAndExtractRangesReturnsActiveRanges) {
   auto mgr = MultiStreamManagerTest::MakeManager();
   auto it = mgr.GetFirstStream();
   auto r1 = std::make_shared<FakeRange>();
   auto r2 = std::make_shared<FakeRange>();
   it->active_ranges.emplace(11, r1);
   it->active_ranges.emplace(22, r2);
-  mgr.RemoveStreamAndNotifyRanges(it, Status());  // OK status
+
+  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> extracted =
+      mgr.RemoveStreamAndExtractRanges(it);
+  EXPECT_TRUE(mgr.Empty());
   EXPECT_EQ(mgr.Size(), 0U);
-  EXPECT_EQ(r1->finished, 1);
-  EXPECT_EQ(r2->finished, 1);
+  EXPECT_THAT(extracted, UnorderedElementsAre(Pair(11, r1), Pair(22, r2)));
 }
 
 TEST(MultiStreamManagerTest, CancelAllInvokesCancel) {
@@ -255,7 +258,7 @@ TEST(MultiStreamManagerTest, EmptyAndSizeTransitions) {
   EXPECT_FALSE(mgr.Empty());
   EXPECT_EQ(mgr.Size(), 1U);
   auto it = mgr.GetFirstStream();
-  mgr.RemoveStreamAndNotifyRanges(it, Status());
+  mgr.RemoveStreamAndExtractRanges(it);
   EXPECT_TRUE(mgr.Empty());
   EXPECT_EQ(mgr.Size(), 0U);
   auto s = std::make_shared<FakeStream>();
@@ -275,7 +278,7 @@ TEST(MultiStreamManagerTest, FindTracksStreamMembership) {
   EXPECT_NE(mgr.Find(s1), mgr.End());
   EXPECT_NE(mgr.Find(s2), mgr.End());
 
-  mgr.RemoveStreamAndNotifyRanges(it1, Status());
+  mgr.RemoveStreamAndExtractRanges(it1);
   EXPECT_EQ(mgr.Find(s1), mgr.End());
   EXPECT_NE(mgr.Find(s2), mgr.End());
 }

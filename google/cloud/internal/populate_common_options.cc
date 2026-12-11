@@ -105,6 +105,9 @@ Options MakeAuthOptions(Options const& options) {
   if (options.has<LoggingComponentsOption>()) {
     opts.set<LoggingComponentsOption>(options.get<LoggingComponentsOption>());
   }
+  if (options.has<UniverseDomainOption>()) {
+    opts.set<UniverseDomainOption>(options.get<UniverseDomainOption>());
+  }
   return opts;
 }
 

@@ -45,6 +45,23 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 namespace {
 
+// Close a stream that was opened but will not be used. `OpenStream::Cancel()`
+// cancels the RPC and calls `Finish()` once no operations are pending, so the
+// call completes instead of being abandoned.
+void CloseUnusedStream(StatusOr<OpenStreamResult> const& result) {
+  if (result && result->stream) result->stream->Cancel();
+}
+
+// Cancel an open whose result will not be used, and close the stream if it
+// opens anyway. Must be invoked without holding any lock the continuations of
+// @p pending acquire: both `cancel()` and `then()` may run them inline.
+void CancelUnusedOpen(future<StatusOr<OpenStreamResult>> pending) {
+  if (!pending.valid()) return;
+  pending.cancel();
+  pending.then(
+      [](future<StatusOr<OpenStreamResult>> f) { CloseUnusedStream(f.get()); });
+}
+
 enum class InitialReadRangesCacheStatus {
   kNone,
   kMiss,
@@ -170,7 +187,17 @@ void ObjectDescriptorImpl::Cancel() {
   if (cancelled_) return;
   cancelled_ = true;
   if (stream_manager_) stream_manager_->CancelAll();
-  if (pending_stream_.valid()) pending_stream_.cancel();
+  future<StatusOr<OpenStreamResult>> pending_stream =
+      std::move(pending_stream_);
+  std::unordered_map<std::int64_t, future<void>> pending_opens;
+  pending_opens.swap(pending_opens_);
+  // Cancelling a future may run its continuation inline, and the continuations
+  // acquire `mu_`.
+  lk.unlock();
+  CancelUnusedOpen(std::move(pending_stream));
+  for (auto& [id, open] : pending_opens) {
+    if (open.valid()) open.cancel();
+  }
 }
 
 std::optional<google::storage::v2::Object> ObjectDescriptorImpl::metadata()
@@ -181,11 +208,57 @@ std::optional<google::storage::v2::Object> ObjectDescriptorImpl::metadata()
 
 void ObjectDescriptorImpl::AssurePendingStreamQueued(
     std::unique_lock<std::mutex> const&) {
+  // Only `MakeSubsequentStream()` uses the background stream. Without the
+  // multi-stream optimization, or after `Cancel()`, nothing would.
+  if (cancelled_ ||
+      !options_.get<storage::EnableMultiStreamOptimizationOption>()) {
+    return;
+  }
   if (pending_stream_.valid()) return;
   auto request = google::storage::v2::BidiReadObjectRequest{};
 
   *request.mutable_read_object_spec() = read_object_spec_;
   pending_stream_ = make_stream_(std::move(request));
+}
+
+void ObjectDescriptorImpl::TrackPendingOpen(
+    future<StatusOr<OpenStreamResult>> pending, OnOpen on_open) {
+  std::unique_lock<std::mutex> lk(mu_);
+  if (cancelled_) {
+    lk.unlock();
+    CancelUnusedOpen(std::move(pending));
+    return;
+  }
+  std::int64_t const id = ++pending_open_id_generator_;
+  pending_opens_.emplace(id, future<void>{});
+  // `then()` runs the continuation inline if `pending` is already satisfied,
+  // and the continuation acquires `mu_`.
+  lk.unlock();
+  future<void> done =
+      pending.then([w = WeakFromThis(), id, on_open = std::move(on_open)](
+                       future<StatusOr<OpenStreamResult>> f) {
+        StatusOr<OpenStreamResult> result = f.get();
+        std::shared_ptr<ObjectDescriptorImpl> self = w.lock();
+        if (!self) {
+          CloseUnusedStream(result);
+          return;
+        }
+        {
+          std::scoped_lock<std::mutex> self_lock(self->mu_);
+          self->pending_opens_.erase(id);
+        }
+        on_open(*self, std::move(result));
+      });
+  lk.lock();
+  if (cancelled_) {
+    // `Cancel()` ran while `mu_` was released and could not reach `done`.
+    lk.unlock();
+    done.cancel();
+    return;
+  }
+  // If the entry is gone the continuation already ran.
+  auto it = pending_opens_.find(id);
+  if (it != pending_opens_.end()) it->second = std::move(done);
 }
 
 void ObjectDescriptorImpl::MakeSubsequentStream() {
@@ -209,39 +282,43 @@ void ObjectDescriptorImpl::MakeSubsequentStream() {
   // Proactively create a new stream if needed.
   AssurePendingStreamQueued(lk);
   if (!pending_stream_.valid()) return;
-  auto stream_future = std::move(pending_stream_);
+  future<StatusOr<OpenStreamResult>> stream_future = std::move(pending_stream_);
   lk.unlock();
 
-  // Use .then() to retrieves the result without blocking.
-  stream_future.then([w = WeakFromThis()](auto f) {
-    auto self = w.lock();
-    if (!self) return;
+  TrackPendingOpen(
+      std::move(stream_future),
+      [](ObjectDescriptorImpl& self, StatusOr<OpenStreamResult> stream_result) {
+        self.OnSubsequentStream(std::move(stream_result));
+      });
+}
 
-    auto stream_result = f.get();
-    if (!stream_result) {
-      // Stream creation failed.
-      // The next call to AssurePendingStreamQueued will retry creation.
-      return;
-    }
+void ObjectDescriptorImpl::OnSubsequentStream(
+    StatusOr<OpenStreamResult> stream_result) {
+  if (!stream_result) {
+    // Stream creation failed.
+    // The next call to AssurePendingStreamQueued will retry creation.
+    return;
+  }
 
-    std::unique_lock<std::mutex> lk(self->mu_);
-    if (self->cancelled_) return;
-
-    std::shared_ptr<ReadStream> read_stream =
-        std::make_shared<ReadStream>(std::move(stream_result->stream),
-                                     self->resume_policy_prototype_->clone());
-    read_stream->resume_policy->OnStartSuccess();
-
-    self->stream_manager_->AddStream(read_stream);
-
-    // Now that we consumed pending_stream_, queue the next one immediately.
-    self->AssurePendingStreamQueued(lk);
-
-    std::shared_ptr<OpenStream> new_stream = read_stream->stream;
+  std::unique_lock<std::mutex> lk(mu_);
+  if (cancelled_) {
     lk.unlock();
-    self->OnRead(read_stream, new_stream,
-                 std::move(stream_result->first_response));
-  });
+    CloseUnusedStream(stream_result);
+    return;
+  }
+
+  std::shared_ptr<ReadStream> read_stream = std::make_shared<ReadStream>(
+      std::move(stream_result->stream), resume_policy_prototype_->clone());
+  read_stream->resume_policy->OnStartSuccess();
+
+  stream_manager_->AddStream(read_stream);
+
+  // Now that we consumed pending_stream_, queue the next one immediately.
+  AssurePendingStreamQueued(lk);
+
+  std::shared_ptr<OpenStream> new_stream = read_stream->stream;
+  lk.unlock();
+  OnRead(read_stream, new_stream, std::move(stream_result->first_response));
 }
 
 std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
@@ -658,9 +735,15 @@ void ObjectDescriptorImpl::OnFinish(
       it->stream->stream != stream) {
     return;
   }
-  stream_manager_->RemoveStreamAndNotifyRanges(it, status);
+  std::unordered_map<std::int64_t, std::shared_ptr<ReadRange>> ranges =
+      stream_manager_->RemoveStreamAndExtractRanges(it);
   // Since a stream died, we might want to ensure a replacement is queued.
   AssurePendingStreamQueued(lk);
+  // Release mu_ before notifying ranges to avoid deadlocks on re-entry.
+  lk.unlock();
+  for (auto const& [id, range] : ranges) {
+    range->OnFinish(status);
+  }
 }
 
 void ObjectDescriptorImpl::Resume(
@@ -723,11 +806,11 @@ void ObjectDescriptorImpl::Resume(
   }
   lk.unlock();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
-  (*factory)(std::move(request))
-      .then([w = WeakFromThis(), read_stream, current_stream](auto f) {
-        if (auto self = w.lock()) {
-          self->OnResume(read_stream, current_stream, f.get());
-        }
+  TrackPendingOpen(
+      (*factory)(std::move(request)),
+      [read_stream, current_stream](ObjectDescriptorImpl& self,
+                                    StatusOr<OpenStreamResult> result) {
+        self.OnResume(read_stream, current_stream, std::move(result));
       });
 }
 
@@ -735,13 +818,7 @@ void ObjectDescriptorImpl::OnResume(
     std::shared_ptr<ReadStream> const& old_read_stream,
     std::shared_ptr<OpenStream> const& old_stream,
     StatusOr<OpenStreamResult> result) {
-  {
-    std::unique_lock<std::mutex> lk(mu_);
-    if (cancelled_) {
-      if (result && result->stream) result->stream->Cancel();
-      return;
-    }
-  }
+  // `OnFinish()` discards the failure if the descriptor was cancelled.
   if (!result) {
     return OnFinish(old_read_stream, old_stream, std::move(result).status());
   }
@@ -751,7 +828,8 @@ void ObjectDescriptorImpl::OnResume(
   auto it = stream_manager_->Find(old_read_stream);
   if (cancelled_ || it == stream_manager_->End() || !it->stream ||
       it->stream->stream != old_stream) {
-    if (result->stream) result->stream->Cancel();
+    lk.unlock();
+    CloseUnusedStream(result);
     return;
   }
 

@@ -15,6 +15,7 @@
 #include "google/cloud/internal/oauth2_impersonate_service_account_credentials.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_credential_constants.h"
+#include "google/cloud/internal/oauth2_error_credentials.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/unified_rest_credentials.h"
 #include "absl/strings/ascii.h"
@@ -42,6 +43,23 @@ GenerateAccessTokenRequest MakeRequest(
       /*.scopes=*/config.scopes(),
       /*.delegates=*/config.delegates(),
   };
+}
+
+std::shared_ptr<MinimalIamCredentialsRest> MakeStub(
+    google::cloud::internal::ImpersonateServiceAccountConfig const& config,
+    HttpClientFactory client_factory) {
+  if (!config.base_credentials()) {
+    return MakeMinimalIamCredentialsRestStub(
+        std::make_shared<ErrorCredentials>(internal::InvalidArgumentError(
+            "ImpersonateServiceAccountCredentials base_credentials cannot be "
+            "null",
+            GCP_ERROR_INFO())),
+        config.options(), std::move(client_factory));
+  }
+  std::shared_ptr<Credentials> base = rest_internal::MapCredentials(
+      *config.base_credentials(), client_factory, config.options());
+  return MakeMinimalIamCredentialsRestStub(std::move(base), config.options(),
+                                           std::move(client_factory));
 }
 
 bool IsValidHostname(std::string_view host) {
@@ -265,9 +283,7 @@ ImpersonateServiceAccountCredentials::ImpersonateServiceAccountCredentials(
     google::cloud::internal::ImpersonateServiceAccountConfig const& config,
     HttpClientFactory client_factory)
     : ImpersonateServiceAccountCredentials(
-          config, MakeMinimalIamCredentialsRestStub(
-                      rest_internal::MapCredentials(*config.base_credentials()),
-                      config.options(), std::move(client_factory))) {}
+          config, MakeStub(config, std::move(client_factory))) {}
 
 ImpersonateServiceAccountCredentials::ImpersonateServiceAccountCredentials(
     google::cloud::internal::ImpersonateServiceAccountConfig const& config,

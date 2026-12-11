@@ -29,13 +29,11 @@ class DefaultServiceAccountFileTest : public ::testing::Test {
  public:
   DefaultServiceAccountFileTest()
       : home_env_var_(GoogleAdcHomeEnvVar(), {}),
-        adc_env_var_(GoogleAdcEnvVar(), {}),
-        gcloud_path_override_env_var_(GoogleGcloudAdcFileEnvVar(), {}) {}
+        adc_env_var_(GoogleAdcEnvVar(), {}) {}
 
  protected:
   ScopedEnvironment home_env_var_;
   ScopedEnvironment adc_env_var_;
-  ScopedEnvironment gcloud_path_override_env_var_;
 };
 
 /// @test Verify that the specified path is given when the ADC env var is set.
@@ -47,13 +45,6 @@ TEST_F(DefaultServiceAccountFileTest, AdcEnvironmentVariableSet) {
 /// @test Verify that an empty string is given when the ADC env var is unset.
 TEST_F(DefaultServiceAccountFileTest, AdcEnvironmentVariableNotSet) {
   EXPECT_EQ(GoogleAdcFilePathFromEnvVarOrEmpty(), "");
-}
-
-/// @test Verify that the gcloud ADC file path can be overridden for testing.
-TEST_F(DefaultServiceAccountFileTest, GcloudAdcPathOverrideViaEnvVar) {
-  ScopedEnvironment gcloud_path_override_env_var(GoogleGcloudAdcFileEnvVar(),
-                                                 "/foo/bar/baz");
-  EXPECT_EQ(GoogleAdcFilePathFromWellKnownPathOrEmpty(), "/foo/bar/baz");
 }
 
 /// @test Verify that the gcloud ADC file path is given when HOME is set.
