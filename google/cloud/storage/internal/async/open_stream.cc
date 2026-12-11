@@ -76,17 +76,16 @@ future<OpenStream::ReadType> OpenStream::Read() {
   if (!BeginOp(lk)) return make_ready_future(ReadType(std::nullopt));
   read_pending_ = true;
   ArmReadTimer(std::move(lk));
-  return rpc_->Read().then(
-      [s = std::move(self)](future<ReadType> f) mutable {
-        std::shared_ptr<OpenStream> self = std::move(s);
-        std::unique_lock<std::mutex> lk(self->mu_);
-        self->read_pending_ = false;
-        self->DisarmReadTimer(std::move(lk));
-        bool const cancelled = self->EndOp();
-        ReadType result = f.get();
-        if (cancelled) return ReadType(std::nullopt);
-        return result;
-      });
+  return rpc_->Read().then([s = std::move(self)](future<ReadType> f) mutable {
+    std::shared_ptr<OpenStream> self = std::move(s);
+    std::unique_lock<std::mutex> lk(self->mu_);
+    self->read_pending_ = false;
+    self->DisarmReadTimer(std::move(lk));
+    bool const cancelled = self->EndOp();
+    ReadType result = f.get();
+    if (cancelled) return ReadType(std::nullopt);
+    return result;
+  });
 }
 
 void OpenStream::SetReadActive(bool active, std::uint64_t sequence) {
