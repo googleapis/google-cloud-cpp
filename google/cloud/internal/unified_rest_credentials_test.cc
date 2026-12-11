@@ -14,9 +14,11 @@
 
 #include "google/cloud/internal/unified_rest_credentials.h"
 #include "google/cloud/internal/base64_transforms.h"
+#include "google/cloud/internal/compute_engine_util.h"
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/format_time_point.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
 #include "google/cloud/internal/oauth2_service_account_credentials.h"
 #include "google/cloud/internal/random.h"
@@ -2517,6 +2519,64 @@ TEST(UnifiedRestCredentialsTest,
     ScopedEnvironment const adc_env =
         SetUpAdcFile(sa_file.path, sa_json.dump());
     expect_impersonation_fails(MakeGoogleDefaultCredentials(base_opts));
+  }
+}
+
+TEST(UnifiedRestCredentialsTest,
+     MapCredentialsStripsUnifiedCredentialsOptionForDefaultRestClient) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  std::shared_ptr<Credentials> error_creds = internal::MakeErrorCredentials(
+      internal::FailedPreconditionError("leaked UnifiedCredentialsOption"));
+
+  // AuthorizedUserCredentials does not strip UnifiedCredentialsOption itself,
+  // so using the 2-argument MapCredentials() overload with an unroutable
+  // non-URL token_uri verifies that MapCredentials()'s default
+  // HttpClientFactory strips UnifiedCredentialsOption before calling
+  // MakeDefaultRestClient().
+  {
+    nlohmann::json au_json = MakeAuthorizedUserContents("");
+    au_json["token_uri"] = "not-a-valid-url";
+    std::shared_ptr<Credentials> creds = internal::MakeUserAccountCredentials(
+        au_json.dump(), Options{}.set<UnifiedCredentialsOption>(error_creds));
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(*creds, Options{});
+    // If UnifiedCredentialsOption were not stripped, CurlRestClient would fail
+    // with kFailedPrecondition ("leaked UnifiedCredentialsOption") before
+    // libcurl parses the URL and returns CURLE_URL_MALFORMAT (kUnknown).
+    EXPECT_THAT(mapped->GetToken(now), StatusIs(StatusCode::kUnknown));
+  }
+
+  // Same check when the leaked UnifiedCredentialsOption holds TPC credentials
+  // that would otherwise trigger CurlRestClient's default-GDU mismatch check
+  // (kInvalidArgument).
+  {
+    nlohmann::json au_json = MakeAuthorizedUserContents("");
+    au_json["token_uri"] = "not-a-valid-url";
+    std::shared_ptr<Credentials> tpc_token = MakeAccessTokenCredentials(
+        "tok", now + std::chrono::hours(1),
+        Options{}.set<internal::UniverseDomainOption>("my-tpc.net"));
+    std::shared_ptr<Credentials> creds = internal::MakeUserAccountCredentials(
+        au_json.dump(),
+        Options{}.set<UnifiedCredentialsOption>(std::move(tpc_token)));
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(*creds, Options{});
+    EXPECT_THAT(mapped->GetToken(now), StatusIs(StatusCode::kUnknown));
+  }
+
+  // Call-time options with UnifiedCredentialsOption passed to the 2-argument
+  // MapCredentials() overload for ComputeEngineCredentials (as in
+  // AddUniverseDomainOption()) must also not leak into the internal REST
+  // client.
+  {
+    ScopedEnvironment const gce_host(internal::GceMetadataHostnameEnvVar(),
+                                     "invalid host");
+    Options const opts = Options{}.set<UnifiedCredentialsOption>(error_creds);
+    std::shared_ptr<Credentials> creds = MakeComputeEngineCredentials();
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapCredentials(*creds, opts);
+    EXPECT_THAT(mapped->universe_domain(opts), StatusIs(StatusCode::kUnknown));
   }
 }
 

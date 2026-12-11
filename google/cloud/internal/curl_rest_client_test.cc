@@ -16,8 +16,10 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/internal/base64_transforms.h"
+#include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
+#include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/random.h"
 #include "google/cloud/internal/rest_context.h"
 #include "google/cloud/internal/rest_request.h"
@@ -25,12 +27,15 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
+#include <nlohmann/json.hpp>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -135,6 +140,71 @@ ScopedTempFile WriteTempP12File() {
   }
   return ScopedTempFile{std::move(filename)};
 }
+
+ScopedTempFile WriteTempJsonFile(std::string_view contents) {
+  static auto generator = internal::DefaultPRNG(std::random_device{}());
+  std::string filename = internal::PathAppend(
+      ::testing::TempDir(),
+      internal::Sample(generator, 16, "abcdefghijklmnopqrstuvwxyz0123456789") +
+          ".json");
+  std::ofstream ofs(filename);
+  ofs << contents;
+  return ScopedTempFile{std::move(filename)};
+}
+
+std::string MakeServiceAccountJson(
+    std::optional<std::string_view> universe_domain) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedTempFile const p12_file = WriteTempP12File();
+  StatusOr<oauth2_internal::ServiceAccountCredentialsInfo> p12_info =
+      oauth2_internal::ParseServiceAccountP12File(p12_file.path, Options{});
+  EXPECT_THAT(p12_info, IsOk());
+  nlohmann::json sa = {
+      {"type", "service_account"},
+      {"project_id", "foo-project"},
+      {"private_key_id", "a1a111aa1111a11a11a11aa111a111a1a1111111"},
+      {"private_key", p12_info ? p12_info->private_key : std::string{}},
+      {"client_email", "foo-email@foo-project.iam.gserviceaccount.com"},
+      {"client_id", "100000000000000000001"},
+  };
+  if (universe_domain.has_value()) {
+    sa["universe_domain"] = std::string(*universe_domain);
+  }
+  return sa.dump();
+}
+
+constexpr char kGduAuthorizedUserJson[] = R"""({
+  "client_id": "test-client-id.apps.googleusercontent.com",
+  "client_secret": "test-client-secret",
+  "refresh_token": "1/test-refresh-token",
+  "type": "authorized_user"
+})""";
+
+constexpr char kTpcAuthorizedUserJson[] = R"""({
+  "client_id": "test-client-id.apps.googleusercontent.com",
+  "client_secret": "test-client-secret",
+  "refresh_token": "1/test-refresh-token",
+  "token_uri": "https://oauth2.my-tpc.net/token",
+  "type": "authorized_user",
+  "universe_domain": "my-tpc.net"
+})""";
+
+constexpr char kGduExternalAccountJson[] = R"""({
+  "type": "external_account",
+  "audience": "test-audience",
+  "subject_token_type": "test-subject-token-type",
+  "token_url": "https://sts.googleapis.com/v1/token",
+  "credential_source": {"url": "https://subject.invalid/"}
+})""";
+
+constexpr char kTpcExternalAccountJson[] = R"""({
+  "type": "external_account",
+  "audience": "test-audience",
+  "subject_token_type": "test-subject-token-type",
+  "token_url": "https://sts.my-tpc.net/v1/token",
+  "credential_source": {"url": "https://subject.invalid/"},
+  "universe_domain": "my-tpc.net"
+})""";
 
 TEST(CurlRestClientStandaloneFunctions, HostHeader) {
   struct Test {
@@ -243,6 +313,145 @@ TEST(CurlRestClientTest, ForwardsUniverseDomainToImpersonatedP12Credentials) {
   EXPECT_THAT(response,
               StatusIs(StatusCode::kInvalidArgument,
                        AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+}
+
+TEST(CurlRestClientTest, DefaultGduClientRejectsTpcCredentials) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const exp =
+      std::chrono::system_clock::now() + std::chrono::hours(1);
+
+  auto expect_rejected = [](std::shared_ptr<Credentials> creds) {
+    std::unique_ptr<RestClient> client = MakeDefaultRestClient(
+        "https://storage.googleapis.com",
+        Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+    RestContext context;
+    RestRequest request;
+    StatusOr<std::unique_ptr<RestResponse>> response =
+        client->Get(context, request);
+    EXPECT_THAT(response, StatusIs(StatusCode::kInvalidArgument,
+                                   AllOf(HasSubstr("Universe domain mismatch"),
+                                         HasSubstr("my-tpc.net"),
+                                         HasSubstr("googleapis.com"))));
+  };
+
+  std::string const tpc_sa_json = MakeServiceAccountJson("my-tpc.net");
+
+  expect_rejected(internal::MakeUserAccountCredentials(kTpcAuthorizedUserJson));
+  expect_rejected(MakeServiceAccountCredentials(tpc_sa_json));
+  expect_rejected(MakeExternalAccountCredentials(kTpcExternalAccountJson));
+  expect_rejected(MakeAccessTokenCredentials(
+      "tok", exp, Options{}.set<internal::UniverseDomainOption>("my-tpc.net")));
+  expect_rejected(MakeImpersonateServiceAccountCredentials(
+      MakeServiceAccountCredentials(tpc_sa_json),
+      "target@invalid-test-only.iam.gserviceaccount.com"));
+
+  for (std::string_view const adc_json :
+       {std::string_view(kTpcAuthorizedUserJson), std::string_view(tpc_sa_json),
+        std::string_view(kTpcExternalAccountJson)}) {
+    ScopedTempFile const adc_file = WriteTempJsonFile(adc_json);
+    ScopedEnvironment const adc_env(oauth2_internal::GoogleAdcEnvVar(),
+                                    adc_file.path);
+    expect_rejected(MakeGoogleDefaultCredentials());
+  }
+}
+
+TEST(CurlRestClientTest, TpcClientOptionRejectsGduCredentials) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const exp =
+      std::chrono::system_clock::now() + std::chrono::hours(1);
+
+  auto expect_rejected = [](std::shared_ptr<Credentials> creds) {
+    std::unique_ptr<RestClient> client = MakeDefaultRestClient(
+        "https://storage.my-tpc.net",
+        Options{}
+            .set<internal::UniverseDomainOption>("my-tpc.net")
+            .set<UnifiedCredentialsOption>(std::move(creds)));
+    RestContext context;
+    RestRequest request;
+    StatusOr<std::unique_ptr<RestResponse>> response =
+        client->Get(context, request);
+    EXPECT_THAT(response, StatusIs(StatusCode::kInvalidArgument,
+                                   AllOf(HasSubstr("Universe domain mismatch"),
+                                         HasSubstr("googleapis.com"),
+                                         HasSubstr("my-tpc.net"))));
+  };
+
+  expect_rejected(internal::MakeUserAccountCredentials(kGduAuthorizedUserJson));
+  expect_rejected(
+      MakeServiceAccountCredentials(MakeServiceAccountJson(std::nullopt)));
+  expect_rejected(MakeExternalAccountCredentials(kGduExternalAccountJson));
+  expect_rejected(MakeAccessTokenCredentials("tok", exp));
+
+  ScopedTempFile const adc_file = WriteTempJsonFile(kGduAuthorizedUserJson);
+  ScopedEnvironment const adc_env(oauth2_internal::GoogleAdcEnvVar(),
+                                  adc_file.path);
+  expect_rejected(MakeGoogleDefaultCredentials());
+}
+
+TEST(CurlRestClientTest, TpcEnvVarRejectsGduCredentials) {
+  std::chrono::system_clock::time_point const exp =
+      std::chrono::system_clock::now() + std::chrono::hours(1);
+  // Create the GDU access token while GOOGLE_CLOUD_UNIVERSE_DOMAIN is unset so
+  // it defaults to GDU rather than capturing the TPC env var at construction.
+  std::shared_ptr<Credentials> gdu_access_token;
+  {
+    ScopedEnvironment const unset_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                      std::nullopt);
+    gdu_access_token = MakeAccessTokenCredentials("tok", exp);
+  }
+
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-tpc.net");
+
+  auto expect_rejected = [](std::shared_ptr<Credentials> creds) {
+    std::unique_ptr<RestClient> client = MakeDefaultRestClient(
+        "https://storage.my-tpc.net",
+        Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+    RestContext context;
+    RestRequest request;
+    StatusOr<std::unique_ptr<RestResponse>> response =
+        client->Get(context, request);
+    EXPECT_THAT(response, StatusIs(StatusCode::kInvalidArgument,
+                                   AllOf(HasSubstr("Universe domain mismatch"),
+                                         HasSubstr("googleapis.com"),
+                                         HasSubstr("my-tpc.net"))));
+  };
+
+  expect_rejected(internal::MakeUserAccountCredentials(kGduAuthorizedUserJson));
+  expect_rejected(
+      MakeServiceAccountCredentials(MakeServiceAccountJson(std::nullopt)));
+  expect_rejected(MakeExternalAccountCredentials(kGduExternalAccountJson));
+  expect_rejected(std::move(gdu_access_token));
+
+  ScopedTempFile const adc_file = WriteTempJsonFile(kGduAuthorizedUserJson);
+  ScopedEnvironment const adc_env(oauth2_internal::GoogleAdcEnvVar(),
+                                  adc_file.path);
+  expect_rejected(MakeGoogleDefaultCredentials());
+}
+
+TEST(CurlRestClientTest, EmptyUniverseDomainOptionFailsClosed) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const exp =
+      std::chrono::system_clock::now() + std::chrono::hours(1);
+
+  auto expect_rejected = [](std::shared_ptr<Credentials> creds) {
+    std::unique_ptr<RestClient> client = MakeDefaultRestClient(
+        "https://storage.googleapis.com",
+        Options{}
+            .set<internal::UniverseDomainOption>("")
+            .set<UnifiedCredentialsOption>(std::move(creds)));
+    RestContext context;
+    RestRequest request;
+    StatusOr<std::unique_ptr<RestResponse>> response =
+        client->Get(context, request);
+    EXPECT_THAT(response,
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+  };
+
+  expect_rejected(internal::MakeUserAccountCredentials(kGduAuthorizedUserJson));
+  expect_rejected(
+      MakeServiceAccountCredentials(MakeServiceAccountJson(std::nullopt)));
+  expect_rejected(MakeAccessTokenCredentials("tok", exp));
 }
 
 }  // namespace

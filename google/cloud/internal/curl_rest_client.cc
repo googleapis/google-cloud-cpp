@@ -19,12 +19,15 @@
 #include "google/cloud/internal/curl_impl.h"
 #include "google/cloud/internal/curl_options.h"
 #include "google/cloud/internal/curl_rest_response.h"
+#include "google/cloud/internal/oauth2_error_credentials.h"
 #include "google/cloud/internal/oauth2_google_credentials.h"
 #include "google/cloud/internal/opentelemetry.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/ssl_ec_curves.h"
 #include "google/cloud/internal/tracing_rest_client.h"
 #include "google/cloud/internal/unified_rest_credentials.h"
 #include "google/cloud/log.h"
+#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
@@ -116,8 +119,17 @@ CurlRestClient::CurlRestClient(std::string endpoint_address,
       handle_factory_(std::move(factory)),
       options_(std::move(options)) {
   if (options_.has<UnifiedCredentialsOption>()) {
-    credentials_ =
-        MapCredentials(*options_.get<UnifiedCredentialsOption>(), options_);
+    StatusOr<std::string> client_ud =
+        internal::ResolveConfiguredUniverseDomain(options_);
+    if (!client_ud) {
+      credentials_ = std::make_shared<oauth2_internal::ErrorCredentials>(
+          std::move(client_ud).status());
+    } else {
+      Options cred_options = options_;
+      cred_options.set<internal::UniverseDomainOption>(*std::move(client_ud));
+      credentials_ = MapCredentials(*options_.get<UnifiedCredentialsOption>(),
+                                    cred_options);
+    }
   }
   auto pqc_curves = GetPqcEcCurves();
   if (pqc_curves.ok()) {
