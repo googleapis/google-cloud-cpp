@@ -15,7 +15,6 @@
 #include "google/cloud/internal/grpc_impersonate_service_account.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/grpc_options.h"
-#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/minimal_iam_credentials_stub.h"
 #include "google/cloud/internal/service_endpoint.h"
@@ -23,14 +22,11 @@
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/universe_domain_options.h"
-#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
-#include <nlohmann/json.hpp>
 #include <fstream>
 #include <optional>
 #include <set>
 #include <string>
-#include <string_view>
 #include <utility>
 
 namespace google {
@@ -41,110 +37,6 @@ namespace {
 
 using ::google::iam::credentials::v1::GenerateAccessTokenRequest;
 using ::google::iam::credentials::v1::GenerateAccessTokenResponse;
-
-// Mirrors `oauth2_internal::GetUniverseDomainFromCredentialsJson()` in
-// `google/cloud/internal/oauth2_universe_domain.cc`. Kept separate because
-// `google_cloud_cpp_grpc_utils` does not link `google_cloud_cpp_rest_internal`
-// (libcurl); keep any changes to JSON `universe_domain` semantics in sync.
-StatusOr<std::string> ExtractUniverseDomainFromJson(
-    nlohmann::json const& json) {
-  auto const it = json.find("universe_domain");
-  if (it == json.end()) return GoogleDefaultUniverseDomain();
-  if (!it->is_string()) {
-    return InvalidArgumentError(
-        "Invalid type for universe_domain field in credentials; expected "
-        "string",
-        GCP_ERROR_INFO());
-  }
-  std::string ud = it->get<std::string>();
-  if (ud.empty()) {
-    return InvalidArgumentError(
-        "universe_domain field in credentials file cannot be empty",
-        GCP_ERROR_INFO());
-  }
-  return ud;
-}
-
-StatusOr<std::optional<std::string>> GetExplicitUniverseDomainOption(
-    Options const& options) {
-  if (!options.has<UniverseDomainOption>()) {
-    return std::optional<std::string>{};
-  }
-  std::string const& ud = options.get<UniverseDomainOption>();
-  if (ud.empty()) {
-    return InvalidArgumentError("universe_domain option cannot be empty",
-                                GCP_ERROR_INFO());
-  }
-  return std::optional<std::string>(ud);
-}
-
-Status CheckUniverseDomainMatch(std::string_view lhs, std::string_view lhs_desc,
-                                std::string_view rhs,
-                                std::string_view rhs_desc) {
-  if (absl::EqualsIgnoreCase(lhs, rhs)) return Status{};
-  return InvalidArgumentError(
-      absl::StrCat("Universe domain mismatch between ", lhs_desc, " (", lhs,
-                   ") and ", rhs_desc, " (", rhs, ")"),
-      GCP_ERROR_INFO());
-}
-
-// Resolves an explicitly configured universe domain from (in priority order):
-// 1. A non-empty `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable.
-// 2. `UniverseDomainOption` in @p cred_options and/or @p caller_options
-//    (failing closed if either is empty, or if both are set and disagree).
-// Returns `std::nullopt` when none of these are configured.
-StatusOr<std::optional<std::string>> ResolveExplicitConfiguredUniverseDomain(
-    Options const& cred_options, Options const& caller_options) {
-  std::optional<std::string> env_ud = GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
-  if (env_ud && !env_ud->empty()) return env_ud;
-  StatusOr<std::optional<std::string>> cred_ud =
-      GetExplicitUniverseDomainOption(cred_options);
-  if (!cred_ud) return std::move(cred_ud).status();
-  StatusOr<std::optional<std::string>> caller_ud =
-      GetExplicitUniverseDomainOption(caller_options);
-  if (!caller_ud) return std::move(caller_ud).status();
-  if (cred_ud->has_value() && caller_ud->has_value()) {
-    Status match =
-        CheckUniverseDomainMatch(**cred_ud, "credentials UniverseDomainOption",
-                                 **caller_ud, "caller UniverseDomainOption");
-    if (!match.ok()) return match;
-    return cred_ud;
-  }
-  if (cred_ud->has_value()) return cred_ud;
-  return caller_ud;
-}
-
-StatusOr<std::string> ResolveConfiguredOrDefaultUniverseDomain(
-    Options const& cred_options, Options const& caller_options) {
-  StatusOr<std::optional<std::string>> configured_ud =
-      ResolveExplicitConfiguredUniverseDomain(cred_options, caller_options);
-  if (!configured_ud) return std::move(configured_ud).status();
-  return configured_ud->value_or(GoogleDefaultUniverseDomain());
-}
-
-StatusOr<std::string> ResolveJsonCredentialUniverseDomain(
-    std::string const& contents, std::string_view source,
-    Options const& cred_options, Options const& caller_options) {
-  nlohmann::json const json = nlohmann::json::parse(contents, nullptr, false);
-  if (json.is_discarded() || !json.is_object()) {
-    return InvalidArgumentError(
-        absl::StrCat("Cannot parse credentials from ", source,
-                     ", it does not contain a JSON object."),
-        GCP_ERROR_INFO());
-  }
-  StatusOr<std::string> cred_ud = ExtractUniverseDomainFromJson(json);
-  if (!cred_ud) return std::move(cred_ud).status();
-  StatusOr<std::optional<std::string>> configured_ud =
-      ResolveExplicitConfiguredUniverseDomain(cred_options, caller_options);
-  if (!configured_ud) return std::move(configured_ud).status();
-  if (configured_ud->has_value()) {
-    Status match =
-        CheckUniverseDomainMatch(*cred_ud, "credentials universe_domain",
-                                 **configured_ud, "configured universe_domain");
-    if (!match.ok()) return match;
-  }
-  return cred_ud;
-}
 
 template <typename OptionT>
 void CopyOption(Options const& primary, Options const& fallback,
@@ -235,25 +127,10 @@ StatusOr<ResolvedCredentialsUniverse> ResolveGrpcCredentialsUniverseDomainImpl(
           return;
         }
         case AdcSource::kAuthorizedUser: {
-          StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
+          StatusOr<std::string> ud = ResolveAuthorizedUserAdcUniverseDomain(
               *adc->contents, *adc->path, cfg.options(), caller_options_);
           if (!ud) {
             result = std::move(ud).status();
-            return;
-          }
-          // gRPC's `grpc_google_refresh_token_credentials` hardcodes
-          // `oauth2.googleapis.com` and ignores `token_uri`, so non-default
-          // universe `authorized_user` ADC must fail closed to avoid sending
-          // refresh tokens to the GDU OAuth2 endpoint.
-          if (!IsGoogleDefaultUniverseDomain(*ud)) {
-            result = InvalidArgumentError(
-                absl::StrCat(
-                    "authorized_user Application Default Credentials are not "
-                    "supported for non-default universe domain (",
-                    *ud,
-                    ") with gRPC transport because gRPC refresh token "
-                    "credentials always use oauth2.googleapis.com"),
-                GCP_ERROR_INFO());
             return;
           }
           result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};

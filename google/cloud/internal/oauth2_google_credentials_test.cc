@@ -38,6 +38,14 @@
 #include <cstdio>
 #include <fstream>
 #include <optional>
+#include <string_view>
+#include <vector>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace google {
 namespace cloud {
@@ -77,12 +85,12 @@ class GoogleCredentialsTest : public ::testing::Test {
   GoogleCredentialsTest()
       : home_env_var_(GoogleAdcHomeEnvVar(), {}),
         adc_env_var_(GoogleAdcEnvVar(), {}),
-        gcloud_path_override_env_var_(GoogleGcloudAdcFileEnvVar(), {}) {}
+        ud_env_var_("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt) {}
 
  protected:
   ScopedEnvironment home_env_var_;
   ScopedEnvironment adc_env_var_;
-  ScopedEnvironment gcloud_path_override_env_var_;
+  ScopedEnvironment ud_env_var_;
 };
 
 auto constexpr kAuthorizedUserCredContents = R"""({
@@ -137,15 +145,70 @@ auto constexpr kImpersonatedServiceAccountContents = R"""({
   "type": "impersonated_service_account"
 })""";
 
-std::string TempFileName() {
+std::string TempDirName() {
   static auto generator =
       google::cloud::internal::DefaultPRNG(std::random_device{}());
   return google::cloud::internal::PathAppend(
       ::testing::TempDir(),
       ::google::cloud::internal::Sample(
-          generator, 16, "abcdefghijlkmnopqrstuvwxyz0123456789") +
-          ".json");
+          generator, 16, "abcdefghijlkmnopqrstuvwxyz0123456789"));
 }
+
+std::string TempFileName() { return TempDirName() + ".json"; }
+
+int MakeDir(std::string const& path) {
+#ifdef _WIN32
+  return _mkdir(path.c_str());
+#else
+  return mkdir(path.c_str(), 0700);
+#endif
+}
+
+int RemoveDir(std::string const& path) {
+#ifdef _WIN32
+  return _rmdir(path.c_str());
+#else
+  return rmdir(path.c_str());
+#endif
+}
+
+class ScopedGcloudAdcFile {
+ public:
+  explicit ScopedGcloudAdcFile(std::string_view contents)
+      : root_(TempDirName()), home_env_(GoogleAdcHomeEnvVar(), root_) {
+    EXPECT_EQ(MakeDir(root_), 0);
+#ifdef _WIN32
+    std::string const gcloud_dir = root_ + "/gcloud";
+    EXPECT_EQ(MakeDir(gcloud_dir), 0);
+    dirs_ = {gcloud_dir, root_};
+    path_ = gcloud_dir + "/application_default_credentials.json";
+#else
+    std::string const config_dir = root_ + "/.config";
+    std::string const gcloud_dir = config_dir + "/gcloud";
+    EXPECT_EQ(MakeDir(config_dir), 0);
+    EXPECT_EQ(MakeDir(gcloud_dir), 0);
+    dirs_ = {gcloud_dir, config_dir, root_};
+    path_ = gcloud_dir + "/application_default_credentials.json";
+#endif
+    std::ofstream(path_) << contents;
+  }
+
+  ~ScopedGcloudAdcFile() {
+    (void)std::remove(path_.c_str());
+    for (std::string const& dir : dirs_) {
+      (void)RemoveDir(dir);
+    }
+  }
+
+  ScopedGcloudAdcFile(ScopedGcloudAdcFile const&) = delete;
+  ScopedGcloudAdcFile& operator=(ScopedGcloudAdcFile const&) = delete;
+
+ private:
+  std::string root_;
+  ScopedEnvironment home_env_;
+  std::vector<std::string> dirs_;
+  std::string path_;
+};
 
 /**
  * @test Verify `GoogleDefaultCredentials()` loads authorized user credentials.
@@ -175,17 +238,13 @@ TEST_F(GoogleCredentialsTest, LoadValidAuthorizedUserCredentialsViaEnvVar) {
 }
 
 TEST_F(GoogleCredentialsTest, LoadValidAuthorizedUserCredentialsViaGcloudFile) {
-  auto const filename = TempFileName();
-  std::ofstream(filename) << kAuthorizedUserCredContents;
-  auto const env =
-      ScopedEnvironment(GoogleGcloudAdcFileEnvVar(), filename.c_str());
+  ScopedGcloudAdcFile const gcloud_file(kAuthorizedUserCredContents);
   // Test that the authorized user credentials are loaded as the default when
   // stored in the well-known gcloud ADC file path.
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).Times(0);
-  auto creds =
+  StatusOr<std::shared_ptr<Credentials>> creds =
       GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(creds);
   EXPECT_THAT(creds->get(),
               WhenDynamicCastTo<AuthorizedUserCredentials*>(NotNull()));
@@ -210,18 +269,14 @@ TEST_F(GoogleCredentialsTest, LoadValidExternalAccountCredentialsViaEnvVar) {
 
 TEST_F(GoogleCredentialsTest,
        LoadValidExternalAccountCredentialsViaGcloudFile) {
-  auto const filename = TempFileName();
-  std::ofstream(filename) << kExternalAccountContents;
-  auto const env =
-      ScopedEnvironment(GoogleGcloudAdcFileEnvVar(), filename.c_str());
+  ScopedGcloudAdcFile const gcloud_file(kExternalAccountContents);
 
-  // Test that the authorized user credentials are loaded as the default when
+  // Test that the external account credentials are loaded as the default when
   // stored in the well-known gcloud ADC file path.
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).Times(0);
-  auto creds =
+  StatusOr<std::shared_ptr<Credentials>> creds =
       GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(creds);
   EXPECT_THAT(creds->get(),
               WhenDynamicCastTo<ExternalAccountCredentials*>(NotNull()));
@@ -245,16 +300,12 @@ TEST_F(GoogleCredentialsTest,
 
 TEST_F(GoogleCredentialsTest,
        LoadValidExternalAccountAuthorizedUserCredentialsViaGcloudFile) {
-  auto const filename = TempFileName();
-  std::ofstream(filename) << kExternalAccountAuthorizedUserContents;
-  auto const env =
-      ScopedEnvironment(GoogleGcloudAdcFileEnvVar(), filename.c_str());
+  ScopedGcloudAdcFile const gcloud_file(kExternalAccountAuthorizedUserContents);
 
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).Times(0);
-  auto creds =
+  StatusOr<std::shared_ptr<Credentials>> creds =
       GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(creds);
   EXPECT_THAT(creds->get(),
               WhenDynamicCastTo<ExternalAccountCredentials*>(NotNull()));
@@ -289,18 +340,14 @@ TEST_F(GoogleCredentialsTest, LoadValidServiceAccountCredentialsViaEnvVar) {
 }
 
 TEST_F(GoogleCredentialsTest, LoadValidServiceAccountCredentialsViaGcloudFile) {
-  auto const filename = TempFileName();
-  std::ofstream(filename) << kServiceAccountCredContents;
-  auto const env =
-      ScopedEnvironment(GoogleGcloudAdcFileEnvVar(), filename.c_str());
+  ScopedGcloudAdcFile const gcloud_file(kServiceAccountCredContents);
 
   // Test that the service account credentials are loaded as the default when
   // stored in the well-known gcloud ADC file path.
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).Times(0);
-  auto creds =
+  StatusOr<std::shared_ptr<Credentials>> creds =
       GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(creds);
   EXPECT_THAT(creds->get(),
               WhenDynamicCastTo<ServiceAccountCredentials*>(NotNull()));
@@ -327,18 +374,14 @@ TEST_F(GoogleCredentialsTest,
 
 TEST_F(GoogleCredentialsTest,
        LoadValidImpersonatedServiceAccountCredentialsViaGcloudFile) {
-  auto const filename = TempFileName();
-  std::ofstream(filename) << kImpersonatedServiceAccountContents;
-  auto const env =
-      ScopedEnvironment(GoogleGcloudAdcFileEnvVar(), filename.c_str());
+  ScopedGcloudAdcFile const gcloud_file(kImpersonatedServiceAccountContents);
 
   // Test that the impersonated service account credentials are loaded as the
-  // default when specified via the well-known environment variable.
+  // default when stored in the well-known gcloud ADC file path.
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).Times(0);
-  auto creds =
+  StatusOr<std::shared_ptr<Credentials>> creds =
       GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(creds);
   EXPECT_THAT(
       creds->get(),
@@ -346,15 +389,14 @@ TEST_F(GoogleCredentialsTest,
 }
 
 TEST_F(GoogleCredentialsTest, LoadComputeEngineCredentialsFromADCFlow) {
-  // Developers may have an ADC file in $HOME/.gcloud, override the default
-  // path to a location that is not going to succeed.
-  auto const filename = TempFileName();
-  auto const env = ScopedEnvironment(GoogleGcloudAdcFileEnvVar(), filename);
+  // Developers may have an ADC file in $HOME/.config/gcloud, point the home
+  // env var at a non-existent directory so no gcloud ADC file is found.
+  ScopedEnvironment const env(GoogleAdcHomeEnvVar(), TempDirName());
   // If the ADC flow thinks we're on a GCE instance, it should return
   // ComputeEngineCredentials.
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).Times(0);
-  auto creds =
+  StatusOr<std::shared_ptr<Credentials>> creds =
       GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
   ASSERT_STATUS_OK(creds);
   EXPECT_THAT(creds->get(),
@@ -497,12 +539,11 @@ TEST_F(GoogleCredentialsTest, MissingCredentialsViaEnvVar) {
 }
 
 TEST_F(GoogleCredentialsTest, MissingCredentialsViaGcloudFilePath) {
-  auto const filename = TempFileName();
-
   // The method to create default credentials should see that no file exists at
-  // this path, then continue trying to load the other credential types,
-  // eventually finding no valid credentials and hitting a runtime error.
-  auto const adc_env = ScopedEnvironment(GoogleGcloudAdcFileEnvVar(), filename);
+  // the well-known gcloud path, then continue trying to load the other
+  // credential types, eventually finding no valid credentials and hitting a
+  // runtime error.
+  ScopedEnvironment const home_env(GoogleAdcHomeEnvVar(), TempDirName());
   auto const gce_host_env = ScopedEnvironment(
       internal::GceMetadataHostnameEnvVar(), "invalid.google.internal");
 
@@ -987,7 +1028,9 @@ TEST_F(GoogleCredentialsTest, LoadP12CredentialsSucceedsInGdu) {
   ASSERT_THAT(creds, IsOk());
   EXPECT_THAT(creds->get(),
               WhenDynamicCastTo<ServiceAccountCredentials*>(NotNull()));
-  EXPECT_THAT((*creds)->universe_domain(), StatusIs(StatusCode::kNotFound));
+  EXPECT_THAT((*creds)->universe_domain(), IsOkAndHolds("googleapis.com"));
+  EXPECT_THAT((*creds)->universe_domain(Options{}),
+              IsOkAndHolds("googleapis.com"));
 }
 
 TEST_F(GoogleCredentialsTest,

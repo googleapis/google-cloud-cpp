@@ -471,6 +471,38 @@ DefaultDataformStub::CreateWorkspace(
   return response;
 }
 
+future<StatusOr<google::longrunning::Operation>>
+DefaultDataformStub::AsyncCreateWorkspaceLongRunning(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::dataform::v1::CreateWorkspaceRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::dataform::v1::CreateWorkspaceRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncCreateWorkspaceLongRunning(context, request,
+                                                           cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultDataformStub::CreateWorkspaceLongRunning(
+    grpc::ClientContext& context, Options,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->CreateWorkspaceLongRunning(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
 Status DefaultDataformStub::DeleteWorkspace(
     grpc::ClientContext& context, Options const&,
     google::cloud::dataform::v1::DeleteWorkspaceRequest const& request) {

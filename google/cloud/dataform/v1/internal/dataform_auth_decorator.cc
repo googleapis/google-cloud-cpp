@@ -374,6 +374,35 @@ StatusOr<google::cloud::dataform::v1::Workspace> DataformAuth::CreateWorkspace(
   return child_->CreateWorkspace(context, options, request);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+DataformAuth::AsyncCreateWorkspaceLongRunning(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncCreateWorkspaceLongRunning(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+DataformAuth::CreateWorkspaceLongRunning(
+    grpc::ClientContext& context, Options options,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->CreateWorkspaceLongRunning(context, options, request);
+}
+
 Status DataformAuth::DeleteWorkspace(
     grpc::ClientContext& context, Options const& options,
     google::cloud::dataform::v1::DeleteWorkspaceRequest const& request) {

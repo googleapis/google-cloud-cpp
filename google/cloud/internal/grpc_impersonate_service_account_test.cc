@@ -90,9 +90,11 @@ class ScopedTempFile {
 struct AdcEnvironment {
   explicit AdcEnvironment(std::optional<std::string> const& adc_file)
       : env("GOOGLE_APPLICATION_CREDENTIALS", adc_file),
-        gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", CreateRandomFileName()) {}
+        home("HOME", std::nullopt),
+        appdata("APPDATA", std::nullopt) {}
   ScopedEnvironment env;
-  ScopedEnvironment gcloud;
+  ScopedEnvironment home;
+  ScopedEnvironment appdata;
 };
 
 std::string MakeServiceAccountJson(std::optional<std::string> const& ud) {

@@ -320,7 +320,7 @@ StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
       /*scopes=*/{},
       /*subject=*/{},
       /*enable_self_signed_jwt=*/false,
-      /*universe_domain=*/std::nullopt,
+      /*universe_domain=*/GoogleDefaultUniverseDomain(),
       /*project_id=*/std::nullopt};
 }
 

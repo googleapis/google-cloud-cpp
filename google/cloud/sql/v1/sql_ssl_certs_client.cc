@@ -62,6 +62,33 @@ SqlSslCertsServiceClient::List(
   return connection_->List(request);
 }
 
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceClient::UpdateCustomerManagedCertificate(
+    google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateCustomerManagedCertificate(request);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceClient::DeleteCustomerManagedCertificate(
+    google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteCustomerManagedCertificate(request);
+}
+
+StatusOr<google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>
+SqlSslCertsServiceClient::ListCustomerManagedCertificates(
+    google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListCustomerManagedCertificates(request);
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace sql_v1
 }  // namespace cloud

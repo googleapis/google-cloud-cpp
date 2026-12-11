@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_minimal_iam_credentials_rest.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/internal/http_payload.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/rest_request.h"
@@ -21,10 +22,13 @@
 #include "google/cloud/testing_util/mock_http_payload.h"
 #include "google/cloud/testing_util/mock_rest_client.h"
 #include "google/cloud/testing_util/mock_rest_response.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
 #include <gmock/gmock.h>
 #include <memory>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -40,9 +44,11 @@ using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
 using ::google::cloud::testing_util::MockRestClient;
 using ::google::cloud::testing_util::MockRestResponse;
+using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::A;
+using ::testing::AllOf;
 using ::testing::ByMove;
 using ::testing::ElementsAre;
 using ::testing::Eq;
@@ -360,6 +366,7 @@ TEST(MinimalIamCredentialsRestTest, GenerateAccessTokenUniverseDomainFailure) {
 }
 
 TEST(MinimalIamCredentialsRestTest, GetUniverseDomainFromCredentials) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto constexpr kExpectedUniverseDomain = "my-ud.net";
   auto mock_credentials = std::make_shared<MockCredentials>();
   EXPECT_CALL(*mock_credentials, universe_domain(_))
@@ -370,6 +377,240 @@ TEST(MinimalIamCredentialsRestTest, GetUniverseDomainFromCredentials) {
       MinimalIamCredentialsRestStub(std::move(mock_credentials), Options{}, {});
   EXPECT_THAT(stub.universe_domain(Options{}),
               IsOkAndHolds(kExpectedUniverseDomain));
+}
+
+TEST(MinimalIamCredentialsRestTest,
+     GenerateAccessTokenFailsClosedOnUniverseDomainOptionMismatch) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  auto mock_credentials = std::make_shared<MockCredentials>();
+  EXPECT_CALL(*mock_credentials, universe_domain(_))
+      .WillOnce(Return(StatusOr<std::string>{"googleapis.com"}));
+  EXPECT_CALL(*mock_credentials, GetToken).Times(0);
+  MockHttpClientFactory mock_client_factory;
+  EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+  MinimalIamCredentialsRestStub stub(
+      std::move(mock_credentials),
+      Options{}.set<internal::UniverseDomainOption>("my-tpc.com"),
+      mock_client_factory.AsStdFunction());
+  GenerateAccessTokenRequest request;
+  request.service_account = "foo@somewhere.com";
+  StatusOr<AccessToken> access_token = stub.GenerateAccessToken(request);
+  EXPECT_THAT(
+      access_token,
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("Universe domain mismatch"),
+                     HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+}
+
+TEST(MinimalIamCredentialsRestTest,
+     GenerateAccessTokenFailsClosedOnEnvUniverseDomainMismatch) {
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-tpc.com");
+    auto mock_credentials = std::make_shared<MockCredentials>();
+    EXPECT_CALL(*mock_credentials, universe_domain(_))
+        .WillOnce(Return(StatusOr<std::string>{"googleapis.com"}));
+    EXPECT_CALL(*mock_credentials, GetToken).Times(0);
+    MockHttpClientFactory mock_client_factory;
+    EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+    MinimalIamCredentialsRestStub stub(std::move(mock_credentials), Options{},
+                                       mock_client_factory.AsStdFunction());
+    GenerateAccessTokenRequest request;
+    request.service_account = "foo@somewhere.com";
+    StatusOr<AccessToken> access_token = stub.GenerateAccessToken(request);
+    EXPECT_THAT(
+        access_token,
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+  }
+
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                "googleapis.com");
+    auto mock_credentials = std::make_shared<MockCredentials>();
+    EXPECT_CALL(*mock_credentials, universe_domain(_))
+        .WillOnce(Return(StatusOr<std::string>{"my-tpc.com"}));
+    EXPECT_CALL(*mock_credentials, GetToken).Times(0);
+    MockHttpClientFactory mock_client_factory;
+    EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+    MinimalIamCredentialsRestStub stub(std::move(mock_credentials), Options{},
+                                       mock_client_factory.AsStdFunction());
+    GenerateAccessTokenRequest request;
+    request.service_account = "foo@somewhere.com";
+    StatusOr<AccessToken> access_token = stub.GenerateAccessToken(request);
+    EXPECT_THAT(
+        access_token,
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+  }
+}
+
+TEST(MinimalIamCredentialsRestTest,
+     GenerateAccessTokenFailsClosedOnEmptyUniverseDomain) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  {
+    auto mock_credentials = std::make_shared<MockCredentials>();
+    EXPECT_CALL(*mock_credentials, universe_domain(_)).Times(0);
+    EXPECT_CALL(*mock_credentials, GetToken).Times(0);
+    MockHttpClientFactory mock_client_factory;
+    EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+    MinimalIamCredentialsRestStub stub(
+        std::move(mock_credentials),
+        Options{}.set<internal::UniverseDomainOption>(""),
+        mock_client_factory.AsStdFunction());
+    GenerateAccessTokenRequest request;
+    request.service_account = "foo@somewhere.com";
+    StatusOr<AccessToken> access_token = stub.GenerateAccessToken(request);
+    EXPECT_THAT(access_token,
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+  }
+
+  {
+    auto mock_credentials = std::make_shared<MockCredentials>();
+    EXPECT_CALL(*mock_credentials, universe_domain(_))
+        .WillOnce(Return(StatusOr<std::string>{""}));
+    EXPECT_CALL(*mock_credentials, GetToken).Times(0);
+    MockHttpClientFactory mock_client_factory;
+    EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+    MinimalIamCredentialsRestStub stub(std::move(mock_credentials), Options{},
+                                       mock_client_factory.AsStdFunction());
+    GenerateAccessTokenRequest request;
+    request.service_account = "foo@somewhere.com";
+    StatusOr<AccessToken> access_token = stub.GenerateAccessToken(request);
+    EXPECT_THAT(
+        access_token,
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("credentials universe_domain cannot be empty")));
+  }
+}
+
+TEST(MinimalIamCredentialsRestTest,
+     GenerateAccessTokenMatchesCaseInsensitivelyAndIgnoresEndpointOption) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::string const service_account = "foo@somewhere.com";
+  std::string const response = R"""({
+    "accessToken": "my_access_token",
+    "expireTime": "2022-10-12T07:20:50.52Z"})""";
+
+  MockHttpClientFactory mock_client_factory;
+  EXPECT_CALL(mock_client_factory, Call)
+      .WillOnce([response, service_account](Options const&) {
+        auto client = std::make_unique<MockRestClient>();
+        EXPECT_CALL(*client,
+                    Post(_, _, A<std::vector<absl::Span<char const>> const&>()))
+            .WillOnce([response, service_account](
+                          RestContext&, RestRequest const& request,
+                          std::vector<absl::Span<char const>> const&) {
+              auto mock_response = std::make_unique<MockRestResponse>();
+              EXPECT_CALL(*mock_response, StatusCode)
+                  .WillRepeatedly(Return(rest_internal::HttpStatusCode::kOk));
+              EXPECT_CALL(std::move(*mock_response), ExtractPayload)
+                  .WillOnce([response] {
+                    return testing_util::MakeMockHttpPayloadSuccess(response);
+                  });
+              EXPECT_THAT(
+                  request.path(),
+                  Eq(absl::StrCat("https://iamcredentials.my-tpc.com/v1/",
+                                  "projects/-/serviceAccounts/",
+                                  service_account, ":generateAccessToken")));
+              return std::unique_ptr<RestResponse>(std::move(mock_response));
+            });
+        return std::unique_ptr<rest_internal::RestClient>(std::move(client));
+      });
+
+  auto mock_credentials = std::make_shared<MockCredentials>();
+  EXPECT_CALL(*mock_credentials, universe_domain(_))
+      .WillOnce(Return(StatusOr<std::string>{"my-tpc.com"}));
+  EXPECT_CALL(*mock_credentials, GetToken).WillOnce([](auto tp) {
+    return AccessToken{"test-token", tp};
+  });
+
+  MinimalIamCredentialsRestStub stub(
+      std::move(mock_credentials),
+      Options{}
+          .set<internal::UniverseDomainOption>("MY-TPC.COM")
+          .set<EndpointOption>("https://override.example.com"),
+      mock_client_factory.AsStdFunction());
+  GenerateAccessTokenRequest request;
+  request.lifetime = std::chrono::seconds(3600);
+  request.service_account = service_account;
+  StatusOr<AccessToken> access_token = stub.GenerateAccessToken(request);
+  ASSERT_THAT(access_token, IsOk());
+  EXPECT_THAT(access_token->token, Eq("my_access_token"));
+}
+
+TEST(MinimalIamCredentialsRestTest,
+     AllowedLocationsFailsClosedOnUniverseDomainMismatch) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-tpc.com");
+  auto mock_credentials = std::make_shared<MockCredentials>();
+  EXPECT_CALL(*mock_credentials, universe_domain(_))
+      .Times(3)
+      .WillRepeatedly(Return(StatusOr<std::string>{"googleapis.com"}));
+  EXPECT_CALL(*mock_credentials, GetToken).Times(0);
+  MockHttpClientFactory mock_client_factory;
+  EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+  MinimalIamCredentialsRestStub stub(std::move(mock_credentials), Options{},
+                                     mock_client_factory.AsStdFunction());
+
+  ServiceAccountAllowedLocationsRequest sa_req{"foo@somewhere.com"};
+  EXPECT_THAT(stub.AllowedLocations(sa_req),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Universe domain mismatch")));
+
+  WorkloadIdentityAllowedLocationsRequest wi_req{"my-project", "my-pool"};
+  EXPECT_THAT(stub.AllowedLocations(wi_req),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Universe domain mismatch")));
+
+  WorkforceIdentityAllowedLocationsRequest wf_req{"my-pool"};
+  EXPECT_THAT(stub.AllowedLocations(wf_req),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Universe domain mismatch")));
+}
+
+TEST(MinimalIamCredentialsRestTest,
+     UniverseDomainValidatesOptionsAndMergesCallOptions) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  struct TestOption {
+    using Type = std::string;
+  };
+  {
+    auto mock_credentials = std::make_shared<MockCredentials>();
+    EXPECT_CALL(*mock_credentials, universe_domain(_)).Times(0);
+    MinimalIamCredentialsRestStub stub(
+        std::move(mock_credentials),
+        Options{}.set<internal::UniverseDomainOption>("tpc-a.com"), {});
+    EXPECT_THAT(
+        stub.universe_domain(
+            Options{}.set<internal::UniverseDomainOption>("tpc-b.com")),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-a.com"), HasSubstr("tpc-b.com"))));
+  }
+  {
+    auto mock_credentials = std::make_shared<MockCredentials>();
+    EXPECT_CALL(*mock_credentials, universe_domain(_))
+        .WillOnce([](Options const& options) -> StatusOr<std::string> {
+          EXPECT_THAT(options.get<TestOption>(), Eq("from-call"));
+          return std::string{"tpc-a.com"};
+        });
+    MinimalIamCredentialsRestStub stub(
+        std::move(mock_credentials),
+        Options{}
+            .set<internal::UniverseDomainOption>("tpc-a.com")
+            .set<TestOption>("from-stub"),
+        {});
+    EXPECT_THAT(stub.universe_domain(Options{}.set<TestOption>("from-call")),
+                IsOkAndHolds(Eq("tpc-a.com")));
+  }
 }
 
 TEST(MinimalIamCredentialsRestTest, AllowedLocationsAuthorizationFailure) {
