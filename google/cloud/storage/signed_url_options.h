@@ -26,7 +26,19 @@ namespace cloud {
 namespace storage {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /**
- * Define the expiration time for a signed URL.
+ * Define the expiration time for a V2 signed URL.
+ *
+ * @warning The legacy V2 signing process (`Client::CreateV2SignedUrl()`) isn't
+ *     considered secure and lacks the security protections of V4 signing. For
+ *     stronger security, use the V4 signing process
+ *     (`Client::CreateV4SignedUrl()`) instead and migrate any existing V2
+ *     signed URL workflows to V4.
+ *
+ * @see https://cloud.google.com/storage/docs/access-control/signed-urls for a
+ *     general description of signed URLs and how they can be used.
+ *
+ * @see https://cloud.google.com/storage/docs/access-control/signed-urls-v2
+ *     for details about the V2 signing process.
  */
 struct ExpirationTime
     : public internal::ComplexOption<ExpirationTime,
@@ -61,7 +73,7 @@ inline AddExtensionHeaderOption AddExtensionHeader(std::string header,
 }
 
 /**
- * Add a extension header to a signed URL.
+ * Add a query parameter to a signed URL.
  */
 struct AddQueryParameterOption
     : public internal::ComplexOption<AddQueryParameterOption,

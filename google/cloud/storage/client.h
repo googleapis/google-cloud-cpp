@@ -2972,6 +2972,11 @@ class Client {
   /**
    * Create a V2 signed URL for the given parameters.
    *
+   * @warning The legacy V2 signing process isn't considered secure and lacks
+   *     the security protections of V4 signing. For stronger security, use the
+   *     V4 signing process (`CreateV4SignedUrl()`) instead and migrate any
+   *     existing V2 signed URL workflows to V4.
+   *
    * @note By default URLs created with this function expire after 7 days.
    *
    * @note The application must ensure that any URL created with this function
@@ -3017,6 +3022,9 @@ class Client {
    *
    * @see https://cloud.google.com/storage/docs/access-control/signed-urls for
    *     a general description of signed URLs and how they can be used.
+   *
+   * @see https://cloud.google.com/storage/docs/access-control/signed-urls-v2
+   *     for details about the V2 signing process.
    *
    * @see https://cloud.google.com/storage/docs/xml-api/overview for a detailed
    *     description of the XML API.
