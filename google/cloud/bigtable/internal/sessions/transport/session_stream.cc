@@ -96,7 +96,7 @@ bool IsKnownSessionResponseFrame(
 std::multimap<std::string, std::string> ExtractServerInitialMetadata(
     grpc::ClientContext const& context) {
   std::multimap<std::string, std::string> metadata;
-  std::multimap<std::string, std::string>::iterator hint = metadata.end();
+  auto hint = metadata.end();
   for (auto const& kv : context.GetServerInitialMetadata()) {
     std::string key(kv.first.data(), kv.first.size());
     std::string value(kv.second.data(), kv.second.size());
@@ -463,28 +463,24 @@ void SessionStream::StartOpen(
   }
 
   std::shared_ptr<SessionStream> self;
-  bool closed_during_factory = false;
   {
-    std::lock_guard<std::mutex> l(grpc_mutex_);
+    std::unique_lock<std::mutex> l(grpc_mutex_);
     if (is_closed_ || cancel_requested_ || terminated_) {
-      closed_during_factory = true;
-    } else {
-      rpc_ = std::move(rpc);
-      pending_open_request_.Clear();
-      *pending_open_request_.mutable_open_session() = std::move(open_request);
-      open_write_in_flight_ = true;
-      write_in_flight_.store(true, std::memory_order_release);
-      self_ = shared_from_this();
-      start_pending_ = true;
-      self = self_;
+      l.unlock();
+      context->TryCancel();
+      rpc->Cancel();
+      fail_before_start(google::cloud::internal::CancelledError(
+          "SessionStream closed before open", GCP_ERROR_INFO()));
+      return;
     }
-  }
-  if (closed_during_factory) {
-    context->TryCancel();
-    rpc->Cancel();
-    fail_before_start(google::cloud::internal::CancelledError(
-        "SessionStream closed before open", GCP_ERROR_INFO()));
-    return;
+    rpc_ = std::move(rpc);
+    pending_open_request_.Clear();
+    *pending_open_request_.mutable_open_session() = std::move(open_request);
+    open_write_in_flight_ = true;
+    write_in_flight_.store(true, std::memory_order_release);
+    self_ = shared_from_this();
+    start_pending_ = true;
+    self = self_;
   }
 
   rpc_->Start().then(
@@ -534,7 +530,7 @@ void SessionStream::OnStartDone(bool ok) {
 }
 
 google::cloud::Status SessionStream::Write(
-    google::bigtable::v2::SessionRequest request) {
+    google::bigtable::v2::SessionRequest const& request) {
   std::shared_ptr<SessionStream> self;
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);

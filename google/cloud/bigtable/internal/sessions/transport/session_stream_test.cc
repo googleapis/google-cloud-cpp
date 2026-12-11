@@ -517,7 +517,7 @@ TEST_F(SessionStreamTest, FullAsyncBidiStreamLifecycleDrainsBeforeFinish) {
 
   SessionRequest vrpc_req;
   vrpc_req.mutable_virtual_rpc()->set_rpc_id(7);
-  EXPECT_STATUS_OK(stream()->Write(std::move(vrpc_req)));
+  EXPECT_STATUS_OK(stream()->Write(vrpc_req));
 
   stream()->Close(CloseSessionRequest::CLOSE_SESSION_REASON_USER);
   read2.set_value(std::nullopt);
@@ -584,10 +584,10 @@ TEST_F(SessionStreamTest,
 
   std::vector<std::string> events;
   listener_->on_write_done_ = [&events](bool ok) {
-    events.push_back(ok ? "write_done:true" : "write_done:false");
+    events.emplace_back(ok ? "write_done:true" : "write_done:false");
   };
   listener_->on_closed_ = [&events](Status const&) {
-    events.push_back("closed");
+    events.emplace_back("closed");
   };
 
   promise<bool> open_write;
@@ -601,11 +601,11 @@ TEST_F(SessionStreamTest,
       .WillOnce([&](SessionRequest const& req, grpc::WriteOptions opts) {
         EXPECT_TRUE(req.has_close_session());
         EXPECT_TRUE(opts.is_last_message());
-        events.push_back("close_write");
+        events.emplace_back("close_write");
         return make_ready_future(false);
       });
   EXPECT_CALL(*raw, Read).WillOnce(Return(read1.get_future())).WillOnce([&]() {
-    events.push_back("read2");
+    events.emplace_back("read2");
     return make_ready_future(std::optional<SessionResponse>{});
   });
   EXPECT_CALL(*raw, Finish).WillOnce(Return(make_ready_future(Status{})));

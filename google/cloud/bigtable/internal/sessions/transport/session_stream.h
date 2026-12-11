@@ -150,7 +150,7 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
   /// Returns `UNAVAILABLE` if the stream is closed, not started, or already has
   /// a write in flight.
   virtual google::cloud::Status Write(
-      google::bigtable::v2::SessionRequest request);
+      google::bigtable::v2::SessionRequest const& request);
 
   /// Initiates graceful stream shutdown (`CloseSessionRequest` + half-close).
   virtual void Close(
