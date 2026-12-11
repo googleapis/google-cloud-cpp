@@ -15,9 +15,12 @@
 #ifdef _WIN32
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/win32/win32_helpers.h"
+#include "absl/strings/str_cat.h"
 #include "absl/types/span.h"
 #include <fstream>
+#include <optional>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -256,10 +259,13 @@ StatusOr<std::vector<char>> Base64Encode(absl::Span<BYTE const> blob,
 }  // namespace
 
 StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
-    std::string const& source) {
+    std::string const& source, Options const& options) {
   // Open the PKCS#12 file.
   auto certstore = OpenP12File(source);
   if (!certstore) return std::move(certstore).status();
+
+  Status ud_status = ValidateP12UniverseDomain(source, options);
+  if (!ud_status.ok()) return ud_status;
 
   // Get the certificate from the store.
   auto cert = GetCertificate(certstore->get(), source);
@@ -314,7 +320,8 @@ StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
       /*scopes=*/{},
       /*subject=*/{},
       /*enable_self_signed_jwt=*/false,
-      /*universe_domain=*/{}};
+      /*universe_domain=*/GoogleDefaultUniverseDomain(),
+      /*project_id=*/std::nullopt};
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

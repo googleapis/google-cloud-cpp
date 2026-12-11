@@ -37,6 +37,7 @@
 #include <numeric>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -452,6 +453,11 @@ class ResumableUploadRequest
 
 std::ostream& operator<<(std::ostream& os, ResumableUploadRequest const& r);
 
+/// Formats a resumable upload session identifier: returns an empty view when
+/// @p session_id is empty, and `"[censored]"` otherwise. The returned view
+/// refers to static storage and does not borrow @p session_id.
+std::string_view FormatSessionId(std::string_view session_id);
+
 struct CreateResumableUploadResponse {
   static StatusOr<CreateResumableUploadResponse> FromHttpResponse(
       HttpResponse response);
@@ -632,5 +638,4 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace google
 
 #include "google/cloud/internal/diagnostics_pop.inc"
-#include <string_view>
 #endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_OBJECT_REQUESTS_H

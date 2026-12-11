@@ -376,8 +376,8 @@ class DetectMetricsExportModeTest : public ::testing::Test {
   ScopedEnvironment interconnect_{
       "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt};
   ScopedEnvironment adc_{"GOOGLE_APPLICATION_CREDENTIALS", std::nullopt};
-  ScopedEnvironment gcloud_adc_{"GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
-                                MissingFile()};
+  ScopedEnvironment home_{"HOME", std::nullopt};
+  ScopedEnvironment appdata_{"APPDATA", std::nullopt};
   std::optional<storage::testing::TempFile> adc_file_;
   std::optional<ScopedEnvironment> adc_override_;
 };
