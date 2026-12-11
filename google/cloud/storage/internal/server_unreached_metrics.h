@@ -68,8 +68,9 @@ class ServerUnreachedMetrics {
   /// proxy 504 missing `X-GUploader-UploadID` and `X-Goog-Gfe-Service-Time`),
   /// or no HTTP response was received and the failure is a proven pre-response
   /// error such as `DNS_FAILURE`, `TLS_FAILURE`, `CONNECTION_ERROR`, or
-  /// `AUTHENTICATION_ERROR`. Callers must not invoke this for ambiguous
-  /// client-side aborts such as `TIMEOUT`, `DEADLINE_EXCEEDED`, or `CANCELLED`.
+  /// `AUTHENTICATION_ERROR`. Callers must not invoke this when no response was
+  /// received due to ambiguous client-side aborts such as `TIMEOUT` or
+  /// `CANCELLED`.
   void RecordHttpServerUnreached(
       ServerUnreachedLabels const& labels,
       opentelemetry::context::Context const& ctx) const;

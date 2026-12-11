@@ -18,6 +18,7 @@
 #include "google/cloud/version.h"
 #include <opentelemetry/common/key_value_iterable_view.h>
 #include <opentelemetry/context/context.h>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -63,7 +64,7 @@ void ServerUnreachedMetrics::RecordServerUnreachedImpl(
     std::string_view rpc_system, ServerUnreachedLabels const& labels,
     opentelemetry::context::Context const& ctx) const {
   if (!server_unreached_) return;
-  auto const attrs = MakeStorageMetricAttributes(
+  std::array<MetricAttribute, 8> const attrs = MakeStorageMetricAttributes(
       client_version_, server_address_, rpc_system,
       MetricAttribute{"gcp.storage.operation", ToNostd(labels.operation)},
       MetricAttribute{"error.type", ToNostd(labels.error_type)},
