@@ -119,10 +119,12 @@ struct MinConnectionRefreshOption {
  *
  * The server will disconnect idle connections before this time. The
  * connections will not be automatically refreshed in the background if this
- * value is set to `0`.
+ * value is set to `0` (or negative), even if `MinConnectionRefreshOption` is
+ * positive.
  *
- * @note If this value is less than the value of `MinConnectionRefreshOption`,
- * it will be set to the value of `MinConnectionRefreshOption`.
+ * @note If this value is positive and less than the value of
+ * `MinConnectionRefreshOption`, it will be set to the value of
+ * `MinConnectionRefreshOption`.
  *
  * @ingroup google-cloud-bigtable-options
  */

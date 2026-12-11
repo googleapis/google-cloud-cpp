@@ -1121,6 +1121,61 @@ TEST(ConnectionRefreshRange, DisabledIfEmulator) {
   EXPECT_EQ(secs(0), opts.get<MaxConnectionRefreshOption>());
 }
 
+TEST(ConnectionRefreshRange, DisabledIfMaxZeroWithPositiveMin) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  auto opts = DefaultDataOptions(
+      Options{}
+          .set<MinConnectionRefreshOption>(std::chrono::milliseconds(1000))
+          .set<MaxConnectionRefreshOption>(std::chrono::milliseconds(0)));
+
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            opts.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            opts.get<MaxConnectionRefreshOption>());
+}
+
+TEST(ConnectionRefreshRange, DisabledIfEmulatorWithPositiveMin) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", "emulator-host:8000");
+  auto opts = DefaultDataOptions(Options{}.set<MinConnectionRefreshOption>(
+      std::chrono::milliseconds(1000)));
+
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            opts.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            opts.get<MaxConnectionRefreshOption>());
+}
+
+TEST(ConnectionRefreshRange, EmulatorWithInvertedPositiveRangeUsesMax) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", "emulator-host:8000");
+  Options const opts =
+      DefaultOptions(Options{}
+                         .set<MinConnectionRefreshOption>(mins(2))
+                         .set<MaxConnectionRefreshOption>(secs(30)));
+
+  EXPECT_EQ(mins(2), opts.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(mins(2), opts.get<MaxConnectionRefreshOption>());
+}
+
+TEST(ConnectionRefreshRange, NegativePeriodsClamped) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  Options const negative_max = DefaultOptions(
+      Options{}
+          .set<MinConnectionRefreshOption>(secs(30))
+          .set<MaxConnectionRefreshOption>(std::chrono::milliseconds(-5)));
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            negative_max.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            negative_max.get<MaxConnectionRefreshOption>());
+
+  Options const negative_min = DefaultOptions(
+      Options{}
+          .set<MinConnectionRefreshOption>(std::chrono::milliseconds(-10))
+          .set<MaxConnectionRefreshOption>(secs(30)));
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            negative_min.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(secs(30), negative_min.get<MaxConnectionRefreshOption>());
+}
+
 TEST(ClientConfigurationPollingDefaults, EnabledByDefaultDisabledIfEmulator) {
   {
     ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
