@@ -19,8 +19,8 @@
 #ifndef GOOGLE_CLOUD_CPP_GENERATOR_INTEGRATION_TESTS_GOLDEN_V1_REQUEST_ID_CONNECTION_H
 #define GOOGLE_CLOUD_CPP_GENERATOR_INTEGRATION_TESTS_GOLDEN_V1_REQUEST_ID_CONNECTION_H
 
-#include "generator/integration_tests/golden/v1/internal/request_id_retry_traits.h"
 #include "generator/integration_tests/golden/v1/request_id_connection_idempotency_policy.h"
+#include "generator/integration_tests/golden/v1/internal/request_id_retry_traits.h"
 #include "google/cloud/backoff_policy.h"
 #include "google/cloud/future.h"
 #include "google/cloud/internal/retry_policy_impl.h"

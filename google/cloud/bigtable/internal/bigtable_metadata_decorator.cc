@@ -58,25 +58,6 @@ BigtableMetadata::ReadRows(
   std::vector<std::string> params;
   params.reserve(3);
 
-  static auto* table_name_matcher = [] {
-    return new google::cloud::internal::RoutingMatcher<
-        google::bigtable::v2::ReadRowsRequest>{
-        "table_name=",
-        {
-            {[](google::bigtable::v2::ReadRowsRequest const& request)
-                 -> std::string const& {
-               return request.authorized_view_name();
-             },
-             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)/.*",
-                        std::regex::optimize}},
-            {[](google::bigtable::v2::ReadRowsRequest const& request)
-                 -> std::string const& { return request.table_name(); },
-             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)",
-                        std::regex::optimize}},
-        }};
-  }();
-  table_name_matcher->AppendParam(request, params);
-
   if (!request.app_profile_id().empty()) {
     params.push_back(absl::StrCat(
         "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
@@ -96,6 +77,25 @@ BigtableMetadata::ReadRows(
         }};
   }();
   name_matcher->AppendParam(request, params);
+
+  static auto* table_name_matcher = [] {
+    return new google::cloud::internal::RoutingMatcher<
+        google::bigtable::v2::ReadRowsRequest>{
+        "table_name=",
+        {
+            {[](google::bigtable::v2::ReadRowsRequest const& request)
+                 -> std::string const& {
+               return request.authorized_view_name();
+             },
+             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)/.*",
+                        std::regex::optimize}},
+            {[](google::bigtable::v2::ReadRowsRequest const& request)
+                 -> std::string const& { return request.table_name(); },
+             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)",
+                        std::regex::optimize}},
+        }};
+  }();
+  table_name_matcher->AppendParam(request, params);
 
   if (params.empty()) {
     SetMetadata(*context, options);
@@ -115,25 +115,6 @@ BigtableMetadata::SampleRowKeys(
   std::vector<std::string> params;
   params.reserve(3);
 
-  static auto* table_name_matcher = [] {
-    return new google::cloud::internal::RoutingMatcher<
-        google::bigtable::v2::SampleRowKeysRequest>{
-        "table_name=",
-        {
-            {[](google::bigtable::v2::SampleRowKeysRequest const& request)
-                 -> std::string const& {
-               return request.authorized_view_name();
-             },
-             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)/.*",
-                        std::regex::optimize}},
-            {[](google::bigtable::v2::SampleRowKeysRequest const& request)
-                 -> std::string const& { return request.table_name(); },
-             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)",
-                        std::regex::optimize}},
-        }};
-  }();
-  table_name_matcher->AppendParam(request, params);
-
   if (!request.app_profile_id().empty()) {
     params.push_back(absl::StrCat(
         "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
@@ -153,6 +134,25 @@ BigtableMetadata::SampleRowKeys(
         }};
   }();
   name_matcher->AppendParam(request, params);
+
+  static auto* table_name_matcher = [] {
+    return new google::cloud::internal::RoutingMatcher<
+        google::bigtable::v2::SampleRowKeysRequest>{
+        "table_name=",
+        {
+            {[](google::bigtable::v2::SampleRowKeysRequest const& request)
+                 -> std::string const& {
+               return request.authorized_view_name();
+             },
+             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)/.*",
+                        std::regex::optimize}},
+            {[](google::bigtable::v2::SampleRowKeysRequest const& request)
+                 -> std::string const& { return request.table_name(); },
+             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)",
+                        std::regex::optimize}},
+        }};
+  }();
+  table_name_matcher->AppendParam(request, params);
 
   if (params.empty()) {
     SetMetadata(*context, options);
@@ -293,6 +293,11 @@ BigtableMetadata::PingAndWarm(
   std::vector<std::string> params;
   params.reserve(2);
 
+  if (!request.app_profile_id().empty()) {
+    params.push_back(absl::StrCat(
+        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
+  }
+
   static auto* name_matcher = [] {
     return new google::cloud::internal::RoutingMatcher<
         google::bigtable::v2::PingAndWarmRequest>{
@@ -305,11 +310,6 @@ BigtableMetadata::PingAndWarm(
         }};
   }();
   name_matcher->AppendParam(request, params);
-
-  if (!request.app_profile_id().empty()) {
-    params.push_back(absl::StrCat(
-        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
-  }
 
   if (params.empty()) {
     SetMetadata(context, options);
@@ -368,6 +368,11 @@ BigtableMetadata::PrepareQuery(
   std::vector<std::string> params;
   params.reserve(2);
 
+  if (!request.app_profile_id().empty()) {
+    params.push_back(absl::StrCat(
+        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
+  }
+
   static auto* name_matcher = [] {
     return new google::cloud::internal::RoutingMatcher<
         google::bigtable::v2::PrepareQueryRequest>{
@@ -380,11 +385,6 @@ BigtableMetadata::PrepareQuery(
         }};
   }();
   name_matcher->AppendParam(request, params);
-
-  if (!request.app_profile_id().empty()) {
-    params.push_back(absl::StrCat(
-        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
-  }
 
   if (params.empty()) {
     SetMetadata(context, options);
@@ -403,6 +403,11 @@ BigtableMetadata::ExecuteQuery(
   std::vector<std::string> params;
   params.reserve(2);
 
+  if (!request.app_profile_id().empty()) {
+    params.push_back(absl::StrCat(
+        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
+  }
+
   static auto* name_matcher = [] {
     return new google::cloud::internal::RoutingMatcher<
         google::bigtable::v2::ExecuteQueryRequest>{
@@ -415,11 +420,6 @@ BigtableMetadata::ExecuteQuery(
         }};
   }();
   name_matcher->AppendParam(request, params);
-
-  if (!request.app_profile_id().empty()) {
-    params.push_back(absl::StrCat(
-        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
-  }
 
   if (params.empty()) {
     SetMetadata(*context, options);
@@ -490,25 +490,6 @@ BigtableMetadata::AsyncReadRows(
   std::vector<std::string> params;
   params.reserve(3);
 
-  static auto* table_name_matcher = [] {
-    return new google::cloud::internal::RoutingMatcher<
-        google::bigtable::v2::ReadRowsRequest>{
-        "table_name=",
-        {
-            {[](google::bigtable::v2::ReadRowsRequest const& request)
-                 -> std::string const& {
-               return request.authorized_view_name();
-             },
-             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)/.*",
-                        std::regex::optimize}},
-            {[](google::bigtable::v2::ReadRowsRequest const& request)
-                 -> std::string const& { return request.table_name(); },
-             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)",
-                        std::regex::optimize}},
-        }};
-  }();
-  table_name_matcher->AppendParam(request, params);
-
   if (!request.app_profile_id().empty()) {
     params.push_back(absl::StrCat(
         "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
@@ -528,6 +509,25 @@ BigtableMetadata::AsyncReadRows(
         }};
   }();
   name_matcher->AppendParam(request, params);
+
+  static auto* table_name_matcher = [] {
+    return new google::cloud::internal::RoutingMatcher<
+        google::bigtable::v2::ReadRowsRequest>{
+        "table_name=",
+        {
+            {[](google::bigtable::v2::ReadRowsRequest const& request)
+                 -> std::string const& {
+               return request.authorized_view_name();
+             },
+             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)/.*",
+                        std::regex::optimize}},
+            {[](google::bigtable::v2::ReadRowsRequest const& request)
+                 -> std::string const& { return request.table_name(); },
+             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)",
+                        std::regex::optimize}},
+        }};
+  }();
+  table_name_matcher->AppendParam(request, params);
 
   if (params.empty()) {
     SetMetadata(*context, *options);
@@ -549,25 +549,6 @@ BigtableMetadata::AsyncSampleRowKeys(
   std::vector<std::string> params;
   params.reserve(3);
 
-  static auto* table_name_matcher = [] {
-    return new google::cloud::internal::RoutingMatcher<
-        google::bigtable::v2::SampleRowKeysRequest>{
-        "table_name=",
-        {
-            {[](google::bigtable::v2::SampleRowKeysRequest const& request)
-                 -> std::string const& {
-               return request.authorized_view_name();
-             },
-             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)/.*",
-                        std::regex::optimize}},
-            {[](google::bigtable::v2::SampleRowKeysRequest const& request)
-                 -> std::string const& { return request.table_name(); },
-             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)",
-                        std::regex::optimize}},
-        }};
-  }();
-  table_name_matcher->AppendParam(request, params);
-
   if (!request.app_profile_id().empty()) {
     params.push_back(absl::StrCat(
         "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
@@ -587,6 +568,25 @@ BigtableMetadata::AsyncSampleRowKeys(
         }};
   }();
   name_matcher->AppendParam(request, params);
+
+  static auto* table_name_matcher = [] {
+    return new google::cloud::internal::RoutingMatcher<
+        google::bigtable::v2::SampleRowKeysRequest>{
+        "table_name=",
+        {
+            {[](google::bigtable::v2::SampleRowKeysRequest const& request)
+                 -> std::string const& {
+               return request.authorized_view_name();
+             },
+             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)/.*",
+                        std::regex::optimize}},
+            {[](google::bigtable::v2::SampleRowKeysRequest const& request)
+                 -> std::string const& { return request.table_name(); },
+             std::regex{"(projects/[^/]+/instances/[^/]+/tables/[^/]+)",
+                        std::regex::optimize}},
+        }};
+  }();
+  table_name_matcher->AppendParam(request, params);
 
   if (params.empty()) {
     SetMetadata(*context, *options);
@@ -738,6 +738,11 @@ BigtableMetadata::AsyncPingAndWarm(
   std::vector<std::string> params;
   params.reserve(2);
 
+  if (!request.app_profile_id().empty()) {
+    params.push_back(absl::StrCat(
+        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
+  }
+
   static auto* name_matcher = [] {
     return new google::cloud::internal::RoutingMatcher<
         google::bigtable::v2::PingAndWarmRequest>{
@@ -750,11 +755,6 @@ BigtableMetadata::AsyncPingAndWarm(
         }};
   }();
   name_matcher->AppendParam(request, params);
-
-  if (!request.app_profile_id().empty()) {
-    params.push_back(absl::StrCat(
-        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
-  }
 
   if (params.empty()) {
     SetMetadata(*context, *options);
@@ -819,6 +819,11 @@ BigtableMetadata::AsyncPrepareQuery(
   std::vector<std::string> params;
   params.reserve(2);
 
+  if (!request.app_profile_id().empty()) {
+    params.push_back(absl::StrCat(
+        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
+  }
+
   static auto* name_matcher = [] {
     return new google::cloud::internal::RoutingMatcher<
         google::bigtable::v2::PrepareQueryRequest>{
@@ -831,11 +836,6 @@ BigtableMetadata::AsyncPrepareQuery(
         }};
   }();
   name_matcher->AppendParam(request, params);
-
-  if (!request.app_profile_id().empty()) {
-    params.push_back(absl::StrCat(
-        "app_profile_id=", internal::UrlEncode(request.app_profile_id())));
-  }
 
   if (params.empty()) {
     SetMetadata(*context, *options);

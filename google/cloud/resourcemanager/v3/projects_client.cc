@@ -17,7 +17,9 @@
 // source: google/cloud/resourcemanager/v3/projects.proto
 
 #include "google/cloud/resourcemanager/v3/projects_client.h"
+#include "google/cloud/resourcemanager/v3/projects_options.h"
 #include <memory>
+#include <thread>
 #include <utility>
 
 namespace google {
@@ -309,6 +311,40 @@ StatusOr<google::iam::v1::Policy> ProjectsClient::SetIamPolicy(
   request.set_resource(resource);
   *request.mutable_policy() = policy;
   return connection_->SetIamPolicy(request);
+}
+
+StatusOr<google::iam::v1::Policy> ProjectsClient::SetIamPolicy(
+    std::string const& resource, IamUpdater const& updater, Options opts) {
+  internal::CheckExpectedOptions<ProjectsBackoffPolicyOption>(opts, __func__);
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::iam::v1::GetIamPolicyRequest get_request;
+  get_request.set_resource(resource);
+  google::iam::v1::SetIamPolicyRequest set_request;
+  set_request.set_resource(resource);
+  auto backoff_policy =
+      internal::CurrentOptions().get<ProjectsBackoffPolicyOption>();
+  if (backoff_policy != nullptr) {
+    backoff_policy = backoff_policy->clone();
+  }
+  for (;;) {
+    auto recent = connection_->GetIamPolicy(get_request);
+    if (!recent) {
+      return recent.status();
+    }
+    auto policy = updater(*std::move(recent));
+    if (!policy) {
+      return internal::CancelledError(
+          "updater did not yield a policy",
+          GCP_ERROR_INFO().WithMetadata("gl-cpp.error.origin", "client"));
+    }
+    *set_request.mutable_policy() = *std::move(policy);
+    auto result = connection_->SetIamPolicy(set_request);
+    if (result || result.status().code() != StatusCode::kAborted ||
+        backoff_policy == nullptr) {
+      return result;
+    }
+    std::this_thread::sleep_for(backoff_policy->OnCompletion());
+  }
 }
 
 StatusOr<google::iam::v1::Policy> ProjectsClient::SetIamPolicy(

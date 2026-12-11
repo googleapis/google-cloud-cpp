@@ -11,6 +11,8 @@ client library in `google-cloud-cpp` from a Buganizer generation request
 
 > **Reference Documentation**:
 >
+> - [How-To Guide: Generated Code Maintenance](../../../doc/contributor/howto-guide-generated-code-maintenance.md)
+>   (standard `librarian`-based workflow for adding and maintaining libraries)
 > - [How-to Guide: Adding generated libraries](../../../doc/contributor/howto-guide-adding-generated-libraries.md)
 > - [How-to Guide: Updating googleapis SHA](../../../doc/contributor/howto-guide-update-googleapis-sha.md)
 >   (if the proto dependency is not yet available at the pinned googleapis SHA)
@@ -83,8 +85,9 @@ ______________________________________________________________________
      1. Either wait for the `googleapis` SHA update PR to merge into `main`, or
         follow
         [How-to Guide: Updating googleapis SHA](../../../doc/contributor/howto-guide-update-googleapis-sha.md)
-        in a **separate temporary commit** (updating `MODULE.bazel`,
-        `bazel/workspace0.bzl`, `cmake/GoogleapisConfig.cmake`, and adding
+        in a **separate temporary commit** (updating `librarian.yaml`,
+        `MODULE.bazel`, `bazel/workspace0.bzl`, `cmake/GoogleapisConfig.cmake`,
+        and adding
         `--registry=https://raw.githubusercontent.com/google-cloud-cpp-bot/bazel-central-registry/regen_bcr/`
         plus `--registry=https://bcr.bazel.build` to `.bazelrc` if the BCR PR is
         not yet merged) so you can generate and validate immediately, then drop
@@ -129,12 +132,30 @@ git checkout -b feat-<library>-generate-library
    ["<library>"]="@googleapis//<proto_dir>:<rule_name>_cc_grpc"
    ```
 
-1. **Edit
-   [generator/generator_config.textproto](../../../generator/generator_config.textproto)**:
-   Add a `service` configuration block in alphabetical order for each service
+1. **Edit [librarian.yaml](../../../librarian.yaml)**: Add a library entry in
+   alphabetical order under `libraries:` with one `services` entry per service
    `.proto` file (if the YAML `apis:` section lists multiple services across
-   separate `.proto` files, add one `service` block per `.proto` file sharing
-   the same `product_path`):
+   separate `.proto` files, add one entry per `.proto` file sharing the same
+   `product_path`):
+
+   ```yaml
+   - name: <library>
+     output: google/cloud/<library>
+     cpp:
+       services:
+         - service_proto_path: <proto_dir>/<service>.proto
+           product_path: <product_path>
+           copyright_year: "<YYYY>"
+           retryable_status_codes:
+             - kUnavailable
+   ```
+
+1. **Edit
+   [generator/generator_config.textproto](../../../generator/generator_config.textproto)**
+   _(when using `--scaffold` in Step 3.4)_: Add the matching `service`
+   configuration block in alphabetical order so the scaffold generator can emit
+   initial `BUILD.bazel`, `CMakeLists.txt`, `README.md`, `doc/main.dox`, and
+   `quickstart/*` files:
 
    ```textproto
    # <Library Display Name>
@@ -159,25 +180,39 @@ proto dependencies (entries matching
 `@googleapis//google/cloud/documentai/v1:documentai_proto`). If any exist,
 configure them in Step 3.5.
 
-### Step 3.4: Run Scaffold Generator
+### Step 3.4: Run Scaffold & `librarian` Generator
 
-```bash
-bazelisk run \
-  //generator:google-cloud-cpp-codegen -- \
-  --protobuf_proto_path="${bazel_output_base}/external/protobuf+/src" \
-  --googleapis_proto_path="${bazel_output_base}/external/googleapis+" \
-  --discovery_proto_path="${PWD}/protos" \
-  --output_path="${PWD}" \
-  --config_file="${PWD}/generator/generator_config.textproto" \
-  --scaffold_templates_path="${PWD}/generator/templates/" \
-  --scaffold="google/cloud/<library>/"
-```
+1. **Generate initial library scaffold files** (`BUILD.bazel`, `CMakeLists.txt`,
+   `README.md`, `doc/main.dox`, `quickstart/*`):
 
-_(Add `--experimental_scaffold` if the library launch stage is not GA. Note that
-`google-cloud-cpp-codegen` regenerates all services in
-`generator_config.textproto`; if you are working on top of a temporary
-`googleapis` SHA commit before the upstream SHA update PR merges, discard any
-regenerated diffs in unrelated libraries via `git checkout -- <other_paths>`)._
+   ```bash
+   bazelisk run \
+     //generator:google-cloud-cpp-codegen -- \
+     --protobuf_proto_path="${bazel_output_base}/external/protobuf+/src" \
+     --googleapis_proto_path="${bazel_output_base}/external/googleapis+" \
+     --discovery_proto_path="${PWD}/protos" \
+     --output_path="${PWD}" \
+     --config_file="${PWD}/generator/generator_config.textproto" \
+     --scaffold_templates_path="${PWD}/generator/templates/" \
+     --scaffold="google/cloud/<library>/"
+   ```
+
+   _(Add `--experimental_scaffold` if the library launch stage is not GA. Note
+   that `google-cloud-cpp-codegen` regenerates all services in
+   `generator_config.textproto`; discard any unrelated diffs via
+   `git checkout -- <other_paths>` if working on top of a temporary `googleapis`
+   SHA commit.)_
+
+1. **Generate C++ GAPIC files, `doc/*.dox`, and `.repo-metadata.json` with
+   `librarian`:**
+
+   ```bash
+   librarian generate <library>
+   ```
+
+   _(Pass `LIBRARIAN=/path/to/librarian` when invoking
+   `ci/cloudbuild/builds/generate-libraries.sh` to regenerate all libraries and
+   update `ci/etc/expected_install_directories`.)_
 
 ### Step 3.5: Fix Build & Cross-Library Dependencies
 
@@ -288,7 +323,7 @@ ______________________________________________________________________
 1. **Stage all files and run checkers**:
 
    ```bash
-   git add external generator ci cmake libraries.bzl CHANGELOG.md README.md "google/cloud/<library>"
+   git add librarian.yaml external generator ci cmake libraries.bzl CHANGELOG.md README.md "google/cloud/<library>"
    ci/cloudbuild/build.sh -t checkers-pr
    ```
 
@@ -346,6 +381,13 @@ ______________________________________________________________________
    ci/cloudbuild/build.sh -t generate-libraries-pr
    ```
 
+   _(Or run natively on the host with a local `librarian` binary:)_
+
+   ```bash
+   LIBRARIAN=/path/to/librarian TRIGGER_TYPE=manual \
+     ci/cloudbuild/builds/generate-libraries.sh
+   ```
+
 ______________________________________________________________________
 
 ## 5. Commit Changes
@@ -354,6 +396,6 @@ Commit all library files in a single commit (excluding any temporary SHA
 override files from Step 2):
 
 ```bash
-git add external generator ci cmake libraries.bzl CHANGELOG.md README.md "google/cloud/<library>"
+git add librarian.yaml external generator ci cmake libraries.bzl CHANGELOG.md README.md "google/cloud/<library>"
 git commit -m "feat(<library>): generate library"
 ```

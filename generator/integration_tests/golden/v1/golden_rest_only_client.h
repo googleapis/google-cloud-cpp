@@ -139,7 +139,7 @@ class GoldenRestOnlyClient {
   /// [google.bigtable.admin.v2.CheckConsistencyResponse]: @googleapis_reference_link{google/bigtable/admin/v2/bigtable_table_admin.proto#L948}
   ///
   // clang-format on
-StatusOr<google::protobuf::Empty> WaitForConsistency(google::protobuf::Empty const& request, Options opts = {});
+  StatusOr<google::protobuf::Empty> WaitForConsistency(google::protobuf::Empty const& request, Options opts = {});
  private:
   std::shared_ptr<GoldenRestOnlyConnection> connection_;
   Options options_;

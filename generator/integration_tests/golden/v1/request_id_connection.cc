@@ -17,11 +17,11 @@
 // source: generator/integration_tests/test_request_id.proto
 
 #include "generator/integration_tests/golden/v1/request_id_connection.h"
+#include "generator/integration_tests/golden/v1/request_id_options.h"
 #include "generator/integration_tests/golden/v1/internal/request_id_connection_impl.h"
 #include "generator/integration_tests/golden/v1/internal/request_id_option_defaults.h"
 #include "generator/integration_tests/golden/v1/internal/request_id_stub_factory.h"
 #include "generator/integration_tests/golden/v1/internal/request_id_tracing_connection.h"
-#include "generator/integration_tests/golden/v1/request_id_options.h"
 #include "google/cloud/background_threads.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"

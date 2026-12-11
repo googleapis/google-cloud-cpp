@@ -115,16 +115,16 @@ GoldenThingAdminMetadata::DropDatabase(
   std::vector<std::string> params;
   params.reserve(3);
 
-  static auto* project_matcher = []{
+  static auto* database_matcher = []{
     return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::DropDatabaseRequest>{
-      "project=", {
+      "database=", {
       {[](google::test::admin::database::v1::DropDatabaseRequest const& request) -> std::string const& {
         return request.database();
       },
-      std::regex{"(projects/[^/]+)/instances/[^/]+/databases/[^/]+", std::regex::optimize}},
+      std::regex{"projects/[^/]+/instances/[^/]+/(databases/[^/]+)", std::regex::optimize}},
       }};
   }();
-  project_matcher->AppendParam(request, params);
+  database_matcher->AppendParam(request, params);
 
   static auto* instance_matcher = []{
     return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::DropDatabaseRequest>{
@@ -137,16 +137,16 @@ GoldenThingAdminMetadata::DropDatabase(
   }();
   instance_matcher->AppendParam(request, params);
 
-  static auto* database_matcher = []{
+  static auto* project_matcher = []{
     return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::DropDatabaseRequest>{
-      "database=", {
+      "project=", {
       {[](google::test::admin::database::v1::DropDatabaseRequest const& request) -> std::string const& {
         return request.database();
       },
-      std::regex{"projects/[^/]+/instances/[^/]+/(databases/[^/]+)", std::regex::optimize}},
+      std::regex{"(projects/[^/]+)/instances/[^/]+/databases/[^/]+", std::regex::optimize}},
       }};
   }();
-  database_matcher->AppendParam(request, params);
+  project_matcher->AppendParam(request, params);
 
   if (params.empty()) {
     SetMetadata(context, options);
@@ -344,16 +344,16 @@ GoldenThingAdminMetadata::AsyncDropDatabase(
   std::vector<std::string> params;
   params.reserve(3);
 
-  static auto* project_matcher = []{
+  static auto* database_matcher = []{
     return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::DropDatabaseRequest>{
-      "project=", {
+      "database=", {
       {[](google::test::admin::database::v1::DropDatabaseRequest const& request) -> std::string const& {
         return request.database();
       },
-      std::regex{"(projects/[^/]+)/instances/[^/]+/databases/[^/]+", std::regex::optimize}},
+      std::regex{"projects/[^/]+/instances/[^/]+/(databases/[^/]+)", std::regex::optimize}},
       }};
   }();
-  project_matcher->AppendParam(request, params);
+  database_matcher->AppendParam(request, params);
 
   static auto* instance_matcher = []{
     return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::DropDatabaseRequest>{
@@ -366,16 +366,16 @@ GoldenThingAdminMetadata::AsyncDropDatabase(
   }();
   instance_matcher->AppendParam(request, params);
 
-  static auto* database_matcher = []{
+  static auto* project_matcher = []{
     return new google::cloud::internal::RoutingMatcher<google::test::admin::database::v1::DropDatabaseRequest>{
-      "database=", {
+      "project=", {
       {[](google::test::admin::database::v1::DropDatabaseRequest const& request) -> std::string const& {
         return request.database();
       },
-      std::regex{"projects/[^/]+/instances/[^/]+/(databases/[^/]+)", std::regex::optimize}},
+      std::regex{"(projects/[^/]+)/instances/[^/]+/databases/[^/]+", std::regex::optimize}},
       }};
   }();
-  database_matcher->AppendParam(request, params);
+  project_matcher->AppendParam(request, params);
 
   if (params.empty()) {
     SetMetadata(*context, *options);
