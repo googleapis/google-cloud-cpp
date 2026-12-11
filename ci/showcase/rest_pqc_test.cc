@@ -34,9 +34,12 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -53,7 +56,6 @@ using ::testing::Contains;
 using ::testing::Eq;
 using ::testing::IsEmpty;
 using ::testing::Not;
-using ::testing::NotNull;
 
 class HeaderInterceptingRestClient : public RestClient {
  public:
@@ -119,16 +121,18 @@ class HeaderInterceptingRestClient : public RestClient {
 
 std::string ResolveCaPath(char const* env_var,
                           std::string const& default_filename) {
-  if (auto const* ca_env = std::getenv(env_var)) {
+  if (auto const* ca_env = std::getenv(env_var);
+      ca_env != nullptr && *ca_env != '\0') {
     return ca_env;
   }
   auto const* test_srcdir = std::getenv("TEST_SRCDIR");
-  if (test_srcdir == nullptr) return {};
+  if (test_srcdir == nullptr || *test_srcdir == '\0') return {};
   return absl::StrCat(test_srcdir, "/_main/ci/showcase/", default_filename);
 }
 
 std::string ResolvePort(char const* env_var, std::string const& default_port) {
-  if (auto const* port_env = std::getenv(env_var)) {
+  if (auto const* port_env = std::getenv(env_var);
+      port_env != nullptr && *port_env != '\0') {
     return port_env;
   }
   return default_port;
@@ -137,9 +141,9 @@ std::string ResolvePort(char const* env_var, std::string const& default_port) {
 std::string GetHeaderValue(
     std::multimap<std::string, std::string> const& headers,
     std::string const& key) {
-  for (auto const& pair : headers) {
-    if (absl::EqualsIgnoreCase(pair.first, key)) {
-      return pair.second;
+  for (auto const& [k, v] : headers) {
+    if (absl::EqualsIgnoreCase(k, key)) {
+      return v;
     }
   }
   return {};
@@ -149,7 +153,7 @@ std::vector<std::string> SplitGroups(std::string const& header) {
   return absl::StrSplit(header, ',', absl::SkipEmpty());
 }
 
-EchoClient MakeInterceptingRestEchoClient(
+std::optional<EchoClient> MakeInterceptingRestEchoClient(
     std::string const& endpoint, Options options,
     std::multimap<std::string, std::string>& intercepted_headers) {
   options = v1beta1_internal::EchoDefaultOptions(std::move(options));
@@ -161,7 +165,7 @@ EchoClient MakeInterceptingRestEchoClient(
       };
 
   auto real_client = rest_internal::MakePooledRestClient(endpoint, options);
-  EXPECT_THAT(real_client, NotNull()) << "Failed to create real REST client";
+  if (real_client == nullptr) return std::nullopt;
 
   auto intercepting_client = std::make_shared<HeaderInterceptingRestClient>(
       std::move(real_client), std::move(header_callback));
@@ -207,13 +211,15 @@ TEST(EchoRestIntegrationTest, EchoSuccessRestWithPqcVerification) {
           .set<google::cloud::rest_internal::HttpVersionOption>("1.1");
 
   std::multimap<std::string, std::string> intercepted_headers;
-  auto client = MakeInterceptingRestEchoClient(endpoint, std::move(options),
-                                               intercepted_headers);
+  std::optional<EchoClient> client = MakeInterceptingRestEchoClient(
+      endpoint, std::move(options), intercepted_headers);
+  ASSERT_TRUE(client.has_value()) << "Failed to create real REST client";
 
   ::google::showcase::v1beta1::EchoRequest request;
   request.set_content("Hello from C++ GAPIC REST!");
 
-  auto response = client.Echo(request);
+  StatusOr<google::showcase::v1beta1::EchoResponse> response =
+      client->Echo(request);
   ASSERT_STATUS_OK(response);
   EXPECT_THAT(response->content(), Eq("Hello from C++ GAPIC REST!"));
 
@@ -234,9 +240,10 @@ TEST(EchoRestIntegrationTest, EchoSuccessRestWithPqcVerification) {
 
 // Note: A negative REST test (default client failing against a server pinned to
 // ML-KEM-1024 / 0x0202) is intentionally omitted for now. Today,
-// `google/cloud/internal/ssl_ec_curves.cc` queries all implemented TLS groups
-// (including MLKEM1024) and passes them to `CURLOPT_SSL_EC_CURVES`, so an
-// unconfigured REST client currently succeeds against `--tls-groups 0x0202`.
+// `google/cloud/internal/ssl_ec_curves.cc` (via
+// `google/cloud/internal/openssl/ssl_ec_curves.cc`) queries all implemented TLS
+// groups (including MLKEM1024) and passes them to `CURLOPT_SSL_EC_CURVES`, so
+// an unconfigured REST client currently succeeds against `--tls-groups 0x0202`.
 // Once `ssl_ec_curves.cc` stops advertising MLKEM1024 by default, add a REST
 // negative test (and an `OPENSSL_CONF` test on OpenSSL >= 3.5 builds).
 TEST(EchoRestIntegrationTest, EchoSuccessRestWithMlKem1024OptIn) {
@@ -282,13 +289,15 @@ TEST(EchoRestIntegrationTest, EchoSuccessRestWithMlKem1024OptIn) {
           .set<google::cloud::rest_internal::HttpVersionOption>("1.1");
 
   std::multimap<std::string, std::string> intercepted_headers;
-  auto client = MakeInterceptingRestEchoClient(endpoint, std::move(options),
-                                               intercepted_headers);
+  std::optional<EchoClient> client = MakeInterceptingRestEchoClient(
+      endpoint, std::move(options), intercepted_headers);
+  ASSERT_TRUE(client.has_value()) << "Failed to create real REST client";
 
   ::google::showcase::v1beta1::EchoRequest request;
   request.set_content("Hello ML-KEM-1024 from C++ GAPIC REST!");
 
-  auto response = client.Echo(request);
+  StatusOr<google::showcase::v1beta1::EchoResponse> response =
+      client->Echo(request);
   ASSERT_STATUS_OK(response);
   EXPECT_THAT(response->content(),
               Eq("Hello ML-KEM-1024 from C++ GAPIC REST!"));
@@ -300,7 +309,6 @@ TEST(EchoRestIntegrationTest, EchoSuccessRestWithMlKem1024OptIn) {
 
   EXPECT_THAT(tls_group, Eq("MLKEM1024"));
   EXPECT_THAT(supported_groups, Eq("MLKEM1024"));
-  EXPECT_THAT(SplitGroups(supported_groups), Contains("MLKEM1024"));
 }
 
 }  // namespace

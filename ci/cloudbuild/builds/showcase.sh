@@ -30,7 +30,13 @@ io::log_h1 "Running Showcase PQC tests with Bazel"
 
 # Ensure servers and temporary files are cleaned up on script exit
 cleanup() {
-  rm -f ci/showcase/BUILD.bazel "${SHOWCASE_CA_CERT:-}" "${SHOWCASE_MLKEM1024_CA_CERT:-}"
+  rm -f ci/showcase/BUILD.bazel
+  if [[ -n "${SHOWCASE_CA_CERT:-}" ]]; then
+    rm -f "${SHOWCASE_CA_CERT}"
+  fi
+  if [[ -n "${SHOWCASE_MLKEM1024_CA_CERT:-}" ]]; then
+    rm -f "${SHOWCASE_MLKEM1024_CA_CERT}"
+  fi
   if [[ -n "${showcase_pid:-}" ]]; then
     kill "${showcase_pid}" || true
   fi
@@ -88,12 +94,22 @@ io::log_h2 "Starting gapic-showcase server on port ${SHOWCASE_PORT} with TLS"
 showcase_pid=$!
 
 # Wait up to 15 seconds for CA cert file to be created and server to be listening
+showcase_ready=false
 for _ in $(seq 1 30); do
+  if ! kill -0 "${showcase_pid}" 2>/dev/null; then
+    io::log_red "gapic-showcase server on port ${SHOWCASE_PORT} exited unexpectedly"
+    exit 1
+  fi
   if [[ -r "${SHOWCASE_CA_CERT}" ]] && curl --insecure -s "https://localhost:${SHOWCASE_PORT}" >/dev/null 2>&1; then
+    showcase_ready=true
     break
   fi
   sleep 0.5
 done
+if [[ "${showcase_ready}" != "true" ]]; then
+  io::log_red "Timed out waiting for gapic-showcase server on port ${SHOWCASE_PORT}"
+  exit 1
+fi
 
 SHOWCASE_MLKEM1024_PORT="${SHOWCASE_MLKEM1024_PORT:-7471}"
 SHOWCASE_MLKEM1024_FALLBACK_PORT="${SHOWCASE_MLKEM1024_FALLBACK_PORT:-1339}"
@@ -112,14 +128,24 @@ showcase_mlkem1024_pid=$!
 # Wait up to 15 seconds for the ML-KEM-1024 server CA cert and listener.
 # Plain curl without --curves MLKEM1024 will fail the TLS handshake, so probe
 # with --curves MLKEM1024 and fall back to a TCP readiness check.
+showcase_mlkem1024_ready=false
 for _ in $(seq 1 30); do
+  if ! kill -0 "${showcase_mlkem1024_pid}" 2>/dev/null; then
+    io::log_red "gapic-showcase ML-KEM-1024 server on port ${SHOWCASE_MLKEM1024_PORT} exited unexpectedly"
+    exit 1
+  fi
   if [[ -r "${SHOWCASE_MLKEM1024_CA_CERT}" ]] &&
     (curl --insecure --http1.1 --curves MLKEM1024 -s "https://localhost:${SHOWCASE_MLKEM1024_PORT}/hello" >/dev/null 2>&1 ||
       (exec 3<>/dev/tcp/127.0.0.1/"${SHOWCASE_MLKEM1024_PORT}") 2>/dev/null); then
+    showcase_mlkem1024_ready=true
     break
   fi
   sleep 0.5
 done
+if [[ "${showcase_mlkem1024_ready}" != "true" ]]; then
+  io::log_red "Timed out waiting for gapic-showcase ML-KEM-1024 server on port ${SHOWCASE_MLKEM1024_PORT}"
+  exit 1
+fi
 
 io::log_h2 "Running showcase tests"
 bazel test --test_env=SHOWCASE_PORT="${SHOWCASE_PORT}" \

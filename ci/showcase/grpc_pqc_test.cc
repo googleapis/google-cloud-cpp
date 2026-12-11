@@ -42,6 +42,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -50,7 +51,9 @@ namespace v1beta1 {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::testing_util::StatusIs;
 using ::testing::Contains;
+using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::IsEmpty;
 using ::testing::Not;
@@ -205,16 +208,18 @@ class HeaderInterceptingEchoStub : public v1beta1_internal::EchoStub {
 
 std::string ResolveCaPath(char const* env_var,
                           std::string const& default_filename) {
-  if (auto const* ca_env = std::getenv(env_var)) {
+  if (auto const* ca_env = std::getenv(env_var);
+      ca_env != nullptr && *ca_env != '\0') {
     return ca_env;
   }
   auto const* test_srcdir = std::getenv("TEST_SRCDIR");
-  if (test_srcdir == nullptr) return {};
+  if (test_srcdir == nullptr || *test_srcdir == '\0') return {};
   return absl::StrCat(test_srcdir, "/_main/ci/showcase/", default_filename);
 }
 
 std::string ResolvePort(char const* env_var, std::string const& default_port) {
-  if (auto const* port_env = std::getenv(env_var)) {
+  if (auto const* port_env = std::getenv(env_var);
+      port_env != nullptr && *port_env != '\0') {
     return port_env;
   }
   return default_port;
@@ -223,9 +228,9 @@ std::string ResolvePort(char const* env_var, std::string const& default_port) {
 std::string GetMetadataValue(
     std::multimap<std::string, std::string> const& metadata,
     std::string const& key) {
-  for (auto const& pair : metadata) {
-    if (absl::EqualsIgnoreCase(pair.first, key)) {
-      return pair.second;
+  for (auto const& [k, v] : metadata) {
+    if (absl::EqualsIgnoreCase(k, key)) {
+      return v;
     }
   }
   return {};
@@ -288,7 +293,8 @@ TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithPqcVerification) {
   ::google::showcase::v1beta1::EchoRequest request;
   request.set_content("Hello from C++ GAPIC gRPC!");
 
-  auto response = client.Echo(request);
+  StatusOr<google::showcase::v1beta1::EchoResponse> response =
+      client.Echo(request);
   ASSERT_STATUS_OK(response);
   EXPECT_THAT(response->content(), Eq("Hello from C++ GAPIC gRPC!"));
 
@@ -344,7 +350,8 @@ TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithMlKem1024OptIn) {
   ::google::showcase::v1beta1::EchoRequest request;
   request.set_content("Hello ML-KEM-1024 from C++ GAPIC gRPC!");
 
-  auto response = client.Echo(request);
+  StatusOr<google::showcase::v1beta1::EchoResponse> response =
+      client.Echo(request);
   ASSERT_STATUS_OK(response);
   EXPECT_THAT(response->content(),
               Eq("Hello ML-KEM-1024 from C++ GAPIC gRPC!"));
@@ -355,7 +362,7 @@ TEST(EchoGrpcIntegrationTest, EchoSuccessGrpcWithMlKem1024OptIn) {
       intercepted_metadata, "x-showcase-tls-client-supported-groups");
 
   EXPECT_THAT(tls_group, Eq("MLKEM1024"));
-  EXPECT_THAT(SplitGroups(supported_groups), Contains("MLKEM1024"));
+  EXPECT_THAT(SplitGroups(supported_groups), ElementsAre("MLKEM1024"));
 }
 
 TEST(EchoGrpcIntegrationTest,
@@ -390,8 +397,9 @@ TEST(EchoGrpcIntegrationTest,
   ::google::showcase::v1beta1::EchoRequest request;
   request.set_content("Should fail handshake");
 
-  auto response = client.Echo(request);
-  ASSERT_FALSE(response.ok())
+  StatusOr<google::showcase::v1beta1::EchoResponse> response =
+      client.Echo(request);
+  ASSERT_THAT(response, StatusIs(StatusCode::kUnavailable))
       << "Default gRPC client unexpectedly succeeded against ML-KEM-1024-only "
          "server";
   EXPECT_TRUE(
