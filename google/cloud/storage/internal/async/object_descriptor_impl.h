@@ -56,6 +56,7 @@ struct ReadStream : public storage_internal::StreamBase {
   bool write_pending = false;
   bool read_pending = false;
   bool resuming = false;
+  bool opening = false;
   // Consecutive resume attempts for *this* stream, used only for diagnostics.
   // Guarded by the descriptor's `mu_`.
   //
@@ -133,11 +134,6 @@ class ObjectDescriptorImpl
     return shared_from_this();
   }
 
-  // Starts opening the background stream used by `MakeSubsequentStream()`,
-  // unless one is already pending, the multi-stream optimization is disabled,
-  // or the descriptor is cancelled. Must be invoked while holding `mu_`.
-  void AssurePendingStreamQueued(std::unique_lock<std::mutex> const&);
-
   // Receives the result of an open tracked by `TrackPendingOpen()`, if the
   // descriptor still exists when the open completes. It may run after, or
   // concurrently with, `Cancel()`: it must check `cancelled_` under `mu_` and
@@ -150,7 +146,13 @@ class ObjectDescriptorImpl
   // `mu_`.
   void TrackPendingOpen(future<StatusOr<OpenStreamResult>> pending,
                         OnOpen on_open);
-  void OnSubsequentStream(StatusOr<OpenStreamResult> result);
+  void OnSubsequentStream(std::shared_ptr<ReadStream> const& placeholder,
+                          StatusOr<OpenStreamResult> result);
+  void OnSubsequentStreamFailure(std::unique_lock<std::mutex> lk,
+                                 StreamIterator it, Status const& status);
+  // Selects a stream for a new or failed-over range. Must be called with `mu_`
+  // held and `stream_manager_` non-empty.
+  StreamIterator SelectStreamForReadLocked();
 
   void Flush(std::unique_lock<std::mutex> lk,
              std::shared_ptr<ReadStream> const& read_stream);
@@ -241,12 +243,8 @@ class ObjectDescriptorImpl
 
   Options options_;
   std::unique_ptr<StreamManager> stream_manager_;
-  // The future for the proactive background stream.
-  google::cloud::future<
-      google::cloud::StatusOr<storage_internal::OpenStreamResult>>
-      pending_stream_;
-  // Opens claimed by `MakeSubsequentStream()` or started by `Resume()` that
-  // have not completed yet. `Cancel()` cancels them.
+  // Opens started by `MakeSubsequentStream()` or `Resume()` that have not
+  // completed yet. `Cancel()` cancels them.
   std::int64_t pending_open_id_generator_ = 0;
   std::unordered_map<std::int64_t, future<void>> pending_opens_;
   bool cancelled_ = false;
