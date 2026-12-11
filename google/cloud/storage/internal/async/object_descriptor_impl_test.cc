@@ -5256,6 +5256,106 @@ TEST(ObjectDescriptorImpl, OnFinishReleasesMutexBeforeNotifyingRanges) {
               Optional(VariantWith<Status>(StatusIs(PermanentError().code()))));
 }
 
+TEST(ObjectDescriptorImpl, CancelledRangeDropsLateDataAndIsOmittedFromResume) {
+  auto stream1 = std::make_unique<MockStream>();
+  promise<std::optional<Response>> read1_p;
+  promise<std::optional<Response>> read2_p;
+  promise<Status> finish1_p;
+  EXPECT_CALL(*stream1, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Read)
+      .WillOnce([&read1_p] { return read1_p.get_future(); })
+      .WillOnce([&read2_p] { return read2_p.get_future(); });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&finish1_p] {
+    return finish1_p.get_future();
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  promise<std::optional<Response>> stream2_read_p;
+  EXPECT_CALL(*stream2, Read).WillOnce([&stream2_read_p] {
+    return stream2_read_p.get_future();
+  });
+  EXPECT_CALL(*stream2, Finish).WillOnce([] {
+    return make_ready_future(Status{});
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  Request resume_request;
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&resume_request, &stream2](Request const& request) {
+        resume_request = request;
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 20});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({20, 20});
+  std::unique_ptr<storage::AsyncReaderConnection> reader3 =
+      tested->Read({40, 20});
+
+  // Cancel reader1 before a late chunk arrives for it.
+  reader1->Cancel();
+
+  constexpr char const* kResponse = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 read_length: 10 }
+      checksummed_data { content: "0123456789" }
+    }
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 2 read_offset: 20 read_length: 10 }
+      checksummed_data { content: "abcdefghij" }
+    }
+  )pb";
+  Response response;
+  ASSERT_TRUE(TextFormat::ParseFromString(kResponse, &response));
+  read1_p.set_value(std::move(response));
+
+  // Late chunk for cancelled reader1 must be dropped; reader2 gets its chunk.
+  EXPECT_THAT(reader1->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_THAT(reader2->Read().get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("abcdefghij"))));
+
+  // Cancel reader3 *after* the OnRead() sweep above so it remains in
+  // active_ranges when Resume() runs and exercises RangeForResume() -> nullopt.
+  reader3->Cancel();
+
+  // Fail stream1 transiently to trigger Resume().
+  read2_p.set_value(std::nullopt);
+  finish1_p.set_value(TransientError());
+
+  // Resume must include only the still-active reader2 (with remaining offset
+  // and length), omitting both cancelled reader1 and reader3.
+  ASSERT_EQ(resume_request.read_ranges_size(), 1);
+  EXPECT_EQ(resume_request.read_ranges(0).read_id(), 2);
+  EXPECT_EQ(resume_request.read_ranges(0).read_offset(), 30);
+  EXPECT_EQ(resume_request.read_ranges(0).read_length(), 10);
+
+  EXPECT_THAT(reader3->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+
+  tested->Cancel();
+  stream2_read_p.set_value(std::nullopt);
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

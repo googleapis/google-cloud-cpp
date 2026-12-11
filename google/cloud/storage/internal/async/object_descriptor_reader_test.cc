@@ -133,6 +133,32 @@ TEST(ObjectDescriptorReader, CancelStopsFutureChunksAndReturnsCancelled) {
   EXPECT_THAT(second, VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
 }
 
+TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
+  auto impl = std::make_shared<ReadRange>(0, 10);
+  ObjectDescriptorReader tested(impl);
+
+  auto data = google::storage::v2::ObjectRangeData{};
+  constexpr char const* kData = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kData, &data));
+  impl->OnRead(std::move(data), /*is_transcoded=*/false);
+
+  // `~AsyncReader()` calls `Cancel()` when the final status has not yet been
+  // read; `ReadRange::OnFinish()` must keep the original OK status.
+  tested.Cancel();
+
+  ObjectDescriptorReader::ReadResponse first = tested.Read().get();
+  EXPECT_THAT(first,
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("0123456789"))));
+  ObjectDescriptorReader::ReadResponse second = tested.Read().get();
+  EXPECT_THAT(second, VariantWith<Status>(StatusIs(StatusCode::kOk)));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
