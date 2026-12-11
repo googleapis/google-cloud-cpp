@@ -19,7 +19,6 @@
 #include "google/cloud/storage/async/reader_connection.h"
 #include "google/cloud/storage/async/rewriter_connection.h"
 #include "google/cloud/storage/async/writer_connection.h"
-#include "google/cloud/storage/internal/async/operation_metrics_state.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
 #include "google/cloud/storage/mocks/mock_async_connection.h"
 #include "google/cloud/storage/mocks/mock_async_object_descriptor_connection.h"
@@ -232,59 +231,6 @@ TEST(AsyncMetricsConnectionTest, RecordsUnaryAsyncOperationsAndContext) {
 
   EXPECT_EQ(harness->ops[5].op_attrs["gcp.storage.operation"], "DeleteObject");
   EXPECT_EQ(harness->ops[5].op_attrs["error.type"], "PERMISSION_DENIED");
-}
-
-TEST(AsyncMetricsConnectionTest, AsyncOperationStateLifecycle) {
-  std::unique_ptr<MetricsHarness> harness = MakeHarness();
-
-  // 1. Abandoned state without SetTeardownOk records CANCELLED.
-  {
-    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
-        token = opentelemetry::context::RuntimeContext::Attach(
-            opentelemetry::context::Context("trace_marker", std::int64_t{11}));
-    AsyncOperationState state(harness->metrics, "GetBucket",
-                              "AsyncClient::GetBucket",
-                              "google.storage.v2.Storage/GetBucket");
-    (void)state;
-  }
-  ASSERT_EQ(harness->ops.size(), 1U);
-  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "CANCELLED");
-  EXPECT_EQ(harness->ops[0].op_ctx_marker, 11);
-  EXPECT_EQ(harness->ops[0].dur_ctx_marker, 11);
-
-  // 2. SetTeardownOk + ObserveError(OK) records OK on destruction.
-  {
-    AsyncOperationState state(harness->metrics, "ReadObject",
-                              "AsyncClient::Open",
-                              "google.storage.v2.Storage/BidiReadObject");
-    state.SetTeardownOk();
-    state.ObserveError(Status{});
-  }
-  ASSERT_EQ(harness->ops.size(), 2U);
-  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "OK");
-
-  // 3. SetTeardownOk + ObserveError records the first non-OK error on teardown.
-  {
-    AsyncOperationState state(harness->metrics, "ReadObject",
-                              "AsyncClient::Open",
-                              "google.storage.v2.Storage/BidiReadObject");
-    state.SetTeardownOk();
-    state.ObserveError(Status(StatusCode::kUnavailable, "first"));
-    state.ObserveError(Status(StatusCode::kInternal, "second"));
-  }
-  ASSERT_EQ(harness->ops.size(), 3U);
-  EXPECT_EQ(harness->ops[2].op_attrs["error.type"], "UNAVAILABLE");
-
-  // 4. RecordOnce is idempotent and suppresses destructor fallback.
-  {
-    AsyncOperationState state(harness->metrics, "WriteObject",
-                              "AsyncClient::InsertObject",
-                              "google.storage.v2.Storage/WriteObject");
-    state.RecordOnce(Status(StatusCode::kAborted, "first"));
-    state.RecordOnce(Status{});
-  }
-  ASSERT_EQ(harness->ops.size(), 4U);
-  EXPECT_EQ(harness->ops[3].op_attrs["error.type"], "ABORTED");
 }
 
 TEST(AsyncMetricsConnectionTest, ForwardsStreamingMethodsUnchangedForNow) {

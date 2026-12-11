@@ -25,7 +25,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <string_view>
 #include <utility>
 
 namespace google {
@@ -43,13 +42,12 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 class AsyncOperationState {
  public:
   AsyncOperationState(std::shared_ptr<OperationMetrics> metrics,
-                      std::string_view operation,
-                      std::string_view client_method,
-                      std::string_view rpc_method)
+                      std::string operation, std::string client_method,
+                      std::string rpc_method)
       : metrics_(std::move(metrics)),
-        operation_(operation),
-        client_method_(client_method),
-        rpc_method_(rpc_method),
+        operation_(std::move(operation)),
+        client_method_(std::move(client_method)),
+        rpc_method_(std::move(rpc_method)),
         start_(std::chrono::steady_clock::now()),
         ctx_(opentelemetry::context::RuntimeContext::GetCurrent()),
         teardown_status_(StatusCode::kCancelled, "operation abandoned") {}
@@ -98,9 +96,9 @@ class AsyncOperationState {
   }
 
   std::shared_ptr<OperationMetrics> metrics_;
-  std::string_view operation_;
-  std::string_view client_method_;
-  std::string_view rpc_method_;
+  std::string operation_;
+  std::string client_method_;
+  std::string rpc_method_;
   std::chrono::steady_clock::time_point start_;
   opentelemetry::context::Context ctx_;
   std::mutex mu_;

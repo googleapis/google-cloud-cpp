@@ -30,9 +30,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// constructor-injected `OperationMetrics` recorder.
 ///
 /// Unary async operations (`GetBucket`, `InsertObject`, `ReadObjectRange`,
-/// `ComposeObject`, and `DeleteObject`) record when their returned `future`
+/// `ComposeObject`, and `DeleteObject`) record when the underlying `future`
 /// resolves (using the `opentelemetry::context::Context` active at invocation
-/// time, or `CANCELLED` if abandoned without resolving). Streaming handle
+/// time); `CANCELLED` is only recorded if the operation state is destroyed
+/// without resolving (for example on a broken promise). Streaming handle
 /// wrappers (`ReadObject`, `Open`, upload writers, and `RewriteObject`) are
 /// forwarded unchanged here and will be instrumented in follow-up changes.
 ///
