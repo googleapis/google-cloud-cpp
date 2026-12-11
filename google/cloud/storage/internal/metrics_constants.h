@@ -42,6 +42,9 @@ inline constexpr std::string_view kRequestBodySizeMetric =
     "gcp.storage.client.request.body.size";
 inline constexpr std::string_view kResponseBodySizeMetric =
     "gcp.storage.client.response.body.size";
+inline constexpr std::string_view kTtfbMetric = "gcp.storage.client.ttfb";
+inline constexpr std::string_view kRpcCallDurationMetric =
+    "rpc.client.call.duration";
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
