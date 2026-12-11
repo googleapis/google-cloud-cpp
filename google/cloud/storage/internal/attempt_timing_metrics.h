@@ -76,6 +76,10 @@ class AttemptTimingMetrics {
                       std::chrono::steady_clock::duration elapsed,
                       opentelemetry::context::Context const& ctx) const;
 
+  /// Records per-attempt gRPC call duration (`rpc.client.call.duration`).
+  /// For unary RPCs, @p elapsed spans the single request-response round trip;
+  /// for streaming RPCs, @p elapsed spans the full stream lifetime until EOF,
+  /// error, or close.
   void RecordRpcCallDuration(RpcCallDurationLabels const& labels,
                              std::chrono::steady_clock::duration elapsed,
                              opentelemetry::context::Context const& ctx) const;
