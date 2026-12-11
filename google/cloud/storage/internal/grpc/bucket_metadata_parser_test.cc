@@ -612,6 +612,10 @@ TEST(GrpcBucketMetadataParser, ProjectNumberParsing) {
       {"projects/9223372036854775807",
        std::numeric_limits<std::int64_t>::max()},
       {"projects/0", 0},
+      // Negative values are kept, same as the JSON parser.
+      {"projects/-1", -1},
+      {"projects/-9223372036854775808",
+       std::numeric_limits<std::int64_t>::min()},
       {"projects/9223372036854775808", 0},
       {"projects/-9223372036854775809", 0},
       {"projects/my-project", 0},
