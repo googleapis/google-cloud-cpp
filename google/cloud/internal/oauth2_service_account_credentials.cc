@@ -21,6 +21,7 @@
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/rest_response.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/sign_using_sha256.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
@@ -30,6 +31,7 @@
 #include <functional>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -365,6 +367,11 @@ StatusOr<std::vector<std::uint8_t>> ServiceAccountCredentials::SignBlob(
 }
 
 StatusOr<std::string> ServiceAccountCredentials::universe_domain() const {
+  return universe_domain(Options{});
+}
+
+StatusOr<std::string> ServiceAccountCredentials::universe_domain(
+    Options const& options) const {
   if (!info_.universe_domain.has_value()) {
     return internal::NotFoundError(
         "universe_domain is not present in the credentials");
@@ -374,13 +381,16 @@ StatusOr<std::string> ServiceAccountCredentials::universe_domain() const {
         "universe_domain field in ServiceAccountCredentials cannot be empty",
         GCP_ERROR_INFO());
   }
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    Status match = internal::CheckUniverseDomainMatch(
+        *info_.universe_domain, "ServiceAccountCredentials universe_domain",
+        **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
   return *info_.universe_domain;
-}
-
-StatusOr<std::string> ServiceAccountCredentials::universe_domain(
-    Options const&) const {
-  // universe_domain is stored locally, so any retry options are unnecessary.
-  return universe_domain();
 }
 
 StatusOr<std::string> ServiceAccountCredentials::project_id() const {
@@ -468,6 +478,10 @@ StatusOr<AccessToken> ServiceAccountCredentials::GetTokenOAuth(
 
 StatusOr<AccessToken> ServiceAccountCredentials::GetTokenSelfSigned(
     std::chrono::system_clock::time_point tp) const {
+  if (info_.universe_domain.has_value()) {
+    StatusOr<std::string> ud = universe_domain();
+    if (!ud) return std::move(ud).status();
+  }
   auto token = MakeSelfSignedJWT(info_, tp);
   if (!token) return std::move(token).status();
   return AccessToken{*token, tp + GoogleOAuthAccessTokenLifetime()};
