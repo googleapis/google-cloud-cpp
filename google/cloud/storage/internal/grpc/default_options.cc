@@ -225,6 +225,9 @@ Options DefaultOptionsGrpc(
           "google-c2p:///", kDirectPathInterconnectHost, "?force-xds"));
     } else if (ShouldDefaultToDirectPath(options, gcp_detector)) {
       options.set<EndpointOption>("google-c2p:///storage.googleapis.com");
+      if (!options.has<AuthorityOption>()) {
+        options.set<AuthorityOption>("storage.googleapis.com");
+      }
     }
   }
 

@@ -1444,7 +1444,7 @@ TEST_F(GrpcMetricsExporterConfigTest, LogsUnknownCredentialsUniverseDomain) {
 }
 
 /// @test Verify the log line reports unsupported credentials when export is
-/// disabled for API key or GDCH credentials.
+/// disabled for API key, GDCH, or error credentials.
 TEST_F(GrpcMetricsExporterConfigTest, LogsUnsupportedCredentials) {
   for (std::shared_ptr<Credentials> const& credentials : {
            MakeApiKeyCredentials("test-only-api-key"),

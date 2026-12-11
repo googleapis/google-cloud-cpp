@@ -76,8 +76,7 @@ auto constexpr kDefaultKeepaliveTime = std::chrono::seconds(30);
 auto constexpr kDefaultKeepaliveTimeout = std::chrono::seconds(10);
 
 auto constexpr kDirectPathScheme = "google-c2p:///";
-auto constexpr kGduDirectPathDataEndpoint =
-    "google-c2p:///bigtable.googleapis.com";
+auto constexpr kGduDirectPathAuthority = "bigtable.googleapis.com";
 
 Options ApplyUniverseDomainEnv(Options opts) {
   std::optional<std::string> ud =
@@ -105,16 +104,20 @@ bool IsDirectPathEndpoint(std::string_view endpoint) {
   return absl::StartsWith(endpoint, kDirectPathScheme);
 }
 
+bool IsGduDirectPathEndpoint(std::string_view endpoint) {
+  if (!IsDirectPathEndpoint(endpoint)) return false;
+  endpoint.remove_prefix(std::string_view(kDirectPathScheme).size());
+  return absl::EqualsIgnoreCase(endpoint, kGduDirectPathAuthority);
+}
+
 // Assumes `IsGoogleDefaultUniverse(options)` has already returned true.
 bool HasCustomEndpoint(Options const& options) {
   using ::google::cloud::bigtable_internal::DataEndpointOption;
   if (options.has<DataEndpointOption>()) {
-    return !absl::EqualsIgnoreCase(options.get<DataEndpointOption>(),
-                                   kGduDirectPathDataEndpoint);
+    return !IsGduDirectPathEndpoint(options.get<DataEndpointOption>());
   }
   if (options.has<EndpointOption>()) {
-    return !absl::EqualsIgnoreCase(options.get<EndpointOption>(),
-                                   kGduDirectPathDataEndpoint);
+    return !IsGduDirectPathEndpoint(options.get<EndpointOption>());
   }
   return false;
 }
@@ -179,8 +182,11 @@ int DefaultConnectionPoolSize() {
 }
 
 std::string DefaultDirectPathAuthority(Options const& opts) {
+  if (IsGoogleDefaultUniverse(opts)) {
+    return std::string(kGduDirectPathAuthority);
+  }
   return google::cloud::internal::UniverseDomainEndpoint(
-      "bigtable.googleapis.com", opts);
+      kGduDirectPathAuthority, opts);
 }
 
 std::string DefaultDirectPathDataEndpoint(Options const& opts) {

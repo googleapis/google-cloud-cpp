@@ -905,9 +905,9 @@ TEST(EndpointEnvTest, DirectPathEnabledInGoogleDefaultUniverseCaseInsensitive) {
   for (std::string_view const gdu_variant :
        {"GOOGLEAPIS.COM", "GoogleAPIs.com"}) {
     SCOPED_TRACE("universe_domain=" + std::string(gdu_variant));
-    std::string const expected_authority =
-        "bigtable." + std::string(gdu_variant);
-    std::string const expected_endpoint = "google-c2p:///" + expected_authority;
+    std::string const expected_authority = "bigtable.googleapis.com";
+    std::string const expected_endpoint =
+        "google-c2p:///bigtable.googleapis.com";
 
     Options const base =
         Options{}
@@ -917,6 +917,8 @@ TEST(EndpointEnvTest, DirectPathEnabledInGoogleDefaultUniverseCaseInsensitive) {
                 experimental::DirectPathMode::kEnabled);
     EXPECT_TRUE(IsDirectPathAllowed(base));
     EXPECT_TRUE(IsDirectPath(base));
+    EXPECT_THAT(DefaultDirectPathAuthority(base), Eq(expected_authority));
+    EXPECT_THAT(DefaultDirectPathDataEndpoint(base), Eq(expected_endpoint));
 
     Options const default_opts = DefaultOptions(base);
     EXPECT_TRUE(IsDirectPath(default_opts));
@@ -934,6 +936,19 @@ TEST(EndpointEnvTest, DirectPathEnabledInGoogleDefaultUniverseCaseInsensitive) {
     EXPECT_THAT(data_opts.get<EndpointOption>(), Eq(expected_endpoint));
     EXPECT_THAT(data_opts.get<AuthorityOption>(), Eq(expected_authority));
   }
+
+  // Host matching in `HasCustomEndpoint()` is case-insensitive, while the
+  // `google-c2p:///` scheme remains case-sensitive.
+  EXPECT_TRUE(IsDirectPathAllowed(
+      Options{}.set<EndpointOption>("google-c2p:///bigtable.GOOGLEAPIS.COM")));
+  EXPECT_TRUE(IsDirectPathAllowed(
+      Options{}.set<::google::cloud::bigtable_internal::DataEndpointOption>(
+          "google-c2p:///bigtable.GoogleAPIs.com")));
+  EXPECT_FALSE(IsDirectPathAllowed(
+      Options{}.set<EndpointOption>("GOOGLE-C2P:///bigtable.googleapis.com")));
+  EXPECT_FALSE(IsDirectPathAllowed(
+      Options{}.set<::google::cloud::bigtable_internal::DataEndpointOption>(
+          "GOOGLE-C2P:///bigtable.googleapis.com")));
 
   for (std::string_view const non_gdu : {"tpc.invalid", ""}) {
     SCOPED_TRACE("non_gdu=" + std::string(non_gdu));
@@ -959,15 +974,17 @@ TEST(EndpointEnvTest,
     SCOPED_TRACE("env_universe_domain=" + std::string(gdu_variant));
     ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                          std::string(gdu_variant));
-    std::string const expected_authority =
-        "bigtable." + std::string(gdu_variant);
-    std::string const expected_endpoint = "google-c2p:///" + expected_authority;
+    std::string const expected_authority = "bigtable.googleapis.com";
+    std::string const expected_endpoint =
+        "google-c2p:///bigtable.googleapis.com";
 
     Options const base =
         Options{}.set<google::cloud::internal::UniverseDomainOption>(
             "tpc.invalid");
     EXPECT_TRUE(IsDirectPathAllowed(base));
     EXPECT_TRUE(IsDirectPath(base));
+    EXPECT_THAT(DefaultDirectPathAuthority(base), Eq(expected_authority));
+    EXPECT_THAT(DefaultDirectPathDataEndpoint(base), Eq(expected_endpoint));
 
     Options const opts = DefaultDataOptions(base);
     EXPECT_TRUE(IsDirectPath(opts));

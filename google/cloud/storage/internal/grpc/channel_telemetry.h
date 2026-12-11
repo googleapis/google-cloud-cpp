@@ -103,7 +103,7 @@ TransportType SelectedTransportType(TransportType requested_transport,
  *
  * Emits a `WARNING` when the application asked for DirectPath over
  * Interconnect but the effective endpoint does not use it (for instance, when
- * `EndpointOption` or a non-default `UniverseDomainOption` is also set), when
+ * `EndpointOption` or a non-default universe domain is also configured), when
  * `force-xds` is requested on a gRPC version that ignores it, or when a
  * `force-xds` endpoint is used with an `:authority` that is not a DirectPath
  * over Interconnect host. Otherwise emits an `INFO` line describing the

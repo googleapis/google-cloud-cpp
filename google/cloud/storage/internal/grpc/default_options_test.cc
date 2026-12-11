@@ -1197,8 +1197,20 @@ TEST(DefaultOptionsGrpc, DirectPathEnabledWithExplicitGduUniverseDomainOption) {
         mock_detector, /*grpc_supports_force_xds=*/true);
     EXPECT_THAT(direct_path.get<EndpointOption>(),
                 Eq("google-c2p:///storage.googleapis.com"));
+    EXPECT_THAT(direct_path.get<AuthorityOption>(),
+                Eq("storage.googleapis.com"));
     EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Eq(1));
     EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+    Options const direct_path_custom_authority = DefaultOptionsGrpc(
+        Options{}
+            .set<internal::UniverseDomainOption>(std::string(gdu_variant))
+            .set<AuthorityOption>("custom.authority"),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(direct_path_custom_authority.get<EndpointOption>(),
+                Eq("google-c2p:///storage.googleapis.com"));
+    EXPECT_THAT(direct_path_custom_authority.get<AuthorityOption>(),
+                Eq("custom.authority"));
 
     Options const interconnect = DefaultOptionsGrpc(
         Options{}
@@ -1240,6 +1252,8 @@ TEST(DefaultOptionsGrpc, DirectPathEnabledWithExplicitGduUniverseDomainEnvVar) {
         mock_detector, /*grpc_supports_force_xds=*/true);
     EXPECT_THAT(direct_path.get<EndpointOption>(),
                 Eq("google-c2p:///storage.googleapis.com"));
+    EXPECT_THAT(direct_path.get<AuthorityOption>(),
+                Eq("storage.googleapis.com"));
     EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Eq(1));
     EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
 
