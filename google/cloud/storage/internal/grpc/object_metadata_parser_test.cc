@@ -16,12 +16,15 @@
 #include "google/cloud/storage/internal/object_access_control_parser.h"
 #include "google/cloud/storage/internal/object_metadata_parser.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/storage/storage_class.h"
 #include "google/cloud/internal/sha256_hash.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/str_cat.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -33,6 +36,7 @@ namespace storage_proto = ::google::storage::v2;
 using ::google::cloud::internal::HexDecode;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::Eq;
 
 TEST(GrpcClientFromProto, ObjectSimple) {
   storage_proto::Object input;
@@ -339,6 +343,25 @@ TEST(GrpcClientFromProto, ObjectRetentionRoundtrip) {
   for (char const* invalid_mode : {"UNLOCKED", "locked", "test-only-invalid"}) {
     EXPECT_THAT(ToProto(storage::ObjectRetention{invalid_mode, tp}),
                 StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(GrpcClientFromProto, EnterpriseStorageClass) {
+  std::vector<std::string> const enterprise_classes = {
+      storage::storage_class::StandardEnterprise(),
+      storage::storage_class::LrStandardEnterprise(),
+      storage::storage_class::StandardFlexbackupEnterprise(),
+  };
+
+  for (std::string const& sc : enterprise_classes) {
+    SCOPED_TRACE("Testing storage class: " + sc);
+    storage_proto::Object input;
+    input.set_bucket("projects/_/buckets/enterprise-bucket");
+    input.set_name("enterprise-object");
+    input.set_storage_class(sc);
+
+    storage::ObjectMetadata const decoded = FromProto(input, Options{});
+    EXPECT_THAT(decoded.storage_class(), Eq(sc));
   }
 }
 
