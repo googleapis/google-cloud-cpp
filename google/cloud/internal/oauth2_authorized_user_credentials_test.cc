@@ -19,9 +19,12 @@
 #include "google/cloud/testing_util/mock_http_payload.h"
 #include "google/cloud/testing_util/mock_rest_client.h"
 #include "google/cloud/testing_util/mock_rest_response.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -35,6 +38,7 @@ using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
 using ::google::cloud::testing_util::MockRestClient;
 using ::google::cloud::testing_util::MockRestResponse;
+using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::AllOf;
@@ -54,9 +58,12 @@ using MockHttpClientFactory =
 
 class AuthorizedUserCredentialsTest : public ::testing::Test {
  protected:
+  AuthorizedUserCredentialsTest()
+      : ud_env_("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt) {}
   void SetUp() override {
     mock_rest_client_ = std::make_unique<MockRestClient>();
   }
+  ScopedEnvironment ud_env_;
   std::unique_ptr<MockRestClient> mock_rest_client_;
 };
 
@@ -476,6 +483,87 @@ TEST_F(AuthorizedUserCredentialsTest, UniverseDomainEmptyInfoError) {
   EXPECT_THAT(
       credentials.universe_domain(Options{}),
       StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+}
+
+TEST_F(AuthorizedUserCredentialsTest,
+       UniverseDomainValidatesConfiguredOptionsAndEnv) {
+  std::string const config = R"""({
+      "client_id": "a-client-id.example.com",
+      "client_secret": "a-123456ABCDEF",
+      "refresh_token": "1/THETOKEN",
+      "token_uri": "https://oauth2.tpc-b.net/token",
+      "type": "authorized_user",
+      "universe_domain": "tpc-b.net"
+})""";
+  StatusOr<AuthorizedUserCredentialsInfo> info =
+      ParseAuthorizedUserCredentials(config, "test-data");
+  ASSERT_STATUS_OK(info);
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  // Case-insensitive match succeeds.
+  {
+    AuthorizedUserCredentials credentials(
+        *info, Options{}.set<internal::UniverseDomainOption>("TPC-B.NET"),
+        client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("tpc-b.net"));
+    EXPECT_THAT(credentials.universe_domain(
+                    Options{}.set<internal::UniverseDomainOption>("tpc-b.net")),
+                IsOkAndHolds("tpc-b.net"));
+  }
+
+  // Mismatched credential option fails closed on both universe_domain() and
+  // GetToken() without making any HTTP request.
+  {
+    AuthorizedUserCredentials credentials(
+        *info, Options{}.set<internal::UniverseDomainOption>("tpc-a.net"),
+        client_factory.AsStdFunction());
+    EXPECT_THAT(
+        credentials.universe_domain(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(
+        credentials.GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+  }
+
+  // Mismatched call-time option and empty option fail closed.
+  {
+    AuthorizedUserCredentials credentials(*info, Options{},
+                                          client_factory.AsStdFunction());
+    EXPECT_THAT(
+        credentials.universe_domain(
+            Options{}.set<internal::UniverseDomainOption>("tpc-a.net")),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(credentials.universe_domain(
+                    Options{}.set<internal::UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+  }
+
+  // GOOGLE_CLOUD_UNIVERSE_DOMAIN mismatch fails closed on both
+  // universe_domain() and GetToken().
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-a.net");
+    AuthorizedUserCredentials credentials(*info, Options{},
+                                          client_factory.AsStdFunction());
+    EXPECT_THAT(
+        credentials.universe_domain(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(
+        credentials.GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+  }
 }
 
 }  // namespace
