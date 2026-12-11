@@ -37,7 +37,8 @@ StatusOr<Options> AddUniverseDomainOption(Options options) {
 
 StatusOr<std::string> GetUniverseDomain(Credentials const& credentials,
                                         Options const& options) {
-  return rest_internal::MapCredentials(credentials)->universe_domain(options);
+  return rest_internal::MapCredentials(credentials, options)
+      ->universe_domain(options);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
