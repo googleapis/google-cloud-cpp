@@ -869,10 +869,15 @@ TEST(PartialUpload, FinalizeWithChecksumClearsPrepopulatedFields) {
   request.set_state_lookup(true);
   request.mutable_object_checksums()->set_crc32c(Crc32c(view) ^ 1U);
   request.mutable_object_checksums()->set_md5_hash("stale-md5");
+  // Explicit checksums are ignored for `kFinalizeWithChecksum`, the final
+  // message uses the checksums computed by the hash function.
+  google::storage::v2::ObjectChecksums explicit_checksums;
+  explicit_checksums.set_crc32c(Crc32c(view) ^ 2U);
+  explicit_checksums.set_md5_hash("explicit-md5");
 
   std::shared_ptr<PartialUpload> call = PartialUpload::Call(
       std::move(rpc), std::move(hash), request, absl::Cord(buffer),
-      PartialUpload::kFinalizeWithChecksum);
+      PartialUpload::kFinalizeWithChecksum, std::move(explicit_checksums));
 
   future<StatusOr<bool>> result = call->Start();
 
@@ -959,10 +964,14 @@ TEST_P(PartialUploadNonFinalizePrepopulatedTest,
   request.set_state_lookup(true);
   request.mutable_object_checksums()->set_crc32c(123456);
   request.mutable_object_checksums()->set_md5_hash("stale-md5");
+  // Explicit checksums are ignored for non-finalize actions.
+  google::storage::v2::ObjectChecksums explicit_checksums;
+  explicit_checksums.set_crc32c(654321);
+  explicit_checksums.set_md5_hash("explicit-md5");
 
-  std::shared_ptr<PartialUpload> call =
-      PartialUpload::Call(std::move(rpc), std::move(hash), request,
-                          absl::Cord(buffer), param.action);
+  std::shared_ptr<PartialUpload> call = PartialUpload::Call(
+      std::move(rpc), std::move(hash), request, absl::Cord(buffer),
+      param.action, std::move(explicit_checksums));
 
   future<StatusOr<bool>> result = call->Start();
 
