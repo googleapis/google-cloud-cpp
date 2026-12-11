@@ -69,12 +69,15 @@ future<bool> OpenStream::Write(
 }
 
 future<OpenStream::ReadType> OpenStream::Read() {
+  // A read timer that expires inline cancels the stream, which may release the
+  // caller's last reference before `rpc_->Read()`.
+  std::shared_ptr<OpenStream> self = shared_from_this();
   std::unique_lock<std::mutex> lk(mu_);
   if (!BeginOp(lk)) return make_ready_future(ReadType(std::nullopt));
   read_pending_ = true;
   ArmReadTimer(std::move(lk));
   return rpc_->Read().then(
-      [s = shared_from_this()](future<ReadType> f) mutable {
+      [s = std::move(self)](future<ReadType> f) mutable {
         std::shared_ptr<OpenStream> self = std::move(s);
         std::unique_lock<std::mutex> lk(self->mu_);
         self->read_pending_ = false;
@@ -102,7 +105,9 @@ void OpenStream::ArmReadTimer(std::unique_lock<std::mutex> lk) {
     return;
   }
   std::uint64_t const timer_id = ++read_timer_id_;
-  // The timer callback acquires `mu_`, and it may run inline.
+  // The timer callback acquires `mu_`, and it may run inline. If it does, it
+  // cancels the stream, which may release the last reference to `*this`.
+  std::shared_ptr<OpenStream> self = shared_from_this();
   lk.unlock();
   future<void> timer =
       cq_->MakeRelativeTimer(read_timeout_)

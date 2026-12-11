@@ -387,9 +387,11 @@ std::shared_ptr<OpenStream> MakeStreamWithReadTimeout(
     AsyncSequencer<bool>& sequencer, std::unique_ptr<MockStream> mock,
     std::chrono::milliseconds read_timeout) {
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
-  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([&sequencer] {
-    return sequencer.PushBack("Timer").then(MakeTimerResult);
-  });
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(read_timeout)))
+      .WillRepeatedly([&sequencer] {
+        return sequencer.PushBack("Timer").then(MakeTimerResult);
+      });
   return std::make_shared<OpenStream>(
       std::move(mock), CompletionQueue(std::move(mock_cq)), read_timeout);
 }
@@ -453,6 +455,8 @@ TEST(OpenStream, SetReadActiveControlsReadTimeout) {
   EXPECT_TRUE(sequencer.empty());
   actual->SetReadActive(false, 5);
   EXPECT_EQ(sequencer.CancelCount("Timer"), 0);
+  actual->SetReadActive(false, 6);
+  EXPECT_EQ(sequencer.CancelCount("Timer"), 0);
 
   // An idle `Read()` has no timeout.
   actual->SetReadActive(false, 7);
@@ -472,6 +476,52 @@ TEST(OpenStream, SetReadActiveControlsReadTimeout) {
   actual->SetReadActive(false, 9);
   actual->SetReadActive(true, 10);
   EXPECT_TRUE(sequencer.empty());
+}
+
+TEST(OpenStream, SetReadActiveIgnoresZeroSequence) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  ExpectRead(sequencer, *mock);
+  EXPECT_CALL(*mock, Cancel).Times(0);
+  auto actual = MakeStreamWithReadTimeout(sequencer, std::move(mock),
+                                          std::chrono::seconds(1));
+
+  // The stream starts active, so the first `Read()` arms the timer.
+  auto read = actual->Read();
+  auto timer = sequencer.PopFrontWithName();
+  EXPECT_EQ(timer.second, "Timer");
+  auto rs = sequencer.PopFrontWithName();
+  EXPECT_EQ(rs.second, "Read");
+
+  actual->SetReadActive(false, 0);
+  EXPECT_EQ(sequencer.CancelCount("Timer"), 0);
+
+  rs.first.set_value(true);
+  EXPECT_TRUE(read.get().has_value());
+  timer.first.set_value(false);
+}
+
+TEST(OpenStream, ReadTimerErrorDoesNotCancelStream) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  ExpectRead(sequencer, *mock);
+  EXPECT_CALL(*mock, Cancel).Times(0);
+  auto actual = MakeStreamWithReadTimeout(sequencer, std::move(mock),
+                                          std::chrono::seconds(1));
+
+  auto read = actual->Read();
+  auto timer = sequencer.PopFrontWithName();
+  EXPECT_EQ(timer.second, "Timer");
+  auto rs = sequencer.PopFrontWithName();
+  EXPECT_EQ(rs.second, "Read");
+
+  // The timer fails while it is still armed, as it does when
+  // `CompletionQueue::CancelAll()` cancels it.
+  EXPECT_EQ(sequencer.CancelCount("Timer"), 0);
+  timer.first.set_value(false);
+
+  rs.first.set_value(true);
+  EXPECT_TRUE(read.get().has_value());
 }
 
 TEST(OpenStream, CancelDisarmsReadTimeout) {
@@ -568,6 +618,44 @@ TEST(OpenStream, ReadTimeoutExpiringInlineCancelsStream) {
       std::chrono::seconds(1));
 
   EXPECT_FALSE(actual->Read().get().has_value());
+}
+
+TEST(OpenStream, ReadPinsSelfWhenInlineTimeoutDropsLastRef) {
+  promise<bool> pending_start;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Start).WillOnce([&pending_start] {
+    return pending_start.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&pending_start] {
+    pending_start.set_value(false);
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([] {
+    return make_ready_future(ReadType(std::nullopt));
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  std::shared_ptr<OpenStream> holder = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1));
+  std::weak_ptr<OpenStream> weak = holder;
+  // The inline timeout cancels the stream, which completes `Start()` and drops
+  // the last reference held by the test.
+  future<void> done = holder->Start().then([&holder](future<bool> f) {
+    EXPECT_FALSE(f.get());
+    holder.reset();
+  });
+
+  OpenStream* raw = holder.get();
+  EXPECT_FALSE(raw->Read().get().has_value());
+  done.get();
+  EXPECT_EQ(holder, nullptr);
+  EXPECT_TRUE(weak.expired());
 }
 
 }  // namespace

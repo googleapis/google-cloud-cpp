@@ -41,6 +41,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -5339,13 +5340,14 @@ Response RangeData(std::int64_t read_id) {
  * `DownloadStallTimeoutOption`.
  *
  * The handshake completes immediately. Any other `Read()` calls park in
- * @p reads.
+ * @p reads. Each `Write()` calls @p on_write before it completes.
  */
-std::shared_ptr<OpenStream> OpenWithStallTimeout(CompletionQueue cq,
-                                                 ParkedReads& reads) {
+std::shared_ptr<OpenStream> OpenWithStallTimeout(
+    CompletionQueue cq, ParkedReads& reads, std::function<void()> on_write) {
   auto stream = std::make_unique<MockStream>();
   EXPECT_CALL(*stream, Start).WillOnce([] { return make_ready_future(true); });
-  EXPECT_CALL(*stream, Write).WillRepeatedly([] {
+  EXPECT_CALL(*stream, Write).WillRepeatedly([on_write = std::move(on_write)] {
+    on_write();
     return make_ready_future(true);
   });
   EXPECT_CALL(*stream, Read)
@@ -5367,6 +5369,11 @@ std::shared_ptr<OpenStream> OpenWithStallTimeout(CompletionQueue cq,
   EXPECT_THAT(result, IsOk());
   if (!result) return nullptr;
   return std::move(result->stream);
+}
+
+std::shared_ptr<OpenStream> OpenWithStallTimeout(CompletionQueue cq,
+                                                 ParkedReads& reads) {
+  return OpenWithStallTimeout(std::move(cq), reads, [] {});
 }
 
 OpenStreamFactory NoReopen() {
@@ -5526,6 +5533,28 @@ TEST(ObjectDescriptorImpl, IdleSubsequentStreamDoesNotArmStallTimer) {
   EXPECT_EQ(tested->StreamSize(), std::size_t{2});
   EXPECT_EQ(reads.size(), std::size_t{2});
   EXPECT_EQ(timers.pending(), std::size_t{1});
+}
+
+/// @test A range that completes before `Read()` marks the stream active does
+/// not leave the next, idle `Read()` with a stall timer.
+TEST(ObjectDescriptorImpl, RangeDoneDuringFlushLeavesStreamIdle) {
+  FakeTimers timers;
+  ParkedReads reads;
+  // The write completes the parked `Read()` with all the data for the range,
+  // so `DoRead()` marks the stream idle before `Read()` marks it active.
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads,
+                           [&reads] { reads.Complete(RangeData(1)); }),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
 }
 
 }  // namespace
