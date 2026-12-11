@@ -58,6 +58,7 @@ cc_library(
     deps = [
         "//:common",
         "//:grpc_utils",
+        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
         "@googleapis//google/bigtable/admin/v2:admin_cc_grpc",
         "@googleapis//google/bigtable/v2:bigtable_cc_grpc",
