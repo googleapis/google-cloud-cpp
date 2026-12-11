@@ -752,6 +752,40 @@ TEST(EndpointEnvTest, CbtDirectPathFalseOverridesCloudDirectPath) {
   EXPECT_FALSE(IsDirectPath(opts));
 }
 
+TEST(EndpointEnvTest,
+     DirectPathFallbackToCloudPathOverridesEnvVarsAndModeOption) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH", "bigtable");
+  ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH", "true");
+
+  Options opts = Options{}.set<experimental::DirectPathModeOption>(
+      experimental::DirectPathMode::kEnabled);
+  EXPECT_TRUE(IsDirectPath(opts));
+
+  opts.set<
+      ::google::cloud::bigtable_internal::DirectPathFallbackToCloudPathOption>(
+      true);
+  EXPECT_FALSE(IsDirectPath(opts));
+
+  Options const defaulted = DefaultDataOptions(opts);
+  EXPECT_FALSE(IsDirectPath(defaulted));
+  EXPECT_EQ("bigtable.googleapis.com", defaulted.get<EndpointOption>());
+  EXPECT_EQ("bigtable.googleapis.com", defaulted.get<AuthorityOption>());
+
+  Options const cloudpath =
+      MakeCloudPathOptions(Options{}.set<experimental::DirectPathModeOption>(
+          experimental::DirectPathMode::kEnabled));
+  EXPECT_TRUE(cloudpath.get<::google::cloud::bigtable_internal::
+                                DirectPathFallbackToCloudPathOption>());
+  EXPECT_FALSE(IsDirectPath(cloudpath));
+
+  Options const restored_dp = MakeDirectPathOptions(cloudpath);
+  EXPECT_FALSE(restored_dp.has<::google::cloud::bigtable_internal::
+                                   DirectPathFallbackToCloudPathOption>());
+  EXPECT_TRUE(IsDirectPath(restored_dp));
+}
+
 TEST(EndpointEnvTest, DirectPathTimeoutDefaults) {
   ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
   Options const opts = DefaultOptions();
