@@ -84,11 +84,13 @@ class GoogleCredentialsTest : public ::testing::Test {
   // well-known path) aren't loaded.
   GoogleCredentialsTest()
       : home_env_var_(GoogleAdcHomeEnvVar(), {}),
-        adc_env_var_(GoogleAdcEnvVar(), {}) {}
+        adc_env_var_(GoogleAdcEnvVar(), {}),
+        ud_env_var_("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt) {}
 
  protected:
   ScopedEnvironment home_env_var_;
   ScopedEnvironment adc_env_var_;
+  ScopedEnvironment ud_env_var_;
 };
 
 auto constexpr kAuthorizedUserCredContents = R"""({
@@ -1026,7 +1028,9 @@ TEST_F(GoogleCredentialsTest, LoadP12CredentialsSucceedsInGdu) {
   ASSERT_THAT(creds, IsOk());
   EXPECT_THAT(creds->get(),
               WhenDynamicCastTo<ServiceAccountCredentials*>(NotNull()));
-  EXPECT_THAT((*creds)->universe_domain(), StatusIs(StatusCode::kNotFound));
+  EXPECT_THAT((*creds)->universe_domain(), IsOkAndHolds("googleapis.com"));
+  EXPECT_THAT((*creds)->universe_domain(Options{}),
+              IsOkAndHolds("googleapis.com"));
 }
 
 TEST_F(GoogleCredentialsTest,

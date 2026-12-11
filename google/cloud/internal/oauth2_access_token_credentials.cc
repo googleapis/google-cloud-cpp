@@ -13,11 +13,9 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_access_token_credentials.h"
-#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/universe_domain_options.h"
-#include <optional>
 
 namespace google {
 namespace cloud {
@@ -30,13 +28,7 @@ AccessTokenCredentials::AccessTokenCredentials(
 
 AccessTokenCredentials::AccessTokenCredentials(
     google::cloud::AccessToken access_token, Options options)
-    : access_token_(std::move(access_token)), options_(std::move(options)) {
-  std::optional<std::string> env_ud =
-      internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
-  if (env_ud && !env_ud->empty()) {
-    options_.set<internal::UniverseDomainOption>(*std::move(env_ud));
-  }
-}
+    : access_token_(std::move(access_token)), options_(std::move(options)) {}
 
 StatusOr<AccessToken> AccessTokenCredentials::GetToken(
     std::chrono::system_clock::time_point /*tp*/) {

@@ -129,15 +129,16 @@ StatusOr<ServiceAccountCredentialsInfo> ParseServiceAccountP12File(
 
   std::string private_key(buf_mem->data, buf_mem->length);
 
-  return ServiceAccountCredentialsInfo{std::move(service_account_id),
-                                       P12PrivateKeyIdMarker(),
-                                       std::move(private_key),
-                                       GoogleOAuthRefreshEndpoint(),
-                                       /*scopes=*/{},
-                                       /*subject=*/{},
-                                       /*enable_self_signed_jwt=*/false,
-                                       /*universe_domain=*/std::nullopt,
-                                       /*project_id=*/std::nullopt};
+  return ServiceAccountCredentialsInfo{
+      std::move(service_account_id),
+      P12PrivateKeyIdMarker(),
+      std::move(private_key),
+      GoogleOAuthRefreshEndpoint(),
+      /*scopes=*/{},
+      /*subject=*/{},
+      /*enable_self_signed_jwt=*/false,
+      /*universe_domain=*/GoogleDefaultUniverseDomain(),
+      /*project_id=*/std::nullopt};
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

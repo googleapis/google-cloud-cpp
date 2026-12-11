@@ -85,39 +85,6 @@ struct AdcLookup {
 StatusOr<AdcLookup> LookupApplicationDefaultCredentials();
 
 /**
- * Extracts `UniverseDomainOption` from @p options if present, failing closed if
- * it is empty.
- */
-StatusOr<std::optional<std::string>> GetExplicitUniverseDomainOption(
-    Options const& options);
-
-/**
- * Verifies that @p lhs and @p rhs match (case-insensitively), returning
- * `InvalidArgumentError` describing the mismatch otherwise.
- */
-Status CheckUniverseDomainMatch(std::string_view lhs, std::string_view lhs_desc,
-                                std::string_view rhs,
-                                std::string_view rhs_desc);
-
-/**
- * Resolves an explicitly configured universe domain from (in priority order):
- * 1. A non-empty `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable.
- * 2. `UniverseDomainOption` in @p cred_options and/or @p caller_options
- *    (failing closed if either is empty, or if both are set and disagree).
- * Returns `std::nullopt` when none of these are configured.
- */
-StatusOr<std::optional<std::string>> ResolveExplicitConfiguredUniverseDomain(
-    Options const& cred_options, Options const& caller_options);
-
-/**
- * Resolves the configured universe domain from `GOOGLE_CLOUD_UNIVERSE_DOMAIN`,
- * @p cred_options, or @p caller_options, defaulting to
- * `GoogleDefaultUniverseDomain()`.
- */
-StatusOr<std::string> ResolveConfiguredOrDefaultUniverseDomain(
-    Options const& cred_options, Options const& caller_options);
-
-/**
  * Resolves and validates the `universe_domain` of a JSON credential payload
  * against any explicitly configured universe domain
  * (`GOOGLE_CLOUD_UNIVERSE_DOMAIN`, @p cred_options, or @p caller_options).

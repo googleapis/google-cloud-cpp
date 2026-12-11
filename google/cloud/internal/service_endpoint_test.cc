@@ -26,11 +26,14 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 namespace {
 
+using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::AllOf;
 using ::testing::Eq;
 using ::testing::HasSubstr;
+using ::testing::Optional;
 
 TEST(GoogleDefaultUniverseDomain, MatchesDefaultCaseInsensitively) {
   EXPECT_THAT(GoogleDefaultUniverseDomain(), Eq("googleapis.com"));
@@ -39,6 +42,99 @@ TEST(GoogleDefaultUniverseDomain, MatchesDefaultCaseInsensitively) {
   EXPECT_TRUE(IsGoogleDefaultUniverseDomain("GoogleApis.Com"));
   EXPECT_FALSE(IsGoogleDefaultUniverseDomain("my-tpc-universe.com"));
   EXPECT_FALSE(IsGoogleDefaultUniverseDomain(""));
+}
+
+TEST(GetExplicitUniverseDomainOption, UnsetEmptyAndNonEmpty) {
+  EXPECT_THAT(GetExplicitUniverseDomainOption(Options{}),
+              IsOkAndHolds(Eq(std::nullopt)));
+  EXPECT_THAT(GetExplicitUniverseDomainOption(
+                  Options{}.set<UniverseDomainOption>("opt-ud.net")),
+              IsOkAndHolds(Optional(Eq("opt-ud.net"))));
+  EXPECT_THAT(
+      GetExplicitUniverseDomainOption(Options{}.set<UniverseDomainOption>("")),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr("universe_domain option cannot be empty")));
+}
+
+TEST(CheckUniverseDomainMatch, MatchesCaseInsensitivelyAndRejectsMismatch) {
+  EXPECT_THAT(CheckUniverseDomainMatch("my-ud.net", "lhs", "my-ud.net", "rhs"),
+              IsOk());
+  EXPECT_THAT(CheckUniverseDomainMatch("my-ud.net", "lhs", "MY-UD.NET", "rhs"),
+              IsOk());
+  EXPECT_THAT(
+      CheckUniverseDomainMatch("tpc-a.com", "credentials universe_domain",
+                               "tpc-b.com", "configured universe_domain"),
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("Universe domain mismatch"),
+                     HasSubstr("credentials universe_domain (tpc-a.com)"),
+                     HasSubstr("configured universe_domain (tpc-b.com)"))));
+}
+
+TEST(ResolveExplicitConfiguredUniverseDomain, PrecedenceAndConflicts) {
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    EXPECT_THAT(ResolveExplicitConfiguredUniverseDomain(Options{}, Options{}),
+                IsOkAndHolds(Eq(std::nullopt)));
+    EXPECT_THAT(
+        ResolveExplicitConfiguredUniverseDomain(
+            Options{}.set<UniverseDomainOption>("cred-ud.net"), Options{}),
+        IsOkAndHolds(Optional(Eq("cred-ud.net"))));
+    EXPECT_THAT(
+        ResolveExplicitConfiguredUniverseDomain(
+            Options{}, Options{}.set<UniverseDomainOption>("caller-ud.net")),
+        IsOkAndHolds(Optional(Eq("caller-ud.net"))));
+    EXPECT_THAT(ResolveExplicitConfiguredUniverseDomain(
+                    Options{}.set<UniverseDomainOption>("my-ud.net"),
+                    Options{}.set<UniverseDomainOption>("MY-UD.NET")),
+                IsOkAndHolds(Optional(Eq("my-ud.net"))));
+    EXPECT_THAT(ResolveExplicitConfiguredUniverseDomain(
+                    Options{}.set<UniverseDomainOption>(""), Options{}),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+    EXPECT_THAT(ResolveExplicitConfiguredUniverseDomain(
+                    Options{}, Options{}.set<UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+    EXPECT_THAT(
+        ResolveExplicitConfiguredUniverseDomain(
+            Options{}.set<UniverseDomainOption>("cred-ud.net"),
+            Options{}.set<UniverseDomainOption>("caller-ud.net")),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("cred-ud.net"), HasSubstr("caller-ud.net"))));
+  }
+
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+    EXPECT_THAT(ResolveExplicitConfiguredUniverseDomain(
+                    Options{}.set<UniverseDomainOption>("cred-ud.net"),
+                    Options{}.set<UniverseDomainOption>("caller-ud.net")),
+                IsOkAndHolds(Optional(Eq("env-ud.net"))));
+  }
+
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "");
+    EXPECT_THAT(
+        ResolveExplicitConfiguredUniverseDomain(
+            Options{}.set<UniverseDomainOption>("cred-ud.net"), Options{}),
+        IsOkAndHolds(Optional(Eq("cred-ud.net"))));
+    EXPECT_THAT(ResolveExplicitConfiguredUniverseDomain(Options{}, Options{}),
+                IsOkAndHolds(Eq(std::nullopt)));
+  }
+}
+
+TEST(ResolveConfiguredOrDefaultUniverseDomain, DefaultsAndFailsClosed) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  EXPECT_THAT(ResolveConfiguredOrDefaultUniverseDomain(Options{}, Options{}),
+              IsOkAndHolds(Eq("googleapis.com")));
+  EXPECT_THAT(ResolveConfiguredOrDefaultUniverseDomain(
+                  Options{}, Options{}.set<UniverseDomainOption>("my-ud.net")),
+              IsOkAndHolds(Eq("my-ud.net")));
+  EXPECT_THAT(ResolveConfiguredOrDefaultUniverseDomain(
+                  Options{}.set<UniverseDomainOption>("cred-ud.net"),
+                  Options{}.set<UniverseDomainOption>("caller-ud.net")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Universe domain mismatch")));
 }
 
 TEST(ResolveConfiguredUniverseDomain, DefaultsToGdu) {

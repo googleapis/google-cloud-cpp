@@ -22,8 +22,10 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/log.h"
 #include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,7 +40,9 @@ namespace {
 
 using ::google::cloud::storage::testing::MockGenericStub;
 using ::google::cloud::storage::testing::canonical_errors::TransientError;
+using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::ScopedEnvironment;
+using ::testing::AllOf;
 using ::testing::HasSubstr;
 using ::testing::Not;
 using ::testing::Return;
@@ -290,6 +294,162 @@ TEST_F(LoggingStubTest, ReadObjectSuccessLogsOnlyTheRequest) {
   rest_internal::RestContext context;
   client.ReadObject(context, Options{},
                     ReadObjectRangeRequest("my-bucket", "my-object"));
+}
+
+/// @test Verify `LoggingStub::CreateResumableUpload` formats session options
+/// and response identifiers while returning the response unchanged.
+TEST_F(LoggingStubTest, CreateResumableUpload) {
+  constexpr std::string_view kRequestSessionUrl =
+      "https://storage.googleapis.com/upload/storage/v1/b/my-bucket/"
+      "o?uploadType=resumable&upload_id=req-session-token-1";
+  constexpr std::string_view kRequestToken = "req-session-token-1";
+  constexpr std::string_view kResponseSessionUrl =
+      "https://storage.googleapis.com/upload/storage/v1/b/my-bucket/"
+      "o?uploadType=resumable&upload_id=resp-session-token-2";
+  constexpr std::string_view kResponseToken = "resp-session-token-2";
+
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, CreateResumableUpload)
+      .WillOnce(Return(
+          CreateResumableUploadResponse{std::string{kResponseSessionUrl}}));
+
+  EXPECT_CALL(*log_backend_, ProcessWithOwnership)
+      .WillOnce([kRequestSessionUrl, kRequestToken](LogRecord const& lr) {
+        EXPECT_THAT(lr.message, AllOf(HasSubstr(" << "),
+                                      HasSubstr("ResumableUploadRequest={"),
+                                      HasSubstr("resumable-upload=[censored]"),
+                                      Not(HasSubstr(kRequestSessionUrl)),
+                                      Not(HasSubstr(kRequestToken))));
+      })
+      .WillOnce([kResponseSessionUrl, kResponseToken](LogRecord const& lr) {
+        EXPECT_THAT(
+            lr.message,
+            AllOf(HasSubstr(" >> "),
+                  HasSubstr(
+                      "CreateResumableUploadResponse={upload_id=[censored]}"),
+                  Not(HasSubstr(kResponseSessionUrl)),
+                  Not(HasSubstr(kResponseToken))));
+      });
+
+  LoggingStub client(std::move(mock));
+  rest_internal::RestContext context;
+  ResumableUploadRequest request("my-bucket", "my-object");
+  request.set_option(
+      RestoreResumableUploadSession(std::string{kRequestSessionUrl}));
+  StatusOr<CreateResumableUploadResponse> const actual =
+      client.CreateResumableUpload(context, Options{}, request);
+  ASSERT_THAT(actual, IsOk());
+  EXPECT_EQ(actual->upload_id, kResponseSessionUrl);
+}
+
+/// @test Verify `LoggingStub::QueryResumableUpload` formats session
+/// identifiers while returning the response unchanged.
+TEST_F(LoggingStubTest, QueryResumableUpload) {
+  constexpr std::string_view kSessionUrl =
+      "https://storage.googleapis.com/upload/storage/v1/b/my-bucket/"
+      "o?uploadType=resumable&upload_id=query-session-token-3";
+  constexpr std::string_view kSessionToken = "query-session-token-3";
+
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, QueryResumableUpload)
+      .WillOnce(Return(QueryResumableUploadResponse{1024, std::nullopt}));
+
+  EXPECT_CALL(*log_backend_, ProcessWithOwnership)
+      .WillOnce([kSessionUrl, kSessionToken](LogRecord const& lr) {
+        EXPECT_THAT(
+            lr.message,
+            AllOf(HasSubstr(" << "),
+                  HasSubstr("QueryResumableUploadRequest={upload_session_url=["
+                            "censored]"),
+                  Not(HasSubstr(kSessionUrl)), Not(HasSubstr(kSessionToken))));
+      })
+      .WillOnce([](LogRecord const& lr) {
+        EXPECT_THAT(lr.message,
+                    AllOf(HasSubstr(" >> "), HasSubstr("committed_size=1024")));
+      });
+
+  LoggingStub client(std::move(mock));
+  rest_internal::RestContext context;
+  StatusOr<QueryResumableUploadResponse> const actual =
+      client.QueryResumableUpload(
+          context, Options{},
+          QueryResumableUploadRequest(std::string{kSessionUrl}));
+  ASSERT_THAT(actual, IsOk());
+  EXPECT_EQ(actual->committed_size, 1024);
+}
+
+/// @test Verify `LoggingStub::DeleteResumableUpload` formats session
+/// identifiers while returning the response unchanged.
+TEST_F(LoggingStubTest, DeleteResumableUpload) {
+  constexpr std::string_view kSessionUrl =
+      "https://storage.googleapis.com/upload/storage/v1/b/my-bucket/"
+      "o?uploadType=resumable&upload_id=delete-session-token-4";
+  constexpr std::string_view kSessionToken = "delete-session-token-4";
+
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, DeleteResumableUpload).WillOnce(Return(EmptyResponse{}));
+
+  EXPECT_CALL(*log_backend_, ProcessWithOwnership)
+      .WillOnce([kSessionUrl, kSessionToken](LogRecord const& lr) {
+        EXPECT_THAT(
+            lr.message,
+            AllOf(HasSubstr(" << "),
+                  HasSubstr("DeleteResumableUploadRequest={"
+                            "upload_session_url=[censored]"),
+                  Not(HasSubstr(kSessionUrl)), Not(HasSubstr(kSessionToken))));
+      })
+      .WillOnce([](LogRecord const& lr) {
+        EXPECT_THAT(lr.message,
+                    AllOf(HasSubstr(" >> "), HasSubstr("payload={")));
+      });
+
+  LoggingStub client(std::move(mock));
+  rest_internal::RestContext context;
+  StatusOr<EmptyResponse> const actual = client.DeleteResumableUpload(
+      context, Options{},
+      DeleteResumableUploadRequest(std::string{kSessionUrl}));
+  EXPECT_THAT(actual, IsOk());
+}
+
+/// @test Verify `LoggingStub::UploadChunk` formats session identifiers and
+/// payload size while returning the response unchanged.
+TEST_F(LoggingStubTest, UploadChunk) {
+  constexpr std::string_view kSessionUrl =
+      "https://storage.googleapis.com/upload/storage/v1/b/my-bucket/"
+      "o?uploadType=resumable&upload_id=chunk-session-token-5";
+  constexpr std::string_view kSessionToken = "chunk-session-token-5";
+  std::string const payload = "chunk-payload-marker" + std::string(200, 'A');
+
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(
+          Return(QueryResumableUploadResponse{payload.size(), std::nullopt}));
+
+  EXPECT_CALL(*log_backend_, ProcessWithOwnership)
+      .WillOnce([kSessionUrl, kSessionToken](LogRecord const& lr) {
+        EXPECT_THAT(
+            lr.message,
+            AllOf(
+                HasSubstr(" << "),
+                HasSubstr("UploadChunkRequest={upload_session_url=[censored]"),
+                HasSubstr("payload_size=220"), Not(HasSubstr(kSessionUrl)),
+                Not(HasSubstr(kSessionToken)),
+                Not(HasSubstr("chunk-payload-marker")),
+                Not(HasSubstr("AAAA"))));
+      })
+      .WillOnce([](LogRecord const& lr) {
+        EXPECT_THAT(lr.message,
+                    AllOf(HasSubstr(" >> "), HasSubstr("committed_size=220")));
+      });
+
+  LoggingStub client(std::move(mock));
+  rest_internal::RestContext context;
+  UploadChunkRequest const request(std::string{kSessionUrl}, 0, {{payload}},
+                                   CreateNullHashFunction());
+  StatusOr<QueryResumableUploadResponse> const actual =
+      client.UploadChunk(context, Options{}, request);
+  ASSERT_THAT(actual, IsOk());
+  EXPECT_EQ(actual->committed_size, payload.size());
 }
 
 class LoggingStubComponentTest
