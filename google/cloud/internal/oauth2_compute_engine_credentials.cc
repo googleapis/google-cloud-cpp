@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_compute_engine_credentials.h"
+#include "google/cloud/credentials.h"
 #include "google/cloud/internal/compute_engine_util.h"
 #include "google/cloud/internal/curl_options.h"
 #include "google/cloud/internal/make_status.h"
@@ -279,6 +280,7 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
   Options merged_options = internal::MergeOptions(
       options, internal::MergeOptions(
                    options_, UniverseDomainDefaultPolicyOptions(options_)));
+  merged_options.unset<UnifiedCredentialsOption>();
   auto client = client_factory_(merged_options);
   rest_internal::RestRequest request;
   request.SetPath(absl::StrCat(internal::GceMetadataScheme(), "://",

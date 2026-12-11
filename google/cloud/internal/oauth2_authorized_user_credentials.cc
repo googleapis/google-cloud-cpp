@@ -13,19 +13,60 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_authorized_user_credentials.h"
+#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include <nlohmann/json.hpp>
+#include <cstddef>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace google {
 namespace cloud {
 namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace {
+
+std::string_view ExtractTokenUriHost(std::string_view uri) {
+  constexpr std::string_view kHttpsPrefix = "https://";
+  constexpr std::string_view kHttpPrefix = "http://";
+  if (absl::StartsWithIgnoreCase(uri, kHttpsPrefix)) {
+    uri.remove_prefix(kHttpsPrefix.size());
+  } else if (absl::StartsWithIgnoreCase(uri, kHttpPrefix)) {
+    uri.remove_prefix(kHttpPrefix.size());
+  }
+  std::size_t const authority_end = uri.find_first_of("/?#\\");
+  std::string_view authority = uri.substr(0, authority_end);
+  if (std::size_t const at_pos = authority.rfind('@');
+      at_pos != std::string_view::npos) {
+    authority.remove_prefix(at_pos + 1);
+  }
+  if (!authority.empty() && authority.front() == '[') {
+    std::size_t const close_bracket = authority.find(']');
+    if (close_bracket != std::string_view::npos) {
+      return authority.substr(0, close_bracket + 1);
+    }
+    return authority;
+  }
+  std::size_t const port_pos = authority.find(':');
+  std::string_view host = authority.substr(0, port_pos);
+  if (!host.empty() && host.back() == '.') host.remove_suffix(1);
+  return host;
+}
+
+bool IsGoogleDefaultUniverseTokenUri(std::string_view token_uri) {
+  std::string_view const host = ExtractTokenUriHost(token_uri);
+  return internal::IsGoogleDefaultUniverseDomain(host) ||
+         absl::EndsWithIgnoreCase(
+             host, absl::StrCat(".", internal::GoogleDefaultUniverseDomain()));
+}
+
+}  // namespace
 
 StatusOr<AuthorizedUserCredentialsInfo> ParseAuthorizedUserCredentials(
     std::string const& content, std::string const& source,
@@ -79,9 +120,19 @@ StatusOr<AuthorizedUserCredentialsInfo> ParseAuthorizedUserCredentials(
               source,
           GCP_ERROR_INFO());
     }
+    if (!internal::IsGoogleDefaultUniverseDomain(*universe_domain) &&
+        IsGoogleDefaultUniverseTokenUri(token_uri)) {
+      return internal::InvalidArgumentError(
+          absl::StrCat("Invalid AuthorizedUserCredentials, non-default "
+                       "universe_domain (",
+                       *universe_domain,
+                       ") cannot use a Google Default Universe token_uri on "
+                       "data loaded from ",
+                       source),
+          GCP_ERROR_INFO());
+    }
   } else {
-    if (!absl::EqualsIgnoreCase(*universe_domain,
-                                GoogleDefaultUniverseDomain())) {
+    if (!internal::IsGoogleDefaultUniverseDomain(*universe_domain)) {
       return internal::InvalidArgumentError(
           absl::StrCat("Invalid AuthorizedUserCredentials, the token_uri field "
                        "is missing for non-default universe_domain (",
@@ -127,19 +178,25 @@ AuthorizedUserCredentials::AuthorizedUserCredentials(
     HttpClientFactory client_factory)
     : info_(std::move(info)),
       options_(std::move(options)),
-      client_factory_(std::move(client_factory)) {}
+      client_factory_(std::move(client_factory)) {
+  std::optional<std::string> env_ud =
+      internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) {
+    options_.set<internal::UniverseDomainOption>(*std::move(env_ud));
+  }
+}
 
 StatusOr<AccessToken> AuthorizedUserCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
+  if (info_.universe_domain.empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain field in AuthorizedUserCredentials cannot be empty",
+        GCP_ERROR_INFO());
+  }
   StatusOr<std::optional<std::string>> configured_ud =
       internal::ResolveExplicitConfiguredUniverseDomain(options_, Options{});
   if (!configured_ud) return std::move(configured_ud).status();
   if (configured_ud->has_value()) {
-    if (info_.universe_domain.empty()) {
-      return internal::InvalidArgumentError(
-          "universe_domain field in AuthorizedUserCredentials cannot be empty",
-          GCP_ERROR_INFO());
-    }
     Status match = internal::CheckUniverseDomainMatch(
         info_.universe_domain, "AuthorizedUserCredentials universe_domain",
         **configured_ud, "configured universe_domain");

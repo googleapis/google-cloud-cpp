@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_compute_engine_credentials.h"
+#include "google/cloud/credentials.h"
 #include "google/cloud/internal/backoff_policy.h"
 #include "google/cloud/internal/compute_engine_util.h"
 #include "google/cloud/internal/make_status.h"
@@ -808,6 +809,53 @@ TEST(ComputeEngineCredentialsTest, UniverseDomainCallOptionsCustomRetryPolicy) {
                                        client_factory.AsStdFunction());
   EXPECT_THAT(credentials.universe_domain(call_options),
               StatusIs(StatusCode::kUnavailable));
+}
+
+TEST(ComputeEngineCredentialsTest,
+     UniverseDomainUnsetsUnifiedCredentialsOptionForHttpClientFactory) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  auto make_mds_client = [](std::string body) {
+    auto client = std::make_unique<MockRestClient>();
+    EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
+        .WillOnce([body = std::move(body)](RestContext&, RestRequest const&) {
+          auto response = std::make_unique<MockRestResponse>();
+          EXPECT_CALL(*response, StatusCode)
+              .WillRepeatedly(Return(HttpStatusCode::kOk));
+          EXPECT_CALL(std::move(*response), ExtractPayload).WillOnce([body] {
+            return MakeMockHttpPayloadSuccess(body);
+          });
+          return std::unique_ptr<RestResponse>(std::move(response));
+        });
+    return client;
+  };
+
+  // UnifiedCredentialsOption passed in call-time options is stripped.
+  {
+    MockHttpClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
+      EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+      return make_mds_client("my-tpc.net");
+    });
+    ComputeEngineCredentials credentials(Options{},
+                                         client_factory.AsStdFunction());
+    EXPECT_THAT(
+        credentials.universe_domain(Options{}.set<UnifiedCredentialsOption>(
+            MakeComputeEngineCredentials())),
+        IsOkAndHolds(Eq("my-tpc.net")));
+  }
+
+  // UnifiedCredentialsOption set in credential options is also stripped.
+  {
+    MockHttpClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
+      EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+      return make_mds_client("my-tpc.net");
+    });
+    ComputeEngineCredentials credentials(
+        Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
+        client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("my-tpc.net")));
+  }
 }
 
 TEST(ComputeEngineCredentialsTest, ProjectIdSuccess) {
