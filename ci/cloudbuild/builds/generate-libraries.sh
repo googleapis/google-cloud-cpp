@@ -47,35 +47,18 @@ bazel run --action_env=GOOGLE_CLOUD_CPP_ENABLE_CLOG=yes \
   --config_file="${PWD}/generator/integration_tests/golden_config.textproto"
 
 if [ -z "${GENERATE_GOLDEN_ONLY}" ]; then
-  newer_tmp_file="$(mktemp)"
+  LIBRARIAN="${LIBRARIAN:-librarian}"
 
-  io::log_h2 "Running the generator to emit protos from discovery docs"
-  bazel run --action_env=GOOGLE_CLOUD_CPP_ENABLE_CLOG=yes \
-    //generator:google-cloud-cpp-codegen -- \
-    --protobuf_proto_path="${protobuf_proto_path}" \
-    --googleapis_proto_path="${googleapis_proto_path}" \
-    --discovery_proto_path="${PWD}/protos" \
-    --output_path="${PROJECT_ROOT}/protos" \
-    --export_output_path="${PROJECT_ROOT}" \
-    --check_comment_substitutions=true \
-    --generate_discovery_protos=true \
-    --config_file="${PROJECT_ROOT}/generator/generator_config.textproto"
-
-  io::log_h2 "Removing obsolete google/cloud/compute/v1/internal/*.proto"
-  find "${PROJECT_ROOT}/protos/google/cloud/compute/v1/internal/" -name '*.proto' -a ! -newer "${newer_tmp_file}" -exec git rm {} \;
-  rm "${newer_tmp_file}"
+  io::log_h2 "Running librarian to emit protos from discovery docs"
+  (
+    cd "${PROJECT_ROOT}/protos"
+    "${LIBRARIAN}" install
+    "${LIBRARIAN}" generate --all
+  )
 
   if [ -n "${UPDATED_DISCOVERY_DOCUMENT}" ]; then
     exit 0
   fi
-
-  # TODO(#5821): The generator should run clang-format on its output files itself
-  # so we don't need this extra step.
-  io::log_h2 "Formatting generated protos"
-  git ls-files -z -- '*.proto' |
-    xargs -P "$(nproc)" -n 50 -0 clang-format -i
-  git ls-files -z -- '*.proto' |
-    xargs -r -P "$(nproc)" -n 50 -0 sed -i 's/[[:blank:]]\+$//'
 else
   io::log_red "Skipping update of protos generated from discovery docs."
 fi

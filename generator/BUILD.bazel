@@ -35,7 +35,6 @@ cc_library(
     deps = [
         ":generator_config_cc_proto",
         "//:common",
-        "//google/cloud:google_cloud_cpp_rest_internal",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
         "@com_github_jbeder_yaml_cpp//:yaml-cpp",

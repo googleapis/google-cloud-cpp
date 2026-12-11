@@ -50,17 +50,6 @@ add_library(
     internal/connection_rest_generator.h
     internal/descriptor_utils.cc
     internal/descriptor_utils.h
-    internal/discovery_document.h
-    internal/discovery_file.cc
-    internal/discovery_file.h
-    internal/discovery_proto_export_file.cc
-    internal/discovery_proto_export_file.h
-    internal/discovery_resource.cc
-    internal/discovery_resource.h
-    internal/discovery_to_proto.cc
-    internal/discovery_to_proto.h
-    internal/discovery_type_vertex.cc
-    internal/discovery_type_vertex.h
     internal/doxygen.cc
     internal/doxygen.h
     internal/format_class_comments.cc
@@ -140,7 +129,6 @@ target_link_libraries(
     google_cloud_cpp_generator
     PUBLIC google_cloud_cpp_generator_config
            google-cloud-cpp::common
-           google-cloud-cpp::rest_internal
            nlohmann_json::nlohmann_json
            google-cloud-cpp::api_client_protos
            google-cloud-cpp::api_field_info_protos
@@ -232,11 +220,6 @@ function (google_cloud_cpp_generator_define_tests)
         generator_test.cc
         internal/codegen_utils_test.cc
         internal/descriptor_utils_test.cc
-        internal/discovery_file_test.cc
-        internal/discovery_proto_export_file_test.cc
-        internal/discovery_resource_test.cc
-        internal/discovery_to_proto_test.cc
-        internal/discovery_type_vertex_test.cc
         internal/doxygen_test.cc
         internal/format_class_comments_test.cc
         internal/format_method_comments_test.cc

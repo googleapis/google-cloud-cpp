@@ -16,7 +16,6 @@
 #include "generator/generator_config.pb.h"
 #include "generator/internal/codegen_utils.h"
 #include "generator/internal/descriptor_utils.h"
-#include "generator/internal/discovery_to_proto.h"
 #include "generator/internal/format_method_comments.h"
 #include "generator/internal/mixin_utils.h"
 #include "generator/internal/scaffold_generator.h"
@@ -50,8 +49,6 @@ ABSL_FLAG(std::string, discovery_proto_path, "",
           "Path to root dir of protos created from discovery documents.");
 ABSL_FLAG(std::string, output_path, ".",
           "Path to root dir where code is emitted.");
-ABSL_FLAG(std::string, export_output_path, ".",
-          "Path to root dir where *_export.h files are emitted.");
 ABSL_FLAG(std::string, scaffold_templates_path, ".",
           "Path to directory where we store scaffold templates.");
 ABSL_FLAG(std::string, scaffold, "",
@@ -61,11 +58,6 @@ ABSL_FLAG(bool, experimental_scaffold, false,
 ABSL_FLAG(bool, update_ci, true, "Update the CI support files.");
 ABSL_FLAG(bool, check_comment_substitutions, false,
           "Check that the built-in comment substitutions applied.");
-ABSL_FLAG(bool, generate_discovery_protos, false,
-          "Generate only .proto files, no C++ code.");
-ABSL_FLAG(bool, enable_parallel_write_for_discovery_protos, true,
-          "Enable parallelized file writing for discovery protos. This allows "
-          "for readable logs.");
 namespace {
 
 using ::google::cloud::generator_internal::CheckMethodCommentSubstitutions;
@@ -85,13 +77,10 @@ struct CommandLineArgs {
   std::string golden_proto_path;
   std::string discovery_proto_path;
   std::string output_path;
-  std::string export_output_path;
   std::string scaffold_templates_path;
   std::string scaffold;
   bool experimental_scaffold;
   bool update_ci;
-  bool generate_discovery_protos;
-  bool enable_parallel_write_for_discovery_protos;
 };
 
 google::cloud::StatusOr<google::cloud::cpp::generator::GeneratorConfiguration>
@@ -182,30 +171,6 @@ int WriteInstallDirectories(
   std::copy(install_directories.begin(), end,
             std::ostream_iterator<std::string>(of, "\n"));
   return 0;
-}
-
-google::cloud::Status GenerateProtosForRestProducts(
-    CommandLineArgs const& generator_args,
-    google::protobuf::RepeatedPtrField<
-        google::cloud::cpp::generator::DiscoveryDocumentDefinedProduct> const&
-        rest_products) {
-  for (auto const& p : rest_products) {
-    auto doc = google::cloud::generator_internal::GetDiscoveryDoc(
-        p.discovery_document_url());
-    if (!doc) return std::move(doc).status();
-    auto status =
-        google::cloud::generator_internal::GenerateProtosFromDiscoveryDoc(
-            *doc, p.discovery_document_url(),
-            generator_args.protobuf_proto_path,
-            generator_args.googleapis_proto_path, generator_args.output_path,
-            generator_args.export_output_path,
-            generator_args.enable_parallel_write_for_discovery_protos,
-            std::set<std::string>(p.operation_services().begin(),
-                                  p.operation_services().end()));
-    if (!status.ok()) return status;
-  }
-
-  return {};
 }
 
 std::vector<std::future<google::cloud::Status>> GenerateCodeFromProtos(
@@ -463,26 +428,21 @@ int main(int argc, char** argv) {
         << "; you'll need to recompile everything for that to work";
   }
 
-  CommandLineArgs const args{
-      absl::GetFlag(FLAGS_config_file),
-      absl::GetFlag(FLAGS_protobuf_proto_path),
-      absl::GetFlag(FLAGS_googleapis_proto_path),
-      absl::GetFlag(FLAGS_golden_proto_path),
-      absl::GetFlag(FLAGS_discovery_proto_path),
-      absl::GetFlag(FLAGS_output_path),
-      absl::GetFlag(FLAGS_export_output_path),
-      absl::GetFlag(FLAGS_scaffold_templates_path),
-      absl::GetFlag(FLAGS_scaffold),
-      absl::GetFlag(FLAGS_experimental_scaffold),
-      absl::GetFlag(FLAGS_update_ci),
-      absl::GetFlag(FLAGS_generate_discovery_protos),
-      absl::GetFlag(FLAGS_enable_parallel_write_for_discovery_protos)};
+  CommandLineArgs const args{absl::GetFlag(FLAGS_config_file),
+                             absl::GetFlag(FLAGS_protobuf_proto_path),
+                             absl::GetFlag(FLAGS_googleapis_proto_path),
+                             absl::GetFlag(FLAGS_golden_proto_path),
+                             absl::GetFlag(FLAGS_discovery_proto_path),
+                             absl::GetFlag(FLAGS_output_path),
+                             absl::GetFlag(FLAGS_scaffold_templates_path),
+                             absl::GetFlag(FLAGS_scaffold),
+                             absl::GetFlag(FLAGS_experimental_scaffold),
+                             absl::GetFlag(FLAGS_update_ci)};
 
   GCP_LOG(INFO) << "proto_path = " << args.protobuf_proto_path << "\n";
   GCP_LOG(INFO) << "googleapis_path = " << args.googleapis_proto_path << "\n";
   GCP_LOG(INFO) << "config_file = " << args.config_file << "\n";
   GCP_LOG(INFO) << "output_path = " << args.output_path << "\n";
-  GCP_LOG(INFO) << "export_output_path = " << args.export_output_path << "\n";
 
   auto config = GetConfig(args.config_file);
   if (!config.ok()) {
@@ -494,13 +454,6 @@ int main(int argc, char** argv) {
     auto const install_result =
         WriteInstallDirectories(*config, args.output_path);
     if (install_result != 0) return install_result;
-  }
-
-  if (args.generate_discovery_protos) {
-    auto result =
-        GenerateProtosForRestProducts(args, config->discovery_products());
-    if (!result.ok()) GCP_LOG(FATAL) << result;
-    return 0;
   }
 
   // Start generating C++ code for services defined in googleapis protos.

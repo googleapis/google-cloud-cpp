@@ -18,14 +18,14 @@ generation pipeline**:
 ```mermaid
 graph TD
     subgraph Phase 1: Discovery to Proto
-        A[compute_public_google_rest_v1.json] -->|Parse & Analyze| B(Codegen Tool)
-        C[generator_config.textproto] --> B
-        B -->|Generate| D["protos/google/cloud/compute/v1/internal/*.proto"]
+        A[compute_public_google_rest_v1.json] -->|Parse & Analyze| B("librarian (proto codec)")
+        P[protos/librarian.yaml] --> B
+        B -->|Generate| D["protos/google/cloud/compute/**/*.proto"]
         B -->|Generate| E["google/cloud/compute/*_proto_export.h"]
     end
     subgraph Phase 2: Proto to C++
         D -->|Inputs| F(Codegen Tool as protoc plugin)
-        C --> F
+        C[generator_config.textproto] --> F
         F -->|Generate| G["C++ Client Library google/cloud/compute/.../*.{h,cc}"]
     end
 ```
@@ -35,50 +35,61 @@ ______________________________________________________________________
 ## Phase 1: Discovery to Proto (REST to Proto Translation)
 
 The first phase translates the REST Discovery JSON document into Protobuf
-definitions (`.proto` files).
+definitions (`.proto` files) and C++ IWYU export headers using `librarian`'s
+`proto` sidekick codec.
 
 ### Key Components
 
 - **Discovery Document**:
   [discovery/compute_public_google_rest_v1.json](discovery/compute_public_google_rest_v1.json)
   Contains all REST schema and resource definitions.
-- **Generator Configuration**:
-  [generator_config.textproto](generator_config.textproto) Contains a
-  `discovery_products` section that specifies the JSON file URL, operations
-  mappings, and service details.
-- **Generation Tool**: `//generator:google-cloud-cpp-codegen` run with
-  `--generate_discovery_protos=true`.
+- **Librarian Configuration**:
+  [../protos/librarian.yaml](../protos/librarian.yaml) Configures
+  `language: proto`, the `googleapis` and local `discovery` sources, `protoc`,
+  `skip_clean: true` (to preserve existing `.proto` field numbers),
+  `discovery_document_url`, `export_output`, and `operation_services`.
+- **Generation Tool**: `librarian` (`language: proto` sidekick codec), invoked
+  as `librarian install && librarian generate --all` from `protos/`.
 
 ### Process
 
-1. **Parse JSON & Extract Schemas**: The tool parses
-   `compute_public_google_rest_v1.json` and converts its `schemas` section into
-   `DiscoveryTypeVertex` graph nodes.
-1. **Resource Extraction**: It parses the `resources` section into
-   `DiscoveryResource` representation (methods, path templates, etc.).
+1. **Parse Discovery Document**: `librarian` parses
+   `compute_public_google_rest_v1.json` through its Discovery parser into its
+   unified API model.
+1. **Preserve Existing Field Numbers**: With `skip_clean: true` enabled in
+   `protos/librarian.yaml`, `librarian` compiles existing `.proto` files under
+   `protos/google/cloud/compute/` with `protoc` to extract existing field
+   numbers and `reserved` ranges before regeneration.
 1. **Request/Response Synthesis**: In REST, method parameters are mapped to URI
    path segments and query parameters. Protobuf, however, expects a single
-   request message. The tool synthesizes a request message for every REST method
-   (e.g. `GetAddressRequest` grouping `project`, `region`, `address` path
-   parameters and `fields` query parameters).
-1. **Dependency Analysis**: The tool traverses the `DiscoveryTypeVertex`
-   dependency graph to establish which types need to import others (i.e. to
-   generate correct `.proto` `import` statements).
-1. **Partitioning and common files**: Since Compute has thousands of types,
-   dumping them in one file is impractical.
-   - Types unique to a resource are generated inside that resource's `.proto`
-     file.
-   - Types shared across multiple resources are grouped into sequential common
-     files (e.g., `google/cloud/compute/v1/internal/common_000.proto`,
+   request message. The `proto` sidekick codec synthesizes a request message for
+   every REST method (e.g., `GetAddressRequest` grouping `project`, `region`,
+   `address` path parameters and `fields` query parameters) along with
+   `google.api.http`, `google.api.method_signature`, and
+   `google.cloud.operation_service` annotations.
+1. **Dependency Analysis & Partitioning**: Since Compute has thousands of types,
+   dumping them in one file is impractical. The codec walks schema dependencies
+   across resources, computes `.proto` `import` statements, and partitions
+   schemas:
+   - Service definitions and synthesized request messages are emitted into each
+     resource's `.proto` file
+     (`protos/google/cloud/compute/<service>/v1/<service>.proto`).
+   - Top-level schema messages are grouped by the set of resources that depend
+     on them into sequential common files (e.g.,
+     `protos/google/cloud/compute/v1/internal/common_000.proto`,
      `common_001.proto`).
-1. **Writing Output**:
-   - Generates `.proto` files inside `protos/google/cloud/compute/v1/internal/`.
-   - Generates C++ export headers (`*_proto_export.h`) in public headers
-     directory (e.g.
+1. **Writing & Formatting Output**:
+   - Writes `.proto` files under `protos/google/cloud/compute/` and removes any
+     stale `common_*.proto` files under
+     `protos/google/cloud/compute/v1/internal/`.
+   - Writes C++ export headers (`*_proto_export.h`) in the public headers
+     directory (e.g.,
      `google/cloud/compute/addresses/v1/addresses_proto_export.h`). These
      headers contain `IWYU pragma: export` directives targeting the C++ headers
      compiled from `common_xxx.proto`, offering a cleaner public API without
      leaking internal file layout.
+   - Formats all generated `.proto` and `*_proto_export.h` files with
+     `clang-format` and strips trailing whitespace.
 
 ______________________________________________________________________
 
@@ -89,14 +100,14 @@ protobufs from `googleapis` to generate the C++ client libraries.
 
 ### Key Components
 
-- **Generated Protos**: The outputs of Phase 1 in
-  `protos/google/cloud/compute/v1/internal/`.
+- **Generated Protos**: The outputs of Phase 1 under
+  `protos/google/cloud/compute/`.
 - **Generator Configuration**:
   [generator_config.textproto](generator_config.textproto) In this phase, the
   `rest_services` targets within `discovery_products` are processed.
-- **Generation Tool**: `//generator:google-cloud-cpp-codegen` run without
-  `--generate_discovery_protos`. Under the hood, this compiles the generator
-  code as a `protoc` plugin (`google-cloud-cpp-codegen`) and runs it.
+- **Generation Tool**: `//generator:google-cloud-cpp-codegen` invoked with
+  `--discovery_proto_path="${PWD}/protos"`. Under the hood, this runs the
+  generator as an in-process `protoc` plugin.
 
 ### Process
 
@@ -137,7 +148,7 @@ sequenceDiagram
     Web-->>Script: Write to compute_public_google_rest_v1.json
     Script->>Git: Commit updated Discovery JSON
     Script->>CB: Run Phase 1: generate-libraries-pr (UPDATED_DISCOVERY_DOCUMENT=compute)
-    Note over CB: Runs Generator with --generate_discovery_protos=true
+    Note over CB: Runs librarian generate --all in protos/
     CB-->>Script: Write new .proto files under protos/
 
     rect rgb(240, 240, 240)
@@ -157,8 +168,9 @@ When a developer runs this script:
 1. It pulls the latest discovery document from the web.
 1. It runs the build system in Cloud Build (`generate-libraries-pr`) with
    `UPDATED_DISCOVERY_DOCUMENT=compute`. This invokes
-   `ci/cloudbuild/builds/generate-libraries.sh`, which performs **Phase 1** and
-   writes the updated `.proto` files, then exits early.
+   `ci/cloudbuild/builds/generate-libraries.sh`, which performs **Phase 1** via
+   `librarian` in `protos/` to write the updated `.proto` files and export
+   headers, then exits early.
 1. If new `.proto` files are detected:
    - It dynamically updates `generator/generator_config.textproto` to add a new
      `rest_services` entry for the new services.
