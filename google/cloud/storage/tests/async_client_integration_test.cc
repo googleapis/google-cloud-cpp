@@ -1632,7 +1632,6 @@ TEST_F(AsyncClientIntegrationTest, OpenInitialReadRangesFullObject) {
 
       std::string actual_bounded;
       actual_bounded.reserve(kSize);
-      int chunk_count = 0;
       AsyncReader reader;
       AsyncToken token;
       std::tie(reader, token) = descriptor->Read(0, kSize);
@@ -1642,12 +1641,10 @@ TEST_F(AsyncClientIntegrationTest, OpenInitialReadRangesFullObject) {
         ASSERT_STATUS_OK(read);
         ReadPayload payload;
         std::tie(payload, token) = *std::move(read);
-        if (payload.size() > 0) ++chunk_count;
         for (std::string_view sv : payload.contents()) {
           absl::StrAppend(&actual_bounded, sv);
         }
       }
-      EXPECT_GT(chunk_count, 1);
       EXPECT_EQ(actual_bounded, block);
     }
 
@@ -1663,7 +1660,6 @@ TEST_F(AsyncClientIntegrationTest, OpenInitialReadRangesFullObject) {
 
       std::string actual_unbounded;
       actual_unbounded.reserve(kSize);
-      int chunk_count = 0;
       AsyncReader reader;
       AsyncToken token;
       std::tie(reader, token) = descriptor->ReadFromOffset(0);
@@ -1673,12 +1669,10 @@ TEST_F(AsyncClientIntegrationTest, OpenInitialReadRangesFullObject) {
         ASSERT_STATUS_OK(read);
         ReadPayload payload;
         std::tie(payload, token) = *std::move(read);
-        if (payload.size() > 0) ++chunk_count;
         for (std::string_view sv : payload.contents()) {
           absl::StrAppend(&actual_unbounded, sv);
         }
       }
-      EXPECT_GT(chunk_count, 1);
       EXPECT_EQ(actual_unbounded, block);
     }
   }

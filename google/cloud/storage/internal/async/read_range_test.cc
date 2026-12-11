@@ -833,6 +833,38 @@ TEST(ReadRange, ChunkHashFailureBeforeReadDrainsBufferedPayloadFirst) {
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
 }
 
+TEST(ReadRange, ChunkHashFailureWithPendingReadReturnsError) {
+  auto hash_function =
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction());
+  ReadRange actual(0, 15, std::move(hash_function),
+                   storage::internal::CreateNullHashValidator(), "my-bucket",
+                   "my-object");
+
+  future<ReadRange::ReadResponse> pending = actual.Read();
+  EXPECT_FALSE(pending.is_ready());
+
+  google::storage::v2::ObjectRangeData data;
+  auto constexpr kCorruptChunk = R"pb(
+    checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    read_range { read_offset: 0 read_length: 15 read_id: 1 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kCorruptChunk, &data));
+  EXPECT_FALSE(actual.OnRead(std::move(data)));
+  EXPECT_TRUE(actual.IsDone());
+
+  // The waiting `Read()` gets the error, not the corrupt chunk.
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  future<ReadRange::ReadResponse> next = actual.Read();
+  EXPECT_TRUE(next.is_ready());
+  EXPECT_THAT(next.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
 TEST(ReadRange, EnableFullObjectValidationBeforeDataArrives) {
   ReadRange actual(
       0, std::nullopt,

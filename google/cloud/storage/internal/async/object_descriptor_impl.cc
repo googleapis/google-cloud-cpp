@@ -634,7 +634,7 @@ void ObjectDescriptorImpl::OnRead(
     std::int64_t id = range_data.read_range().read_id();
     auto const l = copy.find(id);
     if (l == copy.end()) continue;
-    DeliverRangeData(lk, read_stream, id, l->second, std::move(range_data),
+    DeliverRangeData(read_stream, id, l->second, std::move(range_data),
                      is_transcoded, object_size);
   }
   lk.lock();
@@ -665,7 +665,6 @@ void ObjectDescriptorImpl::EnablePendingFullObjectValidation(
 }
 
 void ObjectDescriptorImpl::DeliverRangeData(
-    std::unique_lock<std::mutex>& lk,
     std::shared_ptr<ReadStream> const& read_stream, std::int64_t id,
     std::shared_ptr<ReadRange> const& range,
     google::storage::v2::ObjectRangeData range_data, bool is_transcoded,
@@ -674,7 +673,7 @@ void ObjectDescriptorImpl::DeliverRangeData(
 
   bool evict = false;
   bool charged_pacing = false;
-  lk.lock();
+  std::unique_lock<std::mutex> lk(mu_);
   // Verify the range is still active and unfinished under the lock. Because
   // `OnRead` processes chunks in batches, an earlier chunk in the same batch
   // could breach the pacing limit or fail validation and complete the range

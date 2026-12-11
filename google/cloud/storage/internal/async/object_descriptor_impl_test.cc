@@ -2832,11 +2832,7 @@ TEST(ObjectDescriptorImpl,
   read1.first.set_value(true);
 
   EXPECT_THAT(s1r1.get(),
-              VariantWith<storage::ReadPayload>(ResultOf(
-                  "contents are",
-                  [](storage::ReadPayload const& p) { return p.contents(); },
-                  ElementsAre(std::string_view{
-                      "The quick brown fox jumps over the lazy dog"}))));
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
 
   EXPECT_THAT(s1->Read().get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
@@ -5264,10 +5260,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32c) {
 
   EXPECT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
-              VariantWith<storage::ReadPayload>(ResultOf(
-                  "contents are",
-                  [](storage::ReadPayload const& p) { return p.contents(); },
-                  ElementsAre(std::string_view{"Pre-warmed data"}))));
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
   EXPECT_THAT(reader->Read().get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
 
@@ -6629,7 +6622,8 @@ TEST(ObjectDescriptorImpl, PrewarmedBatchCorruptChunkDoesNotEvictOrHideError) {
   // Single response with:
   // - chunk 1 for range 1 (15 bytes, corrupt CRC32C -> fails and refunds
   // pacing)
-  // - chunk 2 for range 1 (15 bytes, must be skipped because range 1 is done)
+  // - chunk 2 for range 1 (25 bytes, must be skipped because range 1 is done;
+  //   it exceeds the 20-byte budget, so charging it would evict range 1)
   // - chunk 1 for range 2 (15 bytes, valid CRC32C -> must fit in 20-byte budget
   //   since range 1's discarded bytes were refunded)
   auto constexpr kResponse1 = R"pb(
@@ -6641,11 +6635,14 @@ TEST(ObjectDescriptorImpl, PrewarmedBatchCorruptChunkDoesNotEvictOrHideError) {
     object_data_ranges {
       range_end: true
       read_range { read_id: 1 read_offset: 15 }
-      checksummed_data { content: "0123456789abcde" crc32c: 4035289206 }
+      checksummed_data {
+        content: "0123456789abcdefghijklmno"
+        crc32c: 2532168036
+      }
     }
     object_data_ranges {
       range_end: true
-      read_range { read_id: 2 read_offset: 30 }
+      read_range { read_id: 2 read_offset: 40 }
       checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
     }
   )pb";
@@ -6679,7 +6676,7 @@ TEST(ObjectDescriptorImpl, PrewarmedBatchCorruptChunkDoesNotEvictOrHideError) {
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   options.set<storage::DownloadChecksumValidationOption>(
       storage::ChecksumAlgorithm::kCrc32c);
-  options.set<ReadRangesOption>({{0, 30}, {30, 15}});
+  options.set<ReadRangesOption>({{0, 40}, {40, 15}});
   options.set<PreWarmBufferLimitOption>(20);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
@@ -6696,13 +6693,13 @@ TEST(ObjectDescriptorImpl, PrewarmedBatchCorruptChunkDoesNotEvictOrHideError) {
   next.first.set_value(true);
 
   std::unique_ptr<storage::AsyncReaderConnection> reader1 =
-      tested->Read({0, 30});
+      tested->Read({0, 40});
   ASSERT_THAT(reader1, NotNull());
   EXPECT_THAT(reader1->Read().get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
 
   std::unique_ptr<storage::AsyncReaderConnection> reader2 =
-      tested->Read({30, 15});
+      tested->Read({40, 15});
   ASSERT_THAT(reader2, NotNull());
   EXPECT_THAT(reader2->Read().get(),
               VariantWith<storage::ReadPayload>(ResultOf(

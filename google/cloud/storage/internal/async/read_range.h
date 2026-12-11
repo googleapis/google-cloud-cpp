@@ -90,7 +90,8 @@ class ReadRange {
 
   // Returns `true` if @p data was delivered or buffered, or `false` if it was
   // discarded because the range had already finished or failed chunk checksum
-  // validation.
+  // validation. On a checksum failure a pending `Read()` completes with the
+  // error.
   bool OnRead(google::storage::v2::ObjectRangeData data,
               bool is_transcoded = false,
               std::optional<std::int64_t> object_size = std::nullopt);

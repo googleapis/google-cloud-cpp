@@ -200,8 +200,8 @@ class ObjectDescriptorImpl
   void EnablePendingFullObjectValidation(
       std::unique_lock<std::mutex> const& lk, bool is_transcoded,
       std::optional<std::int64_t> object_size);
-  void DeliverRangeData(std::unique_lock<std::mutex>& lk,
-                        std::shared_ptr<ReadStream> const& read_stream,
+  // Acquires `mu_`, so it must be invoked without holding it.
+  void DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
                         std::int64_t id,
                         std::shared_ptr<ReadRange> const& range,
                         google::storage::v2::ObjectRangeData range_data,

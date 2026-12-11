@@ -104,13 +104,17 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
   auto status =
       hash_function_->Update(offset_, content, check_summed_data->crc32c());
   if (!status.ok()) {
+    // Drop the chunk that failed validation. A pending `Read()` completes with
+    // the error. Otherwise, pre-warmed ranges can receive chunks before
+    // `Read()` is called, and `Read()` drains any previously buffered valid
+    // payload and then returns `*status_`.
     status_ = std::move(status);
-    // Only notify immediately when a caller is waiting; pre-warmed ranges can
-    // receive chunks before `Read()` is called, in which case `Read()` drains
-    // any previously buffered valid payload and then returns `*status_`.
-    if (wait_) {
-      Notify(std::move(lk), ReadPayloadImpl::Make(std::move(content)));
-    }
+    if (!wait_) return false;
+    promise<ReadResponse> p = std::move(*wait_);
+    wait_.reset();
+    Status error = *status_;
+    lk.unlock();
+    p.set_value(std::move(error));
     return false;
   }
 
