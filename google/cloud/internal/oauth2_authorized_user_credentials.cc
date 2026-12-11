@@ -18,8 +18,10 @@
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/universe_domain_options.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
 #include <nlohmann/json.hpp>
 #include <cstddef>
 #include <optional>
@@ -32,38 +34,130 @@ namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
-std::string_view ExtractTokenUriHost(std::string_view uri) {
+bool IsValidHostname(std::string_view host) {
+  if (host.empty()) return false;
+  for (std::string_view const label : absl::StrSplit(host, '.')) {
+    if (label.empty()) return false;
+    if (label.front() == '-' || label.back() == '-') return false;
+    for (char const c : label) {
+      if (!absl::ascii_isalnum(static_cast<unsigned char>(c)) && c != '-') {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool IsValidPort(std::string_view port) {
+  if (port.empty()) return false;
+  for (char const c : port) {
+    if (!absl::ascii_isdigit(static_cast<unsigned char>(c))) return false;
+  }
+  return true;
+}
+
+bool IsValidIpv6Literal(std::string_view literal) {
+  if (literal.empty()) return false;
+  for (char const c : literal) {
+    unsigned char const uc = static_cast<unsigned char>(c);
+    if (!absl::ascii_isxdigit(uc) && c != ':' && c != '.') return false;
+  }
+  return true;
+}
+
+std::optional<std::string_view> ExtractValidatedTokenUriHost(
+    std::string_view uri) {
+  for (char const c : uri) {
+    unsigned char const uc = static_cast<unsigned char>(c);
+    if (uc <= 0x20 || uc == 0x7f) return std::nullopt;
+  }
+
   constexpr std::string_view kHttpsPrefix = "https://";
   constexpr std::string_view kHttpPrefix = "http://";
   if (absl::StartsWithIgnoreCase(uri, kHttpsPrefix)) {
     uri.remove_prefix(kHttpsPrefix.size());
   } else if (absl::StartsWithIgnoreCase(uri, kHttpPrefix)) {
     uri.remove_prefix(kHttpPrefix.size());
+  } else {
+    return std::nullopt;
   }
+
   std::size_t const authority_end = uri.find_first_of("/?#\\");
-  std::string_view authority = uri.substr(0, authority_end);
-  if (std::size_t const at_pos = authority.rfind('@');
-      at_pos != std::string_view::npos) {
-    authority.remove_prefix(at_pos + 1);
+  std::string_view const authority = uri.substr(0, authority_end);
+  if (authority.empty()) return std::nullopt;
+  if (authority.find_first_of("@%") != std::string_view::npos) {
+    return std::nullopt;
   }
-  if (!authority.empty() && authority.front() == '[') {
+
+  if (authority.front() == '[') {
     std::size_t const close_bracket = authority.find(']');
-    if (close_bracket != std::string_view::npos) {
-      return authority.substr(0, close_bracket + 1);
+    if (close_bracket == std::string_view::npos) return std::nullopt;
+    std::string_view const literal = authority.substr(1, close_bracket - 1);
+    if (!IsValidIpv6Literal(literal)) return std::nullopt;
+    std::string_view const rest = authority.substr(close_bracket + 1);
+    if (!rest.empty()) {
+      if (rest.front() != ':' || !IsValidPort(rest.substr(1))) {
+        return std::nullopt;
+      }
     }
-    return authority;
+    return authority.substr(0, close_bracket + 1);
   }
-  std::size_t const port_pos = authority.find(':');
-  std::string_view host = authority.substr(0, port_pos);
+
+  std::string_view host = authority;
+  if (std::size_t const port_pos = authority.find(':');
+      port_pos != std::string_view::npos) {
+    if (!IsValidPort(authority.substr(port_pos + 1))) return std::nullopt;
+    host = authority.substr(0, port_pos);
+  }
   if (!host.empty() && host.back() == '.') host.remove_suffix(1);
+  if (!IsValidHostname(host)) return std::nullopt;
   return host;
 }
 
-bool IsGoogleDefaultUniverseTokenUri(std::string_view token_uri) {
-  std::string_view const host = ExtractTokenUriHost(token_uri);
+bool IsGoogleDefaultUniverseHost(std::string_view host) {
   return internal::IsGoogleDefaultUniverseDomain(host) ||
          absl::EndsWithIgnoreCase(
-             host, absl::StrCat(".", internal::GoogleDefaultUniverseDomain()));
+             host,
+             absl::StrCat(".", internal::GoogleDefaultUniverseDomain())) ||
+         absl::EqualsIgnoreCase(host, "accounts.google.com") ||
+         absl::EndsWithIgnoreCase(host, ".accounts.google.com");
+}
+
+Status ValidateAuthorizedUserTokenUri(std::string_view token_uri,
+                                      std::string_view universe_domain,
+                                      std::string_view source) {
+  std::string const source_suffix =
+      source.empty() ? std::string{}
+                     : absl::StrCat(" on data loaded from ", source);
+  if (token_uri.empty()) {
+    return internal::InvalidArgumentError(
+        absl::StrCat("Invalid AuthorizedUserCredentials, the token_uri field "
+                     "is empty",
+                     source_suffix),
+        GCP_ERROR_INFO());
+  }
+  if (internal::IsGoogleDefaultUniverseDomain(universe_domain)) {
+    return Status{};
+  }
+  std::optional<std::string_view> const host =
+      ExtractValidatedTokenUriHost(token_uri);
+  if (!host.has_value()) {
+    return internal::InvalidArgumentError(
+        absl::StrCat("Invalid AuthorizedUserCredentials, malformed token_uri "
+                     "for non-default universe_domain (",
+                     universe_domain, ")", source_suffix),
+        GCP_ERROR_INFO());
+  }
+  if (IsGoogleDefaultUniverseHost(*host)) {
+    return internal::InvalidArgumentError(
+        absl::StrCat("Invalid AuthorizedUserCredentials, non-default "
+                     "universe_domain (",
+                     universe_domain,
+                     ") cannot use a Google Default Universe token_uri",
+                     source_suffix),
+        GCP_ERROR_INFO());
+  }
+  return Status{};
 }
 
 }  // namespace
@@ -113,24 +207,9 @@ StatusOr<AuthorizedUserCredentialsInfo> ParseAuthorizedUserCredentials(
           GCP_ERROR_INFO());
     }
     token_uri = token_uri_it->get<std::string>();
-    if (token_uri.empty()) {
-      return internal::InvalidArgumentError(
-          "Invalid AuthorizedUserCredentials, the token_uri field is empty on "
-          "data loaded from " +
-              source,
-          GCP_ERROR_INFO());
-    }
-    if (!internal::IsGoogleDefaultUniverseDomain(*universe_domain) &&
-        IsGoogleDefaultUniverseTokenUri(token_uri)) {
-      return internal::InvalidArgumentError(
-          absl::StrCat("Invalid AuthorizedUserCredentials, non-default "
-                       "universe_domain (",
-                       *universe_domain,
-                       ") cannot use a Google Default Universe token_uri on "
-                       "data loaded from ",
-                       source),
-          GCP_ERROR_INFO());
-    }
+    Status token_uri_status =
+        ValidateAuthorizedUserTokenUri(token_uri, *universe_domain, source);
+    if (!token_uri_status.ok()) return token_uri_status;
   } else {
     if (!internal::IsGoogleDefaultUniverseDomain(*universe_domain)) {
       return internal::InvalidArgumentError(
@@ -202,6 +281,9 @@ StatusOr<AccessToken> AuthorizedUserCredentials::GetToken(
         **configured_ud, "configured universe_domain");
     if (!match.ok()) return match;
   }
+  Status token_uri_status = ValidateAuthorizedUserTokenUri(
+      info_.token_uri, info_.universe_domain, "");
+  if (!token_uri_status.ok()) return token_uri_status;
   rest_internal::RestRequest request;
   request.SetPath(info_.token_uri);
   request.AddHeader("content-type", "application/x-www-form-urlencoded");

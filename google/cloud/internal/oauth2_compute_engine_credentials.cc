@@ -198,7 +198,9 @@ ComputeEngineCredentials::ComputeEngineCredentials(
     HttpClientFactory client_factory)
     : options_(std::move(options)),
       client_factory_(std::move(client_factory)),
-      service_account_email_(std::move(service_account_email)) {}
+      service_account_email_(std::move(service_account_email)) {
+  options_.unset<UnifiedCredentialsOption>();
+}
 
 StatusOr<AccessToken> ComputeEngineCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
@@ -363,7 +365,9 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveProjectId(
     std::lock_guard<std::mutex> const&, Options const& options) const {
   if (project_id_.has_value()) return *project_id_;
 
-  auto client = client_factory_(internal::MergeOptions(options, options_));
+  Options merged_options = internal::MergeOptions(options, options_);
+  merged_options.unset<UnifiedCredentialsOption>();
+  auto client = client_factory_(merged_options);
   auto request =
       rest_internal::RestRequest{}
           .SetPath(absl::StrCat(internal::GceMetadataScheme(), "://",

@@ -484,7 +484,12 @@ TEST_F(AuthorizedUserCredentialsTest,
            "HTTPS://OAUTH2.GOOGLEAPIS.COM/token",
            "https://oauth2.googleapis.com:443/token",
            "https://oauth2.googleapis.com./token",
+           "https://oauth2.googleapis.com.:443/token",
            "https://accounts.googleapis.com/token",
+           "https://accounts.google.com/o/oauth2/token",
+           "HTTPS://ACCOUNTS.GOOGLE.COM/o/oauth2/token",
+           "https://accounts.google.com:443/o/oauth2/token",
+           "https://accounts.google.com./o/oauth2/token",
            "https://googleapis.com/token",
            "http://oauth2.googleapis.com/token",
        }) {
@@ -506,6 +511,16 @@ TEST_F(AuthorizedUserCredentialsTest,
   EXPECT_THAT(gdu_lower->token_uri, Eq("https://oauth2.googleapis.com/token"));
   EXPECT_THAT(gdu_lower->universe_domain, Eq("googleapis.com"));
 
+  StatusOr<AuthorizedUserCredentialsInfo> gdu_legacy =
+      ParseAuthorizedUserCredentials(
+          make_config("googleapis.com",
+                      "https://accounts.google.com/o/oauth2/token"),
+          "test-data");
+  ASSERT_STATUS_OK(gdu_legacy);
+  EXPECT_THAT(gdu_legacy->token_uri,
+              Eq("https://accounts.google.com/o/oauth2/token"));
+  EXPECT_THAT(gdu_legacy->universe_domain, Eq("googleapis.com"));
+
   StatusOr<AuthorizedUserCredentialsInfo> gdu_upper =
       ParseAuthorizedUserCredentials(
           make_config("GOOGLEAPIS.COM", "https://oauth2.googleapis.com/token"),
@@ -521,6 +536,102 @@ TEST_F(AuthorizedUserCredentialsTest,
   ASSERT_STATUS_OK(tpc_valid);
   EXPECT_THAT(tpc_valid->token_uri, Eq("https://oauth2.my-ud.net/token"));
   EXPECT_THAT(tpc_valid->universe_domain, Eq("my-ud.net"));
+}
+
+TEST_F(AuthorizedUserCredentialsTest,
+       ParseNonDefaultUniverseDomainRejectsMalformedTokenUri) {
+  auto make_config = [](std::string const& ud, std::string const& token_uri) {
+    nlohmann::json j = {
+        {"client_id", "a-client-id.example.com"},
+        {"client_secret", "a-123456ABCDEF"},
+        {"refresh_token", "1/THETOKEN"},
+        {"token_uri", token_uri},
+        {"type", "authorized_user"},
+        {"universe_domain", ud},
+    };
+    return j.dump();
+  };
+
+  for (char const* const malformed_uri : {
+           "https:///oauth2.googleapis.com/token",
+           "https://\\oauth2.googleapis.com/token",
+           "https://oauth2.google%61pis.com/token",
+           "https://oauth2.my-ud.net@oauth2.googleapis.com/token",
+           " https://oauth2.googleapis.com/token",
+           "https://oauth2.googleapis.com\t/token",
+           "https://oauth2.googleapis.com../token",
+           "oauth2.googleapis.com/token",
+           "https://:443/token",
+           "https://oauth2.my-ud.net:notaport/token",
+           "https://[invalid]/token",
+       }) {
+    SCOPED_TRACE(malformed_uri);
+    StatusOr<AuthorizedUserCredentialsInfo> actual =
+        ParseAuthorizedUserCredentials(make_config("my-ud.net", malformed_uri),
+                                       "test-data");
+    EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
+                                 AllOf(HasSubstr("malformed token_uri"),
+                                       HasSubstr("my-ud.net"),
+                                       HasSubstr("test-data"))));
+  }
+
+  for (char const* const valid_uri : {
+           "https://oauth2.my-ud.net:8443/token",
+           "http://127.0.0.1:8080/token",
+           "http://[::1]:8080/token",
+       }) {
+    SCOPED_TRACE(valid_uri);
+    StatusOr<AuthorizedUserCredentialsInfo> actual =
+        ParseAuthorizedUserCredentials(make_config("my-ud.net", valid_uri),
+                                       "test-data");
+    ASSERT_STATUS_OK(actual);
+    EXPECT_THAT(actual->token_uri, Eq(valid_uri));
+  }
+}
+
+TEST_F(AuthorizedUserCredentialsTest,
+       GetTokenDirectConstructionValidatesTokenUri) {
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  auto make_info = [](std::string ud, std::string token_uri) {
+    AuthorizedUserCredentialsInfo info;
+    info.client_id = "a-client-id.example.com";
+    info.client_secret = "a-123456ABCDEF";
+    info.refresh_token = "1/THETOKEN";
+    info.token_uri = std::move(token_uri);
+    info.universe_domain = std::move(ud);
+    return info;
+  };
+
+  // Empty token_uri fails closed for both GDU and non-GDU credentials.
+  for (std::string const& ud :
+       {GoogleDefaultUniverseDomain(), std::string{"my-tpc.net"}}) {
+    SCOPED_TRACE(ud);
+    AuthorizedUserCredentials credentials(make_info(ud, ""), Options{},
+                                          client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("token_uri"), HasSubstr("empty"))));
+  }
+
+  // Non-default universe_domain rejects GDU and malformed token_uri values even
+  // when constructed directly without ParseAuthorizedUserCredentials().
+  for (char const* const bad_uri : {
+           "https://oauth2.googleapis.com/token",
+           "https://accounts.google.com/o/oauth2/token",
+           "https:///oauth2.googleapis.com/token",
+           "https://oauth2.google%61pis.com/token",
+       }) {
+    SCOPED_TRACE(bad_uri);
+    AuthorizedUserCredentials credentials(make_info("my-tpc.net", bad_uri),
+                                          Options{},
+                                          client_factory.AsStdFunction());
+    EXPECT_THAT(
+        credentials.GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("token_uri"), HasSubstr("my-tpc.net"))));
+  }
 }
 
 TEST_F(AuthorizedUserCredentialsTest, UniverseDomainEmptyInfoError) {
