@@ -65,6 +65,7 @@ using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::MatcherCast;
 using ::testing::Not;
+using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::Property;
 using ::testing::Return;
@@ -158,6 +159,7 @@ MATCHER_P(RequestServiceAccountEmailIs, email, "has service account email") {
 void CheckInfoYieldsExpectedAssertion(ServiceAccountCredentialsInfo const& info,
                                       std::string const& assertion,
                                       std::time_t assertion_time) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const post_response = std::string{R"""({
       "token_type": "Type",
       "access_token": "access-token-value",
@@ -366,6 +368,7 @@ TEST(ServiceAccountCredentialsTest,
 
 /// @test Verify that ServiceAccountCredentials defaults to self-signed JWTs.
 TEST(ServiceAccountCredentialsTest, RefreshWithSelfSignedJWT) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   ScopedEnvironment disable_self_signed_jwt(
       "GOOGLE_CLOUD_CPP_EXPERIMENTAL_DISABLE_SELF_SIGNED_JWT", std::nullopt);
 
@@ -698,6 +701,7 @@ TEST(ServiceAccountCredentialsTest, SignBlobFailure) {
 }
 
 TEST(ServiceAccountCredentialsTest, UniverseDomainAccessorDefaultGDU) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto info = ParseServiceAccountCredentials(MakeTestContents(), "test");
   ASSERT_STATUS_OK(info);
   MockHttpClientFactory mock_http_client_factory;
@@ -709,6 +713,7 @@ TEST(ServiceAccountCredentialsTest, UniverseDomainAccessorDefaultGDU) {
 }
 
 TEST(ServiceAccountCredentialsTest, UniverseDomainAccessorCustom) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto info =
       ParseServiceAccountCredentials(MakeUniverseDomainTestContents(), "test");
   ASSERT_STATUS_OK(info);
@@ -1160,6 +1165,7 @@ TEST(ServiceAccountCredentialsTest,
 
 TEST(ServiceAccountCredentialsTest,
      ParseNonDefaultUniverseDomainWithoutTokenUriDoesNotDefaultToGdu) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   nlohmann::json contents = TestContents();
   contents.erase("token_uri");
   contents["universe_domain"] = kUniverseDomain;
@@ -1347,7 +1353,49 @@ TEST(ServiceAccountCredentialsTest, ParseP12FileSucceedsInGdu) {
     EXPECT_THAT(info->private_key_id, Eq(P12PrivateKeyIdMarker()));
     EXPECT_THAT(info->token_uri, Eq(GoogleOAuthRefreshEndpoint()));
     EXPECT_FALSE(info->enable_self_signed_jwt);
-    EXPECT_FALSE(info->universe_domain.has_value());
+    EXPECT_THAT(info->universe_domain,
+                Optional(Eq(GoogleDefaultUniverseDomain())));
+    EXPECT_TRUE(ServiceAccountUseOAuth(*info));
+
+    std::string const post_response = R"""({
+        "token_type": "Bearer",
+        "access_token": "p12-oauth-access-token",
+        "expires_in": 3600
+    })""";
+    auto token_client = [post_response]() {
+      using FormDataType = std::vector<std::pair<std::string, std::string>>;
+      auto mock = std::make_unique<MockRestClient>();
+      auto expected_request =
+          Property(&RestRequest::path, GoogleOAuthRefreshEndpoint());
+      auto expected_form_data = MatcherCast<FormDataType const&>(
+          Contains(Pair("grant_type", kGrantParamUnescaped)));
+      EXPECT_CALL(*mock, Post(_, expected_request, expected_form_data))
+          .WillOnce([post_response]() {
+            auto response = std::make_unique<MockRestResponse>();
+            EXPECT_CALL(*response, StatusCode)
+                .WillRepeatedly(Return(rest_internal::HttpStatusCode::kOk));
+            EXPECT_CALL(std::move(*response), ExtractPayload)
+                .WillOnce(
+                    Return(ByMove(MakeMockHttpPayloadSuccess(post_response))));
+            return std::unique_ptr<rest_internal::RestResponse>(
+                std::move(response));
+          });
+      return mock;
+    }();
+    MockHttpClientFactory mock_client_factory;
+    EXPECT_CALL(mock_client_factory, Call)
+        .WillOnce(Return(ByMove(std::move(token_client))));
+
+    ServiceAccountCredentials credentials(*info, Options{},
+                                          mock_client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.universe_domain(),
+                IsOkAndHolds(GoogleDefaultUniverseDomain()));
+    EXPECT_THAT(credentials.universe_domain(Options{}),
+                IsOkAndHolds(GoogleDefaultUniverseDomain()));
+    StatusOr<AccessToken> token =
+        credentials.GetToken(std::chrono::system_clock::now());
+    ASSERT_THAT(token, IsOk());
+    EXPECT_THAT(token->token, Eq("p12-oauth-access-token"));
   }
 
   {
@@ -1358,6 +1406,8 @@ TEST(ServiceAccountCredentialsTest, ParseP12FileSucceedsInGdu) {
         Options{}.set<internal::UniverseDomainOption>(kUniverseDomain));
     ASSERT_THAT(info, IsOk());
     EXPECT_THAT(info->client_email, Eq(kP12ServiceAccountId));
+    EXPECT_THAT(info->universe_domain,
+                Optional(Eq(GoogleDefaultUniverseDomain())));
   }
 }
 
@@ -1441,6 +1491,86 @@ TEST(ServiceAccountCredentialsTest,
       ParseServiceAccountP12File(bad_file.path, Options{});
   EXPECT_THAT(info, StatusIs(StatusCode::kInvalidArgument,
                              Not(HasSubstr("non-default universe domain"))));
+}
+
+TEST(ServiceAccountCredentialsTest,
+     UniverseDomainValidatesConfiguredOptionsAndEnv) {
+  nlohmann::json tpc_contents = TestContents();
+  tpc_contents["universe_domain"] = kUniverseDomain;
+  StatusOr<ServiceAccountCredentialsInfo> info =
+      ParseServiceAccountCredentials(tpc_contents.dump(), "test");
+  ASSERT_THAT(info, IsOk());
+
+  MockHttpClientFactory mock_client_factory;
+  EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+  // Case-insensitive match succeeds for both universe_domain() and GetToken().
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    ServiceAccountCredentials credentials(
+        *info, Options{}.set<internal::UniverseDomainOption>("TEST-DOMAIN.NET"),
+        mock_client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(kUniverseDomain));
+    EXPECT_THAT(
+        credentials.universe_domain(
+            Options{}.set<internal::UniverseDomainOption>("TEST-DOMAIN.NET")),
+        IsOkAndHolds(kUniverseDomain));
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()), IsOk());
+  }
+
+  // Mismatched credential UniverseDomainOption fails closed on both
+  // universe_domain() and self-signed JWT GetToken().
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    ServiceAccountCredentials credentials(
+        *info, Options{}.set<internal::UniverseDomainOption>("other-ud.net"),
+        mock_client_factory.AsStdFunction());
+    EXPECT_THAT(
+        credentials.universe_domain(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr(kUniverseDomain), HasSubstr("other-ud.net"))));
+    EXPECT_THAT(
+        credentials.GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr(kUniverseDomain), HasSubstr("other-ud.net"))));
+  }
+
+  // Mismatched call-time option and empty option fail closed.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    ServiceAccountCredentials credentials(*info, Options{},
+                                          mock_client_factory.AsStdFunction());
+    EXPECT_THAT(
+        credentials.universe_domain(
+            Options{}.set<internal::UniverseDomainOption>("other-ud.net")),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr(kUniverseDomain), HasSubstr("other-ud.net"))));
+    EXPECT_THAT(credentials.universe_domain(
+                    Options{}.set<internal::UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+  }
+
+  // GOOGLE_CLOUD_UNIVERSE_DOMAIN mismatch fails closed even on TPC JWT keys.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                "googleapis.com");
+    ServiceAccountCredentials credentials(*info, Options{},
+                                          mock_client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr(kUniverseDomain),
+                               HasSubstr("googleapis.com"))));
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr(kUniverseDomain),
+                               HasSubstr("googleapis.com"))));
+  }
 }
 
 }  // namespace

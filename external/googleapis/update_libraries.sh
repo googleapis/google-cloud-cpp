@@ -19,6 +19,7 @@ declare -A -r LIBRARIES=(
   ["accessapproval"]="@googleapis//google/cloud/accessapproval/v1:accessapproval_cc_grpc"
   ["agentidentity"]="@googleapis//google/cloud/agentidentity/v1:agentidentity_cc_grpc"
   ["agentregistry"]="@googleapis//google/cloud/agentregistry/v1:agentregistry_cc_grpc"
+  ["agentregistryendpoint"]="@googleapis//google/cloud/agentregistryendpoint/v1:agentregistryendpoint_cc_grpc"
   ["accesscontextmanager"]="$(
     printf ",%s" \
       "@googleapis//google/identity/accesscontextmanager/type:type_cc_grpc" \
@@ -91,7 +92,11 @@ declare -A -r LIBRARIES=(
   )"
   ["ces"]="@googleapis//google/cloud/ces/v1:ces_cc_grpc"
   ["channel"]="@googleapis//google/cloud/channel/v1:channel_cc_grpc"
-  ["chronicle"]="@googleapis//google/cloud/chronicle/v1:chronicle_cc_grpc"
+  ["chronicle"]="$(
+    printf ",%s" \
+      "@googleapis//backstory:backstory_cc_grpc" \
+      "@googleapis//google/cloud/chronicle/v1:chronicle_cc_grpc"
+  )"
   ["cloudbuild"]="$(
     printf ",%s" \
       "@googleapis//google/devtools/cloudbuild/v1:cloudbuild_cc_grpc" \
@@ -331,6 +336,7 @@ declare -A -r LIBRARIES=(
       "@googleapis//google/devtools/cloudtrace/v2:cloudtrace_cc_grpc"
   )"
   ["translate"]="@googleapis//google/cloud/translate/v3:translation_cc_grpc"
+  ["universalledger"]="@googleapis//google/cloud/universalledger/v1:universalledger_cc_grpc"
   ["vectorsearch"]="@googleapis//google/cloud/vectorsearch/v1:vectorsearch_cc_grpc"
   ["video"]="$(
     printf ",%s" \

@@ -327,6 +327,17 @@ class DataformConnection {
   virtual StatusOr<google::cloud::dataform::v1::Workspace> CreateWorkspace(
       google::cloud::dataform::v1::CreateWorkspaceRequest const& request);
 
+  virtual future<StatusOr<google::cloud::dataform::v1::Workspace>>
+  CreateWorkspaceLongRunning(
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> CreateWorkspaceLongRunning(
+      NoAwaitTag,
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request);
+
+  virtual future<StatusOr<google::cloud::dataform::v1::Workspace>>
+  CreateWorkspaceLongRunning(google::longrunning::Operation const& operation);
+
   virtual Status DeleteWorkspace(
       google::cloud::dataform::v1::DeleteWorkspaceRequest const& request);
 

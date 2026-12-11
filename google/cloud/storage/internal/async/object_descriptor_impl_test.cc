@@ -5191,6 +5191,71 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
   read1.first.set_value(true);
 }
 
+TEST(ObjectDescriptorImpl, OnFinishReleasesMutexBeforeNotifyingRanges) {
+  bool got_metadata = false;
+  bool is_open = true;
+  bool reentrant_ready = false;
+  std::optional<storage::AsyncReaderConnection::ReadResponse> reentrant_read;
+  std::optional<storage::AsyncReaderConnection::ReadResponse> observed;
+
+  auto mock = std::make_unique<MockStream>();
+  promise<std::optional<Response>> read_promise;
+  promise<Status> finish_promise;
+  EXPECT_CALL(*mock, Write).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*mock, Read).WillOnce([&] { return read_promise.get_future(); });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return finish_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(mock)), options);
+
+  tested->Start(MakeMetadataUpdateResponse(0));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 43});
+  future<void> read_done = reader->Read().then(
+      [&](future<storage::AsyncReaderConnection::ReadResponse> f) {
+        // Re-entering ObjectDescriptorImpl (acquiring `mu_`) inside the
+        // ReadRange completion callback hangs (self-deadlocks) if OnFinish()
+        // still holds `mu_`, and a re-entrant Read() would attach to the dead
+        // stream if it were not already detached from `stream_manager_`.
+        got_metadata = tested->metadata().has_value();
+        is_open = tested->IsOpen();
+        std::unique_ptr<storage::AsyncReaderConnection> reentrant_reader =
+            tested->Read({0, 43});
+        future<storage::AsyncReaderConnection::ReadResponse> reentrant_future =
+            reentrant_reader->Read();
+        reentrant_ready = reentrant_future.is_ready();
+        if (reentrant_ready) {
+          reentrant_read = reentrant_future.get();
+        }
+        observed = f.get();
+      });
+
+  read_promise.set_value(std::nullopt);
+  finish_promise.set_value(PermanentError());
+
+  read_done.get();
+  EXPECT_TRUE(got_metadata);
+  EXPECT_FALSE(is_open);
+  EXPECT_TRUE(reentrant_ready);
+  EXPECT_THAT(
+      reentrant_read,
+      Optional(VariantWith<Status>(StatusIs(StatusCode::kFailedPrecondition))));
+  EXPECT_THAT(observed,
+              Optional(VariantWith<Status>(StatusIs(PermanentError().code()))));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

@@ -15,7 +15,6 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_MULTI_STREAM_MANAGER_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_MULTI_STREAM_MANAGER_H
 
-#include "google/cloud/status.h"
 #include "google/cloud/version.h"
 #include <cstdint>
 #include <functional>
@@ -131,12 +130,12 @@ class MultiStreamManager {
     }
   }
 
-  void RemoveStreamAndNotifyRanges(StreamIterator it, Status const& status) {
-    auto ranges = std::move(it->active_ranges);
+  std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
+  RemoveStreamAndExtractRanges(StreamIterator it) {
+    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> ranges =
+        std::move(it->active_ranges);
     streams_.erase(it);
-    for (auto const& kv : ranges) {
-      kv.second->OnFinish(status);
-    }
+    return ranges;
   }
 
   void MoveActiveRanges(StreamIterator from, StreamIterator to) {

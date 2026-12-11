@@ -37,7 +37,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-SHOWCASE_VERSION="${SHOWCASE_VERSION:-main}"
+SHOWCASE_VERSION="${SHOWCASE_VERSION:-v0.46.0}"
 SHOWCASE_DIR="ci/showcase/googleapis/gapic-showcase"
 if [[ ! -f "${SHOWCASE_DIR}/go.mod" ]]; then
   io::log_h2 "Downloading googleapis/gapic-showcase (${SHOWCASE_VERSION}) tarball into ${SHOWCASE_DIR}"

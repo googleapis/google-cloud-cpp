@@ -48,6 +48,18 @@ class SqlSslCertsServiceConnectionIdempotencyPolicy {
 
   virtual google::cloud::Idempotency List(
       google::cloud::sql::v1::SqlSslCertsListRequest const& request);
+
+  virtual google::cloud::Idempotency UpdateCustomerManagedCertificate(
+      google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+          request);
+
+  virtual google::cloud::Idempotency DeleteCustomerManagedCertificate(
+      google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ListCustomerManagedCertificates(
+      google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+          request);
 };
 
 std::unique_ptr<SqlSslCertsServiceConnectionIdempotencyPolicy>
