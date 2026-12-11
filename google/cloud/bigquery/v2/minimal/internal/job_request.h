@@ -723,19 +723,31 @@ void to_json(nlohmann::json& j, GetQueryResultsRequest const& q);
 void from_json(nlohmann::json const& j, GetQueryResultsRequest& q);
 
 // Builds RestRequest from GetJobRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(GetJobRequest const& r);
 // Builds RestRequest from ListJobsRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(ListJobsRequest const& r);
 // Builds RestRequest from InsertJobRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     InsertJobRequest const& r);
 // Builds RestRequest from CancelJobRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     CancelJobRequest const& r);
 // Builds RestRequest from PostQueryRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     PostQueryRequest const& r);
 // Builds RestRequest from GetQueryResultsRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     GetQueryResultsRequest const& r);
 
