@@ -34,7 +34,6 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -91,9 +90,9 @@ std::string_view UrlAuthority(std::string_view endpoint) {
 // Returns true if `target` is a `host` or a `host:port` whose host is
 // `googleapis.com` or a subdomain of it. Nothing else matches: not a gRPC URI
 // such as "dns:///host", where the text before the first ':' is the scheme,
-// and not a value with user info or with a path.
+// and not a value with user info, a path, a query, or a fragment.
 bool IsGoogleapisHost(std::string_view target) {
-  if (absl::StrContains(target, '@')) return false;
+  if (target.find_first_of("@/?#") != std::string_view::npos) return false;
   std::string_view::size_type const colon = target.find(':');
   if (colon != std::string_view::npos) {
     std::string_view const port = target.substr(colon + 1);
@@ -191,19 +190,13 @@ CreateStorageStub(google::cloud::CompletionQueue cq, Options const& options) {
 }
 
 Options MakeStorageIamCredentialsOptions(Options options) {
-  std::optional<std::string> iam_endpoint;
   if (options.has<storage::IamEndpointOption>()) {
-    iam_endpoint =
+    std::string endpoint =
         NormalizeIamGrpcEndpoint(options.get<storage::IamEndpointOption>());
+    return options.set<EndpointOption>(std::move(endpoint));
   }
-  // Always start from the common IAM options: they drop the settings that only
-  // apply to the Cloud Storage endpoint.
-  options = google::cloud::internal::MakeMinimalIamCredentialsOptions(
+  return google::cloud::internal::MakeMinimalIamCredentialsOptions(
       std::move(options));
-  if (iam_endpoint.has_value()) {
-    options.set<EndpointOption>(*std::move(iam_endpoint));
-  }
-  return options;
 }
 
 std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub>

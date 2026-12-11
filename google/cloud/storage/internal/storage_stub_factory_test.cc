@@ -455,18 +455,27 @@ INSTANTIATE_TEST_SUITE_P(
                             "notgoogleapis.com"},
         IamEndpointTestCase{"https://googleapis.com.example.com/v1",
                             "googleapis.com.example.com"},
-        // A gRPC URI, a value with a path but no scheme, and a URL with user
-        // info are used as written.
+        // A gRPC URI, a value with a non-numeric port, a schemeless value with
+        // a path, query, or fragment, and a URL with user info are used as
+        // written.
         IamEndpointTestCase{"dns:///private.googleapis.com",
                             "dns:///private.googleapis.com"},
         IamEndpointTestCase{"dns:///private.googleapis.com:443",
                             "dns:///private.googleapis.com:443"},
         IamEndpointTestCase{"dns:private.googleapis.com:443",
                             "dns:private.googleapis.com:443"},
+        IamEndpointTestCase{"private.googleapis.com:notaport",
+                            "private.googleapis.com:notaport"},
         IamEndpointTestCase{"private.googleapis.com/v1",
                             "private.googleapis.com/v1"},
         IamEndpointTestCase{"private.googleapis.com:443/v1",
                             "private.googleapis.com:443/v1"},
+        IamEndpointTestCase{"iam.example.com/x.googleapis.com",
+                            "iam.example.com/x.googleapis.com"},
+        IamEndpointTestCase{"iam.example.com?h=.googleapis.com",
+                            "iam.example.com?h=.googleapis.com"},
+        IamEndpointTestCase{"iam.example.com#.googleapis.com",
+                            "iam.example.com#.googleapis.com"},
         IamEndpointTestCase{"https://user@private.googleapis.com/v1",
                             "user@private.googleapis.com"},
         IamEndpointTestCase{"https://googleapis.com:pw@other.example/v1",
