@@ -59,6 +59,9 @@ class DefaultCompletionQueueImpl final
   /// Enqueue a new asynchronous function.
   void RunAsync(std::unique_ptr<RunAsyncBase> function) override;
 
+  /// Run @p function exactly once, even if the queue is shut down.
+  void RunAsyncOrInline(std::unique_ptr<RunAsyncBase> function) override;
+
   /// Atomically add a new operation to the completion queue and start it.
   void StartOperation(std::shared_ptr<AsyncGrpcOperation> op,
                       absl::FunctionRef<void(void*)> start) override;
