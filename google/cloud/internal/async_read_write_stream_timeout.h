@@ -22,6 +22,7 @@
 #include "google/cloud/version.h"
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -73,6 +74,15 @@ class AsyncStreamingReadWriteRpcTimeout
 
   ~AsyncStreamingReadWriteRpcTimeout() override { state_->CancelWatchdogs(); }
 
+  AsyncStreamingReadWriteRpcTimeout(AsyncStreamingReadWriteRpcTimeout const&) =
+      delete;
+  AsyncStreamingReadWriteRpcTimeout& operator=(
+      AsyncStreamingReadWriteRpcTimeout const&) = delete;
+  AsyncStreamingReadWriteRpcTimeout(AsyncStreamingReadWriteRpcTimeout&&) =
+      delete;
+  AsyncStreamingReadWriteRpcTimeout& operator=(
+      AsyncStreamingReadWriteRpcTimeout&&) = delete;
+
   void Cancel() override { state_->Cancel(); }
 
   future<bool> Start() override { return state_->Start(); }
@@ -118,14 +128,16 @@ class AsyncStreamingReadWriteRpcTimeout
       future<bool> expired;
     };
 
+    using ActiveTimer = std::pair<std::uint64_t, future<void>>;
+
     void CancelWatchdogs() {
-      std::vector<std::pair<std::uint64_t, future<void>>> to_cancel;
+      std::vector<ActiveTimer> to_cancel;
       {
         std::lock_guard<std::mutex> lk(mu);
         cancelled = true;
         to_cancel.swap(active_timers);
       }
-      for (auto& entry : to_cancel) {
+      for (ActiveTimer& entry : to_cancel) {
         if (entry.second.valid()) entry.second.cancel();
       }
     }
@@ -136,9 +148,12 @@ class AsyncStreamingReadWriteRpcTimeout
       {
         std::lock_guard<std::mutex> lk(mu);
         for (auto it = active_timers.begin(); it != active_timers.end(); ++it) {
-          if (it->first == id) {
-            timer = std::move(it->second);
-            *it = std::move(active_timers.back());
+          ActiveTimer& entry = *it;
+          if (entry.first == id) {
+            timer = std::move(entry.second);
+            if (it != std::prev(active_timers.end())) {
+              entry = std::move(active_timers.back());
+            }
             active_timers.pop_back();
             break;
           }
@@ -148,6 +163,10 @@ class AsyncStreamingReadWriteRpcTimeout
     }
 
     void Cancel() {
+      // Pin `State` so an inline timer cancellation that completes a caller's
+      // continuation and destroys the owning decorator cannot free `this`
+      // before `child->Cancel()` runs.
+      std::shared_ptr<State> self = this->shared_from_this();
       CancelWatchdogs();
       child->Cancel();
     }
@@ -235,7 +254,7 @@ class AsyncStreamingReadWriteRpcTimeout
         }
       }
       if (timer.valid()) timer.cancel();
-      return {id, std::move(expired)};
+      return {0, std::move(expired)};
     }
 
     bool OnTimer(bool expired) {
@@ -251,7 +270,7 @@ class AsyncStreamingReadWriteRpcTimeout
     std::mutex mu;
     bool cancelled = false;
     std::uint64_t next_watchdog_id = 0;
-    std::vector<std::pair<std::uint64_t, future<void>>> active_timers;
+    std::vector<ActiveTimer> active_timers;
   };
   std::shared_ptr<State> state_;
 };

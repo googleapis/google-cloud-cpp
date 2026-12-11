@@ -705,6 +705,87 @@ TEST(AsyncStreamingReadWriteRpcTimeout, OperationsAfterCancelDoNotArmTimers) {
   EXPECT_FALSE(uut.WritesDone().get());
 }
 
+TEST(AsyncStreamingReadWriteRpcTimeout, CancelHandlesReentrantDestruction) {
+  auto mock = std::make_unique<MockStream>();
+  promise<std::optional<std::string>> read_promise;
+  EXPECT_CALL(*mock, Read).WillOnce([&read_promise] {
+    return read_promise.get_future();
+  });
+
+  bool uut_destroyed = false;
+  bool child_cancelled_after_destruction = false;
+  EXPECT_CALL(*mock, Cancel)
+      .WillOnce([&uut_destroyed, &child_cancelled_after_destruction] {
+        child_cancelled_after_destruction = uut_destroyed;
+      });
+
+  using TimerPromise = promise<StatusOr<std::chrono::system_clock::time_point>>;
+  std::optional<TimerPromise> timer_promise;
+  timer_promise.emplace([&read_promise, &timer_promise] {
+    // Child op completes while CancelWatchdogs() is cancelling the timer;
+    // Read()'s continuation attaches to `wd.expired` and releases `self`.
+    read_promise.set_value(std::nullopt);
+    // Completing the timer inline then invokes the caller's continuation, which
+    // destroys `uut` before CancelWatchdogs() returns.
+    timer_promise->set_value(CancelledTimer());
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kReadTimeout)))
+      .WillOnce([&timer_promise](std::chrono::nanoseconds) {
+        return timer_promise->get_future();
+      });
+
+  CompletionQueue cq(mock_cq);
+  auto uut = std::make_unique<TestedStream>(cq, kStartTimeout, kReadTimeout,
+                                            kWriteTimeout, std::move(mock));
+
+  future<std::optional<std::string>> read_future = uut->Read().then(
+      [&uut, &uut_destroyed](future<std::optional<std::string>> f) {
+        uut.reset();
+        uut_destroyed = true;
+        return f.get();
+      });
+
+  uut->Cancel();
+  EXPECT_TRUE(uut_destroyed);
+  EXPECT_TRUE(child_cancelled_after_destruction);
+  EXPECT_EQ(read_future.get(), std::nullopt);
+}
+
+TEST(AsyncStreamingReadWriteRpcTimeout, NonPositiveTimeoutsDoNotArmTimers) {
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Start).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*mock, StartWithCorkedInitialMetadata).WillOnce([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([] {
+    return make_ready_future(std::make_optional(std::string("ok")));
+  });
+  EXPECT_CALL(*mock, Write(42, _)).WillOnce([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*mock, WritesDone).WillOnce([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).Times(0);
+
+  CompletionQueue cq(mock_cq);
+  TestedStream uut(cq, std::chrono::milliseconds(0),
+                   std::chrono::milliseconds(-1), std::chrono::milliseconds(0),
+                   std::move(mock));
+
+  EXPECT_TRUE(uut.Start().get());
+  EXPECT_TRUE(uut.StartWithCorkedInitialMetadata().get());
+  EXPECT_THAT(uut.Read().get(), Optional(std::string("ok")));
+  EXPECT_TRUE(uut.Write(42, grpc::WriteOptions{}).get());
+  EXPECT_TRUE(uut.WritesDone().get());
+}
+
 TEST(AsyncStreamingReadWriteRpcTimeout,
      ConcurrentCancelAndCompletionIsThreadSafe) {
   struct ThreadSafeTimer {
@@ -715,6 +796,11 @@ TEST(AsyncStreamingReadWriteRpcTimeout,
     future<StatusOr<std::chrono::system_clock::time_point>> Create() {
       p.emplace([this] { Complete(); });
       return p->get_future();
+    }
+
+    bool IsCompleted() {
+      std::lock_guard<std::mutex> lk(mu);
+      return completed;
     }
 
     void Complete() {
@@ -772,8 +858,10 @@ TEST(AsyncStreamingReadWriteRpcTimeout,
     cancel_thread.join();
     complete_thread.join();
 
-    read_timer.Complete();
-    write_timer.Complete();
+    EXPECT_TRUE(read_timer.IsCompleted());
+    EXPECT_TRUE(write_timer.IsCompleted());
+    if (!read_timer.IsCompleted()) read_timer.Complete();
+    if (!write_timer.IsCompleted()) write_timer.Complete();
     EXPECT_EQ(read_future.get(), std::nullopt);
     EXPECT_FALSE(write_future.get());
   }
