@@ -16,17 +16,18 @@
 #include "google/cloud/bigtable/internal/sessions/logging_helper.h"
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/internal/async_read_write_stream_impl.h"
+#include "google/cloud/internal/base64_transforms.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/url_encode.h"
 #include "google/cloud/options.h"
 #include "google/cloud/status.h"
-#include "absl/strings/escaping.h"
-#include "absl/strings/match.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/str_cat.h"
 #include "google/bigtable/v2/bigtable.grpc.pb.h"
 #include <google/protobuf/unknown_field_set.h>
 #include <atomic>
-#include <cstdint>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -71,6 +72,10 @@ void PopulateCloseSessionRequest(
 
 bool IsKnownSessionResponseFrame(
     google::bigtable::v2::SessionResponse const& response) {
+  // Forward-compatibility tag for `SessionResponse.peer_load_info`
+  // (`PeerLoadInfo`), treated as stream activity before field 8 is present in
+  // the generated proto definition.
+  constexpr int kPeerLoadInfoFieldNumber = 8;
   if (response.payload_case() !=
       google::bigtable::v2::SessionResponse::PAYLOAD_NOT_SET) {
     return true;
@@ -81,19 +86,30 @@ bool IsKnownSessionResponseFrame(
   google::protobuf::UnknownFieldSet const& unknown_fields =
       reflection->GetUnknownFields(response);
   for (int i = 0; i < unknown_fields.field_count(); ++i) {
-    if (unknown_fields.field(i).number() == 8) return true;
+    if (unknown_fields.field(i).number() == kPeerLoadInfoFieldNumber) {
+      return true;
+    }
   }
   return false;
 }
 
+std::multimap<std::string, std::string> ExtractServerInitialMetadata(
+    grpc::ClientContext const& context) {
+  std::multimap<std::string, std::string> metadata;
+  std::multimap<std::string, std::string>::iterator hint = metadata.end();
+  for (auto const& kv : context.GetServerInitialMetadata()) {
+    std::string key(kv.first.data(), kv.first.size());
+    std::string value(kv.second.data(), kv.second.size());
+    hint = std::next(
+        metadata.emplace_hint(hint, std::move(key), std::move(value)));
+  }
+  return metadata;
+}
+
 google::bigtable::v2::FeatureFlags ResolveFeatureFlags(
-    SessionStream::OpenConfig const& open_config,
-    std::optional<google::bigtable::v2::FeatureFlags> const& fallback_flags) {
+    SessionStream::OpenConfig const& open_config) {
   if (open_config.feature_flags.has_value()) {
     return *open_config.feature_flags;
-  }
-  if (fallback_flags.has_value()) {
-    return *fallback_flags;
   }
   google::bigtable::v2::FeatureFlags flags;
   flags.set_sessions_compatible(true);
@@ -151,20 +167,21 @@ void AttachOpenMetadata(
         refresh_config,
     google::bigtable::v2::FeatureFlags const& feature_flags,
     std::string_view table_name, std::string_view app_profile_id,
-    google::bigtable::v2::OpenTableRequest::Permission permission,
-    SessionStream::MetadataHook const& metadata_hook) {
-  context.AddMetadata(
-      "bigtable-features",
-      absl::WebSafeBase64Escape(feature_flags.SerializeAsString()));
+    google::bigtable::v2::OpenTableRequest::Permission permission) {
+  context.AddMetadata("bigtable-features",
+                      google::cloud::internal::UrlsafeBase64EncodeWithPadding(
+                          feature_flags.SerializeAsString()));
 
   bool has_request_params_override = false;
   if (refresh_config.has_value()) {
     for (google::bigtable::v2::SessionRefreshConfig::Metadata const& meta :
          refresh_config->metadata()) {
-      if (absl::EqualsIgnoreCase(meta.key(), "x-goog-request-params")) {
+      if (meta.key().empty()) continue;
+      std::string key = absl::AsciiStrToLower(meta.key());
+      if (key == "x-goog-request-params") {
         has_request_params_override = true;
       }
-      context.AddMetadata(meta.key(), meta.value());
+      context.AddMetadata(key, meta.value());
     }
   }
 
@@ -172,10 +189,6 @@ void AttachOpenMetadata(
     context.AddMetadata("x-goog-request-params",
                         BuildRequestParamsHeader(open_config, table_name,
                                                  app_profile_id, permission));
-  }
-
-  if (metadata_hook != nullptr) {
-    metadata_hook(context);
   }
 }
 
@@ -241,7 +254,7 @@ google::bigtable::v2::OpenSessionRequest BuildOpenSessionRequest(
 }
 
 SessionStream::StreamFactory MakeRawStubStreamFactory(
-    google::bigtable::v2::Bigtable::Stub* stub,
+    google::bigtable::v2::Bigtable::StubInterface* stub,
     SessionStream::OpenConfig const& open_config) {
   if (stub == nullptr) return nullptr;
   bool const is_av = open_config.authorized_view_permission.has_value();
@@ -249,7 +262,7 @@ SessionStream::StreamFactory MakeRawStubStreamFactory(
   return [stub, is_av, is_mv](google::cloud::CompletionQueue const& cq,
                               std::shared_ptr<grpc::ClientContext> context) {
     google::cloud::internal::ImmutableOptions opts =
-        google::cloud::internal::MakeImmutableOptions(Options{});
+        google::cloud::internal::SaveCurrentOptions();
     return google::cloud::internal::MakeStreamingReadWriteRpc<
         google::bigtable::v2::SessionRequest,
         google::bigtable::v2::SessionResponse>(
@@ -272,15 +285,20 @@ SessionStream::StreamFactory MakeRawStubStreamFactory(
 SessionStream::SessionStream()
     : context_(std::make_shared<grpc::ClientContext>()) {}
 
-SessionStream::SessionStream(StreamFactory stream_factory,
-                             google::bigtable::v2::Bigtable::Stub* stub_tag,
-                             std::weak_ptr<SessionStreamListener> listener,
-                             google::cloud::CompletionQueue cq)
+SessionStream::SessionStream(
+    StreamFactory stream_factory,
+    google::bigtable::v2::Bigtable::StubInterface* stub_tag,
+    std::weak_ptr<SessionStreamListener> listener,
+    google::cloud::CompletionQueue cq)
     : context_(std::make_shared<grpc::ClientContext>()),
       stream_factory_(std::move(stream_factory)),
       stub_(stub_tag),
       listener_(std::move(listener)),
       cq_(std::move(cq)) {}
+
+bool SessionStream::IsClosingOrClosedLocked() const {
+  return is_closed_ || cancel_requested_ || stream_eof_ || terminated_;
+}
 
 std::shared_ptr<SessionStream> SessionStream::Create(
     StreamFactory stream_factory, std::weak_ptr<SessionStreamListener> listener,
@@ -294,7 +312,7 @@ std::shared_ptr<SessionStream> SessionStream::Create(
     google::cloud::CompletionQueue cq,
     std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config,
     MetadataHook metadata_hook, OpenConfig open_config,
-    google::bigtable::v2::Bigtable::Stub* stub_tag) {
+    google::bigtable::v2::Bigtable::StubInterface* stub_tag) {
   std::shared_ptr<SessionStream> stream(new SessionStream(
       std::move(stream_factory), stub_tag, std::move(listener), std::move(cq)));
   stream->refresh_config_ = std::move(refresh_config);
@@ -304,7 +322,7 @@ std::shared_ptr<SessionStream> SessionStream::Create(
 }
 
 std::shared_ptr<SessionStream> SessionStream::Create(
-    google::bigtable::v2::Bigtable::Stub* stub,
+    google::bigtable::v2::Bigtable::StubInterface* stub,
     std::weak_ptr<SessionStreamListener> listener,
     google::cloud::CompletionQueue cq) {
   return Create(stub, std::move(listener), std::move(cq), std::nullopt, nullptr,
@@ -312,7 +330,7 @@ std::shared_ptr<SessionStream> SessionStream::Create(
 }
 
 std::shared_ptr<SessionStream> SessionStream::Create(
-    google::bigtable::v2::Bigtable::Stub* stub,
+    google::bigtable::v2::Bigtable::StubInterface* stub,
     std::weak_ptr<SessionStreamListener> listener,
     google::cloud::CompletionQueue cq,
     std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config) {
@@ -321,7 +339,7 @@ std::shared_ptr<SessionStream> SessionStream::Create(
 }
 
 std::shared_ptr<SessionStream> SessionStream::Create(
-    google::bigtable::v2::Bigtable::Stub* stub,
+    google::bigtable::v2::Bigtable::StubInterface* stub,
     std::weak_ptr<SessionStreamListener> listener,
     google::cloud::CompletionQueue cq,
     std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config,
@@ -332,101 +350,142 @@ std::shared_ptr<SessionStream> SessionStream::Create(
 }
 
 std::shared_ptr<SessionStream> SessionStream::Create(
-    google::bigtable::v2::Bigtable::Stub* stub,
+    google::bigtable::v2::Bigtable::StubInterface* stub,
     std::weak_ptr<SessionStreamListener> listener,
     google::cloud::CompletionQueue cq,
     std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config,
     MetadataHook metadata_hook, OpenConfig open_config) {
-  StreamFactory factory = MakeRawStubStreamFactory(stub, open_config);
-  return Create(std::move(factory), std::move(listener), std::move(cq),
+  // Defer building the raw-stub StreamFactory until StartOpen() so updates via
+  // set_open_config() or set_feature_flags() determine the RPC method and
+  // headers consistently.
+  return Create(nullptr, std::move(listener), std::move(cq),
                 std::move(refresh_config), std::move(metadata_hook),
                 std::move(open_config), stub);
-}
-
-std::shared_ptr<SessionStream> SessionStream::Create(
-    google::bigtable::v2::Bigtable::Stub* stub,
-    std::weak_ptr<SessionStreamListener> listener,
-    google::cloud::CompletionQueue cq,
-    std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config,
-    MetadataHook metadata_hook,
-    std::optional<google::bigtable::v2::FeatureFlags> feature_flags) {
-  OpenConfig cfg;
-  cfg.feature_flags = std::move(feature_flags);
-  return Create(stub, std::move(listener), std::move(cq),
-                std::move(refresh_config), std::move(metadata_hook),
-                std::move(cfg));
 }
 
 void SessionStream::StartOpen(
     std::string_view table_name, std::string_view app_profile_id,
     google::bigtable::v2::OpenTableRequest::Permission permission) {
-  std::unique_lock<std::mutex> l(grpc_mutex_);
-  if (is_closed_ || cancel_requested_ || terminated_ || started_) {
-    bool const notify_closed = !started_;
-    if (notify_closed) {
-      terminated_ = true;
-      cq_.reset();
-    }
-    l.unlock();
-    if (notify_closed) {
-      if (std::shared_ptr<SessionStreamListener> listener = listener_.lock()) {
-        listener->OnClosed(google::cloud::internal::CancelledError(
-            "SessionStream closed before open"));
+  std::shared_ptr<grpc::ClientContext> context;
+  OpenConfig open_config;
+  std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config;
+  std::string pre_serialized_open_payload;
+  MetadataHook metadata_hook;
+  StreamFactory factory;
+  google::bigtable::v2::Bigtable::StubInterface* stub = nullptr;
+  std::optional<google::cloud::CompletionQueue> cq;
+  google::bigtable::v2::FeatureFlags feature_flags;
+  {
+    std::unique_lock<std::mutex> l(grpc_mutex_);
+    if (is_closed_ || cancel_requested_ || terminated_ || started_) {
+      bool const notify_closed = !started_ && !terminated_;
+      std::optional<google::cloud::CompletionQueue> cq_to_release;
+      if (notify_closed) {
+        terminated_ = true;
+        cq_to_release = std::move(cq_);
+        cq_.reset();
       }
+      l.unlock();
+      cq_to_release.reset();
+      if (notify_closed) {
+        if (std::shared_ptr<SessionStreamListener> listener =
+                listener_.lock()) {
+          listener->OnClosed(google::cloud::internal::CancelledError(
+              "SessionStream closed before open", GCP_ERROR_INFO()));
+        }
+      }
+      return;
     }
-    return;
+    started_ = true;
+    context = context_;
+    open_config = open_config_;
+    refresh_config = refresh_config_;
+    pre_serialized_open_payload = pre_serialized_open_payload_;
+    metadata_hook = metadata_hook_;
+    factory = stream_factory_;
+    stub = stub_;
+    cq = cq_;
+    feature_flags = ResolveFeatureFlags(open_config);
+    AttachOpenMetadata(*context, open_config, refresh_config, feature_flags,
+                       table_name, app_profile_id, permission);
   }
-  started_ = true;
 
-  google::bigtable::v2::FeatureFlags const feature_flags =
-      ResolveFeatureFlags(open_config_, feature_flags_);
-  AttachOpenMetadata(*context_, open_config_, refresh_config_, feature_flags,
-                     table_name, app_profile_id, permission, metadata_hook_);
+  if (metadata_hook != nullptr) {
+    metadata_hook(*context);
+  }
 
   google::bigtable::v2::OpenSessionRequest open_request =
-      BuildOpenSessionRequest(open_config_, refresh_config_, feature_flags,
-                              pre_serialized_open_payload_, table_name,
+      BuildOpenSessionRequest(open_config, refresh_config, feature_flags,
+                              pre_serialized_open_payload, table_name,
                               app_profile_id, permission);
 
-  current_write_request_.Clear();
-  *current_write_request_.mutable_open_session() = std::move(open_request);
-  open_write_in_flight_ = true;
-  write_in_flight_.store(true, std::memory_order_release);
-
-  if (stream_factory_ == nullptr && stub_ != nullptr) {
-    stream_factory_ = MakeRawStubStreamFactory(stub_, open_config_);
-  }
-  if (stream_factory_ == nullptr || !cq_.has_value()) {
-    terminated_ = true;
-    open_write_in_flight_ = false;
-    write_in_flight_.store(false, std::memory_order_release);
-    cq_.reset();
-    l.unlock();
-    if (std::shared_ptr<SessionStreamListener> listener = listener_.lock()) {
-      listener->OnClosed(google::cloud::internal::UnavailableError(
-          "SessionStream has no stream factory"));
+  auto fail_before_start = [&](google::cloud::Status status) {
+    std::optional<google::cloud::CompletionQueue> cq_to_release;
+    {
+      std::lock_guard<std::mutex> l(grpc_mutex_);
+      terminated_ = true;
+      pending_open_request_.Clear();
+      cq_to_release = std::move(cq_);
+      cq_.reset();
     }
+    cq.reset();
+    cq_to_release.reset();
+    if (std::shared_ptr<SessionStreamListener> listener = listener_.lock()) {
+      listener->OnClosed(std::move(status));
+    }
+  };
+
+  bool closed_before_factory = false;
+  {
+    std::lock_guard<std::mutex> l(grpc_mutex_);
+    closed_before_factory = is_closed_ || cancel_requested_ || terminated_;
+  }
+  if (closed_before_factory) {
+    fail_before_start(google::cloud::internal::CancelledError(
+        "SessionStream closed before open", GCP_ERROR_INFO()));
     return;
   }
 
-  rpc_ = stream_factory_(*cq_, context_);
-  if (rpc_ == nullptr) {
-    terminated_ = true;
-    open_write_in_flight_ = false;
-    write_in_flight_.store(false, std::memory_order_release);
-    cq_.reset();
-    l.unlock();
-    if (std::shared_ptr<SessionStreamListener> listener = listener_.lock()) {
-      listener->OnClosed(google::cloud::internal::UnavailableError(
-          "Failed to create session stream"));
-    }
+  if (factory == nullptr && stub != nullptr) {
+    factory = MakeRawStubStreamFactory(stub, open_config);
+  }
+  if (factory == nullptr || !cq.has_value()) {
+    fail_before_start(google::cloud::internal::UnavailableError(
+        "SessionStream has no stream factory", GCP_ERROR_INFO()));
     return;
   }
 
-  self_ = shared_from_this();
-  start_pending_ = true;
-  std::shared_ptr<SessionStream> self = self_;
-  l.unlock();
+  std::unique_ptr<AsyncBidiStream> rpc = factory(*cq, context);
+  if (rpc == nullptr) {
+    fail_before_start(google::cloud::internal::UnavailableError(
+        "Failed to create session stream", GCP_ERROR_INFO()));
+    return;
+  }
+
+  std::shared_ptr<SessionStream> self;
+  bool closed_during_factory = false;
+  {
+    std::lock_guard<std::mutex> l(grpc_mutex_);
+    if (is_closed_ || cancel_requested_ || terminated_) {
+      closed_during_factory = true;
+    } else {
+      rpc_ = std::move(rpc);
+      pending_open_request_.Clear();
+      *pending_open_request_.mutable_open_session() = std::move(open_request);
+      open_write_in_flight_ = true;
+      write_in_flight_.store(true, std::memory_order_release);
+      self_ = shared_from_this();
+      start_pending_ = true;
+      self = self_;
+    }
+  }
+  if (closed_during_factory) {
+    context->TryCancel();
+    rpc->Cancel();
+    fail_before_start(google::cloud::internal::CancelledError(
+        "SessionStream closed before open", GCP_ERROR_INFO()));
+    return;
+  }
 
   rpc_->Start().then(
       [self = std::move(self)](future<bool> f) { self->OnStartDone(f.get()); });
@@ -442,12 +501,14 @@ void SessionStream::OnStartDone(bool ok) {
     if (!ok || cancel_requested_ || is_closed_ || stream_eof_) {
       stream_eof_ = true;
       open_write_in_flight_ = false;
+      pending_open_request_.Clear();
       write_in_flight_.store(false, std::memory_order_release);
       pending_open_response_.reset();
       pending_close_reason_.reset();
-      should_cancel = cancel_requested_ || is_closed_;
+      should_cancel = ok && (cancel_requested_ || is_closed_);
     } else {
-      open_req = current_write_request_;
+      open_req = std::move(pending_open_request_);
+      pending_open_request_.Clear();
       write_pending_ = true;
       read_pending_ = true;
       self = shared_from_this();
@@ -475,29 +536,26 @@ void SessionStream::OnStartDone(bool ok) {
 google::cloud::Status SessionStream::Write(
     google::bigtable::v2::SessionRequest request) {
   std::shared_ptr<SessionStream> self;
-  google::bigtable::v2::SessionRequest write_req;
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);
     if (is_closed_ || stream_eof_ || terminated_) {
       return google::cloud::internal::UnavailableError(
-          "SessionStream is closed");
+          "SessionStream is closed", GCP_ERROR_INFO());
     }
     if (write_in_flight_.exchange(true, std::memory_order_acq_rel)) {
       return google::cloud::internal::UnavailableError(
-          "A write is already in flight on this stream");
+          "A write is already in flight on this stream", GCP_ERROR_INFO());
     }
     if (rpc_ == nullptr || start_pending_) {
       write_in_flight_.store(false, std::memory_order_release);
       return google::cloud::internal::UnavailableError(
-          "SessionStream is not started");
+          "SessionStream is not started", GCP_ERROR_INFO());
     }
-    current_write_request_ = std::move(request);
-    write_req = current_write_request_;
     write_pending_ = true;
     self = shared_from_this();
   }
 
-  rpc_->Write(write_req, grpc::WriteOptions{})
+  rpc_->Write(request, grpc::WriteOptions{})
       .then([self = std::move(self)](future<bool> f) {
         self->OnWriteDone(f.get());
       });
@@ -528,12 +586,8 @@ void SessionStream::Close(
       pending_open_response_.reset();
       cancel_unstarted = true;
     } else if (!write_in_flight_.exchange(true, std::memory_order_acq_rel)) {
-      closing_write_sent_ = true;
       write_pending_ = true;
-      current_write_request_.Clear();
-      PopulateCloseSessionRequest(
-          current_write_request_.mutable_close_session(), reason);
-      close_req = current_write_request_;
+      PopulateCloseSessionRequest(close_req.mutable_close_session(), reason);
       self = shared_from_this();
     } else {
       pending_close_reason_ = reason;
@@ -593,49 +647,59 @@ void SessionStream::StartNextRead() {
 void SessionStream::OnReadDone(
     std::optional<google::bigtable::v2::SessionResponse> resp) {
   if (!resp.has_value()) {
-    bool need_cancel_write = false;
     {
       std::lock_guard<std::mutex> l(grpc_mutex_);
       read_pending_ = false;
       stream_eof_ = true;
       pending_open_response_.reset();
-      need_cancel_write = (write_pending_ && rpc_ != nullptr);
+      pending_close_reason_.reset();
     }
-    if (need_cancel_write) {
-      rpc_->Cancel();
-    }
+    // Drain any in-flight write without cancelling so Finish() preserves the
+    // server status.
     MaybeFinish();
     return;
   }
 
-  std::optional<google::cloud::RpcMetadata> req_metadata;
+  std::optional<std::multimap<std::string, std::string>> initial_metadata;
   bool defer_open_session = false;
+  bool deliver_open_session = false;
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);
     read_pending_ = false;
     if (!initial_metadata_delivered_ && rpc_ != nullptr) {
       initial_metadata_delivered_ = true;
-      req_metadata = rpc_->GetRequestMetadata();
+      initial_metadata = ExtractServerInitialMetadata(*context_);
     }
-    if (resp->has_open_session() && open_write_in_flight_) {
-      pending_open_response_ = resp->open_session();
-      defer_open_session = true;
+    if (resp->has_open_session() && !IsClosingOrClosedLocked()) {
+      if (open_write_in_flight_) {
+        pending_open_response_ = resp->open_session();
+        defer_open_session = true;
+      } else {
+        deliver_open_session = true;
+      }
     }
   }
 
   if (std::shared_ptr<SessionStreamListener> listener = listener_.lock()) {
-    if (req_metadata.has_value()) {
-      listener->OnInitialMetadata(req_metadata->headers);
+    if (initial_metadata.has_value()) {
+      listener->OnInitialMetadata(*initial_metadata);
     }
     if (IsKnownSessionResponseFrame(*resp)) {
       listener->OnHeartbeat();
     }
-    if (!defer_open_session) {
-      if (resp->has_open_session()) {
-        listener->OnSessionReady(resp->open_session());
-      } else {
-        listener->OnMessage(std::move(*resp));
+    if (resp->has_open_session()) {
+      if (deliver_open_session) {
+        bool can_deliver = false;
+        {
+          std::lock_guard<std::mutex> l(grpc_mutex_);
+          can_deliver = !IsClosingOrClosedLocked();
+        }
+        if (can_deliver) {
+          listener->OnSessionReady(resp->open_session());
+        }
       }
+    } else {
+      listener->OnMessage(std::move(*resp));
     }
   }
 
@@ -649,45 +713,39 @@ SessionStream::WriteDoneActions SessionStream::HandleWriteFailureLocked() {
   WriteDoneActions actions;
   stream_eof_ = true;
   open_write_in_flight_ = false;
-  current_write_request_.Clear();
   write_in_flight_.store(false, std::memory_order_release);
   pending_open_response_.reset();
   pending_close_reason_.reset();
-  actions.need_cancel_on_fail = (read_pending_ && rpc_ != nullptr);
+  // Drain any in-flight read without cancelling so Finish() preserves the
+  // server status.
   return actions;
 }
 
 SessionStream::WriteDoneActions SessionStream::HandleWriteSuccessLocked() {
   WriteDoneActions actions;
-  if (pending_close_reason_.has_value() && !stream_eof_ && !terminated_ &&
-      rpc_ != nullptr) {
+  if (pending_close_reason_.has_value() && !stream_eof_ && !cancel_requested_ &&
+      !terminated_ && rpc_ != nullptr) {
     google::bigtable::v2::CloseSessionRequest::CloseSessionReason const reason =
         *pending_close_reason_;
     pending_close_reason_.reset();
-    closing_write_sent_ = true;
     write_pending_ = true;
-    current_write_request_.Clear();
-    PopulateCloseSessionRequest(current_write_request_.mutable_close_session(),
+    PopulateCloseSessionRequest(actions.close_request.mutable_close_session(),
                                 reason);
-    actions.close_request = current_write_request_;
     actions.close_self = shared_from_this();
   } else {
-    current_write_request_.Clear();
     write_in_flight_.store(false, std::memory_order_release);
   }
 
   if (open_write_in_flight_) {
     open_write_in_flight_ = false;
     actions.resume_deferred_read = pending_open_response_.has_value();
-    if (stream_eof_ || terminated_ || is_closed_) {
+    if (IsClosingOrClosedLocked()) {
       pending_open_response_.reset();
     } else if (pending_open_response_.has_value()) {
       actions.ready_open_response = std::move(*pending_open_response_);
       pending_open_response_.reset();
     }
   }
-  actions.should_try_cancel =
-      is_closed_ && !closing_write_sent_ && rpc_ != nullptr;
   return actions;
 }
 
@@ -699,29 +757,15 @@ void SessionStream::OnWriteDone(bool ok) {
     actions = ok ? HandleWriteSuccessLocked() : HandleWriteFailureLocked();
   }
 
-  if (actions.need_cancel_on_fail && rpc_ != nullptr) {
-    rpc_->Cancel();
-  }
-  if (actions.close_self != nullptr) {
-    rpc_->Write(actions.close_request, grpc::WriteOptions{}.set_last_message())
-        .then([self = std::move(actions.close_self)](future<bool> f) {
-          self->OnWriteDone(f.get());
-        });
-  }
-  if (actions.should_try_cancel) {
-    context_->TryCancel();
-    if (rpc_ != nullptr) rpc_->Cancel();
-  }
-
   if (std::shared_ptr<SessionStreamListener> listener = listener_.lock()) {
     listener->OnWriteDone(ok);
     if (actions.ready_open_response.has_value()) {
-      bool closed = false;
+      bool can_deliver = false;
       {
         std::lock_guard<std::mutex> l(grpc_mutex_);
-        closed = is_closed_;
+        can_deliver = !IsClosingOrClosedLocked();
       }
-      if (!closed) {
+      if (can_deliver) {
         listener->OnSessionReady(*actions.ready_open_response);
       }
     }
@@ -729,6 +773,24 @@ void SessionStream::OnWriteDone(bool ok) {
 
   if (actions.resume_deferred_read) {
     StartNextRead();
+  }
+  if (actions.close_self != nullptr) {
+    bool cancelled = false;
+    {
+      std::lock_guard<std::mutex> l(grpc_mutex_);
+      if (cancel_requested_) {
+        cancelled = true;
+        write_pending_ = false;
+        write_in_flight_.store(false, std::memory_order_release);
+      }
+    }
+    if (!cancelled) {
+      rpc_->Write(actions.close_request,
+                  grpc::WriteOptions{}.set_last_message())
+          .then([self = std::move(actions.close_self)](future<bool> f) {
+            self->OnWriteDone(f.get());
+          });
+    }
   }
   MaybeFinish();
 }
@@ -751,16 +813,20 @@ void SessionStream::MaybeFinish() {
 
 void SessionStream::OnFinishDone(google::cloud::Status status) {
   std::shared_ptr<SessionStream> self_keep_alive;
+  std::optional<google::cloud::CompletionQueue> cq_to_release;
   {
     std::lock_guard<std::mutex> l(grpc_mutex_);
     terminated_ = true;
     is_closed_ = true;
     pending_open_response_.reset();
     pending_close_reason_.reset();
+    pending_open_request_.Clear();
+    cq_to_release = std::move(cq_);
     cq_.reset();
     self_keep_alive = std::move(self_);
     self_.reset();
   }
+  cq_to_release.reset();
 
   if (std::shared_ptr<SessionStreamListener> listener = listener_.lock()) {
     listener->OnClosed(std::move(status));

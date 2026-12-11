@@ -33,8 +33,8 @@ namespace internal {
 inline void LogVerbose(int layer, std::string_view class_name,
                        std::string_view details) {
   static int const kMaxLayer = []() {
-    std::optional<std::string> const env =
-        google::cloud::internal::GetEnv("SESSIONS_MAX_LOG_LAYER");
+    std::optional<std::string> const env = google::cloud::internal::GetEnv(
+        "GOOGLE_CLOUD_CPP_SESSIONS_MAX_LOG_LAYER");
     int val = 0;
     return (env.has_value() && absl::SimpleAtoi(*env, &val)) ? val : 0;
   }();

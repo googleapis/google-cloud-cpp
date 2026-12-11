@@ -89,54 +89,54 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
         materialized_view_permission;
   };
 
-  /// Creates a session stream using a custom `StreamFactory` (such as
-  /// `BigtableStub::AsyncOpenTable`).
+  /// Creates a session stream using a custom undecorated `StreamFactory` (such
+  /// as `DefaultBigtableStub::AsyncOpenTable`). `StartOpen()` attaches
+  /// `bigtable-features` and `x-goog-request-params` itself, so avoid wrapping
+  /// a `BigtableMetadata`-decorated stub (which also appends
+  /// `bigtable-features`).
   static std::shared_ptr<SessionStream> Create(
       StreamFactory stream_factory,
       std::weak_ptr<SessionStreamListener> listener,
       google::cloud::CompletionQueue cq);
 
+  /// Creates a session stream using a custom undecorated `StreamFactory`.
+  /// `stub_tag` is an opaque non-owning pointer returned verbatim by `stub()`
+  /// for per-channel pool accounting and is never dereferenced.
   static std::shared_ptr<SessionStream> Create(
       StreamFactory stream_factory,
       std::weak_ptr<SessionStreamListener> listener,
       google::cloud::CompletionQueue cq,
       std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config,
       MetadataHook metadata_hook, OpenConfig open_config,
-      google::bigtable::v2::Bigtable::Stub* stub_tag);
+      google::bigtable::v2::Bigtable::StubInterface* stub_tag);
 
-  /// Creates a session stream targeting a raw gRPC `Bigtable::Stub*`.
+  /// Creates a session stream targeting a non-owning gRPC
+  /// `Bigtable::StubInterface*`. `stub` must outlive `StartOpen()` (and remain
+  /// valid as an identifier for any subsequent `stub()` comparisons).
   static std::shared_ptr<SessionStream> Create(
-      google::bigtable::v2::Bigtable::Stub* stub,
+      google::bigtable::v2::Bigtable::StubInterface* stub,
       std::weak_ptr<SessionStreamListener> listener,
       google::cloud::CompletionQueue cq);
 
   static std::shared_ptr<SessionStream> Create(
-      google::bigtable::v2::Bigtable::Stub* stub,
+      google::bigtable::v2::Bigtable::StubInterface* stub,
       std::weak_ptr<SessionStreamListener> listener,
       google::cloud::CompletionQueue cq,
       std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config);
 
   static std::shared_ptr<SessionStream> Create(
-      google::bigtable::v2::Bigtable::Stub* stub,
+      google::bigtable::v2::Bigtable::StubInterface* stub,
       std::weak_ptr<SessionStreamListener> listener,
       google::cloud::CompletionQueue cq,
       std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config,
       MetadataHook metadata_hook);
 
   static std::shared_ptr<SessionStream> Create(
-      google::bigtable::v2::Bigtable::Stub* stub,
+      google::bigtable::v2::Bigtable::StubInterface* stub,
       std::weak_ptr<SessionStreamListener> listener,
       google::cloud::CompletionQueue cq,
       std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config,
       MetadataHook metadata_hook, OpenConfig open_config);
-
-  static std::shared_ptr<SessionStream> Create(
-      google::bigtable::v2::Bigtable::Stub* stub,
-      std::weak_ptr<SessionStreamListener> listener,
-      google::cloud::CompletionQueue cq,
-      std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config,
-      MetadataHook metadata_hook,
-      std::optional<google::bigtable::v2::FeatureFlags> feature_flags);
 
   virtual ~SessionStream() = default;
 
@@ -159,9 +159,9 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
   /// Cancels the underlying gRPC stream immediately.
   virtual void Cancel();
 
-  /// Returns the stub tag associated with this stream (for per-channel pool
-  /// accounting), if any.
-  google::bigtable::v2::Bigtable::Stub* stub() const { return stub_; }
+  /// Returns the non-owning stub tag associated with this stream (for
+  /// per-channel pool accounting), if any.
+  google::bigtable::v2::Bigtable::StubInterface* stub() const { return stub_; }
 
   /// Returns true if a gRPC `Write` is currently in flight on this stream.
   bool write_in_flight() const {
@@ -169,15 +169,16 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
   }
 
   /// Sets pre-serialized `OpenTableRequest` payload bytes to avoid repeated
-  /// serialization across sessions opened against the same table.
+  /// serialization across sessions opened against the same table. Must be
+  /// called before `StartOpen()`.
   void set_pre_serialized_open_payload(std::string payload) {
     pre_serialized_open_payload_ = std::move(payload);
   }
 
-  /// Overrides the default `FeatureFlags` sent in `bigtable-features` and
-  /// `OpenSessionRequest.flags`.
+  /// Overrides the `FeatureFlags` sent in `bigtable-features` and
+  /// `OpenSessionRequest.flags`. Must be called before `StartOpen()`.
   void set_feature_flags(google::bigtable::v2::FeatureFlags flags) {
-    feature_flags_ = std::move(flags);
+    open_config_.feature_flags = std::move(flags);
   }
 
   /// Sets or updates the `OpenConfig` for this stream before `StartOpen()`.
@@ -188,26 +189,28 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
 
  protected:
   SessionStream();  // For test mocks
-  SessionStream(StreamFactory stream_factory,
-                google::bigtable::v2::Bigtable::Stub* stub_tag,
-                std::weak_ptr<SessionStreamListener> listener,
-                google::cloud::CompletionQueue cq);
-
-  void OnStartDone(bool ok);
-  void OnReadDone(std::optional<google::bigtable::v2::SessionResponse> resp);
-  void OnWriteDone(bool ok);
-  void OnFinishDone(google::cloud::Status status);
 
  private:
+  friend class SessionStreamTestPeer;
+
   struct WriteDoneActions {
     std::optional<google::bigtable::v2::OpenSessionResponse>
         ready_open_response;
     bool resume_deferred_read = false;
     std::shared_ptr<SessionStream> close_self;
     google::bigtable::v2::SessionRequest close_request;
-    bool need_cancel_on_fail = false;
-    bool should_try_cancel = false;
   };
+
+  SessionStream(StreamFactory stream_factory,
+                google::bigtable::v2::Bigtable::StubInterface* stub_tag,
+                std::weak_ptr<SessionStreamListener> listener,
+                google::cloud::CompletionQueue cq);
+
+  bool IsClosingOrClosedLocked() const;
+  void OnStartDone(bool ok);
+  void OnReadDone(std::optional<google::bigtable::v2::SessionResponse> resp);
+  void OnWriteDone(bool ok);
+  void OnFinishDone(google::cloud::Status status);
 
   WriteDoneActions HandleWriteFailureLocked();
   WriteDoneActions HandleWriteSuccessLocked();
@@ -215,12 +218,10 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
   void MaybeFinish();
 
   std::mutex grpc_mutex_;
-
- protected:
   std::shared_ptr<grpc::ClientContext> context_;
   StreamFactory stream_factory_;
   std::unique_ptr<AsyncBidiStream> rpc_;
-  google::bigtable::v2::Bigtable::Stub* stub_ = nullptr;
+  google::bigtable::v2::Bigtable::StubInterface* stub_ = nullptr;
   std::weak_ptr<SessionStreamListener> listener_;
   std::shared_ptr<SessionStream> self_;
 
@@ -236,16 +237,14 @@ class SessionStream : public std::enable_shared_from_this<SessionStream> {
   bool finish_issued_ = false;
   bool terminated_ = false;
   bool open_write_in_flight_ = false;
-  bool closing_write_sent_ = false;
   std::optional<google::bigtable::v2::CloseSessionRequest::CloseSessionReason>
       pending_close_reason_;
   std::optional<google::bigtable::v2::OpenSessionResponse>
       pending_open_response_;
 
-  google::bigtable::v2::SessionRequest current_write_request_;
+  google::bigtable::v2::SessionRequest pending_open_request_;
   std::optional<google::bigtable::v2::SessionRefreshConfig> refresh_config_;
   std::string pre_serialized_open_payload_;
-  std::optional<google::bigtable::v2::FeatureFlags> feature_flags_;
   MetadataHook metadata_hook_;
   OpenConfig open_config_;
   std::optional<google::cloud::CompletionQueue> cq_;
