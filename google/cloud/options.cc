@@ -29,11 +29,10 @@ namespace internal {
 void OptionsInternals::CheckExpectedOptionsImpl(
     std::set<std::type_index> const& expected, Options const& opts,
     char const* const caller) {
-  for (auto const& [type, value] : opts.m_) {
-    (void)value;
-    if (!Contains(expected, type)) {
-      GCP_LOG(WARNING) << caller
-                       << ": Unexpected option (mangled name): " << type.name();
+  for (auto const& p : opts.m_) {
+    if (!Contains(expected, p.first)) {
+      GCP_LOG(WARNING) << caller << ": Unexpected option (mangled name): "
+                       << p.first.name();
     }
   }
 }
