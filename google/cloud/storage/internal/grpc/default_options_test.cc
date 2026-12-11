@@ -54,6 +54,8 @@ class MockGcpDetector : public google::cloud::internal::GcpDetector {
 using ::google::cloud::internal::GrpcGoogleDefaultTlsOnlyOption;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::testing::ElementsAre;
+using ::testing::Eq;
+using ::testing::Ge;
 using ::testing::Return;
 using ::testing::UnorderedElementsAre;
 
@@ -1170,6 +1172,153 @@ TEST(DefaultOptionsGrpc, DirectPathOverInterconnectUniverseDomainEnvVar) {
   EXPECT_EQ(options.get<EndpointOption>(), "storage.my-ud.net");
   EXPECT_EQ(options.get<AuthorityOption>(), "storage.my-ud.net");
   EXPECT_FALSE(options.get<GrpcGoogleDefaultTlsOnlyOption>());
+}
+
+/// @test Verify explicit GDU `UniverseDomainOption` values (case-insensitive)
+/// preserve both DirectPath and DirectPath over Interconnect defaults.
+TEST(DefaultOptionsGrpc, DirectPathEnabledWithExplicitGduUniverseDomainOption) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment interconnect_env(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt);
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  for (std::string_view const gdu_variant :
+       {"googleapis.com", "GOOGLEAPIS.COM"}) {
+    SCOPED_TRACE("universe_domain=" + std::string(gdu_variant));
+    auto mock_detector = std::make_shared<MockGcpDetector>();
+    EXPECT_CALL(*mock_detector, IsGoogleCloudBios())
+        .WillRepeatedly(Return(true));
+    EXPECT_CALL(*mock_detector, IsGoogleCloudServerless())
+        .WillRepeatedly(Return(false));
+
+    Options const direct_path = DefaultOptionsGrpc(
+        Options{}.set<internal::UniverseDomainOption>(std::string(gdu_variant)),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(direct_path.get<EndpointOption>(),
+                Eq("google-c2p:///storage.googleapis.com"));
+    EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Eq(1));
+    EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+    Options const interconnect = DefaultOptionsGrpc(
+        Options{}
+            .set<internal::UniverseDomainOption>(std::string(gdu_variant))
+            .set<storage_experimental::DirectPathXdsOverInterconnectOption>(
+                true),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(interconnect.get<EndpointOption>(),
+                Eq("google-c2p:///storage-direct.googleapis.com?force-xds"));
+    EXPECT_THAT(interconnect.get<AuthorityOption>(),
+                Eq("storage-direct.googleapis.com"));
+    EXPECT_THAT(interconnect.get<GrpcNumChannelsOption>(), Eq(1));
+    EXPECT_TRUE(interconnect.get<GrpcGoogleDefaultTlsOnlyOption>());
+  }
+}
+
+/// @test Verify explicit GDU `GOOGLE_CLOUD_UNIVERSE_DOMAIN` values
+/// (case-insensitive), including overriding a non-default option, preserve
+/// DirectPath and DirectPath over Interconnect defaults.
+TEST(DefaultOptionsGrpc, DirectPathEnabledWithExplicitGduUniverseDomainEnvVar) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment interconnect_env(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt);
+
+  for (std::string_view const gdu_variant :
+       {"googleapis.com", "GOOGLEAPIS.COM"}) {
+    SCOPED_TRACE("env_universe_domain=" + std::string(gdu_variant));
+    ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                             std::string(gdu_variant));
+    auto mock_detector = std::make_shared<MockGcpDetector>();
+    EXPECT_CALL(*mock_detector, IsGoogleCloudBios())
+        .WillRepeatedly(Return(true));
+    EXPECT_CALL(*mock_detector, IsGoogleCloudServerless())
+        .WillRepeatedly(Return(false));
+
+    Options const direct_path = DefaultOptionsGrpc(
+        Options{}.set<internal::UniverseDomainOption>("my-ud.net"),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(direct_path.get<EndpointOption>(),
+                Eq("google-c2p:///storage.googleapis.com"));
+    EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Eq(1));
+    EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+    Options const interconnect = DefaultOptionsGrpc(
+        Options{}
+            .set<internal::UniverseDomainOption>("my-ud.net")
+            .set<storage_experimental::DirectPathXdsOverInterconnectOption>(
+                true),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(interconnect.get<EndpointOption>(),
+                Eq("google-c2p:///storage-direct.googleapis.com?force-xds"));
+    EXPECT_THAT(interconnect.get<AuthorityOption>(),
+                Eq("storage-direct.googleapis.com"));
+    EXPECT_THAT(interconnect.get<GrpcNumChannelsOption>(), Eq(1));
+    EXPECT_TRUE(interconnect.get<GrpcGoogleDefaultTlsOnlyOption>());
+  }
+}
+
+/// @test Verify a non-default `GOOGLE_CLOUD_UNIVERSE_DOMAIN` overrides an
+/// explicit GDU `UniverseDomainOption` and disables DirectPath and
+/// Interconnect.
+TEST(DefaultOptionsGrpc, DirectPathDisabledWhenTpcEnvVarOverridesGduOption) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment interconnect_env(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt);
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-ud.net");
+
+  auto mock_detector = std::make_shared<MockGcpDetector>();
+  EXPECT_CALL(*mock_detector, IsGoogleCloudBios()).Times(0);
+  EXPECT_CALL(*mock_detector, IsGoogleCloudServerless()).Times(0);
+
+  Options const direct_path = DefaultOptionsGrpc(
+      Options{}.set<internal::UniverseDomainOption>("googleapis.com"),
+      mock_detector, /*grpc_supports_force_xds=*/true);
+  EXPECT_THAT(direct_path.get<EndpointOption>(), Eq("storage.my-ud.net"));
+  EXPECT_THAT(direct_path.get<AuthorityOption>(), Eq("storage.my-ud.net"));
+  EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Ge(4));
+  EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+  Options const interconnect = DefaultOptionsGrpc(
+      Options{}
+          .set<internal::UniverseDomainOption>("googleapis.com")
+          .set<storage_experimental::DirectPathXdsOverInterconnectOption>(true),
+      mock_detector, /*grpc_supports_force_xds=*/true);
+  EXPECT_THAT(interconnect.get<EndpointOption>(), Eq("storage.my-ud.net"));
+  EXPECT_THAT(interconnect.get<AuthorityOption>(), Eq("storage.my-ud.net"));
+  EXPECT_THAT(interconnect.get<GrpcNumChannelsOption>(), Ge(4));
+  EXPECT_FALSE(interconnect.get<GrpcGoogleDefaultTlsOnlyOption>());
+}
+
+/// @test Verify an empty `UniverseDomainOption` fails closed and disables both
+/// DirectPath and DirectPath over Interconnect.
+TEST(DefaultOptionsGrpc, DirectPathDisabledWithEmptyUniverseDomainOption) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment interconnect_env(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt);
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  auto mock_detector = std::make_shared<MockGcpDetector>();
+  EXPECT_CALL(*mock_detector, IsGoogleCloudBios()).Times(0);
+  EXPECT_CALL(*mock_detector, IsGoogleCloudServerless()).Times(0);
+
+  Options const direct_path = DefaultOptionsGrpc(
+      Options{}.set<internal::UniverseDomainOption>(""), mock_detector,
+      /*grpc_supports_force_xds=*/true);
+  EXPECT_THAT(direct_path.get<EndpointOption>(), Eq("storage."));
+  EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Ge(4));
+  EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+  Options const interconnect = DefaultOptionsGrpc(
+      Options{}
+          .set<internal::UniverseDomainOption>("")
+          .set<storage_experimental::DirectPathXdsOverInterconnectOption>(true),
+      mock_detector, /*grpc_supports_force_xds=*/true);
+  EXPECT_THAT(interconnect.get<EndpointOption>(), Eq("storage."));
+  EXPECT_THAT(interconnect.get<GrpcNumChannelsOption>(), Ge(4));
+  EXPECT_FALSE(interconnect.get<GrpcGoogleDefaultTlsOnlyOption>());
 }
 
 /// @test Verify the testbench endpoint wins over the Interconnect option and

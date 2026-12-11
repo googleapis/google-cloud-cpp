@@ -20,6 +20,7 @@
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/background_threads_impl.h"
+#include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/random.h"
 #include "google/cloud/opentelemetry_options.h"
@@ -894,6 +895,99 @@ TEST(EndpointEnvTest, DirectPathEnabledInGoogleDefaultUniverseEnvVar) {
   EXPECT_THAT(opts.get<AuthorityOption>(), Eq("bigtable.googleapis.com"));
 }
 
+TEST(EndpointEnvTest, DirectPathEnabledInGoogleDefaultUniverseCaseInsensitive) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                std::nullopt);
+  ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH", std::nullopt);
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  for (std::string_view const gdu_variant :
+       {"GOOGLEAPIS.COM", "GoogleAPIs.com"}) {
+    SCOPED_TRACE("universe_domain=" + std::string(gdu_variant));
+    std::string const expected_authority =
+        "bigtable." + std::string(gdu_variant);
+    std::string const expected_endpoint = "google-c2p:///" + expected_authority;
+
+    Options const base =
+        Options{}
+            .set<google::cloud::internal::UniverseDomainOption>(
+                std::string(gdu_variant))
+            .set<experimental::DirectPathModeOption>(
+                experimental::DirectPathMode::kEnabled);
+    EXPECT_TRUE(IsDirectPathAllowed(base));
+    EXPECT_TRUE(IsDirectPath(base));
+
+    Options const default_opts = DefaultOptions(base);
+    EXPECT_TRUE(IsDirectPath(default_opts));
+    EXPECT_THAT(
+        default_opts
+            .get<::google::cloud::bigtable_internal::DataEndpointOption>(),
+        Eq(expected_endpoint));
+    EXPECT_THAT(default_opts.get<AuthorityOption>(), Eq(expected_authority));
+
+    Options const data_opts = DefaultDataOptions(base);
+    EXPECT_TRUE(IsDirectPath(data_opts));
+    EXPECT_THAT(
+        data_opts.get<::google::cloud::bigtable_internal::DataEndpointOption>(),
+        Eq(expected_endpoint));
+    EXPECT_THAT(data_opts.get<EndpointOption>(), Eq(expected_endpoint));
+    EXPECT_THAT(data_opts.get<AuthorityOption>(), Eq(expected_authority));
+  }
+
+  for (std::string_view const non_gdu : {"tpc.invalid", ""}) {
+    SCOPED_TRACE("non_gdu=" + std::string(non_gdu));
+    Options const base =
+        Options{}
+            .set<google::cloud::internal::UniverseDomainOption>(
+                std::string(non_gdu))
+            .set<experimental::DirectPathModeOption>(
+                experimental::DirectPathMode::kEnabled);
+    EXPECT_FALSE(IsDirectPathAllowed(base));
+    EXPECT_FALSE(IsDirectPath(base));
+  }
+}
+
+TEST(EndpointEnvTest,
+     DirectPathEnabledInGoogleDefaultUniverseEnvVarCaseInsensitive) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH", "bigtable");
+  ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH", std::nullopt);
+
+  for (std::string_view const gdu_variant :
+       {"GOOGLEAPIS.COM", "GoogleAPIs.com"}) {
+    SCOPED_TRACE("env_universe_domain=" + std::string(gdu_variant));
+    ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                         std::string(gdu_variant));
+    std::string const expected_authority =
+        "bigtable." + std::string(gdu_variant);
+    std::string const expected_endpoint = "google-c2p:///" + expected_authority;
+
+    Options const base =
+        Options{}.set<google::cloud::internal::UniverseDomainOption>(
+            "tpc.invalid");
+    EXPECT_TRUE(IsDirectPathAllowed(base));
+    EXPECT_TRUE(IsDirectPath(base));
+
+    Options const opts = DefaultDataOptions(base);
+    EXPECT_TRUE(IsDirectPath(opts));
+    EXPECT_THAT(
+        opts.get<::google::cloud::bigtable_internal::DataEndpointOption>(),
+        Eq(expected_endpoint));
+    EXPECT_THAT(opts.get<EndpointOption>(), Eq(expected_endpoint));
+    EXPECT_THAT(opts.get<AuthorityOption>(), Eq(expected_authority));
+  }
+
+  {
+    ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc.invalid");
+    Options const base =
+        Options{}.set<google::cloud::internal::UniverseDomainOption>(
+            "GOOGLEAPIS.COM");
+    EXPECT_FALSE(IsDirectPathAllowed(base));
+    EXPECT_FALSE(IsDirectPath(base));
+  }
+}
+
 TEST(EndpointEnvTest, MakeDirectPathOptionsDefault) {
   ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
@@ -1417,11 +1511,13 @@ TEST_F(BigtableMetricsExportOptionsTest,
                 Eq(MetricsExportMode::kDisabled));
   }
 
-  // Insecure, API key, GDCH, and invalid JSON credentials fail closed.
+  // Insecure, API key, GDCH, error, and invalid JSON credentials fail closed.
   for (std::shared_ptr<Credentials> const& creds : {
            MakeInsecureCredentials(),
            MakeApiKeyCredentials("test-key"),
            MakeGDCHServiceAccountCredentials("{}"),
+           google::cloud::internal::MakeErrorCredentials(
+               Status(StatusCode::kPermissionDenied, "test-only")),
            MakeServiceAccountCredentials("not-json"),
        }) {
     Options const opts =

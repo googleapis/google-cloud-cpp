@@ -307,8 +307,9 @@ void LogChannelConfiguration(Options const& options,
       requested_transport != TransportType::kDirectPathInterconnect) {
     GCP_LOG(WARNING) << "DirectPath over Interconnect is enabled, but the "
                      << "effective endpoint does not request it. Setting "
-                     << "`EndpointOption` or `UniverseDomainOption` disables "
-                     << "the feature. requested_transport_type="
+                     << "`EndpointOption` or a non-default "
+                     << "`UniverseDomainOption` disables the feature. "
+                     << "requested_transport_type="
                      << ToString(requested_transport)
                      << ", endpoint=" << endpoint;
     return;

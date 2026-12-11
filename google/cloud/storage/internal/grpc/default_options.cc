@@ -26,6 +26,7 @@
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/opentelemetry_options.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
@@ -209,12 +210,16 @@ Options DefaultOptionsGrpc(
       grpc_supports_force_xds &&
       options.get<storage_experimental::DirectPathXdsOverInterconnectOption>();
 
-  // Unless the application configured an endpoint or universe domain, default
-  // to direct connectivity: the Interconnect target when that feature is
-  // enabled and supported (which uses TLS), otherwise the standard target when
-  // running in GCP and the configured credentials may support ALTS.
-  if (!options.has<EndpointOption>() &&
-      !options.has<internal::UniverseDomainOption>()) {
+  // Unless the application configured an endpoint or a non-default universe
+  // domain, default to direct connectivity: the Interconnect target when that
+  // feature is enabled and supported (which uses TLS), otherwise the standard
+  // target when running in GCP and the configured credentials may support ALTS.
+  StatusOr<std::string> const configured_ud =
+      google::cloud::internal::ResolveConfiguredUniverseDomain(options);
+  bool const is_gdu =
+      configured_ud.ok() &&
+      google::cloud::internal::IsGoogleDefaultUniverseDomain(*configured_ud);
+  if (!options.has<EndpointOption>() && is_gdu) {
     if (direct_path_interconnect) {
       options.set<EndpointOption>(absl::StrCat(
           "google-c2p:///", kDirectPathInterconnectHost, "?force-xds"));
