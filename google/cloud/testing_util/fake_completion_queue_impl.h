@@ -46,6 +46,8 @@ class FakeCompletionQueueImpl
   future<StatusOr<std::chrono::system_clock::time_point>> MakeRelativeTimer(
       std::chrono::nanoseconds duration) override;
   void RunAsync(std::unique_ptr<internal::RunAsyncBase> function) override;
+  void RunAsyncOrInline(
+      std::unique_ptr<internal::RunAsyncBase> function) override;
 
   void StartOperation(std::shared_ptr<internal::AsyncGrpcOperation> op,
                       absl::FunctionRef<void(void*)> start) override;

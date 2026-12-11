@@ -190,16 +190,7 @@ class RestPureCompletionQueue {
             /// @endcond
             >
   void RunAsync(Functor&& functor) {
-    class Wrapper : public internal::RunAsyncBase {
-     public:
-      explicit Wrapper(Functor&& f) : fun_(std::forward<Functor>(f)) {}
-      ~Wrapper() override = default;
-      void exec() override { fun_(); }
-
-     private:
-      std::decay_t<Functor> fun_;
-    };
-    impl_->RunAsync(std::make_unique<Wrapper>(std::forward<Functor>(functor)));
+    impl_->RunAsync(internal::MakeRunAsync(std::forward<Functor>(functor)));
   }
 
  private:

@@ -15,8 +15,11 @@
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include <gmock/gmock.h>
+#include <optional>
 #include <set>
 #include <string>
+#include <typeindex>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -342,6 +345,48 @@ TEST(FetchOption, Basics) {
 
   auto s = internal::FetchOption<StringOption>(opts);
   EXPECT_THAT(s, Optional(StrEq("foo")));
+}
+
+namespace adl_test {
+std::pair<Options, Options> MergeOptions(Options preferred,
+                                         Options alternatives) {
+  return {std::move(preferred), std::move(alternatives)};
+}
+void CheckExpectedOptionsImpl(std::set<std::type_index> const&, Options const&,
+                              char const*) {}
+bool IsEmpty(Options const&) { return false; }
+template <typename T>
+std::optional<typename T::Type> ExtractOption(Options&) {
+  return std::nullopt;
+}
+template <typename T>
+std::optional<typename T::Type> FetchOption(Options const&) {
+  return std::nullopt;
+}
+}  // namespace adl_test
+
+TEST(Options, NoInternalFriendAdl) {
+  // Ensure `Options` does not leak `google::cloud::internal::*` helpers into
+  // unqualified calls via ADL.
+  using adl_test::CheckExpectedOptionsImpl;
+  using adl_test::ExtractOption;
+  using adl_test::FetchOption;
+  using adl_test::IsEmpty;
+  using adl_test::MergeOptions;
+
+  auto a = Options{}.set<IntOption>(42);
+  auto b = Options{}.set<BoolOption>(true);
+  auto [first, second] = MergeOptions(std::move(a), b);
+  EXPECT_TRUE(first.has<IntOption>());
+  EXPECT_TRUE(second.has<BoolOption>());
+
+  testing_util::ScopedLog log;
+  CheckExpectedOptionsImpl({}, first, "caller");
+  EXPECT_THAT(log.ExtractLines(), testing::IsEmpty());
+
+  EXPECT_FALSE(IsEmpty(Options{}));
+  EXPECT_FALSE(ExtractOption<IntOption>(first).has_value());
+  EXPECT_FALSE(FetchOption<IntOption>(first).has_value());
 }
 
 }  // namespace
