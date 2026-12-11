@@ -38,6 +38,15 @@ inline constexpr std::string_view kOperationsMetric =
     "gcp.storage.client.operations";
 inline constexpr std::string_view kRequestDurationMetric =
     "gcp.client.request.duration";
+inline constexpr std::string_view kRequestBodySizeMetric =
+    "gcp.storage.client.request.body.size";
+inline constexpr std::string_view kResponseBodySizeMetric =
+    "gcp.storage.client.response.body.size";
+inline constexpr std::string_view kTtfbMetric = "gcp.storage.client.ttfb";
+inline constexpr std::string_view kRpcCallDurationMetric =
+    "rpc.client.call.duration";
+inline constexpr std::string_view kServerUnreachedMetric =
+    "gcp.storage.client.server.unreached";
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

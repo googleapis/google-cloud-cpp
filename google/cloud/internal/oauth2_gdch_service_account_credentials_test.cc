@@ -462,6 +462,23 @@ TEST(GDCHServiceAccountCredentialsTest,
   EXPECT_THAT(token->token, Eq("access-token-r1"));
 }
 
+TEST(GDCHServiceAccountCredentialsTest, UniverseDomainUnsupported) {
+  MockHttpClientFactory mock_client_factory;
+  EXPECT_CALL(mock_client_factory, Call).Times(0);
+
+  StatusOr<std::unique_ptr<Credentials>> creds =
+      GDCHServiceAccountCredentials::CreateFromJsonContents(
+          MakeTestContents(), kAudience, Options{},
+          mock_client_factory.AsStdFunction());
+  ASSERT_STATUS_OK(creds);
+  EXPECT_THAT((*creds)->universe_domain(),
+              StatusIs(StatusCode::kUnimplemented,
+                       HasSubstr("GDCHServiceAccountCredentials")));
+  EXPECT_THAT((*creds)->universe_domain(Options{}),
+              StatusIs(StatusCode::kUnimplemented,
+                       HasSubstr("GDCHServiceAccountCredentials")));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace oauth2_internal

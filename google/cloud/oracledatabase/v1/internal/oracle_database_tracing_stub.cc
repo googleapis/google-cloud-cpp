@@ -97,6 +97,38 @@ OracleDatabaseTracingStub::CreateCloudExadataInfrastructure(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateCloudExadataInfrastructure(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateCloudExadataInfrastructure");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateCloudExadataInfrastructure(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateCloudExadataInfrastructure(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateCloudExadataInfrastructure");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->UpdateCloudExadataInfrastructure(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseTracingStub::AsyncDeleteCloudExadataInfrastructure(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -216,6 +248,35 @@ OracleDatabaseTracingStub::CreateCloudVmCluster(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateCloudVmCluster(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateCloudVmCluster");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateCloudVmCluster(cq, context, std::move(options),
+                                             request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateCloudVmCluster(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateCloudVmCluster");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->UpdateCloudVmCluster(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseTracingStub::AsyncDeleteCloudVmCluster(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -244,6 +305,134 @@ OracleDatabaseTracingStub::DeleteCloudVmCluster(
       context, *span, child_->DeleteCloudVmCluster(context, options, request));
 }
 
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncEnableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "EnableCloudVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncEnableCloudVmClusterIdentityConnector(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::EnableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "EnableCloudVmClusterIdentityConnector");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->EnableCloudVmClusterIdentityConnector(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncDisableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "DisableCloudVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDisableCloudVmClusterIdentityConnector(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::DisableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "DisableCloudVmClusterIdentityConnector");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->DisableCloudVmClusterIdentityConnector(
+                               context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncEnableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "EnableExadbVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncEnableExadbVmClusterIdentityConnector(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::EnableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "EnableExadbVmClusterIdentityConnector");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->EnableExadbVmClusterIdentityConnector(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncDisableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "DisableExadbVmClusterIdentityConnector");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDisableExadbVmClusterIdentityConnector(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::DisableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "DisableExadbVmClusterIdentityConnector");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->DisableExadbVmClusterIdentityConnector(
+                               context, options, request));
+}
+
 StatusOr<google::cloud::oracledatabase::v1::ListEntitlementsResponse>
 OracleDatabaseTracingStub::ListEntitlements(
     grpc::ClientContext& context, Options const& options,
@@ -254,6 +443,19 @@ OracleDatabaseTracingStub::ListEntitlements(
   internal::InjectTraceContext(context, *propagator_);
   return internal::EndSpan(context, *span,
                            child_->ListEntitlements(context, options, request));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListFlexComponentsResponse>
+OracleDatabaseTracingStub::ListFlexComponents(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ListFlexComponentsRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "ListFlexComponents");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->ListFlexComponents(context, options, request));
 }
 
 StatusOr<google::cloud::oracledatabase::v1::ListDbServersResponse>
@@ -796,6 +998,33 @@ OracleDatabaseTracingStub::CreateOdbNetwork(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateOdbNetwork(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateOdbNetwork");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f =
+      child_->AsyncUpdateOdbNetwork(cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateOdbNetwork(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateOdbNetwork");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->UpdateOdbNetwork(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseTracingStub::AsyncDeleteOdbNetwork(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -874,6 +1103,33 @@ OracleDatabaseTracingStub::CreateOdbSubnet(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateOdbSubnet(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateOdbSubnet");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f =
+      child_->AsyncUpdateOdbSubnet(cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateOdbSubnet(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateOdbSubnet");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->UpdateOdbSubnet(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseTracingStub::AsyncDeleteOdbSubnet(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -949,6 +1205,33 @@ OracleDatabaseTracingStub::CreateOdbDnsZone(
   internal::InjectTraceContext(context, *propagator_);
   return internal::EndSpan(context, *span,
                            child_->CreateOdbDnsZone(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateOdbDnsZone(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateOdbDnsZone");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f =
+      child_->AsyncUpdateOdbDnsZone(cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateOdbDnsZone(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateOdbDnsZone");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->UpdateOdbDnsZone(context, options, request));
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -1186,6 +1469,38 @@ OracleDatabaseTracingStub::CreateExascaleDbStorageVault(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateExascaleDbStorageVault(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateExascaleDbStorageVault");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateExascaleDbStorageVault(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateExascaleDbStorageVault(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateExascaleDbStorageVault");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->UpdateExascaleDbStorageVault(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseTracingStub::AsyncDeleteExascaleDbStorageVault(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1231,6 +1546,22 @@ OracleDatabaseTracingStub::ListDbSystemInitialStorageSizes(
   return internal::EndSpan(
       context, *span,
       child_->ListDbSystemInitialStorageSizes(context, options, request));
+}
+
+StatusOr<
+    google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesResponse>
+OracleDatabaseTracingStub::ListDbSystemComputePerformances(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::
+        ListDbSystemComputePerformancesRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "ListDbSystemComputePerformances");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->ListDbSystemComputePerformances(context, options, request));
 }
 
 StatusOr<google::cloud::oracledatabase::v1::ListDatabasesResponse>
@@ -1337,6 +1668,33 @@ OracleDatabaseTracingStub::CreateDbSystem(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateDbSystem(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateDbSystem");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f =
+      child_->AsyncUpdateDbSystem(cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateDbSystem(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "UpdateDbSystem");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->UpdateDbSystem(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseTracingStub::AsyncDeleteDbSystem(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1423,6 +1781,38 @@ OracleDatabaseTracingStub::CreateGoldengateDeployment(
   return internal::EndSpan(
       context, *span,
       child_->CreateGoldengateDeployment(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateGoldengateDeployment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateGoldengateDeployment");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateGoldengateDeployment(cq, context,
+                                                   std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateGoldengateDeployment(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateGoldengateDeployment");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->UpdateGoldengateDeployment(context, options, request));
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -1581,6 +1971,38 @@ OracleDatabaseTracingStub::CreateGoldengateConnection(
   return internal::EndSpan(
       context, *span,
       child_->CreateGoldengateConnection(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateGoldengateConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateGoldengateConnection");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateGoldengateConnection(cq, context,
+                                                   std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateGoldengateConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateGoldengateConnection");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->UpdateGoldengateConnection(context, options, request));
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -1770,6 +2192,38 @@ OracleDatabaseTracingStub::CreateGoldengateConnectionAssignment(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateGoldengateConnectionAssignment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateGoldengateConnectionAssignment");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateGoldengateConnectionAssignment(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateGoldengateConnectionAssignment(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateGoldengateConnectionAssignment");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->UpdateGoldengateConnectionAssignment(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseTracingStub::AsyncDeleteGoldengateConnectionAssignment(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1815,6 +2269,157 @@ OracleDatabaseTracingStub::TestGoldengateConnectionAssignment(
   return internal::EndSpan(
       context, *span,
       child_->TestGoldengateConnectionAssignment(context, options, request));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListDatabaseConnectionsResponse>
+OracleDatabaseTracingStub::ListDatabaseConnections(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "ListDatabaseConnections");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->ListDatabaseConnections(context, options, request));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseTracingStub::GetDatabaseConnection(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "GetDatabaseConnection");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->GetDatabaseConnection(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncCreateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "CreateDatabaseConnection");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncCreateDatabaseConnection(cq, context,
+                                                 std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::CreateDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "CreateDatabaseConnection");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->CreateDatabaseConnection(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncUpdateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateDatabaseConnection");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateDatabaseConnection(cq, context,
+                                                 std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::UpdateDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "UpdateDatabaseConnection");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->UpdateDatabaseConnection(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseTracingStub::AsyncDeleteDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "DeleteDatabaseConnection");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDeleteDatabaseConnection(cq, context,
+                                                 std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseTracingStub::DeleteDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "DeleteDatabaseConnection");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->DeleteDatabaseConnection(context, options, request));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+OracleDatabaseTracingStub::TestDatabaseConnection(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.oracledatabase.v1.OracleDatabase",
+                             "TestDatabaseConnection");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->TestDatabaseConnection(context, options, request));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+OracleDatabaseTracingStub::ExecuteSql(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.oracledatabase.v1.OracleDatabase", "ExecuteSql");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->ExecuteSql(context, options, request));
 }
 
 StatusOr<google::cloud::location::ListLocationsResponse>

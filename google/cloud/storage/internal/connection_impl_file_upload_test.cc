@@ -213,6 +213,53 @@ TEST_F(ConnectionImplFileUploadTest, UploadFileErrorsFormatEncryptionKey) {
                              Not(HasSubstr(kKeyBase64)))));
 }
 
+/// @test Verify `UseResumableUploadSession` option formatting in resumable
+/// file-upload error statuses.
+TEST_F(ConnectionImplFileUploadTest, UploadFileResumableFormatsSessionOption) {
+  constexpr std::string_view kSessionUrl =
+      "https://storage.googleapis.com/upload/storage/v1/b/test-bucket/"
+      "o?uploadType=resumable&upload_id=xa298sd_sdlkj2";
+  constexpr std::string_view kSessionToken = "xa298sd_sdlkj2";
+
+  std::shared_ptr<StorageConnectionImpl> connection = MakeConnection();
+  std::string const contents = "0123456789";
+  TempFile temp(contents);
+
+  ResumableUploadRequest resumable_missing("test-bucket", "test-object");
+  resumable_missing.set_option(
+      RestoreResumableUploadSession(std::string{kSessionUrl}));
+  StatusOr<std::unique_ptr<std::istream>> const missing_result =
+      connection->UploadFileResumable("/no/such/file/exists.txt",
+                                      resumable_missing);
+  EXPECT_THAT(missing_result,
+              StatusIs(StatusCode::kNotFound,
+                       AllOf(HasSubstr("resumable-upload=[censored]"),
+                             Not(HasSubstr(kSessionUrl)),
+                             Not(HasSubstr(kSessionToken)))));
+
+  ResumableUploadRequest resumable_offset("test-bucket", "test-object");
+  resumable_offset.set_multiple_options(
+      RestoreResumableUploadSession(std::string{kSessionUrl}),
+      UploadFromOffset(contents.size() + 1));
+  StatusOr<std::unique_ptr<std::istream>> const offset_result =
+      connection->UploadFileResumable(temp.name(), resumable_offset);
+  EXPECT_THAT(offset_result,
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("resumable-upload=[censored]"),
+                             Not(HasSubstr(kSessionUrl)),
+                             Not(HasSubstr(kSessionToken)))));
+
+  ResumableUploadRequest new_session_missing("test-bucket", "test-object");
+  new_session_missing.set_option(NewResumableUploadSession());
+  StatusOr<std::unique_ptr<std::istream>> const new_session_result =
+      connection->UploadFileResumable("/no/such/file/exists.txt",
+                                      new_session_missing);
+  EXPECT_THAT(new_session_result,
+              StatusIs(StatusCode::kNotFound,
+                       AllOf(HasSubstr("resumable-upload=,"),
+                             Not(HasSubstr("resumable-upload=[censored]")))));
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

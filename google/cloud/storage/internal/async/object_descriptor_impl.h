@@ -22,7 +22,9 @@
 #include "google/cloud/storage/internal/async/open_stream.h"
 #include "google/cloud/storage/internal/async/read_range.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/future.h"
 #include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
 #include <cstdint>
@@ -131,9 +133,24 @@ class ObjectDescriptorImpl
     return shared_from_this();
   }
 
-  // Logic to ensure a background stream is always connecting which must be
-  // invoked while holding `mu_`.
+  // Starts opening the background stream used by `MakeSubsequentStream()`,
+  // unless one is already pending, the multi-stream optimization is disabled,
+  // or the descriptor is cancelled. Must be invoked while holding `mu_`.
   void AssurePendingStreamQueued(std::unique_lock<std::mutex> const&);
+
+  // Receives the result of an open tracked by `TrackPendingOpen()`, if the
+  // descriptor still exists when the open completes. It may run after, or
+  // concurrently with, `Cancel()`: it must check `cancelled_` under `mu_` and
+  // close any stream it does not adopt.
+  using OnOpen =
+      std::function<void(ObjectDescriptorImpl&, StatusOr<OpenStreamResult>)>;
+  // Keep @p pending reachable from `Cancel()` until it completes, then pass its
+  // result to @p on_open. If the descriptor no longer exists by then, any
+  // stream the open produced is closed instead. Must be invoked without holding
+  // `mu_`.
+  void TrackPendingOpen(future<StatusOr<OpenStreamResult>> pending,
+                        OnOpen on_open);
+  void OnSubsequentStream(StatusOr<OpenStreamResult> result);
 
   void Flush(std::unique_lock<std::mutex> lk,
              std::shared_ptr<ReadStream> const& read_stream);
@@ -228,6 +245,10 @@ class ObjectDescriptorImpl
   google::cloud::future<
       google::cloud::StatusOr<storage_internal::OpenStreamResult>>
       pending_stream_;
+  // Opens claimed by `MakeSubsequentStream()` or started by `Resume()` that
+  // have not completed yet. `Cancel()` cancels them.
+  std::int64_t pending_open_id_generator_ = 0;
+  std::unordered_map<std::int64_t, future<void>> pending_opens_;
   bool cancelled_ = false;
   bool has_initial_read_ranges_ = false;
   std::function<bool()> transport_ok_;

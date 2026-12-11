@@ -128,6 +128,61 @@ OracleDatabaseClient::CreateCloudExadataInfrastructure(
   return connection_->CreateCloudExadataInfrastructure(operation);
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+OracleDatabaseClient::UpdateCloudExadataInfrastructure(
+    google::cloud::oracledatabase::v1::CloudExadataInfrastructure const&
+        cloud_exadata_infrastructure,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateCloudExadataInfrastructureRequest
+      request;
+  *request.mutable_cloud_exadata_infrastructure() =
+      cloud_exadata_infrastructure;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateCloudExadataInfrastructure(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateCloudExadataInfrastructure(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::CloudExadataInfrastructure const&
+        cloud_exadata_infrastructure,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateCloudExadataInfrastructureRequest
+      request;
+  *request.mutable_cloud_exadata_infrastructure() =
+      cloud_exadata_infrastructure;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateCloudExadataInfrastructure(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+OracleDatabaseClient::UpdateCloudExadataInfrastructure(
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateCloudExadataInfrastructure(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateCloudExadataInfrastructure(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateCloudExadataInfrastructure(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+OracleDatabaseClient::UpdateCloudExadataInfrastructure(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateCloudExadataInfrastructure(operation);
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseClient::DeleteCloudExadataInfrastructure(std::string const& name,
                                                        Options opts) {
@@ -311,6 +366,55 @@ OracleDatabaseClient::CreateCloudVmCluster(
   return connection_->CreateCloudVmCluster(operation);
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::UpdateCloudVmCluster(
+    google::cloud::oracledatabase::v1::CloudVmCluster const& cloud_vm_cluster,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest request;
+  *request.mutable_cloud_vm_cluster() = cloud_vm_cluster;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateCloudVmCluster(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateCloudVmCluster(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::CloudVmCluster const& cloud_vm_cluster,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest request;
+  *request.mutable_cloud_vm_cluster() = cloud_vm_cluster;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateCloudVmCluster(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::UpdateCloudVmCluster(
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateCloudVmCluster(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateCloudVmCluster(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateCloudVmCluster(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::UpdateCloudVmCluster(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateCloudVmCluster(operation);
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseClient::DeleteCloudVmCluster(std::string const& name,
                                            Options opts) {
@@ -355,6 +459,198 @@ OracleDatabaseClient::DeleteCloudVmCluster(
   return connection_->DeleteCloudVmCluster(operation);
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::EnableCloudVmClusterIdentityConnector(
+    std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::
+      EnableCloudVmClusterIdentityConnectorRequest request;
+  request.set_name(name);
+  return connection_->EnableCloudVmClusterIdentityConnector(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::EnableCloudVmClusterIdentityConnector(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::
+      EnableCloudVmClusterIdentityConnectorRequest request;
+  request.set_name(name);
+  return connection_->EnableCloudVmClusterIdentityConnector(NoAwaitTag{},
+                                                            request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::EnableCloudVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->EnableCloudVmClusterIdentityConnector(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::EnableCloudVmClusterIdentityConnector(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->EnableCloudVmClusterIdentityConnector(NoAwaitTag{},
+                                                            request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::EnableCloudVmClusterIdentityConnector(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->EnableCloudVmClusterIdentityConnector(operation);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::DisableCloudVmClusterIdentityConnector(
+    std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::
+      DisableCloudVmClusterIdentityConnectorRequest request;
+  request.set_name(name);
+  return connection_->DisableCloudVmClusterIdentityConnector(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::DisableCloudVmClusterIdentityConnector(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::
+      DisableCloudVmClusterIdentityConnectorRequest request;
+  request.set_name(name);
+  return connection_->DisableCloudVmClusterIdentityConnector(NoAwaitTag{},
+                                                             request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::DisableCloudVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DisableCloudVmClusterIdentityConnector(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::DisableCloudVmClusterIdentityConnector(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DisableCloudVmClusterIdentityConnector(NoAwaitTag{},
+                                                             request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseClient::DisableCloudVmClusterIdentityConnector(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DisableCloudVmClusterIdentityConnector(operation);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseClient::EnableExadbVmClusterIdentityConnector(
+    std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::
+      EnableExadbVmClusterIdentityConnectorRequest request;
+  request.set_name(name);
+  return connection_->EnableExadbVmClusterIdentityConnector(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::EnableExadbVmClusterIdentityConnector(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::
+      EnableExadbVmClusterIdentityConnectorRequest request;
+  request.set_name(name);
+  return connection_->EnableExadbVmClusterIdentityConnector(NoAwaitTag{},
+                                                            request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseClient::EnableExadbVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->EnableExadbVmClusterIdentityConnector(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::EnableExadbVmClusterIdentityConnector(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->EnableExadbVmClusterIdentityConnector(NoAwaitTag{},
+                                                            request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseClient::EnableExadbVmClusterIdentityConnector(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->EnableExadbVmClusterIdentityConnector(operation);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseClient::DisableExadbVmClusterIdentityConnector(
+    std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::
+      DisableExadbVmClusterIdentityConnectorRequest request;
+  request.set_name(name);
+  return connection_->DisableExadbVmClusterIdentityConnector(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::DisableExadbVmClusterIdentityConnector(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::
+      DisableExadbVmClusterIdentityConnectorRequest request;
+  request.set_name(name);
+  return connection_->DisableExadbVmClusterIdentityConnector(NoAwaitTag{},
+                                                             request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseClient::DisableExadbVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DisableExadbVmClusterIdentityConnector(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::DisableExadbVmClusterIdentityConnector(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DisableExadbVmClusterIdentityConnector(NoAwaitTag{},
+                                                             request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseClient::DisableExadbVmClusterIdentityConnector(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DisableExadbVmClusterIdentityConnector(operation);
+}
+
 StreamRange<google::cloud::oracledatabase::v1::Entitlement>
 OracleDatabaseClient::ListEntitlements(std::string const& parent,
                                        Options opts) {
@@ -370,6 +666,23 @@ OracleDatabaseClient::ListEntitlements(
     Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   return connection_->ListEntitlements(std::move(request));
+}
+
+StreamRange<google::cloud::oracledatabase::v1::FlexComponent>
+OracleDatabaseClient::ListFlexComponents(std::string const& parent,
+                                         Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::ListFlexComponentsRequest request;
+  request.set_parent(parent);
+  return connection_->ListFlexComponents(request);
+}
+
+StreamRange<google::cloud::oracledatabase::v1::FlexComponent>
+OracleDatabaseClient::ListFlexComponents(
+    google::cloud::oracledatabase::v1::ListFlexComponentsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListFlexComponents(std::move(request));
 }
 
 StreamRange<google::cloud::oracledatabase::v1::DbServer>
@@ -1148,6 +1461,51 @@ OracleDatabaseClient::CreateOdbNetwork(
   return connection_->CreateOdbNetwork(operation);
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+OracleDatabaseClient::UpdateOdbNetwork(
+    google::cloud::oracledatabase::v1::OdbNetwork const& odb_network,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest request;
+  *request.mutable_odb_network() = odb_network;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateOdbNetwork(request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseClient::UpdateOdbNetwork(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::OdbNetwork const& odb_network,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest request;
+  *request.mutable_odb_network() = odb_network;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateOdbNetwork(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+OracleDatabaseClient::UpdateOdbNetwork(
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbNetwork(request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseClient::UpdateOdbNetwork(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbNetwork(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+OracleDatabaseClient::UpdateOdbNetwork(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbNetwork(operation);
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseClient::DeleteOdbNetwork(std::string const& name, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
@@ -1267,6 +1625,50 @@ OracleDatabaseClient::CreateOdbSubnet(
   return connection_->CreateOdbSubnet(operation);
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+OracleDatabaseClient::UpdateOdbSubnet(
+    google::cloud::oracledatabase::v1::OdbSubnet const& odb_subnet,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest request;
+  *request.mutable_odb_subnet() = odb_subnet;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateOdbSubnet(request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseClient::UpdateOdbSubnet(
+    NoAwaitTag, google::cloud::oracledatabase::v1::OdbSubnet const& odb_subnet,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest request;
+  *request.mutable_odb_subnet() = odb_subnet;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateOdbSubnet(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+OracleDatabaseClient::UpdateOdbSubnet(
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbSubnet(request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseClient::UpdateOdbSubnet(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbSubnet(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+OracleDatabaseClient::UpdateOdbSubnet(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbSubnet(operation);
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseClient::DeleteOdbSubnet(std::string const& name, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
@@ -1384,6 +1786,51 @@ OracleDatabaseClient::CreateOdbDnsZone(
     google::longrunning::Operation const& operation, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   return connection_->CreateOdbDnsZone(operation);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+OracleDatabaseClient::UpdateOdbDnsZone(
+    google::cloud::oracledatabase::v1::OdbDnsZone const& odb_dns_zone,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest request;
+  *request.mutable_odb_dns_zone() = odb_dns_zone;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateOdbDnsZone(request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseClient::UpdateOdbDnsZone(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::OdbDnsZone const& odb_dns_zone,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest request;
+  *request.mutable_odb_dns_zone() = odb_dns_zone;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateOdbDnsZone(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+OracleDatabaseClient::UpdateOdbDnsZone(
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbDnsZone(request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseClient::UpdateOdbDnsZone(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbDnsZone(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+OracleDatabaseClient::UpdateOdbDnsZone(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateOdbDnsZone(operation);
 }
 
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -1745,6 +2192,59 @@ OracleDatabaseClient::CreateExascaleDbStorageVault(
   return connection_->CreateExascaleDbStorageVault(operation);
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+OracleDatabaseClient::UpdateExascaleDbStorageVault(
+    google::cloud::oracledatabase::v1::ExascaleDbStorageVault const&
+        exascale_db_storage_vault,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateExascaleDbStorageVaultRequest
+      request;
+  *request.mutable_exascale_db_storage_vault() = exascale_db_storage_vault;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateExascaleDbStorageVault(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateExascaleDbStorageVault(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::ExascaleDbStorageVault const&
+        exascale_db_storage_vault,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateExascaleDbStorageVaultRequest
+      request;
+  *request.mutable_exascale_db_storage_vault() = exascale_db_storage_vault;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateExascaleDbStorageVault(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+OracleDatabaseClient::UpdateExascaleDbStorageVault(
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateExascaleDbStorageVault(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateExascaleDbStorageVault(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateExascaleDbStorageVault(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+OracleDatabaseClient::UpdateExascaleDbStorageVault(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateExascaleDbStorageVault(operation);
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseClient::DeleteExascaleDbStorageVault(std::string const& name,
                                                    Options opts) {
@@ -1809,6 +2309,25 @@ OracleDatabaseClient::ListDbSystemInitialStorageSizes(
     Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   return connection_->ListDbSystemInitialStorageSizes(std::move(request));
+}
+
+StreamRange<google::cloud::oracledatabase::v1::DbSystemComputePerformance>
+OracleDatabaseClient::ListDbSystemComputePerformances(std::string const& parent,
+                                                      Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesRequest
+      request;
+  request.set_parent(parent);
+  return connection_->ListDbSystemComputePerformances(request);
+}
+
+StreamRange<google::cloud::oracledatabase::v1::DbSystemComputePerformance>
+OracleDatabaseClient::ListDbSystemComputePerformances(
+    google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesRequest
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListDbSystemComputePerformances(std::move(request));
 }
 
 StreamRange<google::cloud::oracledatabase::v1::Database>
@@ -1958,6 +2477,50 @@ OracleDatabaseClient::CreateDbSystem(
   return connection_->CreateDbSystem(operation);
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>
+OracleDatabaseClient::UpdateDbSystem(
+    google::cloud::oracledatabase::v1::DbSystem const& db_system,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateDbSystemRequest request;
+  *request.mutable_db_system() = db_system;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateDbSystem(request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseClient::UpdateDbSystem(
+    NoAwaitTag, google::cloud::oracledatabase::v1::DbSystem const& db_system,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateDbSystemRequest request;
+  *request.mutable_db_system() = db_system;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateDbSystem(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>
+OracleDatabaseClient::UpdateDbSystem(
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateDbSystem(request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseClient::UpdateDbSystem(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateDbSystem(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>
+OracleDatabaseClient::UpdateDbSystem(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateDbSystem(operation);
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseClient::DeleteDbSystem(std::string const& name, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
@@ -2084,6 +2647,57 @@ OracleDatabaseClient::CreateGoldengateDeployment(
     google::longrunning::Operation const& operation, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   return connection_->CreateGoldengateDeployment(operation);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+OracleDatabaseClient::UpdateGoldengateDeployment(
+    google::cloud::oracledatabase::v1::GoldengateDeployment const&
+        goldengate_deployment,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest request;
+  *request.mutable_goldengate_deployment() = goldengate_deployment;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateGoldengateDeployment(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateGoldengateDeployment(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::GoldengateDeployment const&
+        goldengate_deployment,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest request;
+  *request.mutable_goldengate_deployment() = goldengate_deployment;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateGoldengateDeployment(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+OracleDatabaseClient::UpdateGoldengateDeployment(
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateDeployment(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateGoldengateDeployment(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateDeployment(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+OracleDatabaseClient::UpdateGoldengateDeployment(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateDeployment(operation);
 }
 
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -2308,6 +2922,57 @@ OracleDatabaseClient::CreateGoldengateConnection(
     google::longrunning::Operation const& operation, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   return connection_->CreateGoldengateConnection(operation);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+OracleDatabaseClient::UpdateGoldengateConnection(
+    google::cloud::oracledatabase::v1::GoldengateConnection const&
+        goldengate_connection,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest request;
+  *request.mutable_goldengate_connection() = goldengate_connection;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateGoldengateConnection(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateGoldengateConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::GoldengateConnection const&
+        goldengate_connection,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest request;
+  *request.mutable_goldengate_connection() = goldengate_connection;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateGoldengateConnection(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+OracleDatabaseClient::UpdateGoldengateConnection(
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateConnection(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateGoldengateConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateConnection(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+OracleDatabaseClient::UpdateGoldengateConnection(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateConnection(operation);
 }
 
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -2567,6 +3232,66 @@ OracleDatabaseClient::CreateGoldengateConnectionAssignment(
   return connection_->CreateGoldengateConnectionAssignment(operation);
 }
 
+future<
+    StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+OracleDatabaseClient::UpdateGoldengateConnectionAssignment(
+    google::cloud::oracledatabase::v1::GoldengateConnectionAssignment const&
+        goldengate_connection_assignment,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateGoldengateConnectionAssignmentRequest
+      request;
+  *request.mutable_goldengate_connection_assignment() =
+      goldengate_connection_assignment;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateGoldengateConnectionAssignment(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateGoldengateConnectionAssignment(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::GoldengateConnectionAssignment const&
+        goldengate_connection_assignment,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateGoldengateConnectionAssignmentRequest
+      request;
+  *request.mutable_goldengate_connection_assignment() =
+      goldengate_connection_assignment;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateGoldengateConnectionAssignment(NoAwaitTag{},
+                                                           request);
+}
+
+future<
+    StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+OracleDatabaseClient::UpdateGoldengateConnectionAssignment(
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateConnectionAssignment(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateGoldengateConnectionAssignment(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateConnectionAssignment(NoAwaitTag{},
+                                                           request);
+}
+
+future<
+    StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+OracleDatabaseClient::UpdateGoldengateConnectionAssignment(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGoldengateConnectionAssignment(operation);
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseClient::DeleteGoldengateConnectionAssignment(
     std::string const& name, Options opts) {
@@ -2634,6 +3359,228 @@ OracleDatabaseClient::TestGoldengateConnectionAssignment(
     Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   return connection_->TestGoldengateConnectionAssignment(request);
+}
+
+StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseClient::ListDatabaseConnections(std::string const& parent,
+                                              Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest request;
+  request.set_parent(parent);
+  return connection_->ListDatabaseConnections(request);
+}
+
+StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseClient::ListDatabaseConnections(
+    google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListDatabaseConnections(std::move(request));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseClient::GetDatabaseConnection(std::string const& name,
+                                            Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest request;
+  request.set_name(name);
+  return connection_->GetDatabaseConnection(request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseClient::GetDatabaseConnection(
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetDatabaseConnection(request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseClient::CreateDatabaseConnection(
+    std::string const& parent,
+    google::cloud::oracledatabase::v1::DatabaseConnection const&
+        database_connection,
+    std::string const& database_connection_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest request;
+  request.set_parent(parent);
+  *request.mutable_database_connection() = database_connection;
+  request.set_database_connection_id(database_connection_id);
+  return connection_->CreateDatabaseConnection(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::CreateDatabaseConnection(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::oracledatabase::v1::DatabaseConnection const&
+        database_connection,
+    std::string const& database_connection_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest request;
+  request.set_parent(parent);
+  *request.mutable_database_connection() = database_connection;
+  request.set_database_connection_id(database_connection_id);
+  return connection_->CreateDatabaseConnection(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseClient::CreateDatabaseConnection(
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateDatabaseConnection(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::CreateDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateDatabaseConnection(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseClient::CreateDatabaseConnection(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateDatabaseConnection(operation);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseClient::UpdateDatabaseConnection(
+    google::cloud::oracledatabase::v1::DatabaseConnection const&
+        database_connection,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest request;
+  *request.mutable_database_connection() = database_connection;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateDatabaseConnection(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::DatabaseConnection const&
+        database_connection,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest request;
+  *request.mutable_database_connection() = database_connection;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateDatabaseConnection(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseClient::UpdateDatabaseConnection(
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateDatabaseConnection(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::UpdateDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateDatabaseConnection(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseClient::UpdateDatabaseConnection(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateDatabaseConnection(operation);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+OracleDatabaseClient::DeleteDatabaseConnection(std::string const& name,
+                                               Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest request;
+  request.set_name(name);
+  return connection_->DeleteDatabaseConnection(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::DeleteDatabaseConnection(NoAwaitTag,
+                                               std::string const& name,
+                                               Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest request;
+  request.set_name(name);
+  return connection_->DeleteDatabaseConnection(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+OracleDatabaseClient::DeleteDatabaseConnection(
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteDatabaseConnection(request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseClient::DeleteDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteDatabaseConnection(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+OracleDatabaseClient::DeleteDatabaseConnection(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteDatabaseConnection(operation);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+OracleDatabaseClient::TestDatabaseConnection(std::string const& name,
+                                             Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest request;
+  request.set_name(name);
+  return connection_->TestDatabaseConnection(request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+OracleDatabaseClient::TestDatabaseConnection(
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->TestDatabaseConnection(request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+OracleDatabaseClient::ExecuteSql(std::string const& name,
+                                 std::string const& sql_statement,
+                                 Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::oracledatabase::v1::ExecuteSqlRequest request;
+  request.set_name(name);
+  request.set_sql_statement(sql_statement);
+  return connection_->ExecuteSql(request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+OracleDatabaseClient::ExecuteSql(
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ExecuteSql(request);
 }
 
 StreamRange<google::cloud::location::Location>

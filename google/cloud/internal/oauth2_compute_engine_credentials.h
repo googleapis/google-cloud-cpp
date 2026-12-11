@@ -91,6 +91,16 @@ class ComputeEngineCredentials : public Credentials {
                                     Options options,
                                     HttpClientFactory client_factory);
 
+  /**
+   * Fetches an access token from the Compute Engine Metadata Server (MDS).
+   *
+   * @note This method intentionally does not query the MDS universe domain
+   * endpoint to validate `internal::UniverseDomainOption` or
+   * `GOOGLE_CLOUD_UNIVERSE_DOMAIN` on every token fetch. Callers that need to
+   * enforce MDS universe domain consistency should call `universe_domain()`
+   * (as done by `ImpersonateServiceAccountCredentials`, `GetUniverseDomain()`,
+   * and `AddUniverseDomainOption()`).
+   */
   StatusOr<AccessToken> GetToken(
       std::chrono::system_clock::time_point tp) override;
 
@@ -100,12 +110,19 @@ class ComputeEngineCredentials : public Credentials {
   std::string AccountEmail() const override;
 
   /**
-   * Returns the universe domain from the Metadata Server (MDS).
+   * Returns the universe domain from the Metadata Server (MDS), validated
+   * against `GOOGLE_CLOUD_UNIVERSE_DOMAIN` and `internal::UniverseDomainOption`
+   * (from both constructor and call-time `Options`).
+   *
+   * Fails closed with `StatusCode::kInvalidArgument` if either
+   * `UniverseDomainOption` is empty, if constructor and call-time options
+   * disagree, or if the configured universe domain disagrees with the MDS
+   * response (including cached values and HTTP 404 GDU fallbacks).
+   *
    * RPCs are made using `UniverseDomainRetryPolicyOption` and
-   * `UniverseDomainBackoffPolicyOption` if specified,
-   * preferring per call `Options` over `Options` used to construct the
-   * `ComputeEngineCredentials` instance. Otherwise, the default policies are
-   * used.
+   * `UniverseDomainBackoffPolicyOption` if specified, preferring per-call
+   * `Options` over `Options` used to construct the `ComputeEngineCredentials`
+   * instance. Otherwise, the default policies are used.
    */
   StatusOr<std::string> universe_domain() const override;
   StatusOr<std::string> universe_domain(

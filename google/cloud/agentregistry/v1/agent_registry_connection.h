@@ -294,6 +294,150 @@ class AgentRegistryConnection {
   FetchAvailableBindings(
       google::cloud::agentregistry::v1::FetchAvailableBindingsRequest request);
 
+  virtual future<StatusOr<google::cloud::agentregistry::v1::Skill>> CreateSkill(
+      google::cloud::agentregistry::v1::CreateSkillRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> CreateSkill(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::CreateSkillRequest const& request);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::Skill>> CreateSkill(
+      google::longrunning::Operation const& operation);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::Skill> GetSkill(
+      google::cloud::agentregistry::v1::GetSkillRequest const& request);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::Skill>> UpdateSkill(
+      google::cloud::agentregistry::v1::UpdateSkillRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> UpdateSkill(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::UpdateSkillRequest const& request);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::Skill>> UpdateSkill(
+      google::longrunning::Operation const& operation);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkill(
+      google::cloud::agentregistry::v1::DeleteSkillRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> DeleteSkill(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::DeleteSkillRequest const& request);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkill(google::longrunning::Operation const& operation);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::Skill> ListSkills(
+      google::cloud::agentregistry::v1::ListSkillsRequest request);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::Skill> SearchSkills(
+      google::cloud::agentregistry::v1::SearchSkillsRequest request);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+  CreateSkillRevision(
+      google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation> CreateSkillRevision(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+          request);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+  CreateSkillRevision(google::longrunning::Operation const& operation);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+  GetSkillRevision(
+      google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkillRevision(
+      google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation> DeleteSkillRevision(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+          request);
+
+  virtual future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+  DeleteSkillRevision(google::longrunning::Operation const& operation);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::SkillRevision>
+  ListSkillRevisions(
+      google::cloud::agentregistry::v1::ListSkillRevisionsRequest request);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::Publisher> GetPublisher(
+      google::cloud::agentregistry::v1::GetPublisherRequest const& request);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::Publisher>
+  ListPublishers(
+      google::cloud::agentregistry::v1::ListPublishersRequest request);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::AiApplication>
+  GetAiApplication(
+      google::cloud::agentregistry::v1::GetAiApplicationRequest const& request);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::AiApplication>
+  ListAiApplications(
+      google::cloud::agentregistry::v1::ListAiApplicationsRequest request);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::Agent>
+  GetAiApplicationAgent(
+      google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+          request);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::Agent>
+  ListAiApplicationAgents(
+      google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest request);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::McpServer>
+  GetAiApplicationMcpServer(
+      google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+          request);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::McpServer>
+  ListAiApplicationMcpServers(
+      google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest
+          request);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::Finding> GetFinding(
+      google::cloud::agentregistry::v1::GetFindingRequest const& request);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::Finding> ListFindings(
+      google::cloud::agentregistry::v1::ListFindingsRequest request);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::Endpoint>
+  GetAiApplicationEndpoint(
+      google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+          request);
+
+  virtual StreamRange<google::cloud::agentregistry::v1::Endpoint>
+  ListAiApplicationEndpoints(
+      google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest
+          request);
+
+  virtual StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+  GetSkillEncryptionSpec(
+      google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+          request);
+
+  virtual future<
+      StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+  UpdateSkillEncryptionSpec(
+      google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation> UpdateSkillEncryptionSpec(
+      NoAwaitTag,
+      google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+          request);
+
+  virtual future<
+      StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+  UpdateSkillEncryptionSpec(google::longrunning::Operation const& operation);
+
   virtual StreamRange<google::cloud::location::Location> ListLocations(
       google::cloud::location::ListLocationsRequest request);
 

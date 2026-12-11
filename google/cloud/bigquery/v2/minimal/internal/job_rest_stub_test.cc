@@ -572,6 +572,40 @@ TEST(BigQueryJobStubTest, GetQueryResultsRestResponseError) {
   EXPECT_THAT(response, StatusIs(StatusCode::kInvalidArgument));
 }
 
+TEST(BigQueryJobStubTest, InvalidPathSegmentDoesNotIssueRequest) {
+  auto mock_rest_client = std::make_unique<MockRestClient>();
+  EXPECT_CALL(*mock_rest_client, Get(_, An<rest::RestRequest const&>()))
+      .Times(0);
+  EXPECT_CALL(*mock_rest_client,
+              Post(_, An<rest::RestRequest const&>(), ExpectedPayload()))
+      .Times(0);
+
+  rest_internal::RestContext context;
+  DefaultBigQueryJobRestStub rest_stub(std::move(mock_rest_client));
+
+  EXPECT_THAT(rest_stub.GetJob(context, GetJobRequest("p123", "../other")),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(rest_stub.ListJobs(context, ListJobsRequest("")),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  InsertJobRequest insert_request;
+  insert_request.set_project_id("p123/jobs/other#");
+  EXPECT_THAT(rest_stub.InsertJob(context, insert_request),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  EXPECT_THAT(rest_stub.CancelJob(context, CancelJobRequest("p123", "..")),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  PostQueryRequest query_request;
+  query_request.set_project_id("p123/jobs/target/cancel#");
+  EXPECT_THAT(rest_stub.Query(context, query_request),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  EXPECT_THAT(
+      rest_stub.GetQueryResults(context, GetQueryResultsRequest("p123", "")),
+      StatusIs(StatusCode::kInvalidArgument));
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigquery_v2_minimal_internal
 }  // namespace cloud

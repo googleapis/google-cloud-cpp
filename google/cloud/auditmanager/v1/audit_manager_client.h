@@ -90,13 +90,15 @@ class AuditManagerClient {
 
   // clang-format off
   ///
-  /// Creates a new audit schedule in a given project and location.
+  /// Creates a new audit schedule in a given location for an organization,
+  /// folder, or project.
   ///
-  /// @param parent  Required. Project or folder that this audit schedule is for, in one of the
-  ///  following formats:
+  /// @param parent  Required. Project, folder, or organization that this audit schedule is for,
+  ///  in one of the following formats:
   ///  @n
   ///  * `projects/{project}/locations/{location}`
   ///  * `folders/{folder}/locations/{location}`
+  ///  * `organizations/{organization}/locations/{location}`
   /// @param audit_schedule  Required. Audit schedule to create.
   /// @param audit_schedule_id  Required. ID to use for the audit schedule, which becomes the final
   ///  component of the audit schedule's resource name.
@@ -113,8 +115,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1191}
-  /// [google.cloud.auditmanager.v1.CreateAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1068}
+  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1239}
+  /// [google.cloud.auditmanager.v1.CreateAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1114}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditSchedule> CreateAuditSchedule(
@@ -124,7 +126,8 @@ class AuditManagerClient {
 
   // clang-format off
   ///
-  /// Creates a new audit schedule in a given project and location.
+  /// Creates a new audit schedule in a given location for an organization,
+  /// folder, or project.
   ///
   /// @param request Unary RPCs, such as the one wrapped by this
   ///     function, receive a single `request` proto message which includes all
@@ -145,8 +148,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1191}
-  /// [google.cloud.auditmanager.v1.CreateAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1068}
+  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1239}
+  /// [google.cloud.auditmanager.v1.CreateAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1114}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditSchedule> CreateAuditSchedule(
@@ -173,8 +176,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1191}
-  /// [google.cloud.auditmanager.v1.UpdateAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1105}
+  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1239}
+  /// [google.cloud.auditmanager.v1.UpdateAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1152}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditSchedule> UpdateAuditSchedule(
@@ -204,8 +207,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1191}
-  /// [google.cloud.auditmanager.v1.UpdateAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1105}
+  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1239}
+  /// [google.cloud.auditmanager.v1.UpdateAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1152}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditSchedule> UpdateAuditSchedule(
@@ -236,8 +239,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1191}
-  /// [google.cloud.auditmanager.v1.GetAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1131}
+  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1239}
+  /// [google.cloud.auditmanager.v1.GetAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1178}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditSchedule> GetAuditSchedule(
@@ -266,8 +269,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1191}
-  /// [google.cloud.auditmanager.v1.GetAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1131}
+  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1239}
+  /// [google.cloud.auditmanager.v1.GetAuditScheduleRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1178}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditSchedule> GetAuditSchedule(
@@ -276,7 +279,8 @@ class AuditManagerClient {
 
   // clang-format off
   ///
-  /// Lists audit schedules in a given project and location.
+  /// Lists audit schedules in a given location for an organization, folder, or
+  /// project.
   ///
   /// @param parent  Required. Parent for the audit schedule, in one of the following formats:
   ///  @n
@@ -305,8 +309,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1191}
-  /// [google.cloud.auditmanager.v1.ListAuditSchedulesRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1148}
+  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1239}
+  /// [google.cloud.auditmanager.v1.ListAuditSchedulesRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1195}
   ///
   // clang-format on
   StreamRange<google::cloud::auditmanager::v1::AuditSchedule>
@@ -314,7 +318,8 @@ class AuditManagerClient {
 
   // clang-format off
   ///
-  /// Lists audit schedules in a given project and location.
+  /// Lists audit schedules in a given location for an organization, folder, or
+  /// project.
   ///
   /// @param request Unary RPCs, such as the one wrapped by this
   ///     function, receive a single `request` proto message which includes all
@@ -344,8 +349,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1191}
-  /// [google.cloud.auditmanager.v1.ListAuditSchedulesRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1148}
+  /// [google.cloud.auditmanager.v1.AuditSchedule]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1239}
+  /// [google.cloud.auditmanager.v1.ListAuditSchedulesRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L1195}
   ///
   // clang-format on
   StreamRange<google::cloud::auditmanager::v1::AuditSchedule>
@@ -388,8 +393,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.EnrollResourceRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L350}
-  /// [google.cloud.auditmanager.v1.Enrollment]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L692}
+  /// [google.cloud.auditmanager.v1.EnrollResourceRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L362}
+  /// [google.cloud.auditmanager.v1.Enrollment]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L723}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::Enrollment> EnrollResource(
@@ -425,8 +430,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.EnrollResourceRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L350}
-  /// [google.cloud.auditmanager.v1.Enrollment]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L692}
+  /// [google.cloud.auditmanager.v1.EnrollResourceRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L362}
+  /// [google.cloud.auditmanager.v1.Enrollment]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L723}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::Enrollment> EnrollResource(
@@ -468,8 +473,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditScopeReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L716}
-  /// [google.cloud.auditmanager.v1.GenerateAuditScopeReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L399}
+  /// [google.cloud.auditmanager.v1.AuditScopeReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L747}
+  /// [google.cloud.auditmanager.v1.GenerateAuditScopeReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L411}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditScopeReport>
@@ -509,8 +514,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditScopeReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L716}
-  /// [google.cloud.auditmanager.v1.GenerateAuditScopeReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L399}
+  /// [google.cloud.auditmanager.v1.AuditScopeReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L747}
+  /// [google.cloud.auditmanager.v1.GenerateAuditScopeReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L411}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditScopeReport>
@@ -558,8 +563,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L825}
-  /// [google.cloud.auditmanager.v1.GenerateAuditReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L450}
+  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L856}
+  /// [google.cloud.auditmanager.v1.GenerateAuditReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L469}
   ///
   // clang-format on
   future<StatusOr<google::cloud::auditmanager::v1::AuditReport>>
@@ -620,8 +625,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L825}
-  /// [google.cloud.auditmanager.v1.GenerateAuditReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L450}
+  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L856}
+  /// [google.cloud.auditmanager.v1.GenerateAuditReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L469}
   ///
   // clang-format on
   future<StatusOr<google::cloud::auditmanager::v1::AuditReport>>
@@ -693,8 +698,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L825}
-  /// [google.cloud.auditmanager.v1.ListAuditReportsRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L562}
+  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L856}
+  /// [google.cloud.auditmanager.v1.ListAuditReportsRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L593}
   ///
   // clang-format on
   StreamRange<google::cloud::auditmanager::v1::AuditReport> ListAuditReports(
@@ -733,8 +738,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L825}
-  /// [google.cloud.auditmanager.v1.ListAuditReportsRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L562}
+  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L856}
+  /// [google.cloud.auditmanager.v1.ListAuditReportsRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L593}
   ///
   // clang-format on
   StreamRange<google::cloud::auditmanager::v1::AuditReport> ListAuditReports(
@@ -763,8 +768,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L825}
-  /// [google.cloud.auditmanager.v1.GetAuditReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L602}
+  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L856}
+  /// [google.cloud.auditmanager.v1.GetAuditReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L633}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditReport> GetAuditReport(
@@ -793,8 +798,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L825}
-  /// [google.cloud.auditmanager.v1.GetAuditReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L602}
+  /// [google.cloud.auditmanager.v1.AuditReport]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L856}
+  /// [google.cloud.auditmanager.v1.GetAuditReportRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L633}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::AuditReport> GetAuditReport(
@@ -824,8 +829,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.GetResourceEnrollmentStatusRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L507}
-  /// [google.cloud.auditmanager.v1.ResourceEnrollmentStatus]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L774}
+  /// [google.cloud.auditmanager.v1.GetResourceEnrollmentStatusRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L538}
+  /// [google.cloud.auditmanager.v1.ResourceEnrollmentStatus]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L805}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::ResourceEnrollmentStatus>
@@ -854,8 +859,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.GetResourceEnrollmentStatusRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L507}
-  /// [google.cloud.auditmanager.v1.ResourceEnrollmentStatus]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L774}
+  /// [google.cloud.auditmanager.v1.GetResourceEnrollmentStatusRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L538}
+  /// [google.cloud.auditmanager.v1.ResourceEnrollmentStatus]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L805}
   ///
   // clang-format on
   StatusOr<google::cloud::auditmanager::v1::ResourceEnrollmentStatus>
@@ -896,8 +901,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.ListResourceEnrollmentStatusesRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L524}
-  /// [google.cloud.auditmanager.v1.ResourceEnrollmentStatus]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L774}
+  /// [google.cloud.auditmanager.v1.ListResourceEnrollmentStatusesRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L555}
+  /// [google.cloud.auditmanager.v1.ResourceEnrollmentStatus]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L805}
   ///
   // clang-format on
   StreamRange<google::cloud::auditmanager::v1::ResourceEnrollmentStatus>
@@ -936,8 +941,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.ListResourceEnrollmentStatusesRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L524}
-  /// [google.cloud.auditmanager.v1.ResourceEnrollmentStatus]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L774}
+  /// [google.cloud.auditmanager.v1.ListResourceEnrollmentStatusesRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L555}
+  /// [google.cloud.auditmanager.v1.ResourceEnrollmentStatus]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L805}
   ///
   // clang-format on
   StreamRange<google::cloud::auditmanager::v1::ResourceEnrollmentStatus>
@@ -978,8 +983,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.Control]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L923}
-  /// [google.cloud.auditmanager.v1.ListControlsRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L618}
+  /// [google.cloud.auditmanager.v1.Control]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L969}
+  /// [google.cloud.auditmanager.v1.ListControlsRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L649}
   ///
   // clang-format on
   StreamRange<google::cloud::auditmanager::v1::Control> ListControls(
@@ -1018,8 +1023,8 @@ class AuditManagerClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.auditmanager.v1.Control]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L923}
-  /// [google.cloud.auditmanager.v1.ListControlsRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L618}
+  /// [google.cloud.auditmanager.v1.Control]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L969}
+  /// [google.cloud.auditmanager.v1.ListControlsRequest]: @googleapis_reference_link{google/cloud/auditmanager/v1/auditmanager.proto#L649}
   ///
   // clang-format on
   StreamRange<google::cloud::auditmanager::v1::Control> ListControls(
