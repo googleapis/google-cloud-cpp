@@ -104,8 +104,16 @@ void ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
   auto status =
       hash_function_->Update(offset_, content, check_summed_data->crc32c());
   if (!status.ok()) {
-    status_ = std::move(status);
-    return Notify(std::move(lk), ReadPayloadImpl::Make(std::move(content)));
+    if (!wait_) {
+      status_ = std::move(status);
+      return;
+    }
+    status_ = status;
+    auto wait = std::move(*wait_);
+    wait_.reset();
+    lk.unlock();
+    wait.set_value(std::move(status));
+    return;
   }
 
   offset_ += content.size();

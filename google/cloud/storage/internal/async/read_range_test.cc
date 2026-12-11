@@ -752,6 +752,95 @@ TEST(ReadRange, UnboundedReadDoesNotAutoComplete) {
   EXPECT_THAT(next_read.get(), VariantWith<Status>(IsOk()));
 }
 
+TEST(ReadRange, OnReadHashMismatchReturnsErrorNotCorruptPayload) {
+  auto hash_function = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash_function, Update(0, An<HashUpdateType>(), _))
+      .WillOnce(
+          ::testing::Return(Status(StatusCode::kDataLoss, "crc32c mismatch")));
+
+  ReadRange actual(0, 10, hash_function);
+  auto pending = actual.Read();
+  EXPECT_FALSE(pending.is_ready());
+
+  auto data = google::storage::v2::ObjectRangeData{};
+  auto constexpr kData = R"pb(
+    checksummed_data { content: "1234567890" crc32c: 12345 }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kData, &data));
+  actual.OnRead(std::move(data));
+
+  EXPECT_TRUE(actual.IsDone());
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+}
+
+TEST(ReadRange, OnReadHashMismatchWithoutPendingReadStoresError) {
+  auto hash_function = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash_function, Update(0, An<HashUpdateType>(), _))
+      .WillOnce(
+          ::testing::Return(Status(StatusCode::kDataLoss, "crc32c mismatch")));
+
+  ReadRange actual(0, 10, hash_function);
+  auto data = google::storage::v2::ObjectRangeData{};
+  auto constexpr kData = R"pb(
+    checksummed_data { content: "1234567890" crc32c: 12345 }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kData, &data));
+  // Calling OnRead() before any Read() leaves wait_ empty; this must store
+  // the error without dereferencing an empty optional or buffering corrupt
+  // bytes.
+  actual.OnRead(std::move(data));
+
+  EXPECT_TRUE(actual.IsDone());
+  auto pending = actual.Read();
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+}
+
+TEST(ReadRange, OnReadHashMismatchAfterBufferedChunkPreservesValidData) {
+  auto hash_function = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash_function, Update(0, An<HashUpdateType>(), _))
+      .WillOnce(::testing::Return(Status{}));
+  EXPECT_CALL(*hash_function, Update(10, An<HashUpdateType>(), _))
+      .WillOnce(
+          ::testing::Return(Status(StatusCode::kDataLoss, "crc32c mismatch")));
+
+  ReadRange actual(0, 20, hash_function);
+  auto data0 = google::storage::v2::ObjectRangeData{};
+  auto constexpr kData0 = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: false
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kData0, &data0));
+  actual.OnRead(std::move(data0));
+
+  auto data1 = google::storage::v2::ObjectRangeData{};
+  auto constexpr kData1 = R"pb(
+    checksummed_data { content: "corrupted!" crc32c: 12345 }
+    read_range { read_offset: 10 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kData1, &data1));
+  actual.OnRead(std::move(data1));
+
+  EXPECT_TRUE(actual.IsDone());
+  // First Read() delivers the previously validated buffered chunk.
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("0123456789"))));
+  // Second Read() delivers the hash mismatch error without the corrupt chunk.
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
