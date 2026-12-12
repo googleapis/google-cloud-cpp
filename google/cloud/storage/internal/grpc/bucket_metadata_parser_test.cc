@@ -28,6 +28,8 @@ namespace {
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::testing::ElementsAreArray;
+using ::testing::Eq;
+using ::testing::IsEmpty;
 
 TEST(GrpcBucketMetadataParser, BucketAllFieldsRoundtrip) {
   google::storage::v2::Bucket input;
@@ -500,6 +502,32 @@ TEST(GrpcBucketMetadataParser, BucketLoggingRoundtrip) {
   EXPECT_EQ(middle, expected);
   auto const end = ToProto(middle);
   EXPECT_THAT(end, IsProtoEqual(start));
+}
+
+TEST(GrpcBucketMetadataParser, BucketLoggingEmptyLogBucketRoundtrip) {
+  google::storage::v2::Bucket::Logging start_with_prefix;
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        log_object_prefix: "test-object-prefix/"
+      )pb",
+      &start_with_prefix));
+  storage::BucketLogging const expected_with_prefix{"", "test-object-prefix/"};
+  storage::BucketLogging const middle_with_prefix =
+      FromProto(start_with_prefix);
+  EXPECT_THAT(middle_with_prefix, Eq(expected_with_prefix));
+  google::storage::v2::Bucket::Logging const end_with_prefix =
+      ToProto(middle_with_prefix);
+  EXPECT_THAT(end_with_prefix.log_bucket(), IsEmpty());
+  EXPECT_THAT(end_with_prefix, IsProtoEqual(start_with_prefix));
+
+  google::storage::v2::Bucket::Logging const start_empty;
+  storage::BucketLogging const expected_empty{"", ""};
+  storage::BucketLogging const middle_empty = FromProto(start_empty);
+  EXPECT_THAT(middle_empty, Eq(expected_empty));
+  google::storage::v2::Bucket::Logging const end_empty = ToProto(middle_empty);
+  EXPECT_THAT(end_empty.log_bucket(), IsEmpty());
+  EXPECT_THAT(end_empty.log_object_prefix(), IsEmpty());
+  EXPECT_THAT(end_empty, IsProtoEqual(start_empty));
 }
 
 TEST(GrpcBucketMetadataParser, BucketRetentionPolicyRoundtrip) {

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/grpc/bucket_request_parser.h"
+#include "google/cloud/storage/internal/grpc/bucket_metadata_parser.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
@@ -25,11 +26,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 namespace v2 = ::google::storage::v2;
+using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::protobuf::TextFormat;
 using ::testing::AllOf;
+using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
+using ::testing::Eq;
+using ::testing::IsEmpty;
 using ::testing::Property;
 using ::testing::UnorderedElementsAre;
 
@@ -738,7 +743,7 @@ TEST(GrpcBucketRequestParser, UpdateBucketRequestAllOptions) {
           website { main_page_suffix: "index.html" not_found_page: "404.html" }
           versioning { enabled: true }
           logging {
-            log_bucket: "test-log-bucket"
+            log_bucket: "projects/_/buckets/test-log-bucket"
             log_object_prefix: "test-log-prefix"
           }
           encryption {
@@ -871,6 +876,92 @@ TEST(GrpcBucketRequestParser, UpdateBucketRequestAllOptions) {
   // Clear the paths, which we already compared, and test the rest
   actual.mutable_update_mask()->clear_paths();
   EXPECT_THAT(actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcBucketRequestParser, UpdateBucketRequestLoggingResourceName) {
+  v2::Bucket::Logging response_logging;
+  ASSERT_TRUE(TextFormat::ParseFromString(
+      R"pb(
+        log_bucket: "projects/_/buckets/test-log-bucket"
+        log_object_prefix: "test-log-prefix"
+      )pb",
+      &response_logging));
+
+  storage::BucketLogging const parsed_logging = FromProto(response_logging);
+  EXPECT_THAT(parsed_logging.log_bucket, Eq("test-log-bucket"));
+  EXPECT_THAT(parsed_logging.log_object_prefix, Eq("test-log-prefix"));
+
+  storage::internal::UpdateBucketRequest const req(
+      storage::BucketMetadata{}
+          .set_name("bucket-name")
+          .set_logging(parsed_logging));
+
+  v2::UpdateBucketRequest const actual = ToProto(req);
+  ASSERT_TRUE(actual.bucket().has_logging());
+  EXPECT_THAT(actual.bucket().logging(), IsProtoEqual(response_logging));
+  EXPECT_THAT(actual.update_mask().paths(), Contains("logging"));
+}
+
+TEST(GrpcBucketRequestParser, UpdateBucketRequestEmptyLogBucket) {
+  storage::internal::UpdateBucketRequest const req_with_prefix(
+      storage::BucketMetadata{}
+          .set_name("bucket-name")
+          .set_logging(storage::BucketLogging{"", "test-log-prefix"}));
+
+  v2::UpdateBucketRequest const actual_with_prefix = ToProto(req_with_prefix);
+  ASSERT_TRUE(actual_with_prefix.bucket().has_logging());
+  EXPECT_THAT(actual_with_prefix.bucket().logging().log_bucket(), IsEmpty());
+  EXPECT_THAT(actual_with_prefix.bucket().logging().log_object_prefix(),
+              Eq("test-log-prefix"));
+  EXPECT_THAT(actual_with_prefix.update_mask().paths(), Contains("logging"));
+
+  storage::internal::UpdateBucketRequest const req_empty(
+      storage::BucketMetadata{}
+          .set_name("bucket-name")
+          .set_logging(storage::BucketLogging{"", ""}));
+
+  v2::UpdateBucketRequest const actual_empty = ToProto(req_empty);
+  ASSERT_TRUE(actual_empty.bucket().has_logging());
+  EXPECT_THAT(actual_empty.bucket().logging().log_bucket(), IsEmpty());
+  EXPECT_THAT(actual_empty.bucket().logging().log_object_prefix(), IsEmpty());
+  EXPECT_THAT(actual_empty.update_mask().paths(), Contains("logging"));
+}
+
+TEST(GrpcBucketRequestParser, UpdateBucketRequestWithoutLogging) {
+  storage::internal::UpdateBucketRequest const req(
+      storage::BucketMetadata{}.set_name("bucket-name"));
+
+  v2::UpdateBucketRequest const actual = ToProto(req);
+  EXPECT_FALSE(actual.bucket().has_logging());
+  EXPECT_THAT(actual.update_mask().paths(), Contains("logging"));
+}
+
+TEST(GrpcBucketRequestParser, PatchBucketRequestEmptyLogBucket) {
+  storage::internal::PatchBucketRequest const req_with_prefix(
+      "bucket-name", storage::BucketMetadataPatchBuilder{}.SetLogging(
+                         storage::BucketLogging{"", "test-log-prefix"}));
+
+  StatusOr<v2::UpdateBucketRequest> const actual_with_prefix =
+      ToProto(req_with_prefix);
+  ASSERT_THAT(actual_with_prefix, IsOk());
+  ASSERT_TRUE(actual_with_prefix->bucket().has_logging());
+  EXPECT_THAT(actual_with_prefix->bucket().logging().log_bucket(), IsEmpty());
+  EXPECT_THAT(actual_with_prefix->bucket().logging().log_object_prefix(),
+              Eq("test-log-prefix"));
+  EXPECT_THAT(actual_with_prefix->update_mask().paths(),
+              UnorderedElementsAre("logging"));
+
+  storage::internal::PatchBucketRequest const req_empty(
+      "bucket-name", storage::BucketMetadataPatchBuilder{}.SetLogging(
+                         storage::BucketLogging{"", ""}));
+
+  StatusOr<v2::UpdateBucketRequest> const actual_empty = ToProto(req_empty);
+  ASSERT_THAT(actual_empty, IsOk());
+  ASSERT_TRUE(actual_empty->bucket().has_logging());
+  EXPECT_THAT(actual_empty->bucket().logging().log_bucket(), IsEmpty());
+  EXPECT_THAT(actual_empty->bucket().logging().log_object_prefix(), IsEmpty());
+  EXPECT_THAT(actual_empty->update_mask().paths(),
+              UnorderedElementsAre("logging"));
 }
 
 }  // namespace
