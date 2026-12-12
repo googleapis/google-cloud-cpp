@@ -943,6 +943,8 @@ TEST(GrpcImpersonateServiceAccountTest,
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   ScopedTempFile const file(MakeServiceAccountJson("file-tpc.com"));
   CompletionQueue cq;
+  Options const client_opts =
+      Options{}.set<UniverseDomainOption>("file-tpc.com");
 
   {
     std::shared_ptr<Credentials> creds =
@@ -950,7 +952,7 @@ TEST(GrpcImpersonateServiceAccountTest,
             MakeServiceAccountCredentialsFromFile(file.path()),
             std::string(kTargetServiceAccount));
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
-        CreateAuthenticationStrategy(*creds, cq);
+        CreateAuthenticationStrategy(*creds, cq, client_opts);
     ASSERT_THAT(auth, NotNull());
     EXPECT_TRUE(auth->RequiresConfigureContext());
   }
@@ -964,9 +966,107 @@ TEST(GrpcImpersonateServiceAccountTest,
         MakeImpersonateServiceAccountCredentials(
             std::move(inner), std::string(kTargetServiceAccount));
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
-        CreateAuthenticationStrategy(*outer, cq);
+        CreateAuthenticationStrategy(*outer, cq, client_opts);
     ASSERT_THAT(auth, NotNull());
     EXPECT_TRUE(auth->RequiresConfigureContext());
+  }
+}
+
+TEST(GrpcImpersonateServiceAccountTest, DefaultGduClientRejectsTpcBase) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now() + std::chrono::hours(1);
+  CompletionQueue cq;
+
+  auto expect_rejected = [&](std::shared_ptr<Credentials> const& creds) {
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+    EXPECT_THAT(
+        auth->AsyncConfigureContext(std::make_shared<grpc::ClientContext>())
+            .get(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+  };
+
+  // TPC service account JSON.
+  expect_rejected(MakeImpersonateServiceAccountCredentials(
+      MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+      std::string(kTargetServiceAccount)));
+
+  // TPC service account file.
+  {
+    ScopedTempFile const file(MakeServiceAccountJson("my-tpc.com"));
+    expect_rejected(MakeImpersonateServiceAccountCredentials(
+        MakeServiceAccountCredentialsFromFile(file.path()),
+        std::string(kTargetServiceAccount)));
+  }
+
+  // TPC external account JSON.
+  expect_rejected(MakeImpersonateServiceAccountCredentials(
+      MakeExternalAccountCredentials(MakeExternalAccountJson("my-tpc.com")),
+      std::string(kTargetServiceAccount)));
+
+  // TPC access token credentials.
+  expect_rejected(MakeImpersonateServiceAccountCredentials(
+      MakeAccessTokenCredentials(
+          "token", expiration,
+          Options{}.set<UniverseDomainOption>("my-tpc.com")),
+      std::string(kTargetServiceAccount)));
+
+  // Credential-only TPC UniverseDomainOption on impersonation config.
+  expect_rejected(MakeImpersonateServiceAccountCredentials(
+      MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+      std::string(kTargetServiceAccount),
+      Options{}.set<UniverseDomainOption>("my-tpc.com")));
+
+  // Credential-only TPC UniverseDomainOption on Compute Engine base.
+  expect_rejected(MakeImpersonateServiceAccountCredentials(
+      MakeComputeEngineCredentials(
+          Options{}.set<UniverseDomainOption>("my-tpc.com")),
+      std::string(kTargetServiceAccount)));
+
+  // TPC ADC service account and external account files.
+  for (std::string const& adc_json : {MakeServiceAccountJson("my-tpc.com"),
+                                      MakeExternalAccountJson("my-tpc.com")}) {
+    ScopedTempFile const file(adc_json);
+    AdcEnvironment const adc(file.path());
+    expect_rejected(MakeImpersonateServiceAccountCredentials(
+        MakeGoogleDefaultCredentials(), std::string(kTargetServiceAccount)));
+  }
+
+  // Nested impersonation with TPC base.
+  {
+    std::shared_ptr<Credentials> inner =
+        MakeImpersonateServiceAccountCredentials(
+            MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+            "inner@test-project.iam.gserviceaccount.com");
+    expect_rejected(MakeImpersonateServiceAccountCredentials(
+        std::move(inner), std::string(kTargetServiceAccount)));
+  }
+
+  // Direct GrpcImpersonateServiceAccount::Create() also fails closed.
+  {
+    ImpersonateServiceAccountConfig const config = MakeConfig(
+        MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+        Options{});
+    std::shared_ptr<GrpcImpersonateServiceAccount> auth =
+        GrpcImpersonateServiceAccount::Create(cq, config, Options{});
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
   }
 }
 
