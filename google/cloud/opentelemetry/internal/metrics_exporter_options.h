@@ -47,11 +47,13 @@ enum class MetricsExportMode {
  *   `host[:port]` whose host is a dot-delimited subdomain of the effective
  *   universe domain.
  * - The client must not use `MakeInsecureCredentials()`,
- *   `MakeApiKeyCredentials()`, or `MakeGDCHServiceAccountCredentials()`.
+ *   `MakeApiKeyCredentials()`, `MakeGDCHServiceAccountCredentials()`, or error
+ *   credentials.
  * - If the credentials specify a universe domain (e.g. service account,
- *   external account, authorized user, ADC file, or impersonated base
- *   credentials), it must match the effective universe domain; if it cannot be
- *   determined, export is disabled.
+ *   external account, authorized user, ADC file, access token, impersonated
+ *   base credentials, or a credential-level `UniverseDomainOption`), it must
+ *   match the effective universe domain; if it cannot be determined or is
+ *   inconsistent, export is disabled.
  *
  * Returns `kWithHostResource` when the client uses metadata-server credentials,
  * and `kWithoutHostResource` for other supported credentials. Logs the reason

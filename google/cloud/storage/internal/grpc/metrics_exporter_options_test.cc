@@ -23,9 +23,11 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
+#include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/options.h"
 #include "google/cloud/project.h"
+#include "google/cloud/status.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/universe_domain_options.h"
@@ -587,7 +589,16 @@ INSTANTIATE_TEST_SUITE_P(
                                   .set<UnifiedCredentialsOption>(
                                       MakeGDCHServiceAccountCredentials("{}"));
                             },
-                            MetricsExportMode::kDisabled}),
+                            MetricsExportMode::kDisabled},
+        CredentialsModeCase{
+            "ErrorCredentials",
+            [] {
+              return Options{}
+                  .set<EndpointOption>("storage.googleapis.com")
+                  .set<UnifiedCredentialsOption>(internal::MakeErrorCredentials(
+                      Status(StatusCode::kPermissionDenied, "test-only")));
+            },
+            MetricsExportMode::kDisabled}),
     [](::testing::TestParamInfo<CredentialsModeCase> const& info) {
       return info.param.name;
     });

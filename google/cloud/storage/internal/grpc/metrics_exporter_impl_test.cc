@@ -83,6 +83,15 @@ std::shared_ptr<Credentials> AccessTokenCredentials() {
       std::chrono::system_clock::now() + std::chrono::minutes(15));
 }
 
+std::shared_ptr<Credentials> AccessTokenCredentialsFor(
+    std::string universe_domain) {
+  return MakeAccessTokenCredentials(
+      "test-only-invalid",
+      std::chrono::system_clock::now() + std::chrono::minutes(15),
+      Options{}.set<internal::UniverseDomainOption>(
+          std::move(universe_domain)));
+}
+
 auto TestOptions(Options opts = {}) {
   // In CI builds these environment variables may be set and affect the behavior
   // in ways we do not need to (re)test here.
@@ -814,7 +823,7 @@ TEST_P(GrpcMetricsExporterEndpointTest, ExportsOnlyWithinUniverseDomain) {
   EndpointTestCase const& test_case = GetParam();
   Options client_options =
       EnabledOptionsWithProject().set<UnifiedCredentialsOption>(
-          AccessTokenCredentials());
+          MakeComputeEngineCredentials());
   if (test_case.endpoint) {
     client_options.set<EndpointOption>(*test_case.endpoint);
   }
@@ -1184,15 +1193,31 @@ INSTANTIATE_TEST_SUITE_P(
         CredentialsUniverseTestCase{"ImpersonationWithoutBaseCredentials",
                                     ImpersonationFrom(nullptr), std::nullopt,
                                     false},
-        // Credentials that carry no universe are not compared.
+        // Access token credentials check their configured universe domain
+        // (defaulting to `googleapis.com`).
         CredentialsUniverseTestCase{"AccessTokenInOtherUniverse",
-                                    AccessTokenCredentials(), "ud.net", true},
+                                    AccessTokenCredentialsFor("ud.net"),
+                                    "ud.net", true},
+        CredentialsUniverseTestCase{"AccessTokenDefaultInOtherUniverse",
+                                    AccessTokenCredentials(), "ud.net", false},
+        CredentialsUniverseTestCase{
+            "AccessTokenForOtherUniverseInDefaultUniverse",
+            AccessTokenCredentialsFor("ud.net"), std::nullopt, false},
+        CredentialsUniverseTestCase{"AccessTokenEmptyUniverse",
+                                    AccessTokenCredentialsFor(""), std::nullopt,
+                                    false},
+        CredentialsUniverseTestCase{
+            "ImpersonationFromAccessTokenInOtherUniverse",
+            ImpersonationFrom(AccessTokenCredentialsFor("ud.net")), "ud.net",
+            true},
+        CredentialsUniverseTestCase{
+            "ImpersonationFromDefaultAccessTokenInOtherUniverse",
+            ImpersonationFrom(AccessTokenCredentials()), "ud.net", false},
+        // Metadata-server credentials without a `UniverseDomainOption` are not
+        // compared.
         CredentialsUniverseTestCase{"ComputeEngineInOtherUniverse",
                                     MakeComputeEngineCredentials(), "ud.net",
                                     true},
-        CredentialsUniverseTestCase{
-            "ImpersonationFromAccessTokenInOtherUniverse",
-            ImpersonationFrom(AccessTokenCredentials()), "ud.net", true},
         // Credentials not supported for Cloud Monitoring export.
         CredentialsUniverseTestCase{"ApiKeyInDefaultUniverse",
                                     MakeApiKeyCredentials("test-only-api-key"),
@@ -1210,13 +1235,16 @@ INSTANTIATE_TEST_SUITE_P(
             MakeGDCHServiceAccountCredentials(
                 "{}", "https://test-only-audience.example.com"),
             "ud.net", false},
-        // Credentials that failed to load are passed on like any other. Each
-        // export then fails with the stored error.
+        CredentialsUniverseTestCase{
+            "ErrorCredentialsInDefaultUniverse",
+            internal::MakeErrorCredentials(Status(StatusCode::kPermissionDenied,
+                                                  "test-only")),
+            std::nullopt, false},
         CredentialsUniverseTestCase{
             "ErrorCredentialsInOtherUniverse",
             internal::MakeErrorCredentials(Status(StatusCode::kPermissionDenied,
                                                   "test-only")),
-            "ud.net", true}),
+            "ud.net", false}),
     [](::testing::TestParamInfo<CredentialsUniverseTestCase> const& info) {
       return info.param.test_name;
     });
@@ -1416,12 +1444,14 @@ TEST_F(GrpcMetricsExporterConfigTest, LogsUnknownCredentialsUniverseDomain) {
 }
 
 /// @test Verify the log line reports unsupported credentials when export is
-/// disabled for API key or GDCH credentials.
+/// disabled for API key, GDCH, or error credentials.
 TEST_F(GrpcMetricsExporterConfigTest, LogsUnsupportedCredentials) {
   for (std::shared_ptr<Credentials> const& credentials : {
            MakeApiKeyCredentials("test-only-api-key"),
            MakeGDCHServiceAccountCredentials(
                "{}", "https://test-only-audience.example.com"),
+           internal::MakeErrorCredentials(
+               Status(StatusCode::kPermissionDenied, "test-only")),
        }) {
     ScopedLog log;
     std::optional<ExporterConfig> const config = MakeMeterProviderConfig(
