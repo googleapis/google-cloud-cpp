@@ -14,6 +14,8 @@
 
 #include "google/cloud/storage/internal/storage_stub_factory.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/options.h"
+#include "google/cloud/storage/retry_policy.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -21,13 +23,21 @@
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/minimal_iam_credentials_stub.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include "google/cloud/testing_util/validate_propagator.h"
+#include "google/cloud/universe_domain_options.h"
+#include "google/iam/credentials/v1/iamcredentials.grpc.pb.h"
 #include <gmock/gmock.h>
+#include <grpcpp/grpcpp.h>
+#include <chrono>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -40,6 +50,8 @@ namespace {
 using ::google::cloud::storage::testing::MockAsyncInsertStream;
 using ::google::cloud::storage::testing::MockObjectMediaStream;
 using ::google::cloud::storage::testing::MockStorageStub;
+using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ValidateMetadataFixture;
@@ -47,6 +59,7 @@ using ::testing::AllOf;
 using ::testing::ByMove;
 using ::testing::Contains;
 using ::testing::HasSubstr;
+using ::testing::Not;
 using ::testing::NotNull;
 using ::testing::Return;
 
@@ -285,6 +298,280 @@ TEST_F(StorageStubFactory, LogsChannelConfiguration) {
               Contains(AllOf(HasSubstr("DirectPath over Interconnect"),
                              HasSubstr("endpoint=localhost:1"))));
 }
+
+/// Unsets the variables that make gRPC send a new channel through a proxy, so
+/// the tests that open a channel do not depend on the environment.
+class ScopedNoGrpcProxy {
+ private:
+  ScopedEnvironment grpc_proxy_{"grpc_proxy", std::nullopt};
+  ScopedEnvironment https_proxy_{"https_proxy", std::nullopt};
+  ScopedEnvironment http_proxy_{"http_proxy", std::nullopt};
+};
+
+class FakeIamCredentials final
+    : public google::iam::credentials::v1::IAMCredentials::Service {
+ public:
+  grpc::Status SignBlob(
+      grpc::ServerContext*,
+      google::iam::credentials::v1::SignBlobRequest const*,
+      google::iam::credentials::v1::SignBlobResponse* response) override {
+    response->set_key_id("test-only-key-id");
+    return grpc::Status::OK;
+  }
+};
+
+/// @test Verify `CreateStorageIamStub()` connects to the endpoint in
+/// `IamEndpointOption`.
+TEST_F(StorageStubFactory, CreateStorageIamStubUsesIamEndpointOption) {
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  ScopedNoGrpcProxy no_proxy;
+  FakeIamCredentials service;
+  grpc::ServerBuilder builder;
+  int port = 0;
+  builder.AddListeningPort("localhost:0", grpc::InsecureServerCredentials(),
+                           &port);
+  builder.RegisterService(&service);
+  std::unique_ptr<grpc::Server> const server = builder.BuildAndStart();
+  ASSERT_THAT(server, NotNull());
+  ASSERT_NE(port, 0);
+
+  internal::AutomaticallyCreatedBackgroundThreads pool;
+  // The universe domain does not resolve, so the call succeeds only if the
+  // stub connects to the endpoint in `IamEndpointOption`.
+  std::shared_ptr<internal::MinimalIamCredentialsStub> const stub =
+      CreateStorageIamStub(
+          pool.cq(),
+          Options{}
+              .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+              .set<internal::UniverseDomainOption>("test-only.invalid")
+              .set<storage::IamEndpointOption>(
+                  "https://localhost:" + std::to_string(port) + "/v1"));
+  ASSERT_THAT(stub, NotNull());
+
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() +
+                       std::chrono::seconds(30));
+  StatusOr<google::iam::credentials::v1::SignBlobResponse> const response =
+      stub->SignBlob(context, google::iam::credentials::v1::SignBlobRequest{});
+  ASSERT_THAT(response, IsOk());
+  EXPECT_EQ(response->key_id(), "test-only-key-id");
+}
+
+struct IamEndpointTestCase {
+  std::string iam_endpoint;
+  std::string expected_endpoint;
+};
+
+class MakeStorageIamCredentialsOptionsEndpointTest
+    : public ::testing::TestWithParam<IamEndpointTestCase> {};
+
+/// @test Verify the options for the IAM Credentials channel take their endpoint
+/// from `IamEndpointOption`: the authority (typically `host[:port]`) of an
+/// `http://` or `https://` URL, and any other value unchanged. A host under
+/// `googleapis.com` is the exception: by default, REST sends
+/// `Host: iamcredentials.googleapis.com` to such an endpoint, and this channel
+/// has no separate authority, so it connects to that name. The universe domain
+/// names a different host, so the expected value can only come from
+/// `IamEndpointOption`.
+TEST_P(MakeStorageIamCredentialsOptionsEndpointTest, UsesIamEndpointOption) {
+  IamEndpointTestCase const& test_case = GetParam();
+  Options const options = MakeStorageIamCredentialsOptions(
+      Options{}
+          .set<internal::UniverseDomainOption>("ud.test-only.invalid")
+          .set<storage::IamEndpointOption>(test_case.iam_endpoint));
+  EXPECT_EQ(options.get<EndpointOption>(), test_case.expected_endpoint)
+      << "iam_endpoint=" << test_case.iam_endpoint;
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    StorageStubFactory, MakeStorageIamCredentialsOptionsEndpointTest,
+    ::testing::Values(
+        // REST URLs: the scheme is matched without regard to case, and the
+        // authority ends at the first `/`, `?`, or `#`.
+        IamEndpointTestCase{"https://iam.example.com/v1", "iam.example.com"},
+        IamEndpointTestCase{"https://iam.example.com", "iam.example.com"},
+        IamEndpointTestCase{"https://iam.example.com/", "iam.example.com"},
+        IamEndpointTestCase{"https://iam.example.com:8443/v1",
+                            "iam.example.com:8443"},
+        IamEndpointTestCase{"http://localhost:8080/iamapi", "localhost:8080"},
+        // The scheme adds no port.
+        IamEndpointTestCase{"http://localhost/iamapi", "localhost"},
+        IamEndpointTestCase{"HTTPS://iam.example.com/v1", "iam.example.com"},
+        IamEndpointTestCase{"HTTP://localhost:8080/iamapi", "localhost:8080"},
+        IamEndpointTestCase{"https://[::1]:8443/v1", "[::1]:8443"},
+        IamEndpointTestCase{"https://[2001:db8::1]/v1", "[2001:db8::1]"},
+        IamEndpointTestCase{"https://iam.example.com?a=b", "iam.example.com"},
+        IamEndpointTestCase{"https://iam.example.com#f", "iam.example.com"},
+        // A URL without a host yields an empty endpoint, as an empty value
+        // does.
+        IamEndpointTestCase{"", ""}, IamEndpointTestCase{"https://", ""},
+        IamEndpointTestCase{"http:///v1", ""},
+        IamEndpointTestCase{"https://?a=b", ""},
+        IamEndpointTestCase{"https://#f", ""},
+        // A port without a host is kept.
+        IamEndpointTestCase{"https://:443/v1", ":443"},
+        // Any other value is a gRPC target. A path is only removed from
+        // `http://` and `https://` URLs.
+        IamEndpointTestCase{"iam.example.com", "iam.example.com"},
+        IamEndpointTestCase{"iam.example.com:443", "iam.example.com:443"},
+        IamEndpointTestCase{"[::1]:8443", "[::1]:8443"},
+        IamEndpointTestCase{"dns:///iam.example.com:443",
+                            "dns:///iam.example.com:443"},
+        IamEndpointTestCase{"ipv4:127.0.0.1:8080", "ipv4:127.0.0.1:8080"},
+        IamEndpointTestCase{"unix:/tmp/iam.sock", "unix:/tmp/iam.sock"},
+        IamEndpointTestCase{"iam.example.com/v1", "iam.example.com/v1"},
+        // A host under `googleapis.com` yields the IAM Credentials host: with
+        // or without a port, in any case, with a trailing dot, and for the IAM
+        // Credentials host itself.
+        IamEndpointTestCase{"https://iamcredentials.googleapis.com/v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com/v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"https://restricted.googleapis.com/v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com:443/v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"HTTPS://PRIVATE.GOOGLEAPIS.COM/v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com./v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"https://googleapis.com/v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"GOOGLEAPIS.COM", "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"googleapis.com:443",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"https://iamcredentials-test.p.googleapis.com/v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"private.googleapis.com",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"private.googleapis.com:443",
+                            "iamcredentials.googleapis.com"},
+        // Only a whole domain suffix of the host counts.
+        IamEndpointTestCase{
+            "https://iamcredentials.googleapis.com.example.com/v1",
+            "iamcredentials.googleapis.com.example.com"},
+        IamEndpointTestCase{"https://notgoogleapis.com/v1",
+                            "notgoogleapis.com"},
+        IamEndpointTestCase{"https://googleapis.com.example.com/v1",
+                            "googleapis.com.example.com"},
+        // The `googleapis.com` rule does not apply to a gRPC URI, a value with
+        // a non-numeric port, a schemeless value with a path, query, or
+        // fragment, or a URL with user info.
+        IamEndpointTestCase{"dns:///private.googleapis.com",
+                            "dns:///private.googleapis.com"},
+        IamEndpointTestCase{"dns:///private.googleapis.com:443",
+                            "dns:///private.googleapis.com:443"},
+        IamEndpointTestCase{"dns:private.googleapis.com:443",
+                            "dns:private.googleapis.com:443"},
+        IamEndpointTestCase{"private.googleapis.com:notaport",
+                            "private.googleapis.com:notaport"},
+        IamEndpointTestCase{"private.googleapis.com/v1",
+                            "private.googleapis.com/v1"},
+        IamEndpointTestCase{"private.googleapis.com:443/v1",
+                            "private.googleapis.com:443/v1"},
+        IamEndpointTestCase{"iam.example.com/x.googleapis.com",
+                            "iam.example.com/x.googleapis.com"},
+        IamEndpointTestCase{"iam.example.com?h=.googleapis.com",
+                            "iam.example.com?h=.googleapis.com"},
+        IamEndpointTestCase{"iam.example.com#.googleapis.com",
+                            "iam.example.com#.googleapis.com"},
+        IamEndpointTestCase{"https://user@private.googleapis.com/v1",
+                            "user@private.googleapis.com"},
+        IamEndpointTestCase{"https://googleapis.com:pw@other.example/v1",
+                            "googleapis.com:pw@other.example"}));
+
+/// @test Verify `IamEndpointOption` takes precedence over
+/// `GOOGLE_CLOUD_UNIVERSE_DOMAIN`, as it does over `UniverseDomainOption`.
+TEST(MakeStorageIamCredentialsOptions, IamEndpointOptionOverridesEnvVar) {
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    "ud.test-only.invalid");
+  Options const options = MakeStorageIamCredentialsOptions(
+      Options{}.set<storage::IamEndpointOption>("https://iam.example.com/v1"));
+  EXPECT_EQ(options.get<EndpointOption>(), "iam.example.com");
+}
+
+/// @test Verify that without `IamEndpointOption` the IAM Credentials channel
+/// uses the IAM Credentials endpoint for the universe domain. The endpoint for
+/// Cloud Storage plays no part in it.
+TEST(MakeStorageIamCredentialsOptions, WithoutIamEndpointOption) {
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  Options const defaults = MakeStorageIamCredentialsOptions(
+      Options{}.set<EndpointOption>("storage.example.com"));
+  EXPECT_EQ(defaults.get<EndpointOption>(), "iamcredentials.googleapis.com");
+
+  Options const with_universe_domain = MakeStorageIamCredentialsOptions(
+      Options{}.set<internal::UniverseDomainOption>("ud.test-only.invalid"));
+  EXPECT_EQ(with_universe_domain.get<EndpointOption>(),
+            "iamcredentials.ud.test-only.invalid");
+}
+
+/// @test Verify that with `IamEndpointOption` the result replaces the Cloud
+/// Storage endpoint and keeps unrelated options.
+TEST(MakeStorageIamCredentialsOptions, KeepsUnrelatedOptions) {
+  Options const options = MakeStorageIamCredentialsOptions(
+      Options{}
+          .set<EndpointOption>("storage.example.com")
+          .set<LoggingComponentsOption>({"rpc"})
+          .set<storage::IamEndpointOption>("https://iam.example.com/v1"));
+  EXPECT_EQ(options.get<EndpointOption>(), "iam.example.com");
+  EXPECT_THAT(options.get<LoggingComponentsOption>(), Contains("rpc"));
+}
+
+struct EmptyIamEndpointTestCase {
+  std::string test_name;
+  std::function<Options()> make_credentials_options;
+};
+
+class CreateStorageIamStubEmptyIamEndpointTest
+    : public ::testing::TestWithParam<EmptyIamEndpointTestCase> {};
+
+/// @test Verify `CreateStorageIamStub()` gives gRPC an empty target when
+/// `IamEndpointOption` is empty, with either kind of credentials option: the
+/// RPC fails with an error that the Storage retry policies treat as permanent.
+/// The status code depends on the gRPC version and is not checked. The
+/// universe domain does not resolve, so no service can receive the request.
+TEST_P(CreateStorageIamStubEmptyIamEndpointTest, RpcFailsWithPermanentError) {
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  ScopedNoGrpcProxy no_proxy;
+  internal::AutomaticallyCreatedBackgroundThreads pool;
+  Options options = GetParam().make_credentials_options();
+  options.set<internal::UniverseDomainOption>("test-only.invalid");
+  options.set<storage::IamEndpointOption>("");
+  std::shared_ptr<internal::MinimalIamCredentialsStub> const stub =
+      CreateStorageIamStub(pool.cq(), options);
+  ASSERT_THAT(stub, NotNull());
+
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() +
+                       std::chrono::seconds(30));
+  StatusOr<google::iam::credentials::v1::SignBlobResponse> const response =
+      stub->SignBlob(context, google::iam::credentials::v1::SignBlobRequest{});
+  ASSERT_THAT(response, Not(IsOk()));
+  EXPECT_TRUE(
+      storage::internal::StatusTraits::IsPermanentFailure(response.status()))
+      << "status=" << response.status();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    StorageStubFactory, CreateStorageIamStubEmptyIamEndpointTest,
+    ::testing::Values(
+        EmptyIamEndpointTestCase{
+            "UnifiedCredentials",
+            [] {
+              return Options{}.set<UnifiedCredentialsOption>(
+                  MakeInsecureCredentials());
+            }},
+        EmptyIamEndpointTestCase{"GrpcCredentialOption",
+                                 [] {
+                                   return Options{}.set<GrpcCredentialOption>(
+                                       grpc::InsecureChannelCredentials());
+                                 }}),
+    [](::testing::TestParamInfo<EmptyIamEndpointTestCase> const& info) {
+      return info.param.test_name;
+    });
 
 using ::google::cloud::testing_util::DisableTracing;
 using ::google::cloud::testing_util::EnableTracing;

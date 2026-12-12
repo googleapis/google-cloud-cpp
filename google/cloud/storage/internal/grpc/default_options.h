@@ -28,7 +28,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /**
  * The default options for gRPC.
  *
- * This adds some additional defaults to the options for REST.
+ * This adds some additional defaults to the options for REST. The result has
+ * `storage::IamEndpointOption` only if the application set it.
  */
 Options DefaultOptionsGrpc(Options = {},
                            std::shared_ptr<internal::GcpDetector> const&

@@ -45,6 +45,21 @@ CreateDecoratedStubs(google::cloud::CompletionQueue cq, Options const& options,
 std::pair<std::shared_ptr<GrpcChannelRefresh>, std::shared_ptr<StorageStub>>
 CreateStorageStub(google::cloud::CompletionQueue cq, Options const& options);
 
+/**
+ * Returns the options for the IAM Credentials channel that
+ * `CreateStorageIamStub()` creates.
+ *
+ * If @p options has `storage::IamEndpointOption`, that value replaces
+ * `EndpointOption`: an `http://` or `https://` URL is reduced to its
+ * authority (typically `host[:port]`), and any other value is used as the
+ * gRPC target unchanged. The scheme of a URL selects neither the port nor the
+ * channel credentials. A host under `googleapis.com` becomes
+ * `iamcredentials.googleapis.com`. Otherwise, returns
+ * `google::cloud::internal::MakeMinimalIamCredentialsOptions()` applied to
+ * @p options.
+ */
+Options MakeStorageIamCredentialsOptions(Options options);
+
 std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub>
 CreateStorageIamStub(google::cloud::CompletionQueue cq, Options const& options);
 
