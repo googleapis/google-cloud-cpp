@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/object_descriptor_reader.h"
+#include "google/cloud/storage/async/reader.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 
@@ -23,6 +25,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::storage::ReadPayload;
+using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
 using ::testing::ElementsAre;
 using ::testing::ResultOf;
@@ -46,6 +49,19 @@ TEST(ObjectDescriptorReader, Basic) {
               VariantWith<ReadPayload>(ResultOf(
                   "contents", [](ReadPayload const& p) { return p.contents(); },
                   ElementsAre("0123456789"))));
+}
+
+TEST(ObjectDescriptorReader, DestroyAsyncReaderWithPendingRead) {
+  auto impl = std::make_shared<ReadRange>(10000, 30);
+  auto connection = std::make_unique<ObjectDescriptorReader>(impl);
+  auto token = MakeAsyncToken(connection.get());
+  auto reader = std::make_unique<storage::AsyncReader>(std::move(connection));
+  auto pending = reader->Read(std::move(token));
+  reader.reset();
+  EXPECT_FALSE(pending.is_ready());
+
+  impl->OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
 }
 
 }  // namespace

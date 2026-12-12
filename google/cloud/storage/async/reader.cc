@@ -16,6 +16,7 @@
 #include "google/cloud/storage/async/reader_connection.h"
 #include "google/cloud/internal/make_status.h"
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <variant>
 
@@ -37,39 +38,96 @@ StatusOr<std::pair<ReadPayload, AsyncToken>> ClosedStreamError(
                                                  std::move(eib));
 }
 
-class Discard : public std::enable_shared_from_this<Discard> {
+}  // namespace
+
+/**
+ * Owns the connection until no `Read()` is pending.
+ *
+ * The connection allows at most one pending `Read()`, and must not be deleted
+ * until a `Read()` returns a `Status`. The `AsyncReader` can be destroyed or
+ * moved while a `Read()` is pending, so the continuations hold this object
+ * instead of the `AsyncReader`. The connection is never null.
+ */
+class AsyncReader::State : public std::enable_shared_from_this<State> {
  public:
-  explicit Discard(std::unique_ptr<AsyncReaderConnection> impl)
+  explicit State(std::unique_ptr<AsyncReaderConnection> impl)
       : impl_(std::move(impl)) {}
 
-  void Loop() {
-    auto self = shared_from_this();
-    self->impl_->Read().then([self](auto f) mutable {
-      auto s = std::move(self);
-      auto response = f.get();
-      if (std::holds_alternative<Status>(response)) return;
-      s->Loop();
-    });
+  AsyncReaderConnection* impl() const { return impl_.get(); }
+
+  bool finished() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return finished_;
+  }
+
+  void OnReadStart() {
+    std::lock_guard<std::mutex> lk(mu_);
+    read_pending_ = true;
+  }
+
+  void OnRead(bool finished) {
+    std::unique_lock<std::mutex> lk(mu_);
+    read_pending_ = false;
+    finished_ = finished;
+    if (finished || !cancelled_) return;
+    lk.unlock();
+    Discard();
+  }
+
+  // Called when the `AsyncReader` is destroyed or assigned to.
+  void Cancel() {
+    std::unique_lock<std::mutex> lk(mu_);
+    if (finished_) return;
+    lk.unlock();
+    // `Cancel()` may complete a pending `Read()`, so call it without the lock.
+    impl_->Cancel();
+    lk.lock();
+    // Set only after `Cancel()` returns: a `Read()` completed inline by
+    // `Cancel()` must not start the loop, as this function starts it below.
+    cancelled_ = true;
+    // If a `Read()` is pending, `OnRead()` starts the loop when it completes.
+    if (finished_ || read_pending_) return;
+    lk.unlock();
+    Discard();
   }
 
  private:
-  std::unique_ptr<AsyncReaderConnection> impl_;
+  // Reads and discards data until the connection returns a `Status`.
+  void Discard() {
+    std::shared_ptr<State> self = shared_from_this();
+    impl_->Read().then([self = std::move(self)](
+                           future<AsyncReaderConnection::ReadResponse> f) {
+      if (std::holds_alternative<Status>(f.get())) return;
+      self->Discard();
+    });
+  }
+
+  std::unique_ptr<AsyncReaderConnection> const impl_;
+  std::mutex mu_;
+  bool read_pending_ = false;
+  bool cancelled_ = false;
+  bool finished_ = false;
 };
 
-}  // namespace
+AsyncReader::AsyncReader(std::unique_ptr<AsyncReaderConnection> impl)
+    : state_(impl ? std::make_shared<State>(std::move(impl)) : nullptr) {}
 
 // NOLINTNEXTLINE(bugprone-exception-escape)
 AsyncReader::~AsyncReader() {
-  if (!impl_ || finished_) return;
-  impl_->Cancel();
-  auto discard = std::make_shared<Discard>(std::move(impl_));
-  discard->Loop();
+  if (state_) state_->Cancel();
+}
+
+AsyncReader& AsyncReader::operator=(AsyncReader&& rhs) noexcept {
+  // Destroying `tmp` cancels the download previously owned by `*this`.
+  AsyncReader tmp(std::move(rhs));
+  std::swap(state_, tmp.state_);
+  return *this;
 }
 
 future<StatusOr<std::pair<ReadPayload, AsyncToken>>> AsyncReader::Read(
     AsyncToken token) {
-  if (!impl_) return make_ready_future(ClosedStreamError(GCP_ERROR_INFO()));
-  auto t = storage_internal::MakeAsyncToken(impl_.get());
+  if (!state_) return make_ready_future(ClosedStreamError(GCP_ERROR_INFO()));
+  auto t = storage_internal::MakeAsyncToken(state_->impl());
   if (token != t) return make_ready_future(InvalidTokenError(GCP_ERROR_INFO()));
 
   struct Visitor {
@@ -83,16 +141,22 @@ future<StatusOr<std::pair<ReadPayload, AsyncToken>>> AsyncReader::Read(
       return std::make_pair(std::move(p), std::move(token));
     }
   };
-  return impl_->Read().then([this, v = Visitor{std::move(t)}](auto f) mutable {
-    auto response = f.get();
-    if (std::holds_alternative<Status>(response)) finished_ = true;
-    return std::visit(std::move(v), std::move(response));
-  });
+  // `impl()->Read()` may complete inline and destroy `*this`, so keep the
+  // state in a local.
+  std::shared_ptr<State> state = state_;
+  state->OnReadStart();
+  return state->impl()->Read().then(
+      [state, v = Visitor{std::move(t)}](
+          future<AsyncReaderConnection::ReadResponse> f) mutable {
+        AsyncReaderConnection::ReadResponse response = f.get();
+        state->OnRead(std::holds_alternative<Status>(response));
+        return std::visit(std::move(v), std::move(response));
+      });
 }
 
 RpcMetadata AsyncReader::GetRequestMetadata() {
-  if (!finished_) return {};
-  return impl_->GetRequestMetadata();
+  if (!state_ || !state_->finished()) return {};
+  return state_->impl()->GetRequestMetadata();
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
