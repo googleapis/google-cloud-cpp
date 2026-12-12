@@ -119,6 +119,37 @@ bool ShouldDefaultToDirectPath(
           gcp_detector->IsGoogleCloudServerless());
 }
 
+bool IsGoogleDefaultUniverse(Options const& options) {
+  StatusOr<std::string> const configured_ud =
+      google::cloud::internal::ResolveConfiguredUniverseDomain(options);
+  return configured_ud.ok() &&
+         google::cloud::internal::IsGoogleDefaultUniverseDomain(*configured_ud);
+}
+
+// Unless the application configured an endpoint or a non-default universe
+// domain, default to direct connectivity: the Interconnect target when that
+// feature is enabled and supported (which uses TLS), otherwise the standard
+// target when running in GCP and the configured credentials may support ALTS.
+void ApplyDefaultDirectConnectivity(
+    Options& options,
+    std::shared_ptr<internal::GcpDetector> const& gcp_detector,
+    bool direct_path_interconnect) {
+  if (options.has<EndpointOption>() || !IsGoogleDefaultUniverse(options)) {
+    return;
+  }
+  if (direct_path_interconnect) {
+    options.set<EndpointOption>(absl::StrCat(
+        "google-c2p:///", kDirectPathInterconnectHost, "?force-xds"));
+    return;
+  }
+  if (ShouldDefaultToDirectPath(options, gcp_detector)) {
+    options.set<EndpointOption>("google-c2p:///storage.googleapis.com");
+    if (!options.has<AuthorityOption>()) {
+      options.set<AuthorityOption>("storage.googleapis.com");
+    }
+  }
+}
+
 }  // namespace
 
 Options DefaultOptionsGrpc(
@@ -210,26 +241,8 @@ Options DefaultOptionsGrpc(
       grpc_supports_force_xds &&
       options.get<storage_experimental::DirectPathXdsOverInterconnectOption>();
 
-  // Unless the application configured an endpoint or a non-default universe
-  // domain, default to direct connectivity: the Interconnect target when that
-  // feature is enabled and supported (which uses TLS), otherwise the standard
-  // target when running in GCP and the configured credentials may support ALTS.
-  StatusOr<std::string> const configured_ud =
-      google::cloud::internal::ResolveConfiguredUniverseDomain(options);
-  bool const is_gdu =
-      configured_ud.ok() &&
-      google::cloud::internal::IsGoogleDefaultUniverseDomain(*configured_ud);
-  if (!options.has<EndpointOption>() && is_gdu) {
-    if (direct_path_interconnect) {
-      options.set<EndpointOption>(absl::StrCat(
-          "google-c2p:///", kDirectPathInterconnectHost, "?force-xds"));
-    } else if (ShouldDefaultToDirectPath(options, gcp_detector)) {
-      options.set<EndpointOption>("google-c2p:///storage.googleapis.com");
-      if (!options.has<AuthorityOption>()) {
-        options.set<AuthorityOption>("storage.googleapis.com");
-      }
-    }
-  }
+  ApplyDefaultDirectConnectivity(options, gcp_detector,
+                                 direct_path_interconnect);
 
   // The service identifies DirectPath over Interconnect traffic by the
   // `:authority` of each RPC, which must be the Interconnect host itself,
