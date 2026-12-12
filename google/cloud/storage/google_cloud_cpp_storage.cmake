@@ -174,6 +174,8 @@ add_library(
     internal/patch_builder_details.h
     internal/payload_metrics.cc
     internal/payload_metrics.h
+    internal/payload_object_read_source.cc
+    internal/payload_object_read_source.h
     internal/policy_document_request.cc
     internal/policy_document_request.h
     internal/request_project_id.cc
@@ -494,6 +496,7 @@ if (BUILD_TESTING)
         internal/operation_metrics_test.cc
         internal/patch_builder_test.cc
         internal/payload_metrics_test.cc
+        internal/payload_object_read_source_test.cc
         internal/policy_document_request_test.cc
         internal/request_project_id_test.cc
         internal/rest/object_read_source_test.cc
