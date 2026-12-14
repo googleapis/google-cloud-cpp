@@ -37,6 +37,7 @@
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -127,6 +128,23 @@ bool IsFullObjectRead(google::storage::v2::Object const& metadata,
                       std::int64_t offset, std::int64_t length) {
   return metadata.has_finalize_time() && offset == 0 &&
          (length == 0 || length >= metadata.size());
+}
+
+bool MatchReadRangeErrors(
+    MultiStreamManager<ReadStream, ReadRange>::Stream& stream_entry,
+    google::storage::v2::BidiReadObjectError const& error,
+    std::vector<std::pair<std::int64_t, Status>>& notify) {
+  bool matched = false;
+  for (auto const& re : error.read_range_errors()) {
+    if (stream_entry.active_ranges.count(re.read_id()) != 0) {
+      notify.emplace_back(re.read_id(), MakeStatusFromRpcError(re.status()));
+      matched = true;
+    } else if (stream_entry.stream->cancelled_read_ids.erase(re.read_id()) !=
+               0) {
+      matched = true;
+    }
+  }
+  return matched;
 }
 
 }  // namespace
@@ -549,9 +567,28 @@ void ObjectDescriptorImpl::Flush(
       read_stream->next_request.read_ranges().empty()) {
     return;
   }
-  read_stream->write_pending = true;
+  auto it = stream_manager_->Find(read_stream);
+  if (it == stream_manager_->End()) {
+    read_stream->next_request.Clear();
+    return;
+  }
+  google::storage::v2::BidiReadObjectRequest pending;
+  pending.Swap(&read_stream->next_request);
   google::storage::v2::BidiReadObjectRequest request;
-  request.Swap(&read_stream->next_request);
+  for (auto& range : *pending.mutable_read_ranges()) {
+    std::int64_t const id = range.read_id();
+    auto range_it = it->active_ranges.find(id);
+    if (range_it == it->active_ranges.end() || range_it->second->IsDone()) {
+      if (range_it != it->active_ranges.end())
+        it->active_ranges.erase(range_it);
+      read_stream->cancelled_read_ids.erase(id);
+      continue;
+    }
+    *request.add_read_ranges() = std::move(range);
+  }
+  if (request.read_ranges().empty()) return;
+
+  read_stream->write_pending = true;
 
   // Assign CurrentStream to a temporary variable to prevent
   // lifetime extension which can cause the lock to be held until the
@@ -639,8 +676,10 @@ void ObjectDescriptorImpl::OnRead(
   // application code, and that code may callback on this class.
   lk.unlock();
 
+  std::vector<std::int64_t> ended_ids;
   for (auto& range_data : *response->mutable_object_data_ranges()) {
     std::int64_t id = range_data.read_range().read_id();
+    if (range_data.range_end()) ended_ids.push_back(id);
     auto const l = copy.find(id);
     if (l == copy.end()) continue;
     DeliverRangeData(read_stream, id, l->second, std::move(range_data),
@@ -649,7 +688,7 @@ void ObjectDescriptorImpl::OnRead(
   lk.lock();
   auto it_final = stream_manager_->Find(read_stream);
   if (it_final == stream_manager_->End() || !it_final->stream) return;
-  stream_manager_->CleanupDoneRanges(it_final);
+  RecordAndCleanupDoneRanges(it_final, ended_ids);
   DoRead(std::move(lk), read_stream);
 }
 
@@ -725,6 +764,20 @@ void ObjectDescriptorImpl::DeliverRangeData(
     total_prewarmed_bytes_buffered_ -= refund;
   }
   lk.unlock();
+}
+
+void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
+    StreamIterator it, std::vector<std::int64_t> const& ended_ids) {
+  for (auto const& [id, range] : it->active_ranges) {
+    if (!range->IsDone()) continue;
+    if (std::find(ended_ids.begin(), ended_ids.end(), id) == ended_ids.end()) {
+      it->stream->cancelled_read_ids.insert(id);
+    }
+  }
+  stream_manager_->CleanupDoneRanges(it);
+  for (std::int64_t id : ended_ids) {
+    it->stream->cancelled_read_ids.erase(id);
+  }
 }
 
 bool ObjectDescriptorImpl::ApplyPacingAndCheckEviction(std::int64_t id,
@@ -947,12 +1000,8 @@ ObjectDescriptorImpl::ResumeKind ObjectDescriptorImpl::ClassifyFinish(
     if (!any.UnpackTo(&error)) continue;
 
     std::vector<std::pair<std::int64_t, Status>> notify;
-    for (auto const& re : error.read_range_errors()) {
-      if (it->active_ranges.count(re.read_id()) != 0) {
-        notify.emplace_back(re.read_id(), MakeStatusFromRpcError(re.status()));
-      }
-    }
-    if (notify.empty()) continue;
+    if (!MatchReadRangeErrors(*it, error, notify)) continue;
+    if (notify.empty()) return ResumeKind::kRangeError;
 
     auto copy = it->active_ranges;
     lk.unlock();
