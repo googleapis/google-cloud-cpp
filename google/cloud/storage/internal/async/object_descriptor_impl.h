@@ -35,6 +35,8 @@
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -68,6 +70,11 @@ struct ReadStream : public storage_internal::StreamBase {
   // failure has been retried, not how many times the download has ever hiccuped
   // since it started.
   int resume_count = 0;
+  // `read_id`s that finished locally (e.g. cancelled) and were swept from
+  // `active_ranges` while the server may still have them in flight. Cleared on
+  // `range_end`, when dropped unsent in `Flush()`, or when `OnResume()` creates
+  // a new `ReadStream`. Guarded by the descriptor's `mu_`.
+  std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 
 class ObjectDescriptorImpl
@@ -196,6 +203,8 @@ class ObjectDescriptorImpl
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
+  void RecordAndCleanupDoneRanges(StreamIterator it,
+                                  std::vector<std::int64_t> const& ended_ids);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
 
