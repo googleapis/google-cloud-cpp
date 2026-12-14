@@ -47,19 +47,20 @@ struct HedgedOpenParams {
  *
  * The first attempt to succeed wins; remaining in-flight attempts and timers
  * are cancelled, and any late-completing loser's `OpenStream` is cancelled via
- * `OpenStream::Cancel()`. A permanent non-`kCancelled` error from *any* attempt
- * resolves the race immediately; otherwise if all launched attempts fail,
- * un-fired hedge timers are cancelled without delaying resolution and the
+ * `OpenStream::Cancel()`. A permanent non-`kCancelled` error from the primary
+ * attempt resolves the race immediately; otherwise if all launched attempts
+ * fail, un-fired hedge timers are cancelled without delaying resolution and the
  * primary attempt's error is returned. Cancelling the returned future cancels
  * all in-flight attempts and timers, resolving with `kCancelled` once all
  * launched attempts complete; any success arriving after cancellation is
  * discarded and its `OpenStream` is cancelled via `OpenStream::Cancel()`.
  * Negative `params.delay` and `params.max_hedges` values are clamped to zero.
  *
- * @p retry_policy classifies permanent failures; if null, no attempt error
- * aborts siblings early.
+ * @p retry_policy classifies permanent primary failures; if null, a primary
+ * failure does not abort in-flight hedges early.
  * @p limiter gates speculative hedge dispatches across the connection; if null,
- * per-connection rate/concurrency/lifetime limits are not enforced.
+ * hedging is disabled and only the primary attempt runs (pass a zero-configured
+ * `HedgeLimiter` to disable rate, concurrency, and lifetime limits).
  * @p metrics may be null, in which case no OpenTelemetry counters are recorded.
  */
 future<StatusOr<OpenStreamResult>> HedgedOpenStream(

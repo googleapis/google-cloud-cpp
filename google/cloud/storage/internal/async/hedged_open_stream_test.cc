@@ -292,12 +292,7 @@ INSTANTIATE_TEST_SUITE_P(PrimaryErrors, HedgedOpenRescueTest,
                                            Status(StatusCode::kCancelled,
                                                   "Stream stall timeout")));
 
-class HedgedOpenPermanentAbortTest
-    : public HedgedOpenStreamTest,
-      public ::testing::WithParamInterface<bool> {};
-
-TEST_P(HedgedOpenPermanentAbortTest, PermanentFailureAbortsSiblingImmediately) {
-  bool const primary_fails = GetParam();
+TEST_F(HedgedOpenStreamTest, PrimaryPermanentFailureAbortsHedgeImmediately) {
   ExpectTimers({"Timer1", "Timer2"});
 
   ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 2},
@@ -307,25 +302,40 @@ TEST_P(HedgedOpenPermanentAbortTest, PermanentFailureAbortsSiblingImmediately) {
   promise<StepValue> hedge1 = PopStep("Hedge1");
   promise<StepValue> timer2 = PopStep("Timer2");
 
-  if (primary_fails) {
-    primary.set_value(PermanentError());
-  } else {
-    hedge1.set_value(PermanentError());
-  }
+  primary.set_value(PermanentError());
+  EXPECT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(), StatusIs(PermanentError().code()));
   EXPECT_EQ(cancelled_attempts_.load(), 1);
   EXPECT_EQ(cancelled_timers_.load(), 1);
 
   timer2.set_value(CancelledError());
-  if (primary_fails) {
-    hedge1.set_value(CancelledError());
-  } else {
-    primary.set_value(CancelledError());
-  }
+  hedge1.set_value(CancelledError());
 }
 
-INSTANTIATE_TEST_SUITE_P(FailureOrigin, HedgedOpenPermanentAbortTest,
-                         ::testing::Bool());
+TEST_F(HedgedOpenStreamTest, HedgePermanentFailureDoesNotAbortPrimary) {
+  ExpectTimers({"Timer1", "Timer2"});
+
+  ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 2},
+                                       UnlimitedLimiter(), nullptr);
+  promise<StepValue> primary = PopStep("Primary");
+  PopStep("Timer1").set_value(0);
+  promise<StepValue> hedge1 = PopStep("Hedge1");
+  promise<StepValue> timer2 = PopStep("Timer2");
+
+  // A hedge-only permanent error (e.g. `kUnknown` / `kUnauthenticated` on a bad
+  // subchannel) must not abort a healthy primary.
+  hedge1.set_value(PermanentError());
+  EXPECT_FALSE(pending.is_ready());
+  EXPECT_EQ(cancelled_attempts_.load(), 0);
+  EXPECT_EQ(cancelled_timers_.load(), 0);
+
+  primary.set_value(404);
+  StatusOr<OpenStreamResult> result = pending.get();
+  ASSERT_STATUS_OK(result);
+  EXPECT_EQ(result->first_response.metadata().generation(), 404);
+  EXPECT_EQ(cancelled_timers_.load(), 1);
+  timer2.set_value(CancelledError());
+}
 
 TEST_F(HedgedOpenStreamTest, AllAttemptsFailReturnsPrimaryError) {
   ExpectTimers({"Timer1"});
@@ -363,7 +373,8 @@ TEST_F(HedgedOpenStreamTest, HedgeFailsBeforePrimaryStillReturnsPrimaryError) {
               StatusIs(StatusCode::kUnavailable, HasSubstr("primary")));
 }
 
-TEST_F(HedgedOpenStreamTest, TransientThenPermanentErrorReturnsPermanentError) {
+TEST_F(HedgedOpenStreamTest,
+       PrimaryTransientHedgePermanentReturnsPrimaryError) {
   ExpectTimers({"Timer1", "Timer2"});
 
   ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 2},
@@ -376,6 +387,28 @@ TEST_F(HedgedOpenStreamTest, TransientThenPermanentErrorReturnsPermanentError) {
   primary.set_value(Status(StatusCode::kUnavailable, "primary transient"));
   EXPECT_FALSE(pending.is_ready());
   hedge1.set_value(PermanentError());
+
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_EQ(cancelled_timers_.load(), 1);
+  EXPECT_THAT(pending.get(),
+              StatusIs(StatusCode::kUnavailable, HasSubstr("primary")));
+  timer2.set_value(CancelledError());
+}
+
+TEST_F(HedgedOpenStreamTest,
+       HedgeTransientThenPrimaryPermanentReturnsPermanentError) {
+  ExpectTimers({"Timer1", "Timer2"});
+
+  ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 2},
+                                       UnlimitedLimiter(), nullptr);
+  promise<StepValue> primary = PopStep("Primary");
+  PopStep("Timer1").set_value(0);
+  promise<StepValue> hedge1 = PopStep("Hedge1");
+  promise<StepValue> timer2 = PopStep("Timer2");
+
+  hedge1.set_value(Status(StatusCode::kDeadlineExceeded, "hedge transient"));
+  EXPECT_FALSE(pending.is_ready());
+  primary.set_value(PermanentError());
 
   EXPECT_TRUE(pending.is_ready());
   EXPECT_EQ(cancelled_timers_.load(), 1);
@@ -432,11 +465,11 @@ TEST_F(HedgedOpenStreamTest, CallerCancelCancelsAllAttemptsAndTimer) {
 
   timer2.set_value(CancelledError());
   EXPECT_FALSE(pending.is_ready());
-  // A permanent failure after caller cancel must still wait for all launched
-  // attempts to drain and resolve `kCancelled`.
-  hedge1.set_value(PermanentError());
+  // A permanent primary failure after caller cancel must still wait for all
+  // launched attempts to drain and resolve `kCancelled`.
+  primary.set_value(PermanentError());
   EXPECT_FALSE(pending.is_ready());
-  primary.set_value(TransientError());
+  hedge1.set_value(TransientError());
 
   EXPECT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
@@ -711,17 +744,72 @@ TEST_F(HedgedOpenStreamTest, HedgeUsesCallerOptionsFromTimerPath) {
   hedge1.set_value(CancelledError());
 }
 
-TEST_F(HedgedOpenStreamTest, NullLimiterAllowsHedges) {
-  ExpectTimers({"Timer1"});
+TEST_F(HedgedOpenStreamTest, ResolveWhileArmingTimerCancelsTimer) {
+  auto timer_promise = std::make_shared<
+      promise<StatusOr<std::chrono::system_clock::time_point>>>(
+      [this] { ++cancelled_timers_; });
+  EXPECT_CALL(*mock_cq_, MakeRelativeTimer)
+      .WillOnce([this, timer_promise](std::chrono::nanoseconds) {
+        // Primary completes while `MakeRelativeTimer` is running; `ArmTimer()`
+        // must cancel the returned timer immediately.
+        PopStep("Primary").set_value(811);
+        return timer_promise->get_future();
+      });
 
   ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 1},
-                                       /*limiter=*/nullptr, nullptr);
-  promise<StepValue> primary = PopStep("Primary");
-  PopStep("Timer1").set_value(0);
-  promise<StepValue> hedge1 = PopStep("Hedge1");
+                                       UnlimitedLimiter(), nullptr);
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_EQ(cancelled_timers_.load(), 1);
+  StatusOr<OpenStreamResult> result = pending.get();
+  ASSERT_STATUS_OK(result);
+  EXPECT_EQ(result->first_response.metadata().generation(), 811);
+  timer_promise->set_value(CancelledError());
+}
 
-  primary.set_value(TransientError());
-  hedge1.set_value(951);
+TEST_F(HedgedOpenStreamTest, CancelWhileArmingTimerCancelsTimer) {
+  ResultFuture pending;
+  auto timer1_promise = std::make_shared<
+      promise<StatusOr<std::chrono::system_clock::time_point>>>(
+      [this] { ++cancelled_timers_; });
+  auto timer2_promise = std::make_shared<
+      promise<StatusOr<std::chrono::system_clock::time_point>>>(
+      [this] { ++cancelled_timers_; });
+  EXPECT_CALL(*mock_cq_, MakeRelativeTimer)
+      .WillOnce([timer1_promise](std::chrono::nanoseconds) {
+        return timer1_promise->get_future();
+      })
+      .WillOnce([&pending, timer2_promise](std::chrono::nanoseconds) {
+        // Caller cancels while `ArmTimer(Timer2)` is running; `ArmTimer()`
+        // must cancel the returned timer immediately.
+        pending.cancel();
+        return timer2_promise->get_future();
+      });
+
+  pending = RunHedgedOpen({std::chrono::milliseconds(100), 2},
+                          UnlimitedLimiter(), nullptr);
+  promise<StepValue> primary = PopStep("Primary");
+
+  timer1_promise->set_value(std::chrono::system_clock::now());
+  EXPECT_EQ(cancelled_timers_.load(), 1);
+  EXPECT_EQ(cancelled_attempts_.load(), 2);
+  EXPECT_FALSE(pending.is_ready());
+
+  promise<StepValue> hedge1 = PopStep("Hedge1");
+  timer2_promise->set_value(CancelledError());
+  primary.set_value(CancelledError());
+  EXPECT_FALSE(pending.is_ready());
+  hedge1.set_value(CancelledError());
+
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST_F(HedgedOpenStreamTest, NullLimiterDisablesHedging) {
+  ExpectTimers({});
+
+  ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 2},
+                                       /*limiter=*/nullptr, nullptr);
+  PopStep("Primary").set_value(951);
 
   StatusOr<OpenStreamResult> result = pending.get();
   ASSERT_STATUS_OK(result);
@@ -980,6 +1068,100 @@ TEST(HedgedOpenStreamConcurrencyTest, ConcurrentCompletionRace) {
                 AnyOf(Eq(1), Eq(2)));
     // Exactly the losing attempt's `OpenStream` is cancelled, never the winner.
     EXPECT_EQ(cancelled_streams.load(), 1);
+  }
+}
+
+TEST(HedgedOpenStreamConcurrencyTest, HedgeWinsWhileLaunchingIsNotCancelled) {
+  std::thread::id const launcher_tid = std::this_thread::get_id();
+  for (int iter = 0; iter != 50; ++iter) {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool start_hedge1 = false;
+    bool launch_returned = false;
+    std::atomic<int> primary_cancels{0};
+    std::atomic<int> hedge1_cancels{0};
+    std::atomic<int> cancelled_streams{0};
+    std::atomic<int> attempt_seq{0};
+
+    auto primary_promise =
+        std::make_shared<promise<StatusOr<OpenStreamResult>>>([&] {
+          ++primary_cancels;
+          // Hold the winning thread inside `OnAttemptDone(1)` while the
+          // launcher finishes `LaunchAttempt(1)` (never wait if inline).
+          if (std::this_thread::get_id() != launcher_tid) {
+            std::unique_lock<std::mutex> lock(mu);
+            cv.wait_for(lock, std::chrono::seconds(5),
+                        [&] { return launch_returned; });
+          }
+        });
+    auto hedge1_promise = std::make_shared<promise<StatusOr<OpenStreamResult>>>(
+        [&] { ++hedge1_cancels; });
+    auto timer_promise = std::make_shared<
+        promise<StatusOr<std::chrono::system_clock::time_point>>>();
+
+    std::thread worker([&, hedge1_promise] {
+      {
+        std::unique_lock<std::mutex> lock(mu);
+        cv.wait(lock, [&] { return start_hedge1; });
+      }
+      hedge1_promise->set_value(MakeOpenResult(2, &cancelled_streams));
+    });
+    struct WorkerJoiner {
+      std::mutex& mu;
+      std::condition_variable& cv;
+      bool& start;
+      bool& done;
+      std::thread& t;
+      ~WorkerJoiner() {
+        {
+          std::lock_guard<std::mutex> lock(mu);
+          start = true;
+          done = true;
+        }
+        cv.notify_all();
+        if (t.joinable()) t.join();
+      }
+    } joiner{mu, cv, start_hedge1, launch_returned, worker};
+
+    OpenStreamFactory factory =
+        [&](google::storage::v2::BidiReadObjectRequest const&) {
+          if (attempt_seq++ == 0) return primary_promise->get_future();
+          future<StatusOr<OpenStreamResult>> out = hedge1_promise->get_future();
+          {
+            std::lock_guard<std::mutex> lock(mu);
+            start_hedge1 = true;
+          }
+          cv.notify_all();
+          return out;
+        };
+
+    auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+    EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+        .WillOnce([timer_promise](std::chrono::nanoseconds) {
+          return timer_promise->get_future();
+        });
+
+    future<StatusOr<OpenStreamResult>> pending = HedgedOpenStream(
+        CompletionQueue(mock_cq), std::move(factory), MakeInitialRequest(),
+        storage::LimitedErrorCountAsyncRetryPolicy(0).clone(),
+        {std::chrono::milliseconds(100), 1},
+        std::make_shared<storage::internal::HedgeLimiter>(0.0, 0.0, 0, 0),
+        nullptr, google::cloud::internal::MakeImmutableOptions(Options{}));
+
+    timer_promise->set_value(std::chrono::system_clock::now());
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      launch_returned = true;
+    }
+    cv.notify_all();
+    worker.join();
+
+    StatusOr<OpenStreamResult> result = pending.get();
+    ASSERT_STATUS_OK(result);
+    EXPECT_EQ(result->first_response.metadata().generation(), 2);
+    EXPECT_EQ(hedge1_cancels.load(), 0);
+    EXPECT_EQ(primary_cancels.load(), 1);
+    primary_promise->set_value(CancelledError());
   }
 }
 

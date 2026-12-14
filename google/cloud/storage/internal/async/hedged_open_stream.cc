@@ -68,7 +68,7 @@ class HedgedOpenOperation
         result_promise_.get_future();
 
     active_attempts_ = 1;
-    attempts_.emplace_back(future<void>{});
+    attempts_.push_back(AttemptSlot{});
     bool const arm_timer = CanHedge();
 
     LaunchAttempt(0, HedgeSlot{});
@@ -77,6 +77,11 @@ class HedgedOpenOperation
   }
 
  private:
+  struct AttemptSlot {
+    future<void> pending;
+    bool finished = false;
+  };
+
   struct HedgeSlot {
     std::shared_ptr<storage::internal::HedgeLimiter> limiter;
 
@@ -96,13 +101,11 @@ class HedgedOpenOperation
 
   struct Outstanding {
     future<void> timer;
-    std::vector<std::optional<future<void>>> attempts;
+    std::vector<future<void>> attempts;
 
     void Cancel() {
       CancelIfValid(timer);
-      for (std::optional<future<void>>& pending : attempts) {
-        if (pending) CancelIfValid(*pending);
-      }
+      for (future<void>& pending : attempts) CancelIfValid(pending);
     }
   };
 
@@ -116,21 +119,27 @@ class HedgedOpenOperation
   }
 
   bool CanHedge() const {
-    return hedges_dispatched_ < max_hedges_ &&
-           (!limiter_ || !limiter_->IsTotalBudgetSpent());
+    return limiter_ != nullptr && hedges_dispatched_ < max_hedges_ &&
+           !limiter_->IsTotalBudgetSpent();
   }
 
   future<void> FinishAttemptLocked(std::size_t idx) {
     --active_attempts_;
-    if (idx < attempts_.size() && attempts_[idx].has_value()) {
-      return *std::exchange(attempts_[idx], std::nullopt);
+    if (idx < attempts_.size()) {
+      attempts_[idx].finished = true;
+      return std::exchange(attempts_[idx].pending, future<void>{});
     }
     return future<void>{};
   }
 
   Outstanding DrainOutstandingLocked() {
     ++timer_generation_;
-    return Outstanding{std::move(timer_future_), std::exchange(attempts_, {})};
+    std::vector<future<void>> pending;
+    pending.reserve(attempts_.size());
+    for (AttemptSlot& slot : attempts_) {
+      if (slot.pending.valid()) pending.push_back(std::move(slot.pending));
+    }
+    return Outstanding{std::move(timer_future_), std::move(pending)};
   }
 
   void Resolve(Outstanding& outstanding, StatusOr<OpenStreamResult> result) {
@@ -156,10 +165,12 @@ class HedgedOpenOperation
     bool cancel_now = false;
     {
       std::lock_guard<std::mutex> lock(mu_);
-      if (resolved_ || caller_cancelled_) {
-        cancel_now = true;
-      } else if (idx < attempts_.size() && attempts_[idx].has_value()) {
-        attempts_[idx] = std::move(attempt);
+      if (idx < attempts_.size() && !attempts_[idx].finished) {
+        if (resolved_ || caller_cancelled_) {
+          cancel_now = true;
+        } else {
+          attempts_[idx].pending = std::move(attempt);
+        }
       }
     }
     if (cancel_now) CancelIfValid(attempt);
@@ -205,17 +216,17 @@ class HedgedOpenOperation
     {
       std::lock_guard<std::mutex> lock(mu_);
       if (resolved_ || caller_cancelled_ || gen != timer_generation_ ||
-          hedges_dispatched_ >= max_hedges_) {
+          !limiter_ || hedges_dispatched_ >= max_hedges_) {
         return;
       }
       ++timer_generation_;
       fired_timer = std::move(timer_future_);
-      if (!limiter_ || limiter_->TryAcquireHedgeToken()) {
+      if (limiter_->TryAcquireHedgeToken()) {
         slot.emplace(limiter_);
         ++active_attempts_;
         ++hedges_dispatched_;
         idx = attempts_.size();
-        attempts_.emplace_back(future<void>{});
+        attempts_.push_back(AttemptSlot{});
       }
       if (CanHedge()) {
         arm_next_timer = true;
@@ -243,7 +254,9 @@ class HedgedOpenOperation
     {
       std::lock_guard<std::mutex> lock(mu_);
       already_resolved = resolved_;
-      if (!resolved_ && !caller_cancelled_) {
+      if (resolved_) {
+        if (idx < attempts_.size()) attempts_[idx].finished = true;
+      } else if (!caller_cancelled_) {
         won = true;
         self_attempt = FinishAttemptLocked(idx);
         resolved_ = true;
@@ -267,34 +280,34 @@ class HedgedOpenOperation
                  ? primary_error_
                  : CancelledOpenError();
     }
-    if (!permanent_error_.ok()) return permanent_error_;
     return primary_error_;
   }
 
   void OnAttemptError(std::size_t idx, Status status) {
-    // Unlike mid-stream sync `HedgedObjectReadSource`, every `Open()` attempt
-    // sends the identical initial request, so an authoritative permanent
-    // rejection (`kNotFound`, `kPermissionDenied`, ...) from *any* attempt
-    // aborts stalled siblings immediately. `kCancelled` is excluded because
-    // per-stream stall timeouts surface as `kCancelled` on that attempt alone.
-    bool const permanent_error = status.code() != StatusCode::kCancelled &&
-                                 retry_policy_ &&
-                                 retry_policy_->IsPermanentFailure(status);
+    // Match sync `HedgedObjectReadSource`: only a permanent failure on the
+    // primary attempt aborts in-flight hedges early, so a hedge-only error
+    // (e.g. `kUnknown` or `kUnauthenticated` on a bad subchannel) cannot fail
+    // a healthy primary. `kCancelled` is excluded because per-stream stall
+    // timeouts surface as `kCancelled` on that attempt alone.
+    bool const primary_permanent =
+        idx == 0 && status.code() != StatusCode::kCancelled && retry_policy_ &&
+        retry_policy_->IsPermanentFailure(status);
     future<void> self_attempt;
     Outstanding outstanding;
     Status final_error;
     bool resolve_now = false;
     {
       std::lock_guard<std::mutex> lock(mu_);
-      if (resolved_) return;
+      if (resolved_) {
+        if (idx < attempts_.size()) attempts_[idx].finished = true;
+        return;
+      }
       self_attempt = FinishAttemptLocked(idx);
-      if (permanent_error && permanent_error_.ok()) permanent_error_ = status;
       if (idx == 0) primary_error_ = std::move(status);
       // Each attempt runs its own `AsyncRetryLoop`, so `active_attempts_ == 0`
       // means every launched attempt already exhausted its retry policy; do
       // not wait for un-fired hedge timers to double the retry budget.
-      if (active_attempts_ == 0 ||
-          (!caller_cancelled_ && !permanent_error_.ok())) {
+      if (active_attempts_ == 0 || (!caller_cancelled_ && primary_permanent)) {
         resolve_now = true;
         resolved_ = true;
         final_error = SelectFinalErrorLocked();
@@ -332,13 +345,12 @@ class HedgedOpenOperation
   int active_attempts_ = 0;
   int hedges_dispatched_ = 0;
   std::uint64_t timer_generation_ = 0;
-  Status permanent_error_;
   Status primary_error_;
   future<void> timer_future_;
-  // Engaged-invalid: launched, not yet attached; engaged-valid: cancellable
-  // in-flight attempt; `std::nullopt`: tombstone preventing a late attach after
-  // `FinishAttemptLocked()` from keeping a completed future / cycle alive.
-  std::vector<std::optional<future<void>>> attempts_;
+  // Preserved across `DrainOutstandingLocked()` so `LaunchAttempt()` skips
+  // cancelling an attempt that already finished before its future was stored,
+  // while still cancelling unfinished attempts drained before attach.
+  std::vector<AttemptSlot> attempts_;
 };
 
 }  // namespace
