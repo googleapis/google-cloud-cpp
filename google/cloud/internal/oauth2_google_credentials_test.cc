@@ -84,11 +84,13 @@ class GoogleCredentialsTest : public ::testing::Test {
   // well-known path) aren't loaded.
   GoogleCredentialsTest()
       : home_env_var_(GoogleAdcHomeEnvVar(), {}),
-        adc_env_var_(GoogleAdcEnvVar(), {}) {}
+        adc_env_var_(GoogleAdcEnvVar(), {}),
+        ud_env_var_("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt) {}
 
  protected:
   ScopedEnvironment home_env_var_;
   ScopedEnvironment adc_env_var_;
+  ScopedEnvironment ud_env_var_;
 };
 
 auto constexpr kAuthorizedUserCredContents = R"""({
@@ -1026,7 +1028,9 @@ TEST_F(GoogleCredentialsTest, LoadP12CredentialsSucceedsInGdu) {
   ASSERT_THAT(creds, IsOk());
   EXPECT_THAT(creds->get(),
               WhenDynamicCastTo<ServiceAccountCredentials*>(NotNull()));
-  EXPECT_THAT((*creds)->universe_domain(), StatusIs(StatusCode::kNotFound));
+  EXPECT_THAT((*creds)->universe_domain(), IsOkAndHolds("googleapis.com"));
+  EXPECT_THAT((*creds)->universe_domain(Options{}),
+              IsOkAndHolds("googleapis.com"));
 }
 
 TEST_F(GoogleCredentialsTest,
@@ -1094,6 +1098,50 @@ TEST_F(GoogleCredentialsTest,
               StatusIs(StatusCode::kInvalidArgument,
                        AllOf(HasSubstr("nor can be parsed as a PKCS#12 file"),
                              Not(HasSubstr("non-default universe domain")))));
+}
+
+TEST_F(GoogleCredentialsTest,
+       AuthorizedUserAdcRejectsMismatchedUniverseDomainOnGetToken) {
+  std::string const filename = TempFileName();
+  std::ofstream(filename) << kAuthorizedUserCredContents;
+  ScopedEnvironment const adc_env(GoogleAdcEnvVar(), filename.c_str());
+
+  MockHttpClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  // Env var set at creation time is captured and enforced even if unset before
+  // GetToken().
+  {
+    StatusOr<std::shared_ptr<Credentials>> creds;
+    {
+      ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     "my-tpc.net");
+      creds =
+          GoogleDefaultCredentials(Options{}, client_factory.AsStdFunction());
+    }
+    ASSERT_THAT(creds, IsOk());
+    EXPECT_THAT(
+        (*creds)->GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.net"))));
+  }
+
+  // Explicit UniverseDomainOption passed to GoogleDefaultCredentials() fails
+  // closed on GetToken() with zero HTTP calls.
+  {
+    StatusOr<std::shared_ptr<Credentials>> creds = GoogleDefaultCredentials(
+        Options{}.set<internal::UniverseDomainOption>("my-tpc.net"),
+        client_factory.AsStdFunction());
+    ASSERT_THAT(creds, IsOk());
+    EXPECT_THAT(
+        (*creds)->GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.net"))));
+  }
+
+  (void)std::remove(filename.c_str());
 }
 
 }  // namespace

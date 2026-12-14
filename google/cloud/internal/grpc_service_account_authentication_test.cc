@@ -15,6 +15,8 @@
 #include "google/cloud/internal/grpc_service_account_authentication.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <memory>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -23,6 +25,10 @@ namespace internal {
 namespace {
 
 using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::StatusIs;
+using ::testing::HasSubstr;
+using ::testing::IsNull;
+using ::testing::NotNull;
 
 TEST(GrpcServiceAccountAuthenticationTest, Simple) {
   // The private key in this JSON object was invalidated (deleted) long time
@@ -54,6 +60,49 @@ TEST(GrpcServiceAccountAuthenticationTest, Simple) {
     EXPECT_NE(nullptr, context.credentials());
   }
 }
+
+struct InvalidServiceAccountCase {
+  std::string name;
+  std::string payload;
+};
+
+class GrpcServiceAccountAuthenticationInvalidTest
+    : public ::testing::TestWithParam<InvalidServiceAccountCase> {};
+
+TEST_P(GrpcServiceAccountAuthenticationInvalidTest, FailsClosed) {
+  GrpcServiceAccountAuthentication auth(GetParam().payload, Options{});
+  EXPECT_TRUE(auth.RequiresConfigureContext());
+  EXPECT_THAT(auth.CreateChannel("localhost:1", grpc::ChannelArguments{}),
+              NotNull());
+
+  grpc::ClientContext context;
+  EXPECT_THAT(context.credentials(), IsNull());
+  EXPECT_THAT(auth.ConfigureContext(context),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("grpc::ServiceAccountJWTAccessCredentials")));
+  EXPECT_THAT(context.credentials(), IsNull());
+
+  auto async_context = std::make_shared<grpc::ClientContext>();
+  StatusOr<std::shared_ptr<grpc::ClientContext>> async_result =
+      auth.AsyncConfigureContext(async_context).get();
+  EXPECT_THAT(async_result,
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("grpc::ServiceAccountJWTAccessCredentials")));
+  EXPECT_THAT(async_context->credentials(), IsNull());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    GrpcServiceAccountAuthenticationTest,
+    GrpcServiceAccountAuthenticationInvalidTest,
+    ::testing::Values(
+        InvalidServiceAccountCase{"MalformedJson", "not-json"},
+        InvalidServiceAccountCase{"MissingPrivateKey",
+                                  R"""({"type": "service_account"})"""},
+        InvalidServiceAccountCase{
+            "BinaryP12Bytes", std::string("\x30\x82\x01\x02\x00not-json", 13)}),
+    [](::testing::TestParamInfo<InvalidServiceAccountCase> const& info) {
+      return info.param.name;
+    });
 
 }  // namespace
 }  // namespace internal

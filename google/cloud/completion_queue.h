@@ -19,6 +19,7 @@
 #include "google/cloud/internal/async_read_stream_impl.h"
 #include "google/cloud/internal/async_rpc_details.h"
 #include "google/cloud/internal/completion_queue_impl.h"
+#include "google/cloud/internal/run_async_base.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <chrono>
@@ -246,16 +247,7 @@ class CompletionQueue {
             /// @endcond
             >
   void RunAsync(Functor&& functor) {
-    class Wrapper : public internal::RunAsyncBase {
-     public:
-      explicit Wrapper(Functor&& f) : fun_(std::forward<Functor>(f)) {}
-      ~Wrapper() override = default;
-      void exec() override { fun_(); }
-
-     private:
-      std::decay_t<Functor> fun_;
-    };
-    impl_->RunAsync(std::make_unique<Wrapper>(std::forward<Functor>(functor)));
+    impl_->RunAsync(internal::MakeRunAsync(std::forward<Functor>(functor)));
   }
 
   /**
@@ -305,6 +297,20 @@ future<StatusOr<Response>> MakeUnaryRpcImpl(
     op->Start(async_call, std::move(c), request, impl->cq(), tag);
   });
   return op->GetFuture();
+}
+
+/**
+ * Run @p functor exactly once, even if @p cq is shut down.
+ *
+ * See `CompletionQueueImpl::RunAsyncOrInline()` for the thread that runs it.
+ *
+ * @tparam Functor the type of @p functor. It must satisfy
+ *     `std::is_invocable<Functor>`.
+ */
+template <typename Functor>
+void RunAsyncOrInline(CompletionQueue const& cq, Functor&& functor) {
+  GetCompletionQueueImpl(cq)->RunAsyncOrInline(
+      MakeRunAsync(std::forward<Functor>(functor)));
 }
 
 }  // namespace internal

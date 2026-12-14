@@ -69,44 +69,21 @@ TEST(AccessTokenCredentials, UniverseDomainFromOptions) {
   EXPECT_THAT(tested.universe_domain(Options{}), IsOkAndHolds(Eq("my-ud.net")));
 }
 
-TEST(AccessTokenCredentials, UniverseDomainFromEnvVar) {
-  std::chrono::system_clock::time_point const expiration =
-      std::chrono::system_clock::now() + std::chrono::minutes(10);
-  std::optional<AccessTokenCredentials> tested;
-  {
-    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
-    tested.emplace(AccessToken{"token1", expiration});
-  }
-  ScopedEnvironment const unset_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
-                                    std::nullopt);
-  EXPECT_THAT(tested->universe_domain(), IsOkAndHolds(Eq("env-ud.net")));
-  EXPECT_THAT(tested->universe_domain(Options{}),
-              IsOkAndHolds(Eq("env-ud.net")));
-}
-
-TEST(AccessTokenCredentials, UniverseDomainEnvVarOverridesOption) {
+TEST(AccessTokenCredentials, UniverseDomainIgnoresEnvVar) {
   ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
-  std::chrono::system_clock::time_point const expiration =
-      std::chrono::system_clock::now() + std::chrono::minutes(10);
-  AccessTokenCredentials tested(
-      AccessToken{"token1", expiration},
-      Options{}.set<internal::UniverseDomainOption>("opt-ud.net"));
-  EXPECT_THAT(tested.universe_domain(), IsOkAndHolds(Eq("env-ud.net")));
-  EXPECT_THAT(tested.universe_domain(Options{}),
-              IsOkAndHolds(Eq("env-ud.net")));
-}
-
-TEST(AccessTokenCredentials, UniverseDomainEmptyEnvVarIgnored) {
-  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "");
   std::chrono::system_clock::time_point const expiration =
       std::chrono::system_clock::now() + std::chrono::minutes(10);
   AccessTokenCredentials default_tested(AccessToken{"token1", expiration});
   EXPECT_THAT(default_tested.universe_domain(),
               IsOkAndHolds(Eq(GoogleDefaultUniverseDomain())));
+  EXPECT_THAT(default_tested.universe_domain(Options{}),
+              IsOkAndHolds(Eq(GoogleDefaultUniverseDomain())));
   AccessTokenCredentials opt_tested(
       AccessToken{"token1", expiration},
       Options{}.set<internal::UniverseDomainOption>("opt-ud.net"));
   EXPECT_THAT(opt_tested.universe_domain(), IsOkAndHolds(Eq("opt-ud.net")));
+  EXPECT_THAT(opt_tested.universe_domain(Options{}),
+              IsOkAndHolds(Eq("opt-ud.net")));
 }
 
 TEST(AccessTokenCredentials, UniverseDomainEmptyOptionError) {
