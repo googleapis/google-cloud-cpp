@@ -982,6 +982,404 @@ BackupDRTracingStub::ListBindingMatchingResources(
       child_->ListBindingMatchingResources(context, options, request));
 }
 
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncCreateRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "CreateRestoreTemplate");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncCreateRestoreTemplate(cq, context, std::move(options),
+                                              request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::CreateRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "CreateRestoreTemplate");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->CreateRestoreTemplate(context, options, request));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRTracingStub::GetRestoreTemplate(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "GetRestoreTemplate");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->GetRestoreTemplate(context, options, request));
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreTemplatesResponse>
+BackupDRTracingStub::ListRestoreTemplates(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreTemplatesRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "ListRestoreTemplates");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->ListRestoreTemplates(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncUpdateRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "UpdateRestoreTemplate");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateRestoreTemplate(cq, context, std::move(options),
+                                              request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::UpdateRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "UpdateRestoreTemplate");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->UpdateRestoreTemplate(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncDeleteRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "DeleteRestoreTemplate");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDeleteRestoreTemplate(cq, context, std::move(options),
+                                              request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::DeleteRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "DeleteRestoreTemplate");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->DeleteRestoreTemplate(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncRunRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "RunRestoreTemplate");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f =
+      child_->AsyncRunRestoreTemplate(cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::RunRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "RunRestoreTemplate");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->RunRestoreTemplate(context, options, request));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRTracingStub::GetRestoreTemplateExecution(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "GetRestoreTemplateExecution");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->GetRestoreTemplateExecution(context, options, request));
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreTemplateExecutionsResponse>
+BackupDRTracingStub::ListRestoreTemplateExecutions(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "ListRestoreTemplateExecutions");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->ListRestoreTemplateExecutions(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncTriggerRestoreCleanup(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "TriggerRestoreCleanup");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncTriggerRestoreCleanup(cq, context, std::move(options),
+                                              request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::TriggerRestoreCleanup(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "TriggerRestoreCleanup");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->TriggerRestoreCleanup(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncCreateRestoreVerificationPlan(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "CreateRestoreVerificationPlan");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncCreateRestoreVerificationPlan(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::CreateRestoreVerificationPlan(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "CreateRestoreVerificationPlan");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->CreateRestoreVerificationPlan(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncCreateRestoreVerificationPlanAssociation(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                             "CreateRestoreVerificationPlanAssociation");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncCreateRestoreVerificationPlanAssociation(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::CreateRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                             "CreateRestoreVerificationPlanAssociation");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->CreateRestoreVerificationPlanAssociation(
+                               context, options, request));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRTracingStub::GetRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::
+        GetRestoreVerificationPlanAssociationRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "GetRestoreVerificationPlanAssociation");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->GetRestoreVerificationPlanAssociation(context, options, request));
+}
+
+StatusOr<google::cloud::backupdr::v1::
+             ListRestoreVerificationPlanAssociationsResponse>
+BackupDRTracingStub::ListRestoreVerificationPlanAssociations(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::
+        ListRestoreVerificationPlanAssociationsRequest const& request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "ListRestoreVerificationPlanAssociations");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->ListRestoreVerificationPlanAssociations(
+                               context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncDeleteRestoreVerificationPlanAssociation(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                             "DeleteRestoreVerificationPlanAssociation");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDeleteRestoreVerificationPlanAssociation(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::DeleteRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                             "DeleteRestoreVerificationPlanAssociation");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->DeleteRestoreVerificationPlanAssociation(
+                               context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncTriggerRestoreVerification(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "TriggerRestoreVerification");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncTriggerRestoreVerification(cq, context,
+                                                   std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::TriggerRestoreVerification(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "TriggerRestoreVerification");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->TriggerRestoreVerification(context, options, request));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRTracingStub::GetRestoreVerificationPlan(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "GetRestoreVerificationPlan");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->GetRestoreVerificationPlan(context, options, request));
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreVerificationPlansResponse>
+BackupDRTracingStub::ListRestoreVerificationPlans(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "ListRestoreVerificationPlans");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->ListRestoreVerificationPlans(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRTracingStub::AsyncDeleteRestoreVerificationPlan(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "DeleteRestoreVerificationPlan");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDeleteRestoreVerificationPlan(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingStub::DeleteRestoreVerificationPlan(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc("google.cloud.backupdr.v1.BackupDR",
+                                     "DeleteRestoreVerificationPlan");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->DeleteRestoreVerificationPlan(context, options, request));
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 BackupDRTracingStub::ListLocations(
     grpc::ClientContext& context, Options const& options,

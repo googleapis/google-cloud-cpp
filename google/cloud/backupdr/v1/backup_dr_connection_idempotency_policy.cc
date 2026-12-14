@@ -288,6 +288,106 @@ Idempotency BackupDRConnectionIdempotencyPolicy::ListBindingMatchingResources(
   return Idempotency::kIdempotent;
 }
 
+Idempotency BackupDRConnectionIdempotencyPolicy::CreateRestoreTemplate(
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::GetRestoreTemplate(
+    google::cloud::backupdr::v1::GetRestoreTemplateRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::ListRestoreTemplates(
+    google::cloud::backupdr::v1::ListRestoreTemplatesRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::UpdateRestoreTemplate(
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::DeleteRestoreTemplate(
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::RunRestoreTemplate(
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::GetRestoreTemplateExecution(
+    google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::ListRestoreTemplateExecutions(
+    google::cloud::backupdr::v1::
+        ListRestoreTemplateExecutionsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::TriggerRestoreCleanup(
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::CreateRestoreVerificationPlan(
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
+BackupDRConnectionIdempotencyPolicy::CreateRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
+BackupDRConnectionIdempotencyPolicy::GetRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        GetRestoreVerificationPlanAssociationRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency
+BackupDRConnectionIdempotencyPolicy::ListRestoreVerificationPlanAssociations(
+    google::cloud::backupdr::v1::
+        ListRestoreVerificationPlanAssociationsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency
+BackupDRConnectionIdempotencyPolicy::DeleteRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::TriggerRestoreVerification(
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::GetRestoreVerificationPlan(
+    google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::ListRestoreVerificationPlans(
+    google::cloud::backupdr::v1::
+        ListRestoreVerificationPlansRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency BackupDRConnectionIdempotencyPolicy::DeleteRestoreVerificationPlan(
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency BackupDRConnectionIdempotencyPolicy::ListLocations(
     google::cloud::location::ListLocationsRequest) {  // NOLINT
   return Idempotency::kIdempotent;

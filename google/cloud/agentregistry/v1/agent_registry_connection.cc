@@ -258,6 +258,267 @@ AgentRegistryConnection::FetchAvailableBindings(
       StreamRange<google::cloud::agentregistry::v1::Binding>>();
 }
 
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryConnection::CreateSkill(
+    google::cloud::agentregistry::v1::CreateSkillRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::Skill>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryConnection::CreateSkill(
+    NoAwaitTag, google::cloud::agentregistry::v1::CreateSkillRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryConnection::CreateSkill(google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::Skill>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill>
+AgentRegistryConnection::GetSkill(
+    google::cloud::agentregistry::v1::GetSkillRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryConnection::UpdateSkill(
+    google::cloud::agentregistry::v1::UpdateSkillRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::Skill>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryConnection::UpdateSkill(
+    NoAwaitTag, google::cloud::agentregistry::v1::UpdateSkillRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryConnection::UpdateSkill(google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::Skill>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryConnection::DeleteSkill(
+    google::cloud::agentregistry::v1::DeleteSkillRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryConnection::DeleteSkill(
+    NoAwaitTag, google::cloud::agentregistry::v1::DeleteSkillRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryConnection::DeleteSkill(google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryConnection::ListSkills(
+    google::cloud::agentregistry::v1::
+        ListSkillsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Skill>>();
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryConnection::SearchSkills(
+    google::cloud::agentregistry::v1::
+        SearchSkillsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Skill>>();
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryConnection::CreateSkillRevision(
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::SkillRevision>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnection::CreateSkillRevision(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryConnection::CreateSkillRevision(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::SkillRevision>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryConnection::GetSkillRevision(
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryConnection::DeleteSkillRevision(
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnection::DeleteSkillRevision(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryConnection::DeleteSkillRevision(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StreamRange<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryConnection::ListSkillRevisions(
+    google::cloud::agentregistry::v1::
+        ListSkillRevisionsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::SkillRevision>>();
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryConnection::GetPublisher(
+    google::cloud::agentregistry::v1::GetPublisherRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryConnection::ListPublishers(
+    google::cloud::agentregistry::v1::
+        ListPublishersRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Publisher>>();
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryConnection::GetAiApplication(
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryConnection::ListAiApplications(
+    google::cloud::agentregistry::v1::
+        ListAiApplicationsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::AiApplication>>();
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryConnection::GetAiApplicationAgent(
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::agentregistry::v1::Agent>
+AgentRegistryConnection::ListAiApplicationAgents(
+    google::cloud::agentregistry::v1::
+        ListAiApplicationAgentsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Agent>>();
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryConnection::GetAiApplicationMcpServer(
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryConnection::ListAiApplicationMcpServers(
+    google::cloud::agentregistry::v1::
+        ListAiApplicationMcpServersRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::McpServer>>();
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryConnection::GetFinding(
+    google::cloud::agentregistry::v1::GetFindingRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::agentregistry::v1::Finding>
+AgentRegistryConnection::ListFindings(
+    google::cloud::agentregistry::v1::
+        ListFindingsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Finding>>();
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryConnection::GetAiApplicationEndpoint(
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryConnection::ListAiApplicationEndpoints(
+    google::cloud::agentregistry::v1::
+        ListAiApplicationEndpointsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Endpoint>>();
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryConnection::GetSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryConnection::UpdateSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnection::UpdateSkillEncryptionSpec(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryConnection::UpdateSkillEncryptionSpec(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 StreamRange<google::cloud::location::Location>
 AgentRegistryConnection::ListLocations(
     google::cloud::location::

@@ -24,6 +24,7 @@
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
+#include "google/cloud/universe_domain_options.h"
 #include "google/iam/credentials/v1/iamcredentials.grpc.pb.h"
 #include <gmock/gmock.h>
 #if __has_include(<grpcpp/version_info.h>)
@@ -38,12 +39,21 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace google {
 namespace cloud {
@@ -55,6 +65,7 @@ using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ValidateMetadataFixture;
+using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::Eq;
 using ::testing::HasSubstr;
@@ -109,7 +120,10 @@ TEST(UnifiedGrpcCredentialsTest, WithDefaultCredentials) {
   // Create a filename for a file that (most likely) does not exist. We just
   // want to initialize the default credentials, the filename won't be used by
   // the test.
-  ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", "unused.json");
+  ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS", "unused.json");
+  ScopedEnvironment const home("HOME", std::nullopt);
+  ScopedEnvironment const appdata("APPDATA", std::nullopt);
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
   CompletionQueue cq;
   auto result =
@@ -469,18 +483,86 @@ std::string WriteTempFile(std::string_view contents) {
   return filename;
 }
 
+int MakeDir(std::string const& path) {
+#ifdef _WIN32
+  return _mkdir(path.c_str());
+#else
+  return mkdir(path.c_str(), 0700);
+#endif
+}
+
+int RemoveDir(std::string const& path) {
+#ifdef _WIN32
+  return _rmdir(path.c_str());
+#else
+  return rmdir(path.c_str());
+#endif
+}
+
+class ScopedGcloudAdcFile {
+ public:
+  explicit ScopedGcloudAdcFile(std::string_view contents)
+      : root_(CreateRandomFileName()),
+#ifdef _WIN32
+        home_env_("APPDATA", root_) {
+    EXPECT_EQ(MakeDir(root_), 0);
+    std::string const gcloud_dir = root_ + "/gcloud";
+    EXPECT_EQ(MakeDir(gcloud_dir), 0);
+    dirs_ = {gcloud_dir, root_};
+    path_ = gcloud_dir + "/application_default_credentials.json";
+#else
+        home_env_("HOME", root_) {
+    EXPECT_EQ(MakeDir(root_), 0);
+    std::string const config_dir = root_ + "/.config";
+    std::string const gcloud_dir = config_dir + "/gcloud";
+    EXPECT_EQ(MakeDir(config_dir), 0);
+    EXPECT_EQ(MakeDir(gcloud_dir), 0);
+    dirs_ = {gcloud_dir, config_dir, root_};
+    path_ = gcloud_dir + "/application_default_credentials.json";
+#endif
+    std::ofstream(path_) << contents;
+  }
+
+  ~ScopedGcloudAdcFile() {
+    (void)std::remove(path_.c_str());
+    for (std::string const& dir : dirs_) {
+      (void)RemoveDir(dir);
+    }
+  }
+
+  ScopedGcloudAdcFile(ScopedGcloudAdcFile const&) = delete;
+  ScopedGcloudAdcFile& operator=(ScopedGcloudAdcFile const&) = delete;
+
+  std::string const& path() const { return path_; }
+
+ private:
+  std::string root_;
+  ScopedEnvironment home_env_;
+  std::vector<std::string> dirs_;
+  std::string path_;
+};
+
 // Tests of the library's own ADC lookup pin both of its locations, so a
-// developer's real gcloud credentials can never leak into them.
+// developer's real gcloud credentials can never leak into them, and clear
+// `GOOGLE_CLOUD_UNIVERSE_DOMAIN` by default so host universe configuration does
+// not interfere with ADC tests.
 // `AdcEnvironment` points `GOOGLE_APPLICATION_CREDENTIALS` at @p adc_file (or
-// unsets it when empty) and the gcloud override at a file that does not exist.
-// gRPC's own lookup, used when the option is off, ignores the override; the
-// tests that take that path do not depend on what gRPC finds.
+// unsets it when empty), points `HOME` and `APPDATA` at a directory that does
+// not exist, and sets `GOOGLE_CLOUD_UNIVERSE_DOMAIN` to @p universe_domain
+// (unset by default).
 struct AdcEnvironment {
   explicit AdcEnvironment(std::optional<std::string> const& adc_file)
+      : AdcEnvironment(adc_file, std::nullopt) {}
+  AdcEnvironment(std::optional<std::string> const& adc_file,
+                 std::optional<std::string> const& universe_domain)
       : env("GOOGLE_APPLICATION_CREDENTIALS", adc_file),
-        gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", CreateRandomFileName()) {}
+        home("HOME", CreateRandomFileName()),
+        appdata("APPDATA", CreateRandomFileName()),
+        universe("GOOGLE_CLOUD_UNIVERSE_DOMAIN", universe_domain) {}
   ScopedEnvironment env;
-  ScopedEnvironment gcloud;
+  ScopedEnvironment home;
+  ScopedEnvironment appdata;
+  ScopedEnvironment universe;
 };
 
 Options TlsOnlyOptions() {
@@ -614,15 +696,13 @@ TEST(UnifiedGrpcCredentialsTest, LookupAdcMissingFile) {
 
 /// @test Verify the gcloud file is used when the environment variable is not
 /// set.
-TEST(UnifiedGrpcCredentialsTest, LookupAdcGcloudOverride) {
-  std::string const filename = WriteTempFile(kServiceAccountContents);
+TEST(UnifiedGrpcCredentialsTest, LookupAdcWellKnownGcloudFile) {
   ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
-  ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", filename);
+  ScopedGcloudAdcFile const gcloud(kServiceAccountContents);
   StatusOr<AdcLookup> lookup = LookupApplicationDefaultCredentials();
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(lookup);
   EXPECT_EQ(lookup->source, AdcSource::kServiceAccount);
-  EXPECT_EQ(lookup->path, filename);
+  EXPECT_EQ(lookup->path, gcloud.path());
 }
 
 /// @test Verify a missing gcloud file is not an error: the lookup reports that
@@ -639,11 +719,9 @@ TEST(UnifiedGrpcCredentialsTest, LookupAdcNoFile) {
 /// @test Verify an empty environment variable is treated as unset, as the
 /// REST credentials and gRPC do.
 TEST(UnifiedGrpcCredentialsTest, LookupAdcEmptyEnvVarFallsThrough) {
-  std::string const filename = WriteTempFile(kAuthorizedUserContents);
   ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", "");
-  ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", filename);
+  ScopedGcloudAdcFile const gcloud(kAuthorizedUserContents);
   StatusOr<AdcLookup> lookup = LookupApplicationDefaultCredentials();
-  (void)std::remove(filename.c_str());
   ASSERT_STATUS_OK(lookup);
   EXPECT_EQ(lookup->source, AdcSource::kAuthorizedUser);
 }
@@ -652,7 +730,6 @@ TEST(UnifiedGrpcCredentialsTest, LookupAdcEmptyEnvVarFallsThrough) {
 /// and `APPDATA` are unset so the test is hermetic on every platform.
 TEST(UnifiedGrpcCredentialsTest, LookupAdcNoHome) {
   ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
-  ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", std::nullopt);
   ScopedEnvironment home("HOME", std::nullopt);
   ScopedEnvironment appdata("APPDATA", std::nullopt);
   StatusOr<AdcLookup> lookup = LookupApplicationDefaultCredentials();
@@ -660,13 +737,12 @@ TEST(UnifiedGrpcCredentialsTest, LookupAdcNoHome) {
   EXPECT_EQ(lookup->source, AdcSource::kNone);
 }
 
-/// @test Verify that without an override the lookup consults the gcloud file
-/// in the home directory, and that its absence means there is no credentials
-/// file. `HOME` and `APPDATA` both name a directory that does not exist, so
-/// the test is hermetic on every platform.
+/// @test Verify that the lookup consults the gcloud file in the home
+/// directory, and that its absence means there is no credentials file. `HOME`
+/// and `APPDATA` both name a directory that does not exist, so the test is
+/// hermetic on every platform.
 TEST(UnifiedGrpcCredentialsTest, LookupAdcNoGcloudFileInHome) {
   ScopedEnvironment env("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
-  ScopedEnvironment gcloud("GOOGLE_GCLOUD_ADC_PATH_OVERRIDE", std::nullopt);
   ScopedEnvironment home("HOME", CreateRandomFileName());
   ScopedEnvironment appdata("APPDATA", CreateRandomFileName());
   StatusOr<AdcLookup> lookup = LookupApplicationDefaultCredentials();
@@ -1172,6 +1248,1777 @@ TEST(UnifiedGrpcCredentialsTest,
   EXPECT_THAT(auth->ConfigureContext(context),
               StatusIs(StatusCode::kUnknown,
                        HasSubstr("Cannot open credentials file")));
+}
+
+TEST(UnifiedGrpcCredentialsTest, WithServiceAccountCredentialsMissingFile) {
+  CompletionQueue cq;
+  std::shared_ptr<Credentials> creds =
+      MakeServiceAccountCredentialsFromFile(CreateRandomFileName());
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*creds, cq);
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(auth->ConfigureContext(context),
+              StatusIs(StatusCode::kUnknown,
+                       HasSubstr("Cannot open credentials file")));
+}
+
+std::string MakeAuthorizedUserJson(
+    std::optional<std::string> const& universe_domain,
+    std::optional<std::string> const& token_uri) {
+  nlohmann::json j{
+      {"type", "authorized_user"},
+      {"client_id", "test-client-id.apps.googleusercontent.com"},
+      {"client_secret", "test-client-secret"},
+      {"refresh_token", "test-refresh-token"},
+  };
+  if (universe_domain.has_value()) j["universe_domain"] = *universe_domain;
+  if (token_uri.has_value()) j["token_uri"] = *token_uri;
+  return j.dump();
+}
+
+class UnifiedGrpcCredentialsAuthorizedUserUniverseTest
+    : public ::testing::TestWithParam<bool> {
+ protected:
+  static Options BaseOptions() {
+    return Options{}.set<GrpcGoogleDefaultTlsOnlyOption>(GetParam());
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(UnifiedGrpcCredentialsTest,
+                         UnifiedGrpcCredentialsAuthorizedUserUniverseTest,
+                         ::testing::Values(false, true),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "TlsOnly" : "Default";
+                         });
+
+TEST_P(UnifiedGrpcCredentialsAuthorizedUserUniverseTest, AllowsGduCases) {
+  {
+    // Omitted universe_domain with no configured universe.
+    std::string const filename =
+        WriteTempFile(MakeAuthorizedUserJson(std::nullopt, std::nullopt));
+    AdcEnvironment const adc(filename);
+    CompletionQueue cq;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                     BaseOptions());
+    (void)std::remove(filename.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(
+        auth->AsyncConfigureContext(std::make_shared<grpc::ClientContext>())
+            .get(),
+        IsOk());
+  }
+  {
+    // Explicit GDU universe_domain (case-insensitive) with matching option.
+    std::string const filename =
+        WriteTempFile(MakeAuthorizedUserJson("GOOGLEAPIS.COM", std::nullopt));
+    AdcEnvironment const adc(filename);
+    CompletionQueue cq;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(
+                Options{}.set<UniverseDomainOption>("googleapis.com")),
+            cq, BaseOptions().set<UniverseDomainOption>("googleapis.com"));
+    (void)std::remove(filename.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    // GOOGLE_CLOUD_UNIVERSE_DOMAIN=googleapis.com takes precedence over a
+    // non-GDU UniverseDomainOption.
+    std::string const filename =
+        WriteTempFile(MakeAuthorizedUserJson(std::nullopt, std::nullopt));
+    AdcEnvironment const adc(filename, "googleapis.com");
+    CompletionQueue cq;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(), cq,
+            BaseOptions().set<UniverseDomainOption>("my-tpc.com"));
+    (void)std::remove(filename.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+}
+
+TEST_P(UnifiedGrpcCredentialsAuthorizedUserUniverseTest,
+       RejectsNonGduJsonWithoutTokenUri) {
+  std::string const filename =
+      WriteTempFile(MakeAuthorizedUserJson("my-tpc.com", std::nullopt));
+  AdcEnvironment const adc(filename);
+  CompletionQueue cq;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                   BaseOptions());
+  (void)std::remove(filename.c_str());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(
+      auth->ConfigureContext(context),
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("authorized_user"), HasSubstr("my-tpc.com"),
+                     HasSubstr("oauth2.googleapis.com"))));
+  EXPECT_THAT(
+      auth->AsyncConfigureContext(std::make_shared<grpc::ClientContext>())
+          .get(),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("my-tpc.com")));
+  EXPECT_THAT(auth->CreateChannel("example.com:443", grpc::ChannelArguments{}),
+              NotNull());
+}
+
+TEST_P(UnifiedGrpcCredentialsAuthorizedUserUniverseTest,
+       RejectedStrategyChannelDoesNotReachServer) {
+  TlsTestServer server;
+  std::string const filename = WriteTempFile(
+      MakeAuthorizedUserJson("my-tpc.com", "https://oauth2.my-tpc.com/token"));
+  AdcEnvironment const adc(filename);
+  CompletionQueue cq;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                   BaseOptions());
+  (void)std::remove(filename.c_str());
+  ASSERT_THAT(auth, NotNull());
+
+  // Even bypassing ConfigureContext(), CreateChannel() returns an "error:///"
+  // channel that fails without contacting the target server.
+  std::shared_ptr<grpc::Channel> channel =
+      auth->CreateChannel(server.endpoint(), grpc::ChannelArguments{});
+  ASSERT_THAT(channel, NotNull());
+  std::unique_ptr<google::iam::credentials::v1::IAMCredentials::Stub> stub =
+      google::iam::credentials::v1::IAMCredentials::NewStub(channel);
+  grpc::ClientContext context;
+  google::iam::credentials::v1::GenerateAccessTokenRequest request;
+  google::iam::credentials::v1::GenerateAccessTokenResponse response;
+  Status const rpc_status = MakeStatusFromRpcError(
+      stub->GenerateAccessToken(&context, request, &response));
+  EXPECT_THAT(rpc_status, Not(IsOk()));
+  EXPECT_THAT(server.service().authorization(), Eq(std::nullopt));
+}
+
+TEST_P(UnifiedGrpcCredentialsAuthorizedUserUniverseTest,
+       RejectsNonGduJsonWithTokenUriAndMatchingUniverseOption) {
+  std::string const filename = WriteTempFile(
+      MakeAuthorizedUserJson("my-tpc.com", "https://oauth2.my-tpc.com/token"));
+  AdcEnvironment const adc(filename);
+  CompletionQueue cq;
+  // Mirrors the Options produced by `AddUniverseDomainOption()`.
+  Options const opts =
+      BaseOptions()
+          .set<UnifiedCredentialsOption>(MakeGoogleDefaultCredentials())
+          .set<UniverseDomainOption>("my-tpc.com");
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(cq, opts);
+  (void)std::remove(filename.c_str());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(
+      auth->ConfigureContext(context),
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("authorized_user"), HasSubstr("my-tpc.com"),
+                     HasSubstr("oauth2.googleapis.com"))));
+}
+
+TEST_P(UnifiedGrpcCredentialsAuthorizedUserUniverseTest,
+       RejectsEmptyAndNonStringJsonUniverseDomain) {
+  {
+    std::string const filename =
+        WriteTempFile(MakeAuthorizedUserJson("", std::nullopt));
+    AdcEnvironment const adc(filename);
+    CompletionQueue cq;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                     BaseOptions());
+    (void)std::remove(filename.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
+  {
+    nlohmann::json j = nlohmann::json::parse(
+        MakeAuthorizedUserJson(std::nullopt, std::nullopt));
+    j["universe_domain"] = 42;
+    std::string const filename = WriteTempFile(j.dump());
+    AdcEnvironment const adc(filename);
+    CompletionQueue cq;
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                     BaseOptions());
+    (void)std::remove(filename.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("expected string")));
+  }
+}
+
+TEST_P(UnifiedGrpcCredentialsAuthorizedUserUniverseTest,
+       RejectsGduJsonWhenNonGduOrInvalidUniverseConfigured) {
+  std::string const filename =
+      WriteTempFile(MakeAuthorizedUserJson(std::nullopt, std::nullopt));
+  AdcEnvironment const adc(filename);
+  CompletionQueue cq;
+  {
+    // GOOGLE_CLOUD_UNIVERSE_DOMAIN set to non-GDU.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "env-tpc.com");
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                     BaseOptions());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("env-tpc.com"))));
+  }
+  {
+    // Non-GDU UniverseDomainOption on MakeGoogleDefaultCredentials().
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(
+                Options{}.set<UniverseDomainOption>("cred-tpc.com")),
+            cq, BaseOptions());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("cred-tpc.com"))));
+  }
+  {
+    // Non-GDU UniverseDomainOption on caller options (with empty env var
+    // falling through).
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "");
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(), cq,
+            BaseOptions().set<UniverseDomainOption>("caller-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("caller-tpc.com"))));
+  }
+  {
+    // Empty UniverseDomainOption on credential options.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(
+                Options{}.set<UniverseDomainOption>("")),
+            cq, BaseOptions());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
+  {
+    // Empty UniverseDomainOption on caller options.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(), cq,
+            BaseOptions().set<UniverseDomainOption>(""));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
+  {
+    // Conflicting UniverseDomainOption between credentials and caller.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(
+                Options{}.set<UniverseDomainOption>("googleapis.com")),
+            cq, BaseOptions().set<UniverseDomainOption>("caller-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Universe domain mismatch")));
+  }
+  (void)std::remove(filename.c_str());
+}
+
+TEST_P(UnifiedGrpcCredentialsAuthorizedUserUniverseTest,
+       RejectsNonGduWellKnownGcloudAdcFile) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
+  ScopedGcloudAdcFile const gcloud(MakeAuthorizedUserJson(
+      "gcloud-tpc.com", "https://oauth2.gcloud-tpc.com/token"));
+  CompletionQueue cq;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                   BaseOptions());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(
+      auth->ConfigureContext(context),
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("authorized_user"), HasSubstr("gcloud-tpc.com"),
+                     HasSubstr("oauth2.googleapis.com"))));
+}
+
+TEST(UnifiedGrpcCredentialsTest,
+     WithDefaultCredentialsFallbackToNonGduWellKnownAuthorizedUserRejected) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedGcloudAdcFile const gcloud(MakeAuthorizedUserJson(
+      "fallback-tpc.com", "https://oauth2.fallback-tpc.com/token"));
+  CompletionQueue cq;
+  {
+    // Missing GOOGLE_APPLICATION_CREDENTIALS falls through in gRPC to the
+    // well-known gcloud file.
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS",
+                                CreateRandomFileName());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("authorized_user"),
+                               HasSubstr("fallback-tpc.com"))));
+  }
+  {
+    // Malformed service_account in GOOGLE_APPLICATION_CREDENTIALS falls through
+    // in gRPC to the well-known gcloud file.
+    std::string const broken_sa =
+        WriteTempFile(R"""({"type": "service_account"})""");
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS", broken_sa);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    (void)std::remove(broken_sa.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("authorized_user"),
+                               HasSubstr("fallback-tpc.com"))));
+  }
+  {
+    // Malformed GDU authorized_user in GOOGLE_APPLICATION_CREDENTIALS falls
+    // through in gRPC to the well-known gcloud file.
+    std::string const broken_user =
+        WriteTempFile(R"""({"type": "authorized_user"})""");
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS", broken_user);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    (void)std::remove(broken_user.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("authorized_user"),
+                               HasSubstr("fallback-tpc.com"))));
+  }
+}
+
+TEST(UnifiedGrpcCredentialsTest,
+     WithDefaultCredentialsValidEnvAdcDoesNotRejectWellKnownNonGduUser) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedGcloudAdcFile const gcloud(MakeAuthorizedUserJson(
+      "unused-tpc.com", "https://oauth2.unused-tpc.com/token"));
+  CompletionQueue cq;
+  {
+    std::string const sa_filename = WriteTempFile(kServiceAccountContents);
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS", sa_filename);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    (void)std::remove(sa_filename.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    std::string const ea_filename = WriteTempFile(kExternalAccountContents);
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS", ea_filename);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    (void)std::remove(ea_filename.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    std::string const user_filename = WriteTempFile(kAuthorizedUserContents);
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS",
+                                user_filename);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    (void)std::remove(user_filename.c_str());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+}
+
+class ScopedTempFile {
+ public:
+  explicit ScopedTempFile(std::string_view contents)
+      : path_(CreateRandomFileName()) {
+    std::ofstream ofs(path_, std::ios::binary);
+    ofs.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+  }
+  ScopedTempFile(ScopedTempFile const&) = delete;
+  ScopedTempFile& operator=(ScopedTempFile const&) = delete;
+  ~ScopedTempFile() {
+    if (!path_.empty()) (void)std::remove(path_.c_str());
+  }
+
+  std::string const& path() const { return path_; }
+
+ private:
+  std::string path_;
+};
+
+std::string MakeServiceAccountJson(
+    std::optional<std::string> const& universe_domain) {
+  nlohmann::json j = nlohmann::json::parse(kServiceAccountContents);
+  if (universe_domain.has_value()) j["universe_domain"] = *universe_domain;
+  return j.dump();
+}
+
+std::string MakeExternalAccountJson(
+    std::optional<std::string> const& universe_domain) {
+  nlohmann::json j = nlohmann::json::parse(kExternalAccountContents);
+  if (universe_domain.has_value()) {
+    j["universe_domain"] = *universe_domain;
+    if (!universe_domain->empty()) {
+      j["token_url"] = "https://sts." + *universe_domain + "/v1/token";
+    }
+  }
+  return j.dump();
+}
+
+class UnifiedGrpcCredentialsServiceAccountUniverseTest
+    : public ::testing::TestWithParam<bool> {
+ protected:
+  static std::shared_ptr<Credentials> MakeCredentials(
+      std::string const& contents, Options opts,
+      std::unique_ptr<ScopedTempFile>& file_out) {
+    if (GetParam()) {
+      file_out = std::make_unique<ScopedTempFile>(contents);
+      return MakeServiceAccountCredentialsFromFile(file_out->path(),
+                                                   std::move(opts));
+    }
+    return MakeServiceAccountCredentials(contents, std::move(opts));
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(UnifiedGrpcCredentialsTest,
+                         UnifiedGrpcCredentialsServiceAccountUniverseTest,
+                         ::testing::Values(false, true),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "FromFile" : "FromJson";
+                         });
+
+TEST_P(UnifiedGrpcCredentialsServiceAccountUniverseTest, AllowsMatchingCases) {
+  CompletionQueue cq;
+  {
+    // GDU JSON (omitted universe_domain) with unset universe configuration.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson(std::nullopt), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+    auto async_ctx = std::make_shared<grpc::ClientContext>();
+    EXPECT_THAT(auth->AsyncConfigureContext(async_ctx).get(), IsOk());
+    EXPECT_THAT(async_ctx->credentials(), NotNull());
+  }
+  {
+    // Explicit GDU (case-insensitive) with unset universe configuration.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds = MakeCredentials(
+        MakeServiceAccountJson("GOOGLEAPIS.COM"), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // TPC JSON with matching caller UniverseDomainOption (case-insensitive).
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson("MY-TPC.COM"), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // TPC JSON with matching credential and caller UniverseDomainOption
+    // (case-insensitive).
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds = MakeCredentials(
+        MakeServiceAccountJson("my-tpc.com"),
+        Options{}.set<UniverseDomainOption>("My-Tpc.Com"), file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("MY-TPC.COM"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // GDU JSON with credential-only GDU UniverseDomainOption on default-GDU
+    // client succeeds.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds = MakeCredentials(
+        MakeServiceAccountJson(std::nullopt),
+        Options{}.set<UniverseDomainOption>("GOOGLEAPIS.COM"), file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // TPC JSON with matching GOOGLE_CLOUD_UNIVERSE_DOMAIN (takes precedence
+    // over mismatched UniverseDomainOption).
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "MY-TPC.COM");
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson("my-tpc.com"), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("other-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+}
+
+TEST_P(UnifiedGrpcCredentialsServiceAccountUniverseTest,
+       RejectsMismatchAndInvalidConfig) {
+  CompletionQueue cq;
+  {
+    // TPC JSON with unset UD (defaults to GDU) fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson("my-tpc.com"), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+    auto async_ctx = std::make_shared<grpc::ClientContext>();
+    EXPECT_THAT(auth->AsyncConfigureContext(async_ctx).get(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Universe domain mismatch")));
+    EXPECT_THAT(async_ctx->credentials(), IsNull());
+  }
+  {
+    // Credential-only TPC UniverseDomainOption cannot override default GDU
+    // client target.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds = MakeCredentials(
+        MakeServiceAccountJson("my-tpc.com"),
+        Options{}.set<UniverseDomainOption>("my-tpc.com"), file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // GDU JSON with TPC caller UniverseDomainOption fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson(std::nullopt), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // GDU JSON with TPC GOOGLE_CLOUD_UNIVERSE_DOMAIN fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "env-tpc.com");
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson(std::nullopt), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("env-tpc.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // Empty universe_domain in JSON fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson(""), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // Non-string universe_domain in JSON fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    nlohmann::json j = nlohmann::json::parse(kServiceAccountContents);
+    j["universe_domain"] = 42;
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(j.dump(), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("expected string")));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // Empty UniverseDomainOption on cred options fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson(std::nullopt),
+                        Options{}.set<UniverseDomainOption>(""), file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
+  {
+    // Empty UniverseDomainOption on caller options fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(MakeServiceAccountJson(std::nullopt), Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq,
+                                     Options{}.set<UniverseDomainOption>(""));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
+  {
+    // Conflicting cred vs caller UniverseDomainOption fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds = MakeCredentials(
+        MakeServiceAccountJson("my-tpc.com"),
+        Options{}.set<UniverseDomainOption>("my-tpc.com"), file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("other-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Universe domain mismatch")));
+  }
+}
+
+TEST_P(UnifiedGrpcCredentialsServiceAccountUniverseTest,
+       RejectsMalformedJsonP12AndUnusableKeyWithoutSendingRpc) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  TlsTestServer server;
+  CompletionQueue cq;
+  std::vector<std::pair<std::string, std::string>> const cases = {
+      {"not-json", "does not contain a JSON object"},
+      {std::string("\x30\x82\x01\x02\x00not-json", 13),
+       "does not contain a JSON object"},
+      {R"""({"type": "service_account"})""",
+       "grpc::ServiceAccountJWTAccessCredentials"},
+  };
+  for (auto const& [payload, expected_substr] : cases) {
+    std::unique_ptr<ScopedTempFile> file;
+    std::shared_ptr<Credentials> creds =
+        MakeCredentials(payload, Options{}, file);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(expected_substr)));
+    EXPECT_THAT(context.credentials(), IsNull());
+
+    auto async_ctx = std::make_shared<grpc::ClientContext>();
+    EXPECT_THAT(
+        auth->AsyncConfigureContext(async_ctx).get(),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(expected_substr)));
+    EXPECT_THAT(async_ctx->credentials(), IsNull());
+
+    // Even bypassing ConfigureContext(), CreateChannel() returns an "error:///"
+    // channel that fails without sending an unauthenticated RPC to the server.
+    std::shared_ptr<grpc::Channel> channel =
+        auth->CreateChannel(server.endpoint(), grpc::ChannelArguments{});
+    ASSERT_THAT(channel, NotNull());
+    std::unique_ptr<google::iam::credentials::v1::IAMCredentials::Stub> stub =
+        google::iam::credentials::v1::IAMCredentials::NewStub(channel);
+    grpc::ClientContext rpc_context;
+    google::iam::credentials::v1::GenerateAccessTokenRequest request;
+    google::iam::credentials::v1::GenerateAccessTokenResponse response;
+    Status const rpc_status = MakeStatusFromRpcError(
+        stub->GenerateAccessToken(&rpc_context, request, &response));
+    EXPECT_THAT(rpc_status, Not(IsOk()));
+    EXPECT_THAT(server.service().authorization(), Eq(std::nullopt));
+  }
+}
+
+TEST(UnifiedGrpcCredentialsTest, ExternalAccountUniverseDomainValidation) {
+  CompletionQueue cq;
+  {
+    // GDU JSON (omitted and explicit case-insensitive) with unset UD succeeds.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    for (std::optional<std::string> const& ud :
+         {std::optional<std::string>{},
+          std::optional<std::string>{"GOOGLEAPIS.COM"}}) {
+      std::shared_ptr<Credentials> creds =
+          MakeExternalAccountCredentials(MakeExternalAccountJson(ud));
+      std::shared_ptr<GrpcAuthenticationStrategy> auth =
+          CreateAuthenticationStrategy(*creds, cq);
+      ASSERT_THAT(auth, NotNull());
+      EXPECT_FALSE(auth->RequiresConfigureContext());
+      grpc::ClientContext context;
+      EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    }
+  }
+  {
+    // TPC JSON with matching caller UniverseDomainOption (case-insensitive).
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(MakeExternalAccountJson("MY-TPC.COM"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    // TPC JSON with matching cred and caller UniverseDomainOption.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds = MakeExternalAccountCredentials(
+        MakeExternalAccountJson("my-tpc.com"),
+        Options{}.set<UniverseDomainOption>("My-Tpc.Com"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("MY-TPC.COM"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    // Credential-only TPC UniverseDomainOption cannot override default GDU
+    // client target.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds = MakeExternalAccountCredentials(
+        MakeExternalAccountJson("my-tpc.com"),
+        Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+  }
+  {
+    // TPC JSON with matching GOOGLE_CLOUD_UNIVERSE_DOMAIN.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "MY-TPC.COM");
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(MakeExternalAccountJson("my-tpc.com"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    // TPC JSON with unset UD (default GDU) fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(MakeExternalAccountJson("my-tpc.com"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+    EXPECT_THAT(
+        auth->AsyncConfigureContext(std::make_shared<grpc::ClientContext>())
+            .get(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Universe domain mismatch")));
+  }
+  {
+    // GDU JSON with TPC caller UniverseDomainOption fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(MakeExternalAccountJson(std::nullopt));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+  }
+  {
+    // GDU JSON with TPC GOOGLE_CLOUD_UNIVERSE_DOMAIN fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "env-tpc.com");
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(MakeExternalAccountJson(std::nullopt));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("env-tpc.com"))));
+  }
+  {
+    // Empty, non-string, and non-object JSON fail closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    {
+      std::shared_ptr<Credentials> creds =
+          MakeExternalAccountCredentials(MakeExternalAccountJson(""));
+      std::shared_ptr<GrpcAuthenticationStrategy> auth =
+          CreateAuthenticationStrategy(*creds, cq);
+      ASSERT_THAT(auth, NotNull());
+      grpc::ClientContext context;
+      EXPECT_THAT(
+          auth->ConfigureContext(context),
+          StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+    }
+    {
+      nlohmann::json j = nlohmann::json::parse(kExternalAccountContents);
+      j["universe_domain"] = 42;
+      std::shared_ptr<Credentials> creds =
+          MakeExternalAccountCredentials(j.dump());
+      std::shared_ptr<GrpcAuthenticationStrategy> auth =
+          CreateAuthenticationStrategy(*creds, cq);
+      ASSERT_THAT(auth, NotNull());
+      grpc::ClientContext context;
+      EXPECT_THAT(
+          auth->ConfigureContext(context),
+          StatusIs(StatusCode::kInvalidArgument, HasSubstr("expected string")));
+    }
+    {
+      std::shared_ptr<Credentials> creds =
+          MakeExternalAccountCredentials("not-json");
+      std::shared_ptr<GrpcAuthenticationStrategy> auth =
+          CreateAuthenticationStrategy(*creds, cq);
+      ASSERT_THAT(auth, NotNull());
+      grpc::ClientContext context;
+      EXPECT_THAT(auth->ConfigureContext(context),
+                  StatusIs(StatusCode::kInvalidArgument,
+                           HasSubstr("does not contain a JSON object")));
+    }
+  }
+  {
+    // Empty or conflicting UniverseDomainOption fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    {
+      std::shared_ptr<Credentials> creds = MakeExternalAccountCredentials(
+          MakeExternalAccountJson(std::nullopt),
+          Options{}.set<UniverseDomainOption>(""));
+      std::shared_ptr<GrpcAuthenticationStrategy> auth =
+          CreateAuthenticationStrategy(*creds, cq);
+      ASSERT_THAT(auth, NotNull());
+      grpc::ClientContext context;
+      EXPECT_THAT(
+          auth->ConfigureContext(context),
+          StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+    }
+    {
+      std::shared_ptr<Credentials> creds = MakeExternalAccountCredentials(
+          MakeExternalAccountJson("my-tpc.com"),
+          Options{}.set<UniverseDomainOption>("my-tpc.com"));
+      std::shared_ptr<GrpcAuthenticationStrategy> auth =
+          CreateAuthenticationStrategy(
+              *creds, cq, Options{}.set<UniverseDomainOption>("other-tpc.com"));
+      ASSERT_THAT(auth, NotNull());
+      grpc::ClientContext context;
+      EXPECT_THAT(auth->ConfigureContext(context),
+                  StatusIs(StatusCode::kInvalidArgument,
+                           HasSubstr("Universe domain mismatch")));
+    }
+  }
+}
+
+TEST(UnifiedGrpcCredentialsTest, AccessTokenUniverseDomainValidation) {
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now() + std::chrono::hours(1);
+  CompletionQueue cq;
+  {
+    // GDU token + unset UD -> OK.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds =
+        MakeAccessTokenCredentials("test-token", expiration);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // TPC token via env var captured at creation + matching caller UD -> OK.
+    std::shared_ptr<Credentials> creds;
+    {
+      ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     "MY-TPC.COM");
+      creds = MakeAccessTokenCredentials("test-token", expiration);
+    }
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // TPC token via UniverseDomainOption on cred + matching caller UD -> OK.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
+        "test-token", expiration,
+        Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("MY-TPC.COM"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // TPC token via UniverseDomainOption on cred + matching env var -> OK.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "my-tpc.com");
+    std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
+        "test-token", expiration,
+        Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // TPC token (via cred option) + unset caller UD (default GDU) fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
+        "test-token", expiration,
+        Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+    auto async_ctx = std::make_shared<grpc::ClientContext>();
+    EXPECT_THAT(auth->AsyncConfigureContext(async_ctx).get(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Universe domain mismatch")));
+    EXPECT_THAT(async_ctx->credentials(), IsNull());
+  }
+  {
+    // TPC token (via env var captured at creation, then unset) + unset caller
+    // UD fails closed.
+    std::shared_ptr<Credentials> creds;
+    {
+      ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     "captured-tpc.com");
+      creds = MakeAccessTokenCredentials("test-token", expiration);
+    }
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("captured-tpc.com"),
+                               HasSubstr("googleapis.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // GDU token + TPC caller UniverseDomainOption fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds =
+        MakeAccessTokenCredentials("test-token", expiration);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // GDU token + TPC GOOGLE_CLOUD_UNIVERSE_DOMAIN fails closed.
+    std::shared_ptr<Credentials> creds;
+    {
+      ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+      creds = MakeAccessTokenCredentials("test-token", expiration);
+    }
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "env-tpc.com");
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("env-tpc.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // Empty UniverseDomainOption on cred fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
+        "test-token", expiration, Options{}.set<UniverseDomainOption>(""));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // Empty UniverseDomainOption on caller fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<Credentials> creds =
+        MakeAccessTokenCredentials("test-token", expiration);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq,
+                                     Options{}.set<UniverseDomainOption>(""));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+}
+
+class UnifiedGrpcCredentialsGoogleDefaultUniverseTest
+    : public ::testing::TestWithParam<bool> {
+ protected:
+  static Options BaseOptions() {
+    return Options{}.set<GrpcGoogleDefaultTlsOnlyOption>(GetParam());
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(UnifiedGrpcCredentialsTest,
+                         UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
+                         ::testing::Values(false, true),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "TlsOnly" : "Default";
+                         });
+
+TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
+       ServiceAccountAndExternalAccountAdcEnvVar) {
+  CompletionQueue cq;
+  auto const test_adc_type =
+      [&](std::function<std::string(std::optional<std::string> const&)> const&
+              make_json) {
+        {
+          // Matching GDU (omitted UD + unset UD) -> OK.
+          ScopedTempFile const file(make_json(std::nullopt));
+          AdcEnvironment const adc(file.path());
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                           BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_FALSE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+        }
+        {
+          // Matching TPC (caller UniverseDomainOption, case-insensitive) -> OK.
+          ScopedTempFile const file(make_json("MY-TPC.COM"));
+          AdcEnvironment const adc(file.path());
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(
+                  *MakeGoogleDefaultCredentials(), cq,
+                  BaseOptions().set<UniverseDomainOption>("my-tpc.com"));
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_FALSE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+        }
+        {
+          // Matching TPC (GOOGLE_CLOUD_UNIVERSE_DOMAIN) -> OK.
+          ScopedTempFile const file(make_json("my-tpc.com"));
+          AdcEnvironment const adc(file.path(), "my-tpc.com");
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                           BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_FALSE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+        }
+        {
+          // TPC ADC + unset UD (default GDU) -> fails closed.
+          ScopedTempFile const file(make_json("my-tpc.com"));
+          AdcEnvironment const adc(file.path());
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                           BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_TRUE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context),
+                      StatusIs(StatusCode::kInvalidArgument,
+                               AllOf(HasSubstr("Universe domain mismatch"),
+                                     HasSubstr("my-tpc.com"),
+                                     HasSubstr("googleapis.com"))));
+        }
+        {
+          // Credential-only TPC UniverseDomainOption on ADC cannot override
+          // default GDU client target.
+          ScopedTempFile const file(make_json("my-tpc.com"));
+          AdcEnvironment const adc(file.path());
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(
+                  *MakeGoogleDefaultCredentials(
+                      Options{}.set<UniverseDomainOption>("my-tpc.com")),
+                  cq, BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_TRUE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context),
+                      StatusIs(StatusCode::kInvalidArgument,
+                               AllOf(HasSubstr("Universe domain mismatch"),
+                                     HasSubstr("my-tpc.com"),
+                                     HasSubstr("googleapis.com"))));
+        }
+        {
+          // GDU ADC + TPC caller UniverseDomainOption -> fails closed.
+          ScopedTempFile const file(make_json(std::nullopt));
+          AdcEnvironment const adc(file.path());
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(
+                  *MakeGoogleDefaultCredentials(), cq,
+                  BaseOptions().set<UniverseDomainOption>("my-tpc.com"));
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_TRUE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context),
+                      StatusIs(StatusCode::kInvalidArgument,
+                               AllOf(HasSubstr("Universe domain mismatch"),
+                                     HasSubstr("googleapis.com"),
+                                     HasSubstr("my-tpc.com"))));
+        }
+        {
+          // GDU ADC + TPC GOOGLE_CLOUD_UNIVERSE_DOMAIN -> fails closed.
+          ScopedTempFile const file(make_json(std::nullopt));
+          AdcEnvironment const adc(file.path(), "env-tpc.com");
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                           BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_TRUE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context),
+                      StatusIs(StatusCode::kInvalidArgument,
+                               AllOf(HasSubstr("Universe domain mismatch"),
+                                     HasSubstr("googleapis.com"),
+                                     HasSubstr("env-tpc.com"))));
+        }
+        {
+          // Empty universe_domain in ADC JSON -> fails closed.
+          ScopedTempFile const file(make_json(""));
+          AdcEnvironment const adc(file.path());
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                           BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_TRUE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context),
+                      StatusIs(StatusCode::kInvalidArgument,
+                               HasSubstr("cannot be empty")));
+        }
+        {
+          // Non-string universe_domain in ADC JSON -> fails closed.
+          nlohmann::json j = nlohmann::json::parse(make_json(std::nullopt));
+          j["universe_domain"] = 42;
+          ScopedTempFile const file(j.dump());
+          AdcEnvironment const adc(file.path());
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                           BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_TRUE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context),
+                      StatusIs(StatusCode::kInvalidArgument,
+                               HasSubstr("expected string")));
+        }
+      };
+
+  test_adc_type(MakeServiceAccountJson);
+  test_adc_type(MakeExternalAccountJson);
+}
+
+TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
+       ServiceAccountAndExternalAccountWellKnownGcloudAdc) {
+  CompletionQueue cq;
+  auto const test_well_known =
+      [&](std::function<std::string(std::optional<std::string> const&)> const&
+              make_json) {
+        ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS",
+                                    std::nullopt);
+        {
+          // TPC well-known ADC + unset UD -> fails closed.
+          ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                         std::nullopt);
+          ScopedGcloudAdcFile const gcloud(make_json("gcloud-tpc.com"));
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                           BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_TRUE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context),
+                      StatusIs(StatusCode::kInvalidArgument,
+                               AllOf(HasSubstr("Universe domain mismatch"),
+                                     HasSubstr("gcloud-tpc.com"),
+                                     HasSubstr("googleapis.com"))));
+        }
+        {
+          // TPC well-known ADC + matching caller UD -> OK.
+          ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                         std::nullopt);
+          ScopedGcloudAdcFile const gcloud(make_json("gcloud-tpc.com"));
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(
+                  *MakeGoogleDefaultCredentials(), cq,
+                  BaseOptions().set<UniverseDomainOption>("gcloud-tpc.com"));
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_FALSE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+        }
+        {
+          // GDU well-known ADC + TPC UD -> fails closed.
+          ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                         "env-tpc.com");
+          ScopedGcloudAdcFile const gcloud(make_json(std::nullopt));
+          std::shared_ptr<GrpcAuthenticationStrategy> auth =
+              CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                           BaseOptions());
+          ASSERT_THAT(auth, NotNull());
+          EXPECT_TRUE(auth->RequiresConfigureContext());
+          grpc::ClientContext context;
+          EXPECT_THAT(auth->ConfigureContext(context),
+                      StatusIs(StatusCode::kInvalidArgument,
+                               AllOf(HasSubstr("Universe domain mismatch"),
+                                     HasSubstr("googleapis.com"),
+                                     HasSubstr("env-tpc.com"))));
+        }
+      };
+
+  test_well_known(MakeServiceAccountJson);
+  test_well_known(MakeExternalAccountJson);
+}
+
+TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
+       ComputeEngineFallbackUniverseDomainValidation) {
+  AdcEnvironment const adc(std::nullopt);
+  CompletionQueue cq;
+  {
+    // Unset UD -> OK.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                     BaseOptions());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    // Matching GDU / TPC options -> OK.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(
+                Options{}.set<UniverseDomainOption>("my-tpc.com")),
+            cq, BaseOptions().set<UniverseDomainOption>("MY-TPC.COM"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    // Empty UniverseDomainOption on cred options -> fails closed.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(
+                Options{}.set<UniverseDomainOption>("")),
+            cq, BaseOptions());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
+  {
+    // Empty UniverseDomainOption on caller options -> fails closed.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(), cq,
+            BaseOptions().set<UniverseDomainOption>(""));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
+  {
+    // Credential-only TPC UniverseDomainOption on GCE fallback cannot override
+    // default GDU client target.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(
+                Options{}.set<UniverseDomainOption>("my-tpc.com")),
+            cq, BaseOptions());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+  }
+  {
+    // Conflicting cred vs caller UniverseDomainOption -> fails closed.
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(
+                Options{}.set<UniverseDomainOption>("tpc-a.com")),
+            cq, BaseOptions().set<UniverseDomainOption>("tpc-b.com"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-a.com"), HasSubstr("tpc-b.com"))));
+  }
+}
+
+TEST(UnifiedGrpcCredentialsTest,
+     WithDefaultCredentialsValidTpcEnvAdcIgnoresWellKnownGduUser) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-tpc.com");
+  ScopedGcloudAdcFile const gcloud(
+      MakeAuthorizedUserJson(std::nullopt, std::nullopt));
+  CompletionQueue cq;
+  {
+    ScopedTempFile const sa_file(MakeServiceAccountJson("my-tpc.com"));
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS",
+                                sa_file.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+  {
+    ScopedTempFile const ea_file(MakeExternalAccountJson("my-tpc.com"));
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS",
+                                ea_file.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+}
+
+TEST(UnifiedGrpcCredentialsTest,
+     WithDefaultCredentialsFallbackToMismatchedWellKnownSaOrEaRejected) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  CompletionQueue cq;
+  {
+    ScopedGcloudAdcFile const gcloud(MakeServiceAccountJson("fallback-sa.tpc"));
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS",
+                                CreateRandomFileName());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("fallback-sa.tpc"))));
+  }
+  {
+    ScopedGcloudAdcFile const gcloud(
+        MakeExternalAccountJson("fallback-ea.tpc"));
+    ScopedTempFile const broken_sa(R"""({"type": "service_account"})""");
+    ScopedEnvironment const env("GOOGLE_APPLICATION_CREDENTIALS",
+                                broken_sa.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("fallback-ea.tpc"))));
+  }
+}
+
+TEST(UnifiedGrpcCredentialsTest, ComputeEngineUniverseDomainValidation) {
+  CompletionQueue cq;
+  {
+    // Default GDU -> OK.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // Caller TPC UniverseDomainOption -> OK.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(), cq,
+            Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // Matching cred and caller UniverseDomainOption (case-insensitive) -> OK.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(
+                Options{}.set<UniverseDomainOption>("my-tpc.com")),
+            cq, Options{}.set<UniverseDomainOption>("MY-TPC.COM"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // Credential-only GDU UniverseDomainOption on default GDU client -> OK.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(
+                Options{}.set<UniverseDomainOption>("GOOGLEAPIS.COM")),
+            cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // GOOGLE_CLOUD_UNIVERSE_DOMAIN overrides options -> OK.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "env-tpc.com");
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(
+                Options{}.set<UniverseDomainOption>("other-tpc.com")),
+            cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+    EXPECT_THAT(context.credentials(), NotNull());
+  }
+  {
+    // Credential-only TPC UniverseDomainOption cannot override default GDU
+    // client target.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(
+                Options{}.set<UniverseDomainOption>("my-tpc.com")),
+            cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+    auto async_ctx = std::make_shared<grpc::ClientContext>();
+    EXPECT_THAT(auth->AsyncConfigureContext(async_ctx).get(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Universe domain mismatch")));
+    EXPECT_THAT(async_ctx->credentials(), IsNull());
+  }
+  {
+    // Empty UniverseDomainOption on cred -> fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(
+                Options{}.set<UniverseDomainOption>("")),
+            cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // Empty UniverseDomainOption on caller -> fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeComputeEngineCredentials(), cq,
+                                     Options{}.set<UniverseDomainOption>(""));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+  {
+    // Conflicting cred vs caller UniverseDomainOption -> fails closed.
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   std::nullopt);
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeComputeEngineCredentials(
+                Options{}.set<UniverseDomainOption>("tpc-a.com")),
+            cq, Options{}.set<UniverseDomainOption>("tpc-b.com"));
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-a.com"), HasSubstr("tpc-b.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
+}
+
+TEST(UnifiedGrpcCredentialsTest,
+     ImpersonateServiceAccountDefaultGduRejectsTpc) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  CompletionQueue cq;
+  constexpr std::string_view kTarget =
+      "target@test-project.iam.gserviceaccount.com";
+
+  {
+    // Default GDU client rejects impersonation with TPC base credentials.
+    std::shared_ptr<Credentials> creds =
+        MakeImpersonateServiceAccountCredentials(
+            MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+            std::string(kTarget));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+    auto async_ctx = std::make_shared<grpc::ClientContext>();
+    EXPECT_THAT(auth->AsyncConfigureContext(async_ctx).get(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Universe domain mismatch")));
+    EXPECT_THAT(async_ctx->credentials(), IsNull());
+  }
+  {
+    // Credential-only TPC UniverseDomainOption on impersonation cannot
+    // override default GDU client target.
+    std::shared_ptr<Credentials> creds =
+        MakeImpersonateServiceAccountCredentials(
+            MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+            std::string(kTarget),
+            Options{}.set<UniverseDomainOption>("my-tpc.com"));
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+    EXPECT_THAT(context.credentials(), IsNull());
+  }
 }
 
 }  // namespace

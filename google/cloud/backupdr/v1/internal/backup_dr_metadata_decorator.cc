@@ -782,6 +782,312 @@ BackupDRMetadata::ListBindingMatchingResources(
   return child_->ListBindingMatchingResources(context, options, request);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncCreateRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->AsyncCreateRestoreTemplate(cq, std::move(context),
+                                            std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::CreateRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->CreateRestoreTemplate(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRMetadata::GetRestoreTemplate(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetRestoreTemplate(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreTemplatesResponse>
+BackupDRMetadata::ListRestoreTemplates(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreTemplatesRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListRestoreTemplates(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncUpdateRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  SetMetadata(
+      *context, *options,
+      absl::StrCat("restore_template.name=",
+                   internal::UrlEncode(request.restore_template().name())));
+  return child_->AsyncUpdateRestoreTemplate(cq, std::move(context),
+                                            std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::UpdateRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  SetMetadata(
+      context, options,
+      absl::StrCat("restore_template.name=",
+                   internal::UrlEncode(request.restore_template().name())));
+  return child_->UpdateRestoreTemplate(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncDeleteRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDeleteRestoreTemplate(cq, std::move(context),
+                                            std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::DeleteRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DeleteRestoreTemplate(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncRunRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncRunRestoreTemplate(cq, std::move(context),
+                                         std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRMetadata::RunRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->RunRestoreTemplate(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRMetadata::GetRestoreTemplateExecution(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetRestoreTemplateExecution(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreTemplateExecutionsResponse>
+BackupDRMetadata::ListRestoreTemplateExecutions(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListRestoreTemplateExecutions(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncTriggerRestoreCleanup(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncTriggerRestoreCleanup(cq, std::move(context),
+                                            std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::TriggerRestoreCleanup(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->TriggerRestoreCleanup(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncCreateRestoreVerificationPlan(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->AsyncCreateRestoreVerificationPlan(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::CreateRestoreVerificationPlan(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->CreateRestoreVerificationPlan(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncCreateRestoreVerificationPlanAssociation(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->AsyncCreateRestoreVerificationPlanAssociation(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::CreateRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->CreateRestoreVerificationPlanAssociation(context, options,
+                                                          request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRMetadata::GetRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::
+        GetRestoreVerificationPlanAssociationRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetRestoreVerificationPlanAssociation(context, options,
+                                                       request);
+}
+
+StatusOr<google::cloud::backupdr::v1::
+             ListRestoreVerificationPlanAssociationsResponse>
+BackupDRMetadata::ListRestoreVerificationPlanAssociations(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::
+        ListRestoreVerificationPlanAssociationsRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListRestoreVerificationPlanAssociations(context, options,
+                                                         request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncDeleteRestoreVerificationPlanAssociation(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDeleteRestoreVerificationPlanAssociation(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::DeleteRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DeleteRestoreVerificationPlanAssociation(context, options,
+                                                          request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncTriggerRestoreVerification(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncTriggerRestoreVerification(cq, std::move(context),
+                                                 std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::TriggerRestoreVerification(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->TriggerRestoreVerification(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRMetadata::GetRestoreVerificationPlan(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetRestoreVerificationPlan(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreVerificationPlansResponse>
+BackupDRMetadata::ListRestoreVerificationPlans(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListRestoreVerificationPlans(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRMetadata::AsyncDeleteRestoreVerificationPlan(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDeleteRestoreVerificationPlan(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRMetadata::DeleteRestoreVerificationPlan(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DeleteRestoreVerificationPlan(context, options, request);
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 BackupDRMetadata::ListLocations(
     grpc::ClientContext& context, Options const& options,

@@ -1088,6 +1088,449 @@ DefaultBackupDRStub::ListBindingMatchingResources(
   return response;
 }
 
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncCreateRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::CreateRestoreTemplateRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::backupdr::v1::CreateRestoreTemplateRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncCreateRestoreTemplate(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::CreateRestoreTemplate(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->CreateRestoreTemplate(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+DefaultBackupDRStub::GetRestoreTemplate(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request) {
+  google::cloud::backupdr::v1::RestoreTemplate response;
+  auto status = grpc_stub_->GetRestoreTemplate(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreTemplatesResponse>
+DefaultBackupDRStub::ListRestoreTemplates(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::backupdr::v1::ListRestoreTemplatesRequest const& request) {
+  google::cloud::backupdr::v1::ListRestoreTemplatesResponse response;
+  auto status = grpc_stub_->ListRestoreTemplates(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncUpdateRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::UpdateRestoreTemplateRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateRestoreTemplate(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::UpdateRestoreTemplate(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateRestoreTemplate(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncDeleteRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::DeleteRestoreTemplateRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDeleteRestoreTemplate(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::DeleteRestoreTemplate(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->DeleteRestoreTemplate(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncRunRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::RunRestoreTemplateRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](
+          grpc::ClientContext* context,
+          google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request,
+          grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncRunRestoreTemplate(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::RunRestoreTemplate(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->RunRestoreTemplate(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+DefaultBackupDRStub::GetRestoreTemplateExecution(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+        request) {
+  google::cloud::backupdr::v1::RestoreTemplateExecution response;
+  auto status =
+      grpc_stub_->GetRestoreTemplateExecution(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreTemplateExecutionsResponse>
+DefaultBackupDRStub::ListRestoreTemplateExecutions(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest const&
+        request) {
+  google::cloud::backupdr::v1::ListRestoreTemplateExecutionsResponse response;
+  auto status =
+      grpc_stub_->ListRestoreTemplateExecutions(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncTriggerRestoreCleanup(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::TriggerRestoreCleanupRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncTriggerRestoreCleanup(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::TriggerRestoreCleanup(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->TriggerRestoreCleanup(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncCreateRestoreVerificationPlan(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::backupdr::v1::
+                 CreateRestoreVerificationPlanRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncCreateRestoreVerificationPlan(context, request,
+                                                              cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::CreateRestoreVerificationPlan(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->CreateRestoreVerificationPlan(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncCreateRestoreVerificationPlanAssociation(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::
+          CreateRestoreVerificationPlanAssociationRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::backupdr::v1::
+                 CreateRestoreVerificationPlanAssociationRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncCreateRestoreVerificationPlanAssociation(
+            context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::CreateRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->CreateRestoreVerificationPlanAssociation(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+DefaultBackupDRStub::GetRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::backupdr::v1::
+        GetRestoreVerificationPlanAssociationRequest const& request) {
+  google::cloud::backupdr::v1::RestoreVerificationPlanAssociation response;
+  auto status = grpc_stub_->GetRestoreVerificationPlanAssociation(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::backupdr::v1::
+             ListRestoreVerificationPlanAssociationsResponse>
+DefaultBackupDRStub::ListRestoreVerificationPlanAssociations(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::backupdr::v1::
+        ListRestoreVerificationPlanAssociationsRequest const& request) {
+  google::cloud::backupdr::v1::ListRestoreVerificationPlanAssociationsResponse
+      response;
+  auto status = grpc_stub_->ListRestoreVerificationPlanAssociations(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncDeleteRestoreVerificationPlanAssociation(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::
+          DeleteRestoreVerificationPlanAssociationRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::backupdr::v1::
+                 DeleteRestoreVerificationPlanAssociationRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDeleteRestoreVerificationPlanAssociation(
+            context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::DeleteRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->DeleteRestoreVerificationPlanAssociation(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncTriggerRestoreVerification(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::TriggerRestoreVerificationRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](
+          grpc::ClientContext* context,
+          google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+              request,
+          grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncTriggerRestoreVerification(context, request,
+                                                           cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::TriggerRestoreVerification(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->TriggerRestoreVerification(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+DefaultBackupDRStub::GetRestoreVerificationPlan(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+        request) {
+  google::cloud::backupdr::v1::RestoreVerificationPlan response;
+  auto status =
+      grpc_stub_->GetRestoreVerificationPlan(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreVerificationPlansResponse>
+DefaultBackupDRStub::ListRestoreVerificationPlans(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest const&
+        request) {
+  google::cloud::backupdr::v1::ListRestoreVerificationPlansResponse response;
+  auto status =
+      grpc_stub_->ListRestoreVerificationPlans(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultBackupDRStub::AsyncDeleteRestoreVerificationPlan(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::backupdr::v1::
+                 DeleteRestoreVerificationPlanRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDeleteRestoreVerificationPlan(context, request,
+                                                              cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultBackupDRStub::DeleteRestoreVerificationPlan(
+    grpc::ClientContext& context, Options,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->DeleteRestoreVerificationPlan(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 DefaultBackupDRStub::ListLocations(
     grpc::ClientContext& context, Options const&,

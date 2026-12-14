@@ -1203,11 +1203,6 @@ class ScopedTempJsonFile {
   std::string path_;
 };
 
-std::string MissingAdcFile() {
-  return google::cloud::internal::PathAppend(
-      ::testing::TempDir(), "bigtable-defaults-test-missing-adc.json");
-}
-
 std::shared_ptr<Credentials> TestAccessTokenCredentials() {
   return MakeAccessTokenCredentials(
       "test-only-invalid",
@@ -1250,8 +1245,8 @@ class BigtableMetricsExportOptionsTest : public ::testing::Test {
                                  std::nullopt};
   ScopedEnvironment cbt_direct_path_{"CBT_ENABLE_DIRECTPATH", std::nullopt};
   ScopedEnvironment adc_{"GOOGLE_APPLICATION_CREDENTIALS", std::nullopt};
-  ScopedEnvironment gcloud_adc_{"GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
-                                MissingAdcFile()};
+  ScopedEnvironment home_{"HOME", std::nullopt};
+  ScopedEnvironment appdata_{"APPDATA", std::nullopt};
 };
 
 TEST_F(BigtableMetricsExportOptionsTest, DetectMetricsExportModeGduEndpoints) {

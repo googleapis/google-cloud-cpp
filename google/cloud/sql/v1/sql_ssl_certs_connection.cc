@@ -58,6 +58,24 @@ SqlSslCertsServiceConnection::List(
   return Status(StatusCode::kUnimplemented, "not implemented");
 }
 
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceConnection::UpdateCustomerManagedCertificate(
+    google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceConnection::DeleteCustomerManagedCertificate(
+    google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StatusOr<google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>
+SqlSslCertsServiceConnection::ListCustomerManagedCertificates(
+    google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace sql_v1
 }  // namespace cloud
