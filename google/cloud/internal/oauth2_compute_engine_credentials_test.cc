@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_compute_engine_credentials.h"
+#include "google/cloud/credentials.h"
 #include "google/cloud/internal/backoff_policy.h"
 #include "google/cloud/internal/compute_engine_util.h"
 #include "google/cloud/internal/make_status.h"
@@ -808,6 +809,148 @@ TEST(ComputeEngineCredentialsTest, UniverseDomainCallOptionsCustomRetryPolicy) {
                                        client_factory.AsStdFunction());
   EXPECT_THAT(credentials.universe_domain(call_options),
               StatusIs(StatusCode::kUnavailable));
+}
+
+TEST(ComputeEngineCredentialsTest,
+     UniverseDomainUnsetsUnifiedCredentialsOptionForHttpClientFactory) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  auto make_mds_client = [](std::string body) {
+    auto client = std::make_unique<MockRestClient>();
+    EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
+        .WillOnce([body = std::move(body)](RestContext&, RestRequest const&) {
+          auto response = std::make_unique<MockRestResponse>();
+          EXPECT_CALL(*response, StatusCode)
+              .WillRepeatedly(Return(HttpStatusCode::kOk));
+          EXPECT_CALL(std::move(*response), ExtractPayload).WillOnce([body] {
+            return MakeMockHttpPayloadSuccess(body);
+          });
+          return std::unique_ptr<RestResponse>(std::move(response));
+        });
+    return client;
+  };
+
+  // UnifiedCredentialsOption passed in call-time options is stripped.
+  {
+    MockHttpClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
+      EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+      return make_mds_client("my-tpc.net");
+    });
+    ComputeEngineCredentials credentials(Options{},
+                                         client_factory.AsStdFunction());
+    EXPECT_THAT(
+        credentials.universe_domain(Options{}.set<UnifiedCredentialsOption>(
+            MakeComputeEngineCredentials())),
+        IsOkAndHolds(Eq("my-tpc.net")));
+  }
+
+  // UnifiedCredentialsOption set in credential options is also stripped.
+  {
+    MockHttpClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
+      EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+      return make_mds_client("my-tpc.net");
+    });
+    ComputeEngineCredentials credentials(
+        Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
+        client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("my-tpc.net")));
+  }
+}
+
+TEST(ComputeEngineCredentialsTest,
+     AllMdsRequestsUnsetUnifiedCredentialsOption) {
+  std::string const alias = "default";
+  std::string const email = "foo@bar.baz";
+  std::string const svc_acct_info_resp = R"""({
+      "email": "foo@bar.baz",
+      "scopes": ["scope1"]
+  })""";
+  std::string const token_info_resp = R"""({
+      "access_token": "tok",
+      "expires_in": 3600,
+      "token_type": "Bearer"
+  })""";
+  auto expected_project_id_request = []() {
+    std::string const expected_path = absl::StrCat(
+        internal::GceMetadataScheme(), "://", internal::GceMetadataHostname(),
+        "/computeMetadata/v1/project/project-id");
+    return AllOf(
+        Property(&RestRequest::path, expected_path),
+        Property(&RestRequest::headers,
+                 Contains(Pair("metadata-flavor", Contains("Google")))));
+  };
+
+  // GetToken() and RetrieveServiceAccountInfo() strip UnifiedCredentialsOption
+  // provided in constructor options.
+  {
+    MockHttpClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call)
+        .WillOnce([&](Options const& opts) {
+          EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+          auto response = std::make_unique<MockRestResponse>();
+          EXPECT_CALL(*response, StatusCode)
+              .WillRepeatedly(Return(HttpStatusCode::kOk));
+          EXPECT_CALL(std::move(*response), ExtractPayload)
+              .WillOnce(Return(
+                  ByMove(MakeMockHttpPayloadSuccess(svc_acct_info_resp))));
+          auto client = std::make_unique<MockRestClient>();
+          EXPECT_CALL(*client, Get(_, expect_service_config(alias)))
+              .WillOnce(Return(
+                  ByMove(std::unique_ptr<RestResponse>(std::move(response)))));
+          return client;
+        })
+        .WillOnce([&](Options const& opts) {
+          EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+          auto response = std::make_unique<MockRestResponse>();
+          EXPECT_CALL(*response, StatusCode)
+              .WillRepeatedly(Return(HttpStatusCode::kOk));
+          EXPECT_CALL(std::move(*response), ExtractPayload)
+              .WillOnce(
+                  Return(ByMove(MakeMockHttpPayloadSuccess(token_info_resp))));
+          auto client = std::make_unique<MockRestClient>();
+          EXPECT_CALL(*client, Get(_, expect_token(email)))
+              .WillOnce(Return(
+                  ByMove(std::unique_ptr<RestResponse>(std::move(response)))));
+          return client;
+        });
+
+    ComputeEngineCredentials credentials(
+        alias,
+        Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
+        client_factory.AsStdFunction());
+    StatusOr<AccessToken> token =
+        credentials.GetToken(std::chrono::system_clock::now());
+    ASSERT_THAT(token, IsOk());
+    EXPECT_THAT(token->token, Eq("tok"));
+  }
+
+  // project_id() strips UnifiedCredentialsOption from both constructor and
+  // call-time options.
+  {
+    MockHttpClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
+      EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+      auto response = std::make_unique<MockRestResponse>();
+      EXPECT_CALL(*response, StatusCode)
+          .WillRepeatedly(Return(HttpStatusCode::kOk));
+      EXPECT_CALL(std::move(*response), ExtractPayload)
+          .WillOnce(Return(
+              ByMove(MakeMockHttpPayloadSuccess(std::string{"my-project"}))));
+      auto client = std::make_unique<MockRestClient>();
+      EXPECT_CALL(*client, Get(_, expected_project_id_request()))
+          .WillOnce(Return(
+              ByMove(std::unique_ptr<RestResponse>(std::move(response)))));
+      return client;
+    });
+
+    ComputeEngineCredentials credentials(
+        Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
+        client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.project_id(Options{}.set<UnifiedCredentialsOption>(
+                    MakeComputeEngineCredentials())),
+                IsOkAndHolds(Eq("my-project")));
+  }
 }
 
 TEST(ComputeEngineCredentialsTest, ProjectIdSuccess) {

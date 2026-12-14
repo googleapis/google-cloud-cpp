@@ -32,6 +32,7 @@
 #include "google/cloud/universe_domain_options.h"
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -81,7 +82,11 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials, Options const& options) {
   return MapCredentials(
       credentials,
-      [](Options const& opts) { return MakeDefaultRestClient("", opts); },
+      [](Options const& opts) {
+        Options rest_opts = opts;
+        rest_opts.unset<UnifiedCredentialsOption>();
+        return MakeDefaultRestClient("", std::move(rest_opts));
+      },
       options);
 }
 
