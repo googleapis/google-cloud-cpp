@@ -989,6 +989,98 @@ DataformConnectionImpl::CreateWorkspace(
       *current, request, __func__);
 }
 
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformConnectionImpl::CreateWorkspaceLongRunning(
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->CreateWorkspaceLongRunning(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::dataform::v1::Workspace>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+        return stub->AsyncCreateWorkspaceLongRunning(
+            cq, std::move(context), std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::dataform::v1::Workspace>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+DataformConnectionImpl::CreateWorkspaceLongRunning(
+    NoAwaitTag,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->CreateWorkspaceLongRunning(request),
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+        return stub_->CreateWorkspaceLongRunning(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformConnectionImpl::CreateWorkspaceLongRunning(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::dataform::v1::
+                   CreateWorkspaceMetadata>()) {
+    return make_ready_future<StatusOr<google::cloud::dataform::v1::Workspace>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to CreateWorkspaceLongRunning",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::dataform::v1::Workspace>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::dataform::v1::Workspace>,
+      polling_policy(*current), __func__);
+}
+
 Status DataformConnectionImpl::DeleteWorkspace(
     google::cloud::dataform::v1::DeleteWorkspaceRequest const& request) {
   auto current = google::cloud::internal::SaveCurrentOptions();

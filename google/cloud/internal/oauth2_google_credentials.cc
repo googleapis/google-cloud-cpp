@@ -24,6 +24,7 @@
 #include "google/cloud/internal/oauth2_http_client_factory.h"
 #include "google/cloud/internal/oauth2_impersonate_service_account_credentials.h"
 #include "google/cloud/internal/oauth2_service_account_credentials.h"
+#include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/throw_delegate.h"
 #include "absl/strings/match.h"
@@ -146,8 +147,13 @@ StatusOr<std::unique_ptr<Credentials>> LoadCredsFromPath(
   auto cred_json = nlohmann::json::parse(contents, nullptr, false);
   if (!cred_json.is_object()) {
     // This is not a JSON file, try to load it as a P12 service account.
-    auto info = ParseServiceAccountP12File(path);
+    StatusOr<ServiceAccountCredentialsInfo> info =
+        ParseServiceAccountP12File(path, options);
     if (!info) {
+      if (info.status().error_info().reason() ==
+          kP12UniverseDomainErrorReason) {
+        return std::move(info).status();
+      }
       return internal::InvalidArgumentError(
           "Cannot open credentials file " + path +
               ", it does not contain a JSON object, nor can be parsed "

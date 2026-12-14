@@ -93,6 +93,33 @@ OracleDatabaseMetadata::CreateCloudExadataInfrastructure(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateCloudExadataInfrastructure(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("cloud_exadata_infrastructure.name=",
+                           internal::UrlEncode(
+                               request.cloud_exadata_infrastructure().name())));
+  return child_->AsyncUpdateCloudExadataInfrastructure(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateCloudExadataInfrastructure(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("cloud_exadata_infrastructure.name=",
+                           internal::UrlEncode(
+                               request.cloud_exadata_infrastructure().name())));
+  return child_->UpdateCloudExadataInfrastructure(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseMetadata::AsyncDeleteCloudExadataInfrastructure(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -183,6 +210,33 @@ OracleDatabaseMetadata::CreateCloudVmCluster(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateCloudVmCluster(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  SetMetadata(
+      *context, *options,
+      absl::StrCat("cloud_vm_cluster.name=",
+                   internal::UrlEncode(request.cloud_vm_cluster().name())));
+  return child_->AsyncUpdateCloudVmCluster(cq, std::move(context),
+                                           std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateCloudVmCluster(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  SetMetadata(
+      context, options,
+      absl::StrCat("cloud_vm_cluster.name=",
+                   internal::UrlEncode(request.cloud_vm_cluster().name())));
+  return child_->UpdateCloudVmCluster(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseMetadata::AsyncDeleteCloudVmCluster(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -205,6 +259,102 @@ OracleDatabaseMetadata::DeleteCloudVmCluster(
   return child_->DeleteCloudVmCluster(context, options, request);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncEnableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncEnableCloudVmClusterIdentityConnector(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::EnableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->EnableCloudVmClusterIdentityConnector(context, options,
+                                                       request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncDisableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDisableCloudVmClusterIdentityConnector(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::DisableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DisableCloudVmClusterIdentityConnector(context, options,
+                                                        request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncEnableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncEnableExadbVmClusterIdentityConnector(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::EnableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->EnableExadbVmClusterIdentityConnector(context, options,
+                                                       request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncDisableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDisableExadbVmClusterIdentityConnector(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::DisableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DisableExadbVmClusterIdentityConnector(context, options,
+                                                        request);
+}
+
 StatusOr<google::cloud::oracledatabase::v1::ListEntitlementsResponse>
 OracleDatabaseMetadata::ListEntitlements(
     grpc::ClientContext& context, Options const& options,
@@ -212,6 +362,16 @@ OracleDatabaseMetadata::ListEntitlements(
   SetMetadata(context, options,
               absl::StrCat("parent=", internal::UrlEncode(request.parent())));
   return child_->ListEntitlements(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListFlexComponentsResponse>
+OracleDatabaseMetadata::ListFlexComponents(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ListFlexComponentsRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListFlexComponents(context, options, request);
 }
 
 StatusOr<google::cloud::oracledatabase::v1::ListDbServersResponse>
@@ -609,6 +769,29 @@ OracleDatabaseMetadata::CreateOdbNetwork(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateOdbNetwork(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("odb_network.name=",
+                           internal::UrlEncode(request.odb_network().name())));
+  return child_->AsyncUpdateOdbNetwork(cq, std::move(context),
+                                       std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateOdbNetwork(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("odb_network.name=",
+                           internal::UrlEncode(request.odb_network().name())));
+  return child_->UpdateOdbNetwork(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseMetadata::AsyncDeleteOdbNetwork(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -669,6 +852,29 @@ OracleDatabaseMetadata::CreateOdbSubnet(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateOdbSubnet(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("odb_subnet.name=",
+                           internal::UrlEncode(request.odb_subnet().name())));
+  return child_->AsyncUpdateOdbSubnet(cq, std::move(context),
+                                      std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateOdbSubnet(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("odb_subnet.name=",
+                           internal::UrlEncode(request.odb_subnet().name())));
+  return child_->UpdateOdbSubnet(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseMetadata::AsyncDeleteOdbSubnet(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -726,6 +932,29 @@ OracleDatabaseMetadata::CreateOdbDnsZone(
   SetMetadata(context, options,
               absl::StrCat("parent=", internal::UrlEncode(request.parent())));
   return child_->CreateOdbDnsZone(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateOdbDnsZone(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("odb_dns_zone.name=",
+                           internal::UrlEncode(request.odb_dns_zone().name())));
+  return child_->AsyncUpdateOdbDnsZone(cq, std::move(context),
+                                       std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateOdbDnsZone(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("odb_dns_zone.name=",
+                           internal::UrlEncode(request.odb_dns_zone().name())));
+  return child_->UpdateOdbDnsZone(context, options, request);
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -909,6 +1138,33 @@ OracleDatabaseMetadata::CreateExascaleDbStorageVault(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateExascaleDbStorageVault(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("exascale_db_storage_vault.name=",
+                           internal::UrlEncode(
+                               request.exascale_db_storage_vault().name())));
+  return child_->AsyncUpdateExascaleDbStorageVault(cq, std::move(context),
+                                                   std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateExascaleDbStorageVault(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("exascale_db_storage_vault.name=",
+                           internal::UrlEncode(
+                               request.exascale_db_storage_vault().name())));
+  return child_->UpdateExascaleDbStorageVault(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseMetadata::AsyncDeleteExascaleDbStorageVault(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -940,6 +1196,17 @@ OracleDatabaseMetadata::ListDbSystemInitialStorageSizes(
   SetMetadata(context, options,
               absl::StrCat("parent=", internal::UrlEncode(request.parent())));
   return child_->ListDbSystemInitialStorageSizes(context, options, request);
+}
+
+StatusOr<
+    google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesResponse>
+OracleDatabaseMetadata::ListDbSystemComputePerformances(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::
+        ListDbSystemComputePerformancesRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListDbSystemComputePerformances(context, options, request);
 }
 
 StatusOr<google::cloud::oracledatabase::v1::ListDatabasesResponse>
@@ -1019,6 +1286,28 @@ StatusOr<google::longrunning::Operation> OracleDatabaseMetadata::CreateDbSystem(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateDbSystem(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("db_system.name=",
+                           internal::UrlEncode(request.db_system().name())));
+  return child_->AsyncUpdateDbSystem(cq, std::move(context), std::move(options),
+                                     request);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseMetadata::UpdateDbSystem(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("db_system.name=",
+                           internal::UrlEncode(request.db_system().name())));
+  return child_->UpdateDbSystem(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseMetadata::AsyncDeleteDbSystem(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1079,6 +1368,33 @@ OracleDatabaseMetadata::CreateGoldengateDeployment(
   SetMetadata(context, options,
               absl::StrCat("parent=", internal::UrlEncode(request.parent())));
   return child_->CreateGoldengateDeployment(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateGoldengateDeployment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat(
+                  "goldengate_deployment.name=",
+                  internal::UrlEncode(request.goldengate_deployment().name())));
+  return child_->AsyncUpdateGoldengateDeployment(cq, std::move(context),
+                                                 std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateGoldengateDeployment(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat(
+                  "goldengate_deployment.name=",
+                  internal::UrlEncode(request.goldengate_deployment().name())));
+  return child_->UpdateGoldengateDeployment(context, options, request);
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -1191,6 +1507,33 @@ OracleDatabaseMetadata::CreateGoldengateConnection(
   SetMetadata(context, options,
               absl::StrCat("parent=", internal::UrlEncode(request.parent())));
   return child_->CreateGoldengateConnection(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateGoldengateConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat(
+                  "goldengate_connection.name=",
+                  internal::UrlEncode(request.goldengate_connection().name())));
+  return child_->AsyncUpdateGoldengateConnection(cq, std::move(context),
+                                                 std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateGoldengateConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat(
+                  "goldengate_connection.name=",
+                  internal::UrlEncode(request.goldengate_connection().name())));
+  return child_->UpdateGoldengateConnection(context, options, request);
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -1326,6 +1669,36 @@ OracleDatabaseMetadata::CreateGoldengateConnectionAssignment(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateGoldengateConnectionAssignment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  SetMetadata(
+      *context, *options,
+      absl::StrCat("goldengate_connection_assignment.name=",
+                   internal::UrlEncode(
+                       request.goldengate_connection_assignment().name())));
+  return child_->AsyncUpdateGoldengateConnectionAssignment(
+      cq, std::move(context), std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateGoldengateConnectionAssignment(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  SetMetadata(
+      context, options,
+      absl::StrCat("goldengate_connection_assignment.name=",
+                   internal::UrlEncode(
+                       request.goldengate_connection_assignment().name())));
+  return child_->UpdateGoldengateConnectionAssignment(context, options,
+                                                      request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseMetadata::AsyncDeleteGoldengateConnectionAssignment(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1358,6 +1731,118 @@ OracleDatabaseMetadata::TestGoldengateConnectionAssignment(
   SetMetadata(context, options,
               absl::StrCat("name=", internal::UrlEncode(request.name())));
   return child_->TestGoldengateConnectionAssignment(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListDatabaseConnectionsResponse>
+OracleDatabaseMetadata::ListDatabaseConnections(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListDatabaseConnections(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseMetadata::GetDatabaseConnection(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetDatabaseConnection(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncCreateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->AsyncCreateDatabaseConnection(cq, std::move(context),
+                                               std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::CreateDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->CreateDatabaseConnection(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncUpdateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  SetMetadata(
+      *context, *options,
+      absl::StrCat("database_connection.name=",
+                   internal::UrlEncode(request.database_connection().name())));
+  return child_->AsyncUpdateDatabaseConnection(cq, std::move(context),
+                                               std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::UpdateDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  SetMetadata(
+      context, options,
+      absl::StrCat("database_connection.name=",
+                   internal::UrlEncode(request.database_connection().name())));
+  return child_->UpdateDatabaseConnection(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseMetadata::AsyncDeleteDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDeleteDatabaseConnection(cq, std::move(context),
+                                               std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseMetadata::DeleteDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DeleteDatabaseConnection(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+OracleDatabaseMetadata::TestDatabaseConnection(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->TestDatabaseConnection(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+OracleDatabaseMetadata::ExecuteSql(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->ExecuteSql(context, options, request);
 }
 
 StatusOr<google::cloud::location::ListLocationsResponse>

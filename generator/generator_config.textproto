@@ -38,6 +38,14 @@ service {
   retryable_status_codes: ["kUnavailable"]
 }
 
+# Agent Registry Endpoint
+service {
+  service_proto_path: "google/cloud/agentregistryendpoint/v1/agentregistryendpoint_service.proto"
+  product_path: "google/cloud/agentregistryendpoint/v1"
+  initial_copyright_year: "2026"
+  retryable_status_codes: ["kUnavailable"]
+}
+
 # Access Context Manager
 service {
   service_proto_path: "google/identity/accesscontextmanager/v1/access_context_manager.proto"
@@ -4356,6 +4364,14 @@ service {
   service_proto_path: "google/cloud/translate/v3/translation_service.proto"
   product_path: "google/cloud/translate/v3"
   initial_copyright_year: "2022"
+  retryable_status_codes: ["kUnavailable"]
+}
+
+# Universal Ledger
+service {
+  service_proto_path: "google/cloud/universalledger/v1/universalledger.proto"
+  product_path: "google/cloud/universalledger/v1"
+  initial_copyright_year: "2026"
   retryable_status_codes: ["kUnavailable"]
 }
 

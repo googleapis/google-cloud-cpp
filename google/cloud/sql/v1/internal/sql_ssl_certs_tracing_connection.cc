@@ -64,6 +64,39 @@ SqlSslCertsServiceTracingConnection::List(
   return internal::EndSpan(*span, child_->List(request));
 }
 
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceTracingConnection::UpdateCustomerManagedCertificate(
+    google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "sql_v1::SqlSslCertsServiceConnection::UpdateCustomerManagedCertificate");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span,
+                           child_->UpdateCustomerManagedCertificate(request));
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlSslCertsServiceTracingConnection::DeleteCustomerManagedCertificate(
+    google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "sql_v1::SqlSslCertsServiceConnection::DeleteCustomerManagedCertificate");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span,
+                           child_->DeleteCustomerManagedCertificate(request));
+}
+
+StatusOr<google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>
+SqlSslCertsServiceTracingConnection::ListCustomerManagedCertificates(
+    google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "sql_v1::SqlSslCertsServiceConnection::ListCustomerManagedCertificates");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span,
+                           child_->ListCustomerManagedCertificates(request));
+}
+
 std::shared_ptr<sql_v1::SqlSslCertsServiceConnection>
 MakeSqlSslCertsServiceTracingConnection(
     std::shared_ptr<sql_v1::SqlSslCertsServiceConnection> conn) {
