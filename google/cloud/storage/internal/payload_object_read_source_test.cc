@@ -49,17 +49,21 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::storage::internal::HttpResponse;
+using ::google::cloud::storage::internal::HttpStatusCode;
 using ::google::cloud::storage::internal::ObjectReadSource;
 using ::google::cloud::storage::internal::ReadSourceResult;
 using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
 using ::google::cloud::storage::testing::MockObjectReadSource;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MockHistogram;
 using ::google::cloud::testing_util::MockMeter;
 using ::google::cloud::testing_util::MockMeterProvider;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
+using ::testing::AllOf;
 using ::testing::ByMove;
 using ::testing::Eq;
+using ::testing::Field;
 using ::testing::Pair;
 using ::testing::Return;
 using ::testing::StrictMock;
@@ -154,10 +158,20 @@ TEST(PayloadObjectReadSourceTest,
     client_method.assign(client_method.size(), 'x');
   }
 
-  ASSERT_STATUS_OK(source->Read(buf, sizeof(buf)));
+  EXPECT_THAT(source->Read(buf, sizeof(buf)),
+              IsOkAndHolds(AllOf(
+                  Field(&ReadSourceResult::bytes_received, std::size_t{256}),
+                  Field(&ReadSourceResult::response,
+                        Field(&HttpResponse::status_code,
+                              HttpStatusCode::kContinue)))));
   EXPECT_TRUE(harness->recorded.empty());
 
-  ASSERT_STATUS_OK(source->Read(buf, sizeof(buf)));
+  EXPECT_THAT(
+      source->Read(buf, sizeof(buf)),
+      IsOkAndHolds(AllOf(
+          Field(&ReadSourceResult::bytes_received, std::size_t{512}),
+          Field(&ReadSourceResult::response,
+                Field(&HttpResponse::status_code, HttpStatusCode::kOk)))));
   ASSERT_EQ(harness->recorded.size(), 1U);
   EXPECT_EQ(harness->recorded[0].bytes, 768U);
   EXPECT_EQ(harness->recorded[0].ctx_marker, 77);
@@ -172,7 +186,8 @@ TEST(PayloadObjectReadSourceTest,
                            Pair("gcp.client.method", "Client::ReadObject")));
 
   // Subsequent Close() and destruction must not double-record.
-  ASSERT_STATUS_OK(source->Close());
+  EXPECT_THAT(source->Close(), IsOkAndHolds(Field(&HttpResponse::status_code,
+                                                  HttpStatusCode::kOk)));
   source.reset();
   EXPECT_EQ(harness->recorded.size(), 1U);
 }
@@ -273,13 +288,18 @@ TEST(PayloadObjectReadSourceTest, ErrorWithZeroBytesOmitsMetric) {
   auto child = std::make_unique<MockObjectReadSource>();
   EXPECT_CALL(*child, Read)
       .WillOnce(Return(Status(StatusCode::kNotFound, "missing")));
-  EXPECT_CALL(*child, Close).WillOnce(Return(HttpResponse{404, {}, {}}));
+  // Return 200 from Close() (like RetryObjectReadSource /
+  // HedgedObjectReadSource after a failed Read()) to pin sticky `failed_`
+  // preservation.
+  EXPECT_CALL(*child, Close)
+      .WillOnce(Return(HttpResponse{HttpStatusCode::kOk, {}, {}}));
 
   std::unique_ptr<ObjectReadSource> source = MakePayloadObjectReadSource(
       std::move(child), harness->metrics, "Client::ReadObject");
   char buf[16];
   EXPECT_THAT(source->Read(buf, sizeof(buf)), StatusIs(StatusCode::kNotFound));
-  ASSERT_STATUS_OK(source->Close());
+  EXPECT_THAT(source->Close(), IsOkAndHolds(Field(&HttpResponse::status_code,
+                                                  HttpStatusCode::kOk)));
   source.reset();
   EXPECT_TRUE(harness->recorded.empty());
 }
@@ -298,33 +318,41 @@ TEST(PayloadObjectReadSourceTest, CloseErrorWithZeroBytesOmitsMetric) {
 }
 
 TEST(PayloadObjectReadSourceTest, HttpErrorStatusWithZeroBytesOmitsMetric) {
-  // HTTP error status returned inside an OK ReadSourceResult.
-  {
+  for (long const code : {static_cast<long>(HttpStatusCode::kNotModified),
+                          static_cast<long>(HttpStatusCode::kNotFound)}) {
+    SCOPED_TRACE("Read HTTP status=" + std::to_string(code));
     std::unique_ptr<PayloadHarness> harness = MakeHarness();
     auto child = std::make_unique<MockObjectReadSource>();
     EXPECT_CALL(*child, Read)
         .WillOnce(Return(
-            ReadSourceResult{std::size_t{0}, HttpResponse{404, {}, {}}}));
-    EXPECT_CALL(*child, Close).WillOnce(Return(HttpResponse{404, {}, {}}));
+            ReadSourceResult{std::size_t{0}, HttpResponse{code, {}, {}}}));
+    EXPECT_CALL(*child, Close)
+        .WillOnce(Return(HttpResponse{HttpStatusCode::kOk, {}, {}}));
 
     std::unique_ptr<ObjectReadSource> source = MakePayloadObjectReadSource(
         std::move(child), harness->metrics, "Client::ReadObject");
     char buf[16];
-    ASSERT_STATUS_OK(source->Read(buf, sizeof(buf)));
-    ASSERT_STATUS_OK(source->Close());
+    EXPECT_THAT(source->Read(buf, sizeof(buf)),
+                IsOkAndHolds(Field(&ReadSourceResult::response,
+                                   Field(&HttpResponse::status_code, code))));
+    EXPECT_THAT(source->Close(), IsOkAndHolds(Field(&HttpResponse::status_code,
+                                                    HttpStatusCode::kOk)));
     source.reset();
     EXPECT_TRUE(harness->recorded.empty());
   }
 
-  // HTTP error status returned inside an OK Close() HttpResponse.
-  {
+  for (long const code :
+       {static_cast<long>(HttpStatusCode::kNotModified),
+        static_cast<long>(HttpStatusCode::kServiceUnavailable)}) {
+    SCOPED_TRACE("Close HTTP status=" + std::to_string(code));
     std::unique_ptr<PayloadHarness> harness = MakeHarness();
     auto child = std::make_unique<MockObjectReadSource>();
-    EXPECT_CALL(*child, Close).WillOnce(Return(HttpResponse{503, {}, {}}));
+    EXPECT_CALL(*child, Close).WillOnce(Return(HttpResponse{code, {}, {}}));
 
     std::unique_ptr<ObjectReadSource> source = MakePayloadObjectReadSource(
         std::move(child), harness->metrics, "Client::ReadObject");
-    ASSERT_STATUS_OK(source->Close());
+    EXPECT_THAT(source->Close(),
+                IsOkAndHolds(Field(&HttpResponse::status_code, code)));
     source.reset();
     EXPECT_TRUE(harness->recorded.empty());
   }

@@ -17,6 +17,7 @@
 #include "google/cloud/storage/internal/object_read_source.h"
 #include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/status_or.h"
+#include <opentelemetry/context/context.h>
 #include <opentelemetry/context/runtime_context.h>
 #include <cstddef>
 #include <cstdint>
@@ -28,55 +29,70 @@ namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace {
 
-PayloadObjectReadSource::PayloadObjectReadSource(
-    std::unique_ptr<storage::internal::ObjectReadSource> child,
-    std::shared_ptr<PayloadMetrics> metrics, std::string client_method)
-    : child_(std::move(child)),
-      metrics_(std::move(metrics)),
-      client_method_(std::move(client_method)),
-      ctx_(opentelemetry::context::RuntimeContext::GetCurrent()) {}
+class PayloadObjectReadSource : public storage::internal::ObjectReadSource {
+ public:
+  PayloadObjectReadSource(
+      std::unique_ptr<storage::internal::ObjectReadSource> child,
+      std::shared_ptr<PayloadMetrics> metrics, std::string client_method)
+      : child_(std::move(child)),
+        metrics_(std::move(metrics)),
+        client_method_(std::move(client_method)),
+        ctx_(opentelemetry::context::RuntimeContext::GetCurrent()) {}
 
-PayloadObjectReadSource::~PayloadObjectReadSource() { RecordOnce(); }
+  ~PayloadObjectReadSource() override { RecordOnce(); }
 
-bool PayloadObjectReadSource::IsOpen() const { return child_->IsOpen(); }
+  bool IsOpen() const override { return child_->IsOpen(); }
 
-StatusOr<storage::internal::HttpResponse> PayloadObjectReadSource::Close() {
-  StatusOr<storage::internal::HttpResponse> result = child_->Close();
-  if (!result || result->status_code >=
-                     storage::internal::HttpStatusCode::kMinNotSuccess) {
-    failed_ = true;
-  }
-  RecordOnce();
-  return result;
-}
-
-StatusOr<storage::internal::ReadSourceResult> PayloadObjectReadSource::Read(
-    char* buf, std::size_t n) {
-  StatusOr<storage::internal::ReadSourceResult> result = child_->Read(buf, n);
-  if (!result) {
-    failed_ = true;
+  StatusOr<storage::internal::HttpResponse> Close() override {
+    StatusOr<storage::internal::HttpResponse> result = child_->Close();
+    if (!result || result->status_code >=
+                       storage::internal::HttpStatusCode::kMinNotSuccess) {
+      failed_ = true;
+    }
     RecordOnce();
     return result;
   }
-  bytes_read_ += static_cast<std::uint64_t>(result->bytes_received);
-  if (result->response.status_code >=
-      storage::internal::HttpStatusCode::kMinNotSuccess) {
-    failed_ = true;
-    RecordOnce();
+
+  StatusOr<storage::internal::ReadSourceResult> Read(char* buf,
+                                                     std::size_t n) override {
+    StatusOr<storage::internal::ReadSourceResult> result = child_->Read(buf, n);
+    if (!result) {
+      failed_ = true;
+      RecordOnce();
+      return result;
+    }
+    bytes_read_ += static_cast<std::uint64_t>(result->bytes_received);
+    if (result->response.status_code >=
+        storage::internal::HttpStatusCode::kMinNotSuccess) {
+      failed_ = true;
+      RecordOnce();
+      return result;
+    }
+    if (!child_->IsOpen()) RecordOnce();
     return result;
   }
-  if (!child_->IsOpen()) RecordOnce();
-  return result;
-}
 
-void PayloadObjectReadSource::RecordOnce() {
-  if (recorded_) return;
-  if (bytes_read_ == 0 && failed_) return;
-  recorded_ = true;
-  metrics_->RecordResponseBodySize({"ReadObject", client_method_}, bytes_read_,
-                                   ctx_);
-}
+ private:
+  void RecordOnce() {
+    if (recorded_) return;
+    if (bytes_read_ == 0 && failed_) return;
+    recorded_ = true;
+    metrics_->RecordResponseBodySize({"ReadObject", client_method_},
+                                     bytes_read_, ctx_);
+  }
+
+  std::unique_ptr<storage::internal::ObjectReadSource> child_;
+  std::shared_ptr<PayloadMetrics> metrics_;
+  std::string client_method_;
+  opentelemetry::context::Context ctx_;
+  std::uint64_t bytes_read_ = 0;
+  bool recorded_ = false;
+  bool failed_ = false;
+};
+
+}  // namespace
 
 std::unique_ptr<storage::internal::ObjectReadSource>
 MakePayloadObjectReadSource(

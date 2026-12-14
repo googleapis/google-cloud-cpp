@@ -15,14 +15,9 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_PAYLOAD_OBJECT_READ_SOURCE_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_PAYLOAD_OBJECT_READ_SOURCE_H
 
-#include "google/cloud/storage/internal/http_response.h"
 #include "google/cloud/storage/internal/object_read_source.h"
 #include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/storage/version.h"
-#include "google/cloud/status_or.h"
-#include <opentelemetry/context/context.h>
-#include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -42,34 +37,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// for valid empty objects and clean early closes; omits the metric when an
 /// error occurs with `0` bytes delivered, while still recording delivered bytes
 /// on failed partial transfers.
-class PayloadObjectReadSource : public storage::internal::ObjectReadSource {
- public:
-  /// Both @p child and @p metrics must be non-null. Callers with nullable
-  /// pointers should use `MakePayloadObjectReadSource()`.
-  PayloadObjectReadSource(
-      std::unique_ptr<storage::internal::ObjectReadSource> child,
-      std::shared_ptr<PayloadMetrics> metrics, std::string client_method);
-  ~PayloadObjectReadSource() override;
-
-  bool IsOpen() const override;
-  StatusOr<storage::internal::HttpResponse> Close() override;
-  StatusOr<storage::internal::ReadSourceResult> Read(char* buf,
-                                                     std::size_t n) override;
-
- private:
-  void RecordOnce();
-
-  std::unique_ptr<storage::internal::ObjectReadSource> child_;
-  std::shared_ptr<PayloadMetrics> metrics_;
-  std::string client_method_;
-  opentelemetry::context::Context ctx_;
-  std::uint64_t bytes_read_ = 0;
-  bool recorded_ = false;
-  bool failed_ = false;
-};
-
-/// Returns a `PayloadObjectReadSource` wrapping @p child, or returns @p child
-/// unchanged if @p metrics or @p child is null.
+///
+/// Returns @p child unchanged if @p metrics or @p child is null.
 std::unique_ptr<storage::internal::ObjectReadSource>
 MakePayloadObjectReadSource(
     std::unique_ptr<storage::internal::ObjectReadSource> child,
