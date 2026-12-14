@@ -15,6 +15,7 @@
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
 #include "google/cloud/internal/default_completion_queue_impl.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/fake_completion_queue_impl.h"
@@ -33,8 +34,10 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <string>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -44,7 +47,11 @@ namespace {
 using ::google::cloud::testing_util::FakeCompletionQueueImpl;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::AnyOfArray;
 using ::testing::Contains;
+using ::testing::Each;
+using ::testing::ElementsAre;
+using ::testing::Eq;
 using ::testing::HasSubstr;
 using ::testing::Not;
 using ::testing::Pair;
@@ -908,6 +915,344 @@ TEST(CompletionQueueTest, StartOperationMayOperateOnCq) {
   run_async_promise.get_future().get();
   cq.Shutdown();
   t.join();
+}
+
+// Reports which threads run and destroy the owning function.
+class ThreadReporter {
+ public:
+  ThreadReporter(promise<std::thread::id> ran,
+                 promise<std::thread::id> destroyed)
+      : ran_(std::move(ran)), destroyed_(std::move(destroyed)) {}
+  ~ThreadReporter() { destroyed_.set_value(std::this_thread::get_id()); }
+
+  void ReportRun() { ran_.set_value(std::this_thread::get_id()); }
+
+ private:
+  promise<std::thread::id> ran_;
+  promise<std::thread::id> destroyed_;
+};
+
+/// @test Verify `RunAsyncOrInline()` on a live queue runs and destroys each
+/// function on a thread running the queue, never on the calling thread.
+TEST(CompletionQueueTest, RunAsyncOrInlineThread) {
+  CompletionQueue cq;
+
+  std::set<std::thread::id> runner_ids;
+  int constexpr kRunners = 8;
+  std::vector<std::thread> runners(kRunners);
+  for (std::thread& t : runners) {
+    promise<std::thread::id> started;
+    future<std::thread::id> runner_id = started.get_future();
+    t = std::thread(
+        [&cq](promise<std::thread::id> p) {
+          p.set_value(std::this_thread::get_id());
+          cq.Run();
+        },
+        std::move(started));
+    runner_ids.insert(runner_id.get());
+  }
+
+  // An implementation that arms the alarm before attaching the function
+  // (such as a timer followed by `.then()`) runs inline on the calling thread
+  // only when the queue wins a race. Schedule enough calls for that race to
+  // surface.
+  int constexpr kIterations = 10000;
+  std::vector<future<std::thread::id>> ran_futures;
+  std::vector<future<std::thread::id>> destroyed_futures;
+  for (int i = 0; i != kIterations; ++i) {
+    promise<std::thread::id> ran_promise;
+    promise<std::thread::id> destroyed_promise;
+    ran_futures.push_back(ran_promise.get_future());
+    destroyed_futures.push_back(destroyed_promise.get_future());
+    internal::RunAsyncOrInline(
+        cq, [reporter = std::make_unique<ThreadReporter>(
+                 std::move(ran_promise), std::move(destroyed_promise))] {
+          reporter->ReportRun();
+        });
+  }
+
+  auto const get_id = [](future<std::thread::id>& f) { return f.get(); };
+  std::vector<std::thread::id> ran_ids(ran_futures.size());
+  std::transform(ran_futures.begin(), ran_futures.end(), ran_ids.begin(),
+                 get_id);
+  std::vector<std::thread::id> destroyed_ids(destroyed_futures.size());
+  std::transform(destroyed_futures.begin(), destroyed_futures.end(),
+                 destroyed_ids.begin(), get_id);
+  EXPECT_THAT(ran_ids, Each(AnyOfArray(runner_ids)));
+  EXPECT_THAT(destroyed_ids, Each(AnyOfArray(runner_ids)));
+
+  cq.Shutdown();
+  for (std::thread& t : runners) t.join();
+}
+
+/// @test Verify `RunAsyncOrInline()` called from the thread running the queue
+/// returns before the function runs.
+TEST(CompletionQueueTest, RunAsyncOrInlineDefersFromQueueThread) {
+  CompletionQueue cq;
+  std::thread runner([&cq] { cq.Run(); });
+
+  promise<bool> call_returned_first;
+  cq.RunAsync([&cq, &call_returned_first] {
+    // Only one thread runs the queue, so `call_returned` is read and written
+    // exclusively on that thread.
+    auto call_returned = std::make_shared<bool>(false);
+    internal::RunAsyncOrInline(cq, [&call_returned_first, call_returned] {
+      call_returned_first.set_value(*call_returned);
+    });
+    *call_returned = true;
+  });
+
+  EXPECT_TRUE(call_returned_first.get_future().get());
+  cq.Shutdown();
+  runner.join();
+}
+
+/// @test Verify `RunAsyncOrInline()` on a shut-down queue runs its function
+/// inside the call.
+TEST(CompletionQueueTest, RunAsyncOrInlineRunsInlineAfterShutdown) {
+  CompletionQueue cq;
+  std::thread runner([&cq] { cq.Run(); });
+  cq.Shutdown();
+  runner.join();
+
+  std::vector<std::thread::id> ran_on;
+  internal::RunAsyncOrInline(
+      cq, [&ran_on] { ran_on.push_back(std::this_thread::get_id()); });
+  EXPECT_THAT(ran_on, ElementsAre(std::this_thread::get_id()));
+}
+
+/// @test Verify a function still pending when `Shutdown()` is called runs on
+/// the thread running the queue.
+TEST(CompletionQueueTest, RunAsyncOrInlineRunsPendingOnShutdown) {
+  CompletionQueue cq;
+  std::thread runner([&cq] { cq.Run(); });
+  std::thread::id const runner_id = runner.get_id();
+
+  // Park the queue thread so the function scheduled below cannot run before
+  // `Shutdown()` is called.
+  promise<void> parked;
+  promise<void> release;
+  internal::RunAsyncOrInline(
+      cq, [&parked, released = release.get_future()]() mutable {
+        parked.set_value();
+        released.get();
+      });
+  parked.get_future().get();
+
+  // Written by the queue thread and read only after it exits.
+  std::vector<std::thread::id> ran_on;
+  internal::RunAsyncOrInline(
+      cq, [&ran_on] { ran_on.push_back(std::this_thread::get_id()); });
+  cq.Shutdown();
+  release.set_value();
+  runner.join();
+
+  EXPECT_THAT(ran_on, ElementsAre(runner_id));
+}
+
+/// @test Verify `RunAsyncOrInline()` runs its function exactly once when
+/// another thread calls `Shutdown()` concurrently.
+TEST(CompletionQueueTest, RunAsyncOrInlineRacingShutdown) {
+  int constexpr kIterations = 64;
+  // With no delay, `Shutdown()` can take effect before `RunAsyncOrInline()`
+  // schedules the function. Delay it by more yields on each iteration so the
+  // iterations cover shutdown before, during, and after the call.
+  int constexpr kYieldStep = 64;
+  std::vector<int> run_counts(kIterations, 0);
+  for (int i = 0; i != kIterations; ++i) {
+    CompletionQueue cq;
+    std::thread runner([cq]() mutable { cq.Run(); });
+    std::thread shutdown([cq, yields = i * kYieldStep]() mutable {
+      for (int y = 0; y != yields; ++y) std::this_thread::yield();
+      cq.Shutdown();
+    });
+    // Either this thread (inline) or `runner` runs the function; `run_counts`
+    // is read only after `runner` joins.
+    int& run_count = run_counts[i];
+    internal::RunAsyncOrInline(cq, [&run_count] { ++run_count; });
+    shutdown.join();
+    runner.join();
+  }
+  EXPECT_THAT(run_counts, Each(Eq(1)));
+}
+
+/// @test Verify `CancelAll()` does not stop a function scheduled with
+/// `RunAsyncOrInline()` from running.
+TEST(CompletionQueueTest, RunAsyncOrInlineIgnoresCancelAll) {
+  CompletionQueue cq;
+  promise<void> ran;
+  // No thread is running the queue yet, so the function is still pending when
+  // `CancelAll()` is called.
+  internal::RunAsyncOrInline(cq, [&ran] { ran.set_value(); });
+  cq.CancelAll();
+
+  std::thread runner([&cq] { cq.Run(); });
+  ran.get_future().get();
+  cq.Shutdown();
+  runner.join();
+}
+
+/// @test Verify a function scheduled with `RunAsyncOrInline()` can re-enter
+/// the queue, including to schedule a timer or another function.
+TEST(CompletionQueueTest, RunAsyncOrInlineCanReenter) {
+  CompletionQueue cq;
+  std::thread runner([&cq] { cq.Run(); });
+
+  promise<void> timer_expired;
+  promise<void> nested_ran;
+  internal::RunAsyncOrInline(cq, [&cq, &timer_expired, &nested_ran] {
+    cq.MakeRelativeTimer(std::chrono::microseconds(1))
+        .then([&timer_expired](
+                  future<StatusOr<std::chrono::system_clock::time_point>>) {
+          timer_expired.set_value();
+        });
+    internal::RunAsyncOrInline(cq, [&nested_ran] { nested_ran.set_value(); });
+  });
+
+  timer_expired.get_future().get();
+  nested_ran.get_future().get();
+  cq.Shutdown();
+  runner.join();
+}
+
+struct RunAsyncOrInlineTestOption {
+  using Type = std::string;
+};
+
+// Reports the `RunAsyncOrInlineTestOption` value in effect when the owning
+// function runs, and when it is destroyed.
+class OptionReporter {
+ public:
+  OptionReporter(promise<std::string> ran, promise<std::string> destroyed)
+      : ran_(std::move(ran)), destroyed_(std::move(destroyed)) {}
+  ~OptionReporter() { destroyed_.set_value(CurrentValue()); }
+
+  void ReportRun() { ran_.set_value(CurrentValue()); }
+
+ private:
+  static std::string CurrentValue() {
+    return internal::CurrentOptions().get<RunAsyncOrInlineTestOption>();
+  }
+
+  promise<std::string> ran_;
+  promise<std::string> destroyed_;
+};
+
+/// @test Verify a function scheduled with `RunAsyncOrInline()` runs, and is
+/// destroyed, with the options that were in effect when it was scheduled.
+TEST(CompletionQueueTest, RunAsyncOrInlineRestoresOptions) {
+  CompletionQueue cq;
+  std::thread runner([&cq] { cq.Run(); });
+
+  promise<std::string> ran_promise;
+  promise<std::string> destroyed_promise;
+  future<std::string> ran_with = ran_promise.get_future();
+  future<std::string> destroyed_with = destroyed_promise.get_future();
+  {
+    internal::OptionsSpan span(
+        Options{}.set<RunAsyncOrInlineTestOption>("test-value"));
+    internal::RunAsyncOrInline(
+        cq, [reporter = std::make_unique<OptionReporter>(
+                 std::move(ran_promise), std::move(destroyed_promise))] {
+          reporter->ReportRun();
+        });
+  }
+
+  EXPECT_THAT(ran_with.get(), Eq("test-value"));
+  // The function still sees these options when it is destroyed because it is
+  // destroyed right after it runs, before the options are reset.
+  EXPECT_THAT(destroyed_with.get(), Eq("test-value"));
+  cq.Shutdown();
+  runner.join();
+}
+
+/// @test Verify `RunAsyncOrInline()` accepts move-only functions.
+TEST(CompletionQueueTest, RunAsyncOrInlineMoveOnly) {
+  struct MoveOnly {
+    promise<void> done;
+    void operator()() { done.set_value(); }
+  };
+  static_assert(!std::is_copy_assignable<MoveOnly>::value,
+                "MoveOnly test type should not be copy-assignable");
+
+  promise<void> ran;
+  future<void> done = ran.get_future();
+  CompletionQueue cq;
+  std::thread runner([&cq] { cq.Run(); });
+  internal::RunAsyncOrInline(cq, MoveOnly{std::move(ran)});
+  done.get();
+  cq.Shutdown();
+  runner.join();
+}
+
+class RunAsyncOrInlineFakeTest : public ::testing::TestWithParam<bool> {};
+
+/// @test Verify `FakeCompletionQueueImpl` holds a function scheduled with
+/// `RunAsyncOrInline()` until the test simulates a completion, and then runs
+/// it whether or not the simulated completion is successful.
+TEST_P(RunAsyncOrInlineFakeTest, RunsOnSimulatedCompletion) {
+  auto fake = std::make_shared<FakeCompletionQueueImpl>();
+  CompletionQueue cq(fake);
+  int run_count = 0;
+  internal::RunAsyncOrInline(cq, [&run_count] { ++run_count; });
+  EXPECT_THAT(run_count, Eq(0));
+  EXPECT_THAT(fake->size(), Eq(1U));
+
+  fake->SimulateCompletion(/*ok=*/GetParam());
+  EXPECT_THAT(run_count, Eq(1));
+  EXPECT_TRUE(fake->empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(RunAsyncOrInlineFakeTest, RunAsyncOrInlineFakeTest,
+                         ::testing::Bool(),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return std::string(info.param ? "Ok" : "NotOk");
+                         });
+
+/// @test Verify shutting down a `FakeCompletionQueueImpl` runs a pending
+/// function scheduled with `RunAsyncOrInline()`.
+TEST(CompletionQueueTest, RunAsyncOrInlineFakeRunsOnShutdown) {
+  CompletionQueue cq(std::make_shared<FakeCompletionQueueImpl>());
+  int run_count = 0;
+  internal::RunAsyncOrInline(cq, [&run_count] { ++run_count; });
+  EXPECT_THAT(run_count, Eq(0));
+
+  cq.Shutdown();
+  EXPECT_THAT(run_count, Eq(1));
+}
+
+/// @test Verify `CancelAll()` on a `FakeCompletionQueueImpl` does not drop a
+/// pending function scheduled with `RunAsyncOrInline()`.
+TEST(CompletionQueueTest, RunAsyncOrInlineFakeIgnoresCancelAll) {
+  auto fake = std::make_shared<FakeCompletionQueueImpl>();
+  CompletionQueue cq(fake);
+  int run_count = 0;
+  internal::RunAsyncOrInline(cq, [&run_count] { ++run_count; });
+
+  cq.CancelAll();
+  EXPECT_THAT(run_count, Eq(0));
+  EXPECT_THAT(fake->size(), Eq(1U));
+
+  fake->SimulateCompletion(/*ok=*/true);
+  EXPECT_THAT(run_count, Eq(1));
+}
+
+/// @test Verify a shut-down `FakeCompletionQueueImpl` runs a function inside
+/// the `RunAsyncOrInline()` call, and that the function can re-enter the queue.
+TEST(CompletionQueueTest, RunAsyncOrInlineFakeRunsInlineAfterShutdown) {
+  CompletionQueue cq(std::make_shared<FakeCompletionQueueImpl>());
+  cq.Shutdown();
+
+  int run_count = 0;
+  int nested_run_count = 0;
+  // Re-entering the queue deadlocks if the fake holds its mutex while running
+  // the function.
+  internal::RunAsyncOrInline(cq, [&cq, &run_count, &nested_run_count] {
+    ++run_count;
+    internal::RunAsyncOrInline(cq, [&nested_run_count] { ++nested_run_count; });
+  });
+  EXPECT_THAT(run_count, Eq(1));
+  EXPECT_THAT(nested_run_count, Eq(1));
 }
 
 }  // namespace

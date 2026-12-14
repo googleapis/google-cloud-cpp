@@ -62,6 +62,10 @@ class Discard : public std::enable_shared_from_this<Discard> {
 AsyncReader::~AsyncReader() {
   if (!impl_ || finished_) return;
   impl_->Cancel();
+  // `Cancel()` may resolve a pending `Read()` inline with a terminal `Status`,
+  // setting `finished_` to `true`. Skip `Discard` to avoid calling `Read()`
+  // again after `Status`.
+  if (finished_) return;
   auto discard = std::make_shared<Discard>(std::move(impl_));
   discard->Loop();
 }

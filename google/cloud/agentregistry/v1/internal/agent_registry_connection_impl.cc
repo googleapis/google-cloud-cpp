@@ -981,6 +981,1030 @@ AgentRegistryConnectionImpl::FetchAvailableBindings(
       });
 }
 
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryConnectionImpl::CreateSkill(
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->CreateSkill(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::agentregistry::v1::Skill>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+        return stub->AsyncCreateSkill(cq, std::move(context),
+                                      std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::agentregistry::v1::Skill>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnectionImpl::CreateSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->CreateSkill(request),
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+        return stub_->CreateSkill(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryConnectionImpl::CreateSkill(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::agentregistry::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<StatusOr<google::cloud::agentregistry::v1::Skill>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to CreateSkill",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::agentregistry::v1::Skill>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::agentregistry::v1::Skill>,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill>
+AgentRegistryConnectionImpl::GetSkill(
+    google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetSkill(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+        return stub_->GetSkill(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryConnectionImpl::UpdateSkill(
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->UpdateSkill(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::agentregistry::v1::Skill>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+        return stub->AsyncUpdateSkill(cq, std::move(context),
+                                      std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::agentregistry::v1::Skill>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnectionImpl::UpdateSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->UpdateSkill(request),
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+        return stub_->UpdateSkill(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryConnectionImpl::UpdateSkill(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::agentregistry::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<StatusOr<google::cloud::agentregistry::v1::Skill>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to UpdateSkill",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::agentregistry::v1::Skill>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::agentregistry::v1::Skill>,
+      polling_policy(*current), __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryConnectionImpl::DeleteSkill(
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->DeleteSkill(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::agentregistry::v1::OperationMetadata>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+        return stub->AsyncDeleteSkill(cq, std::move(context),
+                                      std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultMetadata<
+          google::cloud::agentregistry::v1::OperationMetadata>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnectionImpl::DeleteSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->DeleteSkill(request),
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+        return stub_->DeleteSkill(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryConnectionImpl::DeleteSkill(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::agentregistry::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<
+        StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to DeleteSkill",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::agentregistry::v1::OperationMetadata>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultMetadata<
+          google::cloud::agentregistry::v1::OperationMetadata>,
+      polling_policy(*current), __func__);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryConnectionImpl::ListSkills(
+    google::cloud::agentregistry::v1::ListSkillsRequest request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency = idempotency_policy(*current)->ListSkills(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Skill>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::agentregistry::v1::ListSkillsRequest const& r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::agentregistry::v1::ListSkillsRequest const&
+                       request) {
+              return stub->ListSkills(context, options, request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::ListSkillsResponse r) {
+        std::vector<google::cloud::agentregistry::v1::Skill> result(
+            r.skills().size());
+        auto& messages = *r.mutable_skills();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryConnectionImpl::SearchSkills(
+    google::cloud::agentregistry::v1::SearchSkillsRequest request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency = idempotency_policy(*current)->SearchSkills(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Skill>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::agentregistry::v1::SearchSkillsRequest const& r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::agentregistry::v1::SearchSkillsRequest const&
+                       request) {
+              return stub->SearchSkills(context, options, request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::SearchSkillsResponse r) {
+        std::vector<google::cloud::agentregistry::v1::Skill> result(
+            r.skills().size());
+        auto& messages = *r.mutable_skills();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryConnectionImpl::CreateSkillRevision(
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->CreateSkillRevision(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::agentregistry::v1::SkillRevision>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+              request) {
+        return stub->AsyncCreateSkillRevision(cq, std::move(context),
+                                              std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::agentregistry::v1::SkillRevision>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnectionImpl::CreateSkillRevision(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->CreateSkillRevision(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+                 request) {
+        return stub_->CreateSkillRevision(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryConnectionImpl::CreateSkillRevision(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::agentregistry::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<
+        StatusOr<google::cloud::agentregistry::v1::SkillRevision>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to CreateSkillRevision",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::agentregistry::v1::SkillRevision>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::agentregistry::v1::SkillRevision>,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryConnectionImpl::GetSkillRevision(
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetSkillRevision(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::GetSkillRevisionRequest const&
+                 request) {
+        return stub_->GetSkillRevision(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryConnectionImpl::DeleteSkillRevision(
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->DeleteSkillRevision(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::agentregistry::v1::OperationMetadata>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+              request) {
+        return stub->AsyncDeleteSkillRevision(cq, std::move(context),
+                                              std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultMetadata<
+          google::cloud::agentregistry::v1::OperationMetadata>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnectionImpl::DeleteSkillRevision(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->DeleteSkillRevision(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+                 request) {
+        return stub_->DeleteSkillRevision(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryConnectionImpl::DeleteSkillRevision(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::agentregistry::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<
+        StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to DeleteSkillRevision",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::agentregistry::v1::OperationMetadata>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultMetadata<
+          google::cloud::agentregistry::v1::OperationMetadata>,
+      polling_policy(*current), __func__);
+}
+
+StreamRange<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryConnectionImpl::ListSkillRevisions(
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency = idempotency_policy(*current)->ListSkillRevisions(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::SkillRevision>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::agentregistry::v1::ListSkillRevisionsRequest const&
+              r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::agentregistry::v1::
+                       ListSkillRevisionsRequest const& request) {
+              return stub->ListSkillRevisions(context, options, request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::ListSkillRevisionsResponse r) {
+        std::vector<google::cloud::agentregistry::v1::SkillRevision> result(
+            r.skill_revisions().size());
+        auto& messages = *r.mutable_skill_revisions();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryConnectionImpl::GetPublisher(
+    google::cloud::agentregistry::v1::GetPublisherRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetPublisher(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::GetPublisherRequest const&
+                 request) {
+        return stub_->GetPublisher(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryConnectionImpl::ListPublishers(
+    google::cloud::agentregistry::v1::ListPublishersRequest request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency = idempotency_policy(*current)->ListPublishers(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Publisher>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::agentregistry::v1::ListPublishersRequest const& r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](
+                grpc::ClientContext& context, Options const& options,
+                google::cloud::agentregistry::v1::ListPublishersRequest const&
+                    request) {
+              return stub->ListPublishers(context, options, request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::ListPublishersResponse r) {
+        std::vector<google::cloud::agentregistry::v1::Publisher> result(
+            r.publishers().size());
+        auto& messages = *r.mutable_publishers();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryConnectionImpl::GetAiApplication(
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetAiApplication(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::GetAiApplicationRequest const&
+                 request) {
+        return stub_->GetAiApplication(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StreamRange<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryConnectionImpl::ListAiApplications(
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency = idempotency_policy(*current)->ListAiApplications(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::AiApplication>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::agentregistry::v1::ListAiApplicationsRequest const&
+              r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::agentregistry::v1::
+                       ListAiApplicationsRequest const& request) {
+              return stub->ListAiApplications(context, options, request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::ListAiApplicationsResponse r) {
+        std::vector<google::cloud::agentregistry::v1::AiApplication> result(
+            r.ai_applications().size());
+        auto& messages = *r.mutable_ai_applications();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryConnectionImpl::GetAiApplicationAgent(
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetAiApplicationAgent(request),
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+              request) {
+        return stub_->GetAiApplicationAgent(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Agent>
+AgentRegistryConnectionImpl::ListAiApplicationAgents(
+    google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency =
+      idempotency_policy(*current)->ListAiApplicationAgents(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Agent>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options, google::cloud::agentregistry::v1::
+                                      ListAiApplicationAgentsRequest const& r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::agentregistry::v1::
+                       ListAiApplicationAgentsRequest const& request) {
+              return stub->ListAiApplicationAgents(context, options, request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::ListAiApplicationAgentsResponse r) {
+        std::vector<google::cloud::agentregistry::v1::Agent> result(
+            r.agents().size());
+        auto& messages = *r.mutable_agents();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryConnectionImpl::GetAiApplicationMcpServer(
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetAiApplicationMcpServer(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 GetAiApplicationMcpServerRequest const& request) {
+        return stub_->GetAiApplicationMcpServer(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StreamRange<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryConnectionImpl::ListAiApplicationMcpServers(
+    google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest
+        request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency =
+      idempotency_policy(*current)->ListAiApplicationMcpServers(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::McpServer>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::agentregistry::v1::
+              ListAiApplicationMcpServersRequest const& r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::agentregistry::v1::
+                       ListAiApplicationMcpServersRequest const& request) {
+              return stub->ListAiApplicationMcpServers(context, options,
+                                                       request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::ListAiApplicationMcpServersResponse
+             r) {
+        std::vector<google::cloud::agentregistry::v1::McpServer> result(
+            r.mcp_servers().size());
+        auto& messages = *r.mutable_mcp_servers();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryConnectionImpl::GetFinding(
+    google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetFinding(request),
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+        return stub_->GetFinding(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Finding>
+AgentRegistryConnectionImpl::ListFindings(
+    google::cloud::agentregistry::v1::ListFindingsRequest request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency = idempotency_policy(*current)->ListFindings(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Finding>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::agentregistry::v1::ListFindingsRequest const& r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::agentregistry::v1::ListFindingsRequest const&
+                       request) {
+              return stub->ListFindings(context, options, request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::ListFindingsResponse r) {
+        std::vector<google::cloud::agentregistry::v1::Finding> result(
+            r.findings().size());
+        auto& messages = *r.mutable_findings();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryConnectionImpl::GetAiApplicationEndpoint(
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetAiApplicationEndpoint(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 GetAiApplicationEndpointRequest const& request) {
+        return stub_->GetAiApplicationEndpoint(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryConnectionImpl::ListAiApplicationEndpoints(
+    google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest
+        request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency =
+      idempotency_policy(*current)->ListAiApplicationEndpoints(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<
+      StreamRange<google::cloud::agentregistry::v1::Endpoint>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<agentregistry_v1::AgentRegistryRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::agentregistry::v1::
+              ListAiApplicationEndpointsRequest const& r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::agentregistry::v1::
+                       ListAiApplicationEndpointsRequest const& request) {
+              return stub->ListAiApplicationEndpoints(context, options,
+                                                      request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::agentregistry::v1::ListAiApplicationEndpointsResponse
+             r) {
+        std::vector<google::cloud::agentregistry::v1::Endpoint> result(
+            r.endpoints().size());
+        auto& messages = *r.mutable_endpoints();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryConnectionImpl::GetSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetSkillEncryptionSpec(request),
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+              request) {
+        return stub_->GetSkillEncryptionSpec(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryConnectionImpl::UpdateSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->UpdateSkillEncryptionSpec(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::agentregistry::v1::SkillEncryptionSpec>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::cloud::agentregistry::v1::
+                         UpdateSkillEncryptionSpecRequest const& request) {
+        return stub->AsyncUpdateSkillEncryptionSpec(
+            cq, std::move(context), std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::agentregistry::v1::SkillEncryptionSpec>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryConnectionImpl::UpdateSkillEncryptionSpec(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->UpdateSkillEncryptionSpec(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 UpdateSkillEncryptionSpecRequest const& request) {
+        return stub_->UpdateSkillEncryptionSpec(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryConnectionImpl::UpdateSkillEncryptionSpec(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::agentregistry::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<
+        StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to UpdateSkillEncryptionSpec",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::agentregistry::v1::SkillEncryptionSpec>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::agentregistry::v1::SkillEncryptionSpec>,
+      polling_policy(*current), __func__);
+}
+
 StreamRange<google::cloud::location::Location>
 AgentRegistryConnectionImpl::ListLocations(
     google::cloud::location::ListLocationsRequest request) {

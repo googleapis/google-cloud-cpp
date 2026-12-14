@@ -136,6 +136,21 @@ Idempotency SecretManagerServiceConnectionIdempotencyPolicy::GetLocation(
   return Idempotency::kIdempotent;
 }
 
+Idempotency SecretManagerServiceConnectionIdempotencyPolicy::ListOperations(
+    google::longrunning::ListOperationsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency SecretManagerServiceConnectionIdempotencyPolicy::GetOperation(
+    google::longrunning::GetOperationRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency SecretManagerServiceConnectionIdempotencyPolicy::CancelOperation(
+    google::longrunning::CancelOperationRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 std::unique_ptr<SecretManagerServiceConnectionIdempotencyPolicy>
 MakeDefaultSecretManagerServiceConnectionIdempotencyPolicy() {
   return std::make_unique<SecretManagerServiceConnectionIdempotencyPolicy>();
