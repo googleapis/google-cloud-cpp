@@ -491,6 +491,38 @@ DataformLogging::CreateWorkspace(
       context, options, request, __func__, tracing_options_);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+DataformLogging::AsyncCreateWorkspaceLongRunning(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+        return child_->AsyncCreateWorkspaceLongRunning(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+DataformLogging::CreateWorkspaceLongRunning(
+    grpc::ClientContext& context, Options options,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+        return child_->CreateWorkspaceLongRunning(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
 Status DataformLogging::DeleteWorkspace(
     grpc::ClientContext& context, Options const& options,
     google::cloud::dataform::v1::DeleteWorkspaceRequest const& request) {

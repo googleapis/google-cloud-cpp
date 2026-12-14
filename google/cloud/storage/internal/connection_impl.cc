@@ -14,8 +14,10 @@
 
 #include "google/cloud/internal/disable_deprecation_warnings.inc"
 #include "google/cloud/storage/internal/connection_impl.h"
+#include "google/cloud/storage/internal/hash_values.h"
 #include "google/cloud/storage/internal/hedged_object_read_source.h"
 #include "google/cloud/storage/internal/hedged_read_metrics.h"
+#include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/storage/internal/retry_logging.h"
 #include "google/cloud/storage/internal/retry_object_read_source.h"
 #include "google/cloud/storage/internal/tracked_features.h"
@@ -33,8 +35,10 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <ostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -52,6 +56,16 @@ using ::google::cloud::rest_internal::RestRetryLoop;
 using ::google::cloud::storage_internal::AddFeaturesHeader;
 using ::google::cloud::storage_internal::FeatureBit;
 using ::google::cloud::storage_internal::TrackedFeature;
+
+void AppendUploadChunkDiagnostics(
+    std::ostream& os, UploadChunkRequest const& request,
+    QueryResumableUploadResponse const& response) {
+  os << " session_id=" << FormatSessionId(request.upload_session_url())
+     << ", result=" << response << ", offset=" << request.offset()
+     << ", range=<" << request.RangeHeader() << ">"
+     << ", payload_size=" << request.payload_size() << ", known_object_hashes={"
+     << Format(request.known_object_hashes()) << "}";
+}
 
 // Returns an error if the response contains an unexpected (or invalid)
 // committed size.
@@ -72,9 +86,7 @@ Status ValidateCommittedSize(UploadChunkRequest const& request,
        << " (https://github.com/googleapis/google-cloud-cpp/issues/new)."
        << " Please include as much information as you can including this"
        << " message and the following details:";
-    os << " session_id=" << request.upload_session_url();
-    os << ", result=" << response;
-    os << ", request=" << request;
+    AppendUploadChunkDiagnostics(os, request, response);
     return google::cloud::internal::InternalError(std::move(os).str(),
                                                   GCP_ERROR_INFO());
   }
@@ -100,9 +112,7 @@ Status ValidateCommittedSize(UploadChunkRequest const& request,
        << " (https://github.com/googleapis/google-cloud-cpp/issues/new)."
        << " Please include as much information as you can including this"
        << " message and the following details:";
-    os << " session_id=" << request.upload_session_url();
-    os << ", result=" << response;
-    os << ", request=" << request;
+    AppendUploadChunkDiagnostics(os, request, response);
     return google::cloud::internal::InternalError(std::move(os).str(),
                                                   GCP_ERROR_INFO());
   }

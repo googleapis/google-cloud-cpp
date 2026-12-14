@@ -101,6 +101,58 @@ DefaultSqlSslCertsServiceRestStub::List(
       std::move(query_params));
 }
 
+StatusOr<google::cloud::sql::v1::Operation>
+DefaultSqlSslCertsServiceRestStub::UpdateCustomerManagedCertificate(
+    google::cloud::rest_internal::RestContext& rest_context,
+    Options const& options,
+    google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+        request) {
+  StatusOr<std::string> path = rest_internal::EncodePath(
+      rest_internal::DetermineApiVersion("v1", options), "projects",
+      request.project(), "instances", request.instance(),
+      "customerManagedCertificates", request.certificate_bundle());
+  if (!path) return std::move(path).status();
+  std::vector<std::pair<std::string, std::string>> query_params;
+  return rest_internal::Patch<google::cloud::sql::v1::Operation>(
+      *service_, rest_context, request, true, *std::move(path),
+      std::move(query_params));
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+DefaultSqlSslCertsServiceRestStub::DeleteCustomerManagedCertificate(
+    google::cloud::rest_internal::RestContext& rest_context,
+    Options const& options,
+    google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+        request) {
+  StatusOr<std::string> path = rest_internal::EncodePath(
+      rest_internal::DetermineApiVersion("v1", options), "projects",
+      request.project(), "instances", request.instance(),
+      "customerManagedCertificates", request.certificate_bundle());
+  if (!path) return std::move(path).status();
+  std::vector<std::pair<std::string, std::string>> query_params;
+  return rest_internal::Delete<google::cloud::sql::v1::Operation>(
+      *service_, rest_context, request, true, *std::move(path),
+      std::move(query_params));
+}
+
+StatusOr<google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>
+DefaultSqlSslCertsServiceRestStub::ListCustomerManagedCertificates(
+    google::cloud::rest_internal::RestContext& rest_context,
+    Options const& options,
+    google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+        request) {
+  StatusOr<std::string> path = rest_internal::EncodePath(
+      rest_internal::DetermineApiVersion("v1", options), "projects",
+      request.project(), "instances", request.instance(),
+      "customerManagedCertificates");
+  if (!path) return std::move(path).status();
+  std::vector<std::pair<std::string, std::string>> query_params;
+  return rest_internal::Get<
+      google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>(
+      *service_, rest_context, request, true, *std::move(path),
+      std::move(query_params));
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace sql_v1_internal
 }  // namespace cloud

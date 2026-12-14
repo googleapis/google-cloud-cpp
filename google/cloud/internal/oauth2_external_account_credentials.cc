@@ -24,11 +24,14 @@
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/parse_rfc3339.h"
 #include "google/cloud/internal/rest_client.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include <nlohmann/json.hpp>
 #include <mutex>
+#include <optional>
 #include <regex>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -252,6 +255,20 @@ ExternalAccountCredentials::ExternalAccountCredentials(
 
 StatusOr<AccessToken> ExternalAccountCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, Options{});
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    if (info_.universe_domain.empty()) {
+      return InvalidArgumentError(
+          "universe_domain field in ExternalAccountCredentials cannot be empty",
+          GCP_ERROR_INFO());
+    }
+    Status match = internal::CheckUniverseDomainMatch(
+        info_.universe_domain, "ExternalAccountCredentials universe_domain",
+        **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
   if (info_.authorized_user_info.has_value()) {
     return GetTokenAuthorizedUser(tp);
   }
@@ -329,6 +346,29 @@ StatusOr<AccessToken> ExternalAccountCredentials::GetToken(
       ValidateIntField(access, "expires_in", "token-exchange-response", ec);
   if (!expires_in) return std::move(expires_in).status();
   return AccessToken{*token, tp + std::chrono::seconds(*expires_in)};
+}
+
+StatusOr<std::string> ExternalAccountCredentials::universe_domain() const {
+  return universe_domain(Options{});
+}
+
+StatusOr<std::string> ExternalAccountCredentials::universe_domain(
+    Options const& options) const {
+  if (info_.universe_domain.empty()) {
+    return InvalidArgumentError(
+        "universe_domain field in ExternalAccountCredentials cannot be empty",
+        GCP_ERROR_INFO());
+  }
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    Status match = internal::CheckUniverseDomainMatch(
+        info_.universe_domain, "ExternalAccountCredentials universe_domain",
+        **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
+  return info_.universe_domain;
 }
 
 Credentials::AllowedLocationsRequestType

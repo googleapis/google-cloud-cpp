@@ -1,0 +1,7 @@
+@googleapis//google/cloud/universalledger/v1:accounts.proto
+@googleapis//google/cloud/universalledger/v1:common.proto
+@googleapis//google/cloud/universalledger/v1:query.proto
+@googleapis//google/cloud/universalledger/v1:status_event.proto
+@googleapis//google/cloud/universalledger/v1:transactions.proto
+@googleapis//google/cloud/universalledger/v1:types.proto
+@googleapis//google/cloud/universalledger/v1:universalledger.proto
