@@ -2271,7 +2271,7 @@ TEST(UnifiedGrpcCredentialsTest, ExternalAccountUniverseDomainValidation) {
 TEST(UnifiedGrpcCredentialsTest, ExternalAccountUrlValidation) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   CompletionQueue cq;
-  std::string const kSaPath =
+  std::string const sa_path =
       "/v1/projects/-/serviceAccounts/"
       "sa@proj.iam.gserviceaccount.com:generateAccessToken";
 
@@ -2328,7 +2328,7 @@ TEST(UnifiedGrpcCredentialsTest, ExternalAccountUrlValidation) {
     nlohmann::json j =
         nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
     j["service_account_impersonation_url"] =
-        "https://iamcredentials.googleapis.com" + kSaPath;
+        "https://iamcredentials.googleapis.com" + sa_path;
     std::shared_ptr<Credentials> creds =
         MakeExternalAccountCredentials(j.dump());
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
@@ -2350,7 +2350,7 @@ TEST(UnifiedGrpcCredentialsTest, ExternalAccountUrlValidation) {
     nlohmann::json j =
         nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
     j["service_account_impersonation_url"] =
-        "https://iamcredentials.my-ud.net" + kSaPath;
+        "https://iamcredentials.my-ud.net" + sa_path;
     std::shared_ptr<Credentials> creds =
         MakeExternalAccountCredentials(j.dump());
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
@@ -2365,9 +2365,9 @@ TEST(UnifiedGrpcCredentialsTest, ExternalAccountUrlValidation) {
                        HasSubstr("my-ud.net"), HasSubstr("googleapis.com"))));
   }
   for (nlohmann::json const& bad_imp : std::vector<nlohmann::json>{
-           "http://iamcredentials.googleapis.com" + kSaPath,
-           "https://iamcredentials.mtls.googleapis.com" + kSaPath,
-           "https://evil.example.com" + kSaPath,
+           "http://iamcredentials.googleapis.com" + sa_path,
+           "https://iamcredentials.mtls.googleapis.com" + sa_path,
+           "https://evil.example.com" + sa_path,
            42,
        }) {
     SCOPED_TRACE(bad_imp.dump());
@@ -2392,7 +2392,7 @@ TEST(UnifiedGrpcCredentialsTest, ExternalAccountUrlValidation) {
     nlohmann::json j =
         nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
     j["service_account_impersonation_url"] =
-        "https://iamcredentials.my-ud.net" + kSaPath;
+        "https://iamcredentials.my-ud.net" + sa_path;
     std::shared_ptr<Credentials> creds =
         MakeExternalAccountCredentials(j.dump());
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
@@ -2813,7 +2813,7 @@ TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
 TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
        ExternalAccountAdcUrlValidation) {
   CompletionQueue cq;
-  std::string const kSaPath =
+  std::string const sa_path =
       "/v1/projects/-/serviceAccounts/"
       "sa@proj.iam.gserviceaccount.com:generateAccessToken";
 
@@ -2859,7 +2859,7 @@ TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
     nlohmann::json j =
         nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
     j["service_account_impersonation_url"] =
-        "https://iamcredentials.googleapis.com" + kSaPath;
+        "https://iamcredentials.googleapis.com" + sa_path;
     ScopedTempFile const file(j.dump());
     AdcEnvironment const adc(file.path());
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
@@ -2881,7 +2881,7 @@ TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
     nlohmann::json j =
         nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
     j["service_account_impersonation_url"] =
-        "https://iamcredentials.my-ud.net" + kSaPath;
+        "https://iamcredentials.my-ud.net" + sa_path;
     ScopedTempFile const file(j.dump());
     AdcEnvironment const adc(file.path());
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
@@ -2900,7 +2900,7 @@ TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
     nlohmann::json j =
         nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
     j["service_account_impersonation_url"] =
-        "http://iamcredentials.googleapis.com" + kSaPath;
+        "http://iamcredentials.googleapis.com" + sa_path;
     ScopedTempFile const file(j.dump());
     AdcEnvironment const adc(file.path());
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
@@ -2919,7 +2919,7 @@ TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
     nlohmann::json j =
         nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
     j["service_account_impersonation_url"] =
-        "https://iamcredentials.my-ud.net" + kSaPath;
+        "https://iamcredentials.my-ud.net" + sa_path;
     ScopedTempFile const file(j.dump());
     AdcEnvironment const adc(file.path());
     std::shared_ptr<GrpcAuthenticationStrategy> auth =

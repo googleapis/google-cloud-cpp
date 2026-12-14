@@ -251,7 +251,7 @@ TEST(ExternalAccount, ParseFileSuccess) {
 }
 
 TEST(ExternalAccount, ParseWithImpersonationSuccess) {
-  std::string const kImpersonationUrl =
+  std::string const impersonation_url =
       "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
       "test-sa@test-project.iam.gserviceaccount.com:generateAccessToken";
   auto const configuration = nlohmann::json{
@@ -260,7 +260,7 @@ TEST(ExternalAccount, ParseWithImpersonationSuccess) {
       {"subject_token_type", "test-subject-token-type"},
       {"token_url", "test-token-url"},
       {"credential_source", nlohmann::json{{"file", "/dev/null-test-only"}}},
-      {"service_account_impersonation_url", kImpersonationUrl},
+      {"service_account_impersonation_url", impersonation_url},
   };
   auto ec = internal::ErrorContext(
       {{"program", "test"}, {"full-configuration", configuration.dump()}});
@@ -271,7 +271,7 @@ TEST(ExternalAccount, ParseWithImpersonationSuccess) {
   EXPECT_EQ(actual->subject_token_type, "test-subject-token-type");
   EXPECT_EQ(actual->token_url, "test-token-url");
   ASSERT_TRUE(actual->impersonation_config.has_value());
-  EXPECT_THAT(actual->impersonation_config->url, Eq(kImpersonationUrl));
+  EXPECT_THAT(actual->impersonation_config->url, Eq(impersonation_url));
   EXPECT_THAT(actual->impersonation_config->email,
               Eq("test-sa@test-project.iam.gserviceaccount.com"));
   EXPECT_EQ(actual->impersonation_config->token_lifetime,
@@ -279,7 +279,7 @@ TEST(ExternalAccount, ParseWithImpersonationSuccess) {
 }
 
 TEST(ExternalAccount, ParseWithImpersonationLifetimeSuccess) {
-  std::string const kImpersonationUrl =
+  std::string const impersonation_url =
       "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
       "test-sa@test-project.iam.gserviceaccount.com:generateAccessToken";
   auto const configuration = nlohmann::json{
@@ -288,7 +288,7 @@ TEST(ExternalAccount, ParseWithImpersonationLifetimeSuccess) {
       {"subject_token_type", "test-subject-token-type"},
       {"token_url", "test-token-url"},
       {"credential_source", nlohmann::json{{"file", "/dev/null-test-only"}}},
-      {"service_account_impersonation_url", kImpersonationUrl},
+      {"service_account_impersonation_url", impersonation_url},
       {"service_account_impersonation",
        nlohmann::json{{"token_lifetime_seconds", 2800}}},
   };
@@ -301,7 +301,7 @@ TEST(ExternalAccount, ParseWithImpersonationLifetimeSuccess) {
   EXPECT_EQ(actual->subject_token_type, "test-subject-token-type");
   EXPECT_EQ(actual->token_url, "test-token-url");
   ASSERT_TRUE(actual->impersonation_config.has_value());
-  EXPECT_THAT(actual->impersonation_config->url, Eq(kImpersonationUrl));
+  EXPECT_THAT(actual->impersonation_config->url, Eq(impersonation_url));
   EXPECT_THAT(actual->impersonation_config->email,
               Eq("test-sa@test-project.iam.gserviceaccount.com"));
   EXPECT_EQ(actual->impersonation_config->token_lifetime,
@@ -309,7 +309,7 @@ TEST(ExternalAccount, ParseWithImpersonationLifetimeSuccess) {
 }
 
 TEST(ExternalAccount, ParseWithImpersonationDefaultLifetimeSuccess) {
-  std::string const kImpersonationUrl =
+  std::string const impersonation_url =
       "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
       "test-sa@test-project.iam.gserviceaccount.com:generateAccessToken";
   auto const configuration = nlohmann::json{
@@ -318,7 +318,7 @@ TEST(ExternalAccount, ParseWithImpersonationDefaultLifetimeSuccess) {
       {"subject_token_type", "test-subject-token-type"},
       {"token_url", "test-token-url"},
       {"credential_source", nlohmann::json{{"file", "/dev/null-test-only"}}},
-      {"service_account_impersonation_url", kImpersonationUrl},
+      {"service_account_impersonation_url", impersonation_url},
       {"service_account_impersonation", nlohmann::json::object()},
   };
   auto ec = internal::ErrorContext(
@@ -330,7 +330,7 @@ TEST(ExternalAccount, ParseWithImpersonationDefaultLifetimeSuccess) {
   EXPECT_EQ(actual->subject_token_type, "test-subject-token-type");
   EXPECT_EQ(actual->token_url, "test-token-url");
   ASSERT_TRUE(actual->impersonation_config.has_value());
-  EXPECT_THAT(actual->impersonation_config->url, Eq(kImpersonationUrl));
+  EXPECT_THAT(actual->impersonation_config->url, Eq(impersonation_url));
   EXPECT_THAT(actual->impersonation_config->email,
               Eq("test-sa@test-project.iam.gserviceaccount.com"));
   EXPECT_EQ(actual->impersonation_config->token_lifetime,
@@ -1787,6 +1787,8 @@ TEST(ExternalAccount, ParseAndGetTokenValidateImpersonationUrl) {
   std::string const path =
       "/v1/projects/-/serviceAccounts/"
       "sa@test-project.iam.gserviceaccount.com:generateAccessToken";
+  std::string const missing_sa_path =
+      "/v1/projects/-/serviceAccounts/:generateAccessToken";
 
   auto make_config = [](std::optional<std::string> const& ud,
                         std::string const& imp_url) {
@@ -1819,8 +1821,7 @@ TEST(ExternalAccount, ParseAndGetTokenValidateImpersonationUrl) {
       "https://iamcredentials.googleapis.com\\evil.com" + path,
       "https://iamcredentials.googleapis.com" + path + "?foo=bar",
       "https://iamcredentials.googleapis.com" + path + "#frag",
-      "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
-      ":generateAccessToken",
+      "https://iamcredentials.googleapis.com" + missing_sa_path,
   };
 
   MockClientFactory client_factory;
@@ -2122,10 +2123,10 @@ TEST(ExternalAccount,
      ParseNonDefaultUniverseWorkforceIdentityFederationAudience) {
   ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   for (std::string const& audience : std::vector<std::string>{
-           "//iam.my-domain.net/locations/global/workforcePools/pool-1/"
-           "providers/prov-1",
-           "//IAM.MY-DOMAIN.NET/locations/global/workforcePools/pool-1/"
-           "providers/prov-1",
+           absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                        "pool-1/providers/prov-1"),
+           absl::StrCat("//IAM.MY-DOMAIN.NET/locations/global/workforcePools/",
+                        "pool-1/providers/prov-1"),
        }) {
     SCOPED_TRACE(audience);
     nlohmann::json const configuration = {
@@ -2197,10 +2198,10 @@ TEST(ExternalAccount,
 TEST(ExternalAccount,
      ParseNonDefaultUniverseWorkloadIdentityFederationAudience) {
   for (std::string const& audience : std::vector<std::string>{
-           "//iam.my-domain.net/projects/12345/locations/global/"
-           "workloadIdentityPools/pool-1/providers/prov-1",
-           "//IAM.MY-DOMAIN.NET/projects/12345/locations/global/"
-           "workloadIdentityPools/pool-1/providers/prov-1",
+           absl::StrCat("//iam.my-domain.net/projects/12345/locations/global/",
+                        "workloadIdentityPools/pool-1/providers/prov-1"),
+           absl::StrCat("//IAM.MY-DOMAIN.NET/projects/12345/locations/global/",
+                        "workloadIdentityPools/pool-1/providers/prov-1"),
        }) {
     SCOPED_TRACE(audience);
     nlohmann::json const configuration = {
@@ -2292,22 +2293,22 @@ TEST(ExternalAccountAuthorizedUser,
 
 TEST(ExternalAccount, ParseIdentityFederationAudienceRejectsInvalidCases) {
   std::vector<std::string> const non_matching_audiences = {
-      "//iam.other-domain.net/locations/global/workforcePools/pool-1/"
-      "providers/prov-1",
-      "//iam.other-domain.net/projects/12345/locations/global/"
-      "workloadIdentityPools/pool-1/providers/prov-1",
-      "//evil-iam.my-domain.net/locations/global/workforcePools/pool-1/"
-      "providers/prov-1",
-      "//evil-iam.my-domain.net/projects/12345/locations/global/"
-      "workloadIdentityPools/pool-1/providers/prov-1",
-      "//iam.my-domain.net/locations/global/workforcePools/pool 1/providers/"
-      "prov-1",
-      "//iam.my-domain.net/locations/global/workforcePools/pool\t1/providers/"
-      "prov-1",
-      "//iam.my-domain.net/projects/12 345/locations/global/"
-      "workloadIdentityPools/pool-1/providers/prov-1",
-      "//iam.my-domain.net/projects/12345/locations/global/"
-      "workloadIdentityPools/pool\n1/providers/prov-1",
+      absl::StrCat("//iam.other-domain.net/locations/global/workforcePools/",
+                   "pool-1/providers/prov-1"),
+      absl::StrCat("//iam.other-domain.net/projects/12345/locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//evil-iam.my-domain.net/locations/global/workforcePools/",
+                   "pool-1/providers/prov-1"),
+      absl::StrCat("//evil-iam.my-domain.net/projects/12345/locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                   "pool 1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                   "pool\t1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/projects/12 345/locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/projects/12345/locations/global/",
+                   "workloadIdentityPools/pool\n1/providers/prov-1"),
   };
   for (std::string const& audience : non_matching_audiences) {
     SCOPED_TRACE(audience);

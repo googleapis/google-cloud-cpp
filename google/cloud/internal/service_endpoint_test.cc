@@ -286,6 +286,8 @@ TEST(ParseIamImpersonationUrl, RejectsInvalidUrls) {
   std::string const path =
       "/v1/projects/-/serviceAccounts/"
       "sa@proj.iam.gserviceaccount.com:generateAccessToken";
+  std::string const missing_sa_path =
+      "/v1/projects/-/serviceAccounts/:generateAccessToken";
   std::vector<std::string> const bad_urls = {
       "",
       "http://iamcredentials.googleapis.com" + path,
@@ -318,8 +320,7 @@ TEST(ParseIamImpersonationUrl, RejectsInvalidUrls) {
       "https://iamcredentials.googleapis.com.." + path,
       "https://iamcredentials.googleapis.com",
       "https://iamcredentials.googleapis.com/",
-      "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
-      ":generateAccessToken",
+      "https://iamcredentials.googleapis.com" + missing_sa_path,
       "https://iamcredentials.googleapis.com" + path + "?foo=bar",
       "https://iamcredentials.googleapis.com" + path + "#frag",
   };
