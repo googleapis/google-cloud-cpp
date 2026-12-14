@@ -75,6 +75,8 @@ if [[ "${BAZEL_VERB}" != "coverage" ]]; then
     -- "${production_only_targets[@]}" "${excluded_targets[@]}"
 fi
 
+io::run "${PROJECT_ROOT}/ci/lib/run_gcs_httpbin_emulator_utils_test.sh"
+
 # `start_emulator` creates unsightly *.log files in the current directory
 # (which is ${PROJECT_ROOT}) and we cannot use a subshell because we want the
 # environment variables that it sets.
