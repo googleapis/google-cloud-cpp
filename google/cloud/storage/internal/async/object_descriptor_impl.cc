@@ -396,6 +396,8 @@ void ObjectDescriptorImpl::OnSubsequentStream(
 
 std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     ReadParams p) {
+  std::optional<std::int64_t> limit = NormalizeReadLimit(p.start, p.length);
+
   std::unique_lock<std::mutex> lk(mu_);
   // Check if this range matches a pre-warmed range.
   auto cache_key = std::make_pair(p.start, p.length);
@@ -430,8 +432,6 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     cache_status = InitialReadRangesCacheStatus::kEvicted;
   }
 
-  std::optional<std::int64_t> const limit =
-      NormalizeReadLimit(p.start, p.length);
   bool const is_full_read =
       metadata_.has_value() && IsFullObjectRead(*metadata_, p.start, p.length);
 
