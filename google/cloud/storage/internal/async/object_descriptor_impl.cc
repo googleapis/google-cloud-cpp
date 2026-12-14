@@ -84,20 +84,28 @@ std::string_view CacheStatusToString(InitialReadRangesCacheStatus status) {
 }
 
 // Calculate the download limit (number of bytes to read) based on GCS range
-// read options:
-// 1. If `offset < 0`, this is a tail read (ReadLast). The limit is the
-//    absolute value of `offset`. We handle the overflow edge case where
-//    `offset` is the minimum signed value.
-// 2. If `offset >= 0` and `length > 0`, this is a standard range request
-//    (ReadRange). The limit is `length`.
-// 3. Otherwise, the limit is not set (unlimited / read to end).
-std::optional<std::int64_t> ComputeReadLimit(std::int64_t offset,
-                                             std::int64_t length) {
-  if (offset < 0) {
-    if (offset == (std::numeric_limits<std::int64_t>::min)()) {
-      return (std::numeric_limits<std::int64_t>::max)();
-    }
-    return -offset;
+// read semantics:
+// 1. If `length < 0`, the range is invalid and the service rejects it with
+//    `OUT_OF_RANGE`. Keep `length` as is, so a resume sends the same range
+//    instead of turning it into a full-object or tail read.
+// 2. If `start < 0`, this is a tail read starting `|start|` bytes before EOF
+//    (clamping `INT64_MIN` to `INT64_MAX` to avoid signed overflow). If
+//    `length > 0`, read at most `min(length, |start|)` bytes; otherwise read
+//    through EOF (`|start|` bytes).
+// 3. If `start >= 0` and `length > 0`, this is a bounded range request. The
+//    limit is `length`.
+// 4. Otherwise (`start >= 0` and `length == 0`), the read is unbounded (read to
+//    end of object) and the limit is unset (`std::nullopt`).
+std::optional<std::int64_t> NormalizeReadLimit(std::int64_t start,
+                                               std::int64_t length) {
+  if (length < 0) return length;
+  if (start < 0) {
+    std::int64_t const tail =
+        start == (std::numeric_limits<std::int64_t>::min)()
+            ? (std::numeric_limits<std::int64_t>::max)()
+            : -start;
+    if (length > 0) return (std::min)(length, tail);
+    return tail;
   }
   if (length > 0) return length;
   return std::nullopt;
@@ -177,7 +185,7 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
         // qualifying full-object ranges once `metadata_` arrives in `OnRead()`.
         auto range = std::make_shared<ReadRange>(
             dr.config.offset,
-            ComputeReadLimit(dr.config.offset, dr.config.length),
+            NormalizeReadLimit(dr.config.offset, dr.config.length),
             CreateHashFunction(/*is_full_read=*/false),
             storage::internal::CreateNullHashValidator(),
             read_object_spec_.bucket(), read_object_spec_.object());
@@ -404,7 +412,8 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     cache_status = InitialReadRangesCacheStatus::kEvicted;
   }
 
-  std::optional<std::int64_t> const limit = ComputeReadLimit(p.start, p.length);
+  std::optional<std::int64_t> const limit =
+      NormalizeReadLimit(p.start, p.length);
   bool const is_full_read =
       metadata_.has_value() && IsFullObjectRead(*metadata_, p.start, p.length);
 
