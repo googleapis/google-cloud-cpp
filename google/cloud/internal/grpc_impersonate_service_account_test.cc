@@ -120,7 +120,12 @@ std::string MakeExternalAccountJson(std::optional<std::string> const& ud) {
       {"token_url", "https://sts.googleapis.com/v1/token"},
       {"credential_source", {{"file", "/var/run/secrets/token"}}},
   };
-  if (ud.has_value()) j["universe_domain"] = *ud;
+  if (ud.has_value()) {
+    j["universe_domain"] = *ud;
+    if (!ud->empty()) {
+      j["token_url"] = "https://sts." + *ud + "/v1/token";
+    }
+  }
   return j.dump();
 }
 

@@ -81,6 +81,38 @@ StatusOr<std::string> ResolveConfiguredOrDefaultUniverseDomain(
  */
 StatusOr<std::string> ResolveConfiguredUniverseDomain(Options const& options);
 
+/// Parsed components of an IAM Credentials `service_account_impersonation_url`.
+struct ParsedIamImpersonationUrl {
+  std::string universe_domain;
+  std::string service_account;
+};
+
+/**
+ * Validates and parses a `service_account_impersonation_url` of the form
+ * `https://iamcredentials.<universe_domain>/.../<service_account>[:action]`.
+ *
+ * Rejects control characters and whitespace, non-HTTPS schemes, non-443 ports,
+ * authority characters `@`, `%`, `?`, `#`, `\`, mTLS/regional hosts (`mtls.`,
+ * `rep.`, `*.rep.*`), invalid hostnames, query/fragment components, and missing
+ * service account segments.
+ */
+StatusOr<ParsedIamImpersonationUrl> ParseIamImpersonationUrl(
+    std::string_view url, std::string_view source);
+
+/**
+ * Validates a token endpoint URI (`token_uri` or `token_url`) against
+ * @p universe_domain.
+ *
+ * Rejects empty URIs unconditionally. For non-default universe domains,
+ * rejects malformed URIs and Google Default Universe hosts (`googleapis.com`,
+ * `*.googleapis.com`, `accounts.google.com`, `*.accounts.google.com`).
+ */
+Status ValidateTokenUriForUniverseDomain(std::string_view token_uri,
+                                         std::string_view universe_domain,
+                                         std::string_view credential_type,
+                                         std::string_view field_name,
+                                         std::string_view source);
+
 /**
  * Returns the default endpoint, respecting `GOOGLE_CLOUD_UNIVERSE_DOMAIN` and
  * `UniverseDomainOption`.

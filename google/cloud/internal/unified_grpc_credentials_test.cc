@@ -2268,6 +2268,143 @@ TEST(UnifiedGrpcCredentialsTest, ExternalAccountUniverseDomainValidation) {
   }
 }
 
+TEST(UnifiedGrpcCredentialsTest, ExternalAccountUrlValidation) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  CompletionQueue cq;
+  std::string const kSaPath =
+      "/v1/projects/-/serviceAccounts/"
+      "sa@proj.iam.gserviceaccount.com:generateAccessToken";
+
+  // Non-default universe JSON with GDU, empty, missing, non-string, or
+  // malformed token_url fails closed.
+  {
+    std::vector<nlohmann::json> bad_token_urls;
+    for (std::string const& bad_url : std::vector<std::string>{
+             "https://sts.googleapis.com/v1/token",
+             "HTTPS://STS.GOOGLEAPIS.COM:443/v1/token",
+             "https://accounts.google.com/o/oauth2/token",
+             "https://googleapis.com/v1/token",
+             "",
+             "sts.my-ud.net/v1/token",
+             "https://sts.my-ud.net@sts.googleapis.com/v1/token",
+             "https://sts.google%61pis.com/v1/token",
+         }) {
+      nlohmann::json j =
+          nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+      j["token_url"] = bad_url;
+      bad_token_urls.push_back(std::move(j));
+    }
+    {
+      nlohmann::json j =
+          nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+      j.erase("token_url");
+      bad_token_urls.push_back(std::move(j));
+    }
+    {
+      nlohmann::json j =
+          nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+      j["token_url"] = 123;
+      bad_token_urls.push_back(std::move(j));
+    }
+    for (nlohmann::json const& j : bad_token_urls) {
+      SCOPED_TRACE(j.dump());
+      std::shared_ptr<Credentials> creds =
+          MakeExternalAccountCredentials(j.dump());
+      std::shared_ptr<GrpcAuthenticationStrategy> auth =
+          CreateAuthenticationStrategy(
+              *creds, cq, Options{}.set<UniverseDomainOption>("my-ud.net"));
+      ASSERT_THAT(auth, NotNull());
+      EXPECT_TRUE(auth->RequiresConfigureContext());
+      grpc::ClientContext context;
+      EXPECT_THAT(
+          auth->ConfigureContext(context),
+          StatusIs(StatusCode::kInvalidArgument, HasSubstr("token_url")));
+    }
+  }
+
+  // Non-default universe JSON with GDU service_account_impersonation_url fails
+  // closed.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.googleapis.com" + kSaPath;
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(j.dump());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("my-ud.net"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("my-ud.net"))));
+  }
+
+  // GDU JSON with non-default universe or malformed
+  // service_account_impersonation_url fails closed.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.my-ud.net" + kSaPath;
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(j.dump());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-ud.net"), HasSubstr("googleapis.com"))));
+  }
+  for (nlohmann::json const& bad_imp : std::vector<nlohmann::json>{
+           "http://iamcredentials.googleapis.com" + kSaPath,
+           "https://iamcredentials.mtls.googleapis.com" + kSaPath,
+           "https://evil.example.com" + kSaPath,
+           42,
+       }) {
+    SCOPED_TRACE(bad_imp.dump());
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
+    j["service_account_impersonation_url"] = bad_imp;
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(j.dump());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*creds, cq);
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("service_account_impersonation_url")));
+  }
+
+  // Valid non-default universe JSON with matching token_url and impersonation
+  // URL succeeds.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.my-ud.net" + kSaPath;
+    std::shared_ptr<Credentials> creds =
+        MakeExternalAccountCredentials(j.dump());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *creds, cq, Options{}.set<UniverseDomainOption>("my-ud.net"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
+}
+
 TEST(UnifiedGrpcCredentialsTest, AccessTokenUniverseDomainValidation) {
   std::chrono::system_clock::time_point const expiration =
       std::chrono::system_clock::now() + std::chrono::hours(1);
@@ -2671,6 +2808,129 @@ TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
 
   test_well_known(MakeServiceAccountJson);
   test_well_known(MakeExternalAccountJson);
+}
+
+TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
+       ExternalAccountAdcUrlValidation) {
+  CompletionQueue cq;
+  std::string const kSaPath =
+      "/v1/projects/-/serviceAccounts/"
+      "sa@proj.iam.gserviceaccount.com:generateAccessToken";
+
+  // Non-default universe ADC with GDU token_url fails closed.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["token_url"] = "https://sts.googleapis.com/v1/token";
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(), cq,
+            BaseOptions().set<UniverseDomainOption>("my-ud.net"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("token_url"), HasSubstr("my-ud.net"))));
+  }
+  // Non-default universe ADC with missing or malformed token_url fails closed.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j.erase("token_url");
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(), cq,
+            BaseOptions().set<UniverseDomainOption>("my-ud.net"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument, HasSubstr("token_url")));
+  }
+  // Non-default universe ADC with GDU service_account_impersonation_url fails
+  // closed.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.googleapis.com" + kSaPath;
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(), cq,
+            BaseOptions().set<UniverseDomainOption>("my-ud.net"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("googleapis.com"), HasSubstr("my-ud.net"))));
+  }
+  // GDU ADC with non-default universe or malformed
+  // service_account_impersonation_url fails closed.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.my-ud.net" + kSaPath;
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                     BaseOptions());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("my-ud.net"), HasSubstr("googleapis.com"))));
+  }
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
+    j["service_account_impersonation_url"] =
+        "http://iamcredentials.googleapis.com" + kSaPath;
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(*MakeGoogleDefaultCredentials(), cq,
+                                     BaseOptions());
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_TRUE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("service_account_impersonation_url")));
+  }
+  // Valid non-default universe ADC with matching token_url and impersonation
+  // URL succeeds.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.my-ud.net" + kSaPath;
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    std::shared_ptr<GrpcAuthenticationStrategy> auth =
+        CreateAuthenticationStrategy(
+            *MakeGoogleDefaultCredentials(), cq,
+            BaseOptions().set<UniverseDomainOption>("my-ud.net"));
+    ASSERT_THAT(auth, NotNull());
+    EXPECT_FALSE(auth->RequiresConfigureContext());
+    grpc::ClientContext context;
+    EXPECT_THAT(auth->ConfigureContext(context), IsOk());
+  }
 }
 
 TEST_P(UnifiedGrpcCredentialsGoogleDefaultUniverseTest,
