@@ -3586,6 +3586,32 @@ TEST(UnifiedGrpcCredentialsTest,
   EXPECT_THAT(log.ExtractRecords(), IsEmpty());
 }
 
+/// @test Verify universe-domain validation for Compute Engine credentials runs
+/// before `GrpcComputeEngineUseGoogleDefaultOption`, so a misconfigured
+/// universe domain fails closed without consulting
+/// `grpc::GoogleDefaultCredentials()` or logging a DirectPath diagnostic.
+TEST(UnifiedGrpcCredentialsTest,
+     ComputeEngineUniverseDomainValidationRunsBeforeGoogleDefault) {
+  AdcEnvironment adc(std::nullopt);
+  CompletionQueue cq;
+  ScopedLogRecords log;
+  std::shared_ptr<GrpcAuthenticationStrategy> auth =
+      CreateAuthenticationStrategy(
+          *MakeComputeEngineCredentials(
+              Options{}.set<UniverseDomainOption>("my-tpc.com")),
+          cq, ComputeEngineUseGoogleDefaultOptions());
+  ASSERT_THAT(auth, NotNull());
+  EXPECT_TRUE(auth->RequiresConfigureContext());
+  grpc::ClientContext context;
+  EXPECT_THAT(
+      auth->ConfigureContext(context),
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("Universe domain mismatch"),
+                     HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+  EXPECT_THAT(context.credentials(), IsNull());
+  EXPECT_THAT(log.ExtractRecords(), IsEmpty());
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

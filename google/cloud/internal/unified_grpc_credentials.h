@@ -187,8 +187,10 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
  * strategy uses the channel credentials @p google_default_credentials_factory
  * returns, or the default strategy if the factory returns null.
  *
- * `CreateAuthenticationStrategy()` passes `grpc::GoogleDefaultCredentials()`
- * as the factory. What that function returns depends on the host, so the
+ * `CreateAuthenticationStrategy()` validates the universe domain first and then
+ * calls this function with `grpc::GoogleDefaultCredentials()` as the factory;
+ * this function does not repeat that validation. What
+ * `grpc::GoogleDefaultCredentials()` returns depends on the host, so the
  * factory is a parameter and tests can supply each outcome. The factory must
  * not be empty. It is called only if the option is enabled and no other
  * condition rules its credentials out.

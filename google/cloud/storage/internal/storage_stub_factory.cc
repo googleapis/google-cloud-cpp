@@ -192,13 +192,15 @@ CreateStorageStub(google::cloud::CompletionQueue cq, Options const& options) {
 }
 
 Options MakeStorageIamCredentialsOptions(Options options) {
-  if (options.has<storage::IamEndpointOption>()) {
+  Options iam_options =
+      google::cloud::internal::MakeMinimalIamCredentialsOptions(
+          std::move(options));
+  if (iam_options.has<storage::IamEndpointOption>()) {
     std::string endpoint =
-        NormalizeIamGrpcEndpoint(options.get<storage::IamEndpointOption>());
-    return options.set<EndpointOption>(std::move(endpoint));
+        NormalizeIamGrpcEndpoint(iam_options.get<storage::IamEndpointOption>());
+    iam_options.set<EndpointOption>(std::move(endpoint));
   }
-  return google::cloud::internal::MakeMinimalIamCredentialsOptions(
-      std::move(options));
+  return iam_options;
 }
 
 std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub>

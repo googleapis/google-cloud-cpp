@@ -520,6 +520,37 @@ TEST(MakeStorageIamCredentialsOptions, KeepsUnrelatedOptions) {
   EXPECT_THAT(options.get<LoggingComponentsOption>(), Contains("rpc"));
 }
 
+/// @test Verify `MakeStorageIamCredentialsOptions()` drops
+/// `GrpcComputeEngineUseGoogleDefaultOption` whether or not
+/// `IamEndpointOption` is set, and keeps other credential options.
+TEST(MakeStorageIamCredentialsOptions, UnsetsComputeEngineUseGoogleDefault) {
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  Options const without_iam_endpoint = MakeStorageIamCredentialsOptions(
+      Options{}
+          .set<EndpointOption>("google-c2p:///storage.googleapis.com")
+          .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<internal::GrpcGoogleDefaultTlsOnlyOption>(true));
+  EXPECT_EQ(without_iam_endpoint.get<EndpointOption>(),
+            "iamcredentials.googleapis.com");
+  EXPECT_FALSE(without_iam_endpoint
+                   .has<internal::GrpcComputeEngineUseGoogleDefaultOption>());
+  EXPECT_TRUE(
+      without_iam_endpoint.get<internal::GrpcGoogleDefaultTlsOnlyOption>());
+
+  Options const with_iam_endpoint = MakeStorageIamCredentialsOptions(
+      Options{}
+          .set<EndpointOption>("google-c2p:///storage.googleapis.com")
+          .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<internal::GrpcGoogleDefaultTlsOnlyOption>(true)
+          .set<storage::IamEndpointOption>("https://iam.example.com/v1"));
+  EXPECT_EQ(with_iam_endpoint.get<EndpointOption>(), "iam.example.com");
+  EXPECT_FALSE(with_iam_endpoint
+                   .has<internal::GrpcComputeEngineUseGoogleDefaultOption>());
+  EXPECT_TRUE(
+      with_iam_endpoint.get<internal::GrpcGoogleDefaultTlsOnlyOption>());
+}
+
 struct EmptyIamEndpointTestCase {
   std::string test_name;
   std::function<Options()> make_credentials_options;
@@ -574,31 +605,47 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.test_name;
     });
 
+struct IamStubComputeEngineOptionTestCase {
+  std::string test_name;
+  std::optional<std::string> iam_endpoint;
+};
+
+class IamStubComputeEngineOptionTest
+    : public ::testing::TestWithParam<IamStubComputeEngineOptionTestCase> {};
+
 /// @test Verify `CreateStorageIamStub()` creates its authentication strategy
 /// from the options for the IAM Credentials channel, which drop
-/// `GrpcComputeEngineUseGoogleDefaultOption`. With the option the strategy for
-/// Compute Engine credentials logs a line naming
-/// `grpc::GoogleDefaultCredentials()` whatever gRPC returns, so the absence of
-/// that line shows on any host that the option did not reach the strategy. The
-/// strategy then attaches per-call credentials to the IAM RPC, as it does
-/// without the option; on a Compute Engine host the option would select
-/// channel credentials instead, which leave the context without credentials.
-/// A direct call to the strategy with the option confirms the line the test
-/// looks for is still what the strategy logs. The RPC is canceled before it
-/// starts, and its endpoint cannot resolve, so the test needs no network.
-TEST_F(StorageStubFactory, IamStubIgnoresComputeEngineUseGoogleDefaultOption) {
+/// `GrpcComputeEngineUseGoogleDefaultOption` whether or not
+/// `IamEndpointOption` is set. With the option the strategy for Compute Engine
+/// credentials logs a line naming `grpc::GoogleDefaultCredentials()` whatever
+/// gRPC returns, so the absence of that line shows on any host that the option
+/// did not reach the strategy. The strategy then attaches per-call credentials
+/// to the IAM RPC, as it does without the option; on a Compute Engine host the
+/// option would select channel credentials instead, which leave the context
+/// without credentials. A direct call to the strategy with the option confirms
+/// the line the test looks for is still what the strategy logs. The RPC is
+/// canceled before it starts, and its endpoint cannot resolve, so the test
+/// needs no network.
+TEST_P(IamStubComputeEngineOptionTest,
+       IgnoresComputeEngineUseGoogleDefaultOption) {
   ScopedEnvironment adc("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
   ScopedEnvironment home("HOME", std::nullopt);
   ScopedEnvironment appdata("APPDATA", std::nullopt);
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  ScopedNoGrpcProxy no_proxy;
   internal::AutomaticallyCreatedBackgroundThreads pool;
+  Options options =
+      Options{}
+          .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+          .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<internal::UniverseDomainOption>("test-only.invalid");
+  if (GetParam().iam_endpoint.has_value()) {
+    options.set<storage::IamEndpointOption>(*GetParam().iam_endpoint);
+  }
   ScopedLog log;
   std::shared_ptr<internal::MinimalIamCredentialsStub> const stub =
-      CreateStorageIamStub(
-          pool.cq(),
-          Options{}
-              .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
-              .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
-              .set<internal::UniverseDomainOption>("test-only.invalid"));
+      CreateStorageIamStub(pool.cq(), options);
   ASSERT_THAT(stub, NotNull());
   EXPECT_THAT(log.ExtractLines(),
               Not(Contains(HasSubstr("grpc::GoogleDefaultCredentials()"))));
@@ -615,6 +662,15 @@ TEST_F(StorageStubFactory, IamStubIgnoresComputeEngineUseGoogleDefaultOption) {
   EXPECT_THAT(response, StatusIs(StatusCode::kCancelled));
   EXPECT_THAT(context.credentials(), NotNull());
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    StorageStubFactory, IamStubComputeEngineOptionTest,
+    ::testing::Values(
+        IamStubComputeEngineOptionTestCase{"WithoutIamEndpoint", std::nullopt},
+        IamStubComputeEngineOptionTestCase{"WithIamEndpoint",
+                                           "https://iam.test-only.invalid/v1"}),
+    [](::testing::TestParamInfo<IamStubComputeEngineOptionTestCase> const&
+           info) { return info.param.test_name; });
 
 using ::google::cloud::testing_util::DisableTracing;
 using ::google::cloud::testing_util::EnableTracing;
