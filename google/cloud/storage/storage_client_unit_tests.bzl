@@ -96,6 +96,7 @@ storage_client_unit_tests = [
     "internal/payload_object_read_source_test.cc",
     "internal/policy_document_request_test.cc",
     "internal/request_project_id_test.cc",
+    "internal/rest/metrics_rest_client_test.cc",
     "internal/rest/object_read_source_test.cc",
     "internal/rest/request_builder_test.cc",
     "internal/rest/stub_test.cc",
