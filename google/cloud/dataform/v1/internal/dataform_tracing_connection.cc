@@ -405,6 +405,37 @@ DataformTracingConnection::CreateWorkspace(
   return internal::EndSpan(*span, child_->CreateWorkspace(request));
 }
 
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformTracingConnection::CreateWorkspaceLongRunning(
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  auto span = internal::MakeSpan(
+      "dataform_v1::DataformConnection::CreateWorkspaceLongRunning");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateWorkspaceLongRunning(request));
+}
+
+StatusOr<google::longrunning::Operation>
+DataformTracingConnection::CreateWorkspaceLongRunning(
+    NoAwaitTag,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request) {
+  auto span = internal::MakeSpan(
+      "dataform_v1::DataformConnection::CreateWorkspaceLongRunning");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->CreateWorkspaceLongRunning(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformTracingConnection::CreateWorkspaceLongRunning(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "dataform_v1::DataformConnection::CreateWorkspaceLongRunning");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateWorkspaceLongRunning(operation));
+}
+
 Status DataformTracingConnection::DeleteWorkspace(
     google::cloud::dataform::v1::DeleteWorkspaceRequest const& request) {
   auto span =

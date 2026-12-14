@@ -197,6 +197,20 @@ MethodCommentSubstitution substitutions[] = {
     // process.
     {R"""(---)""", R"""(-)"""},
 
+    // From google/cloud/agentregistry/v1/agentregistry_service.proto
+    // Section divider comments attached to RPCs are transformed into <hruler/>
+    // elements which break our docs process.
+    {R"""( =========================================================================
+ # Skills Collection APIs
+
+)""",
+     ""},
+    {R"""( =========================================================================
+ # Skill Encryption Spec Service Methods
+
+)""",
+     ""},
+
     // Some google/cloud/support/v2/* protos have example bash commands with
     // continuation characters.
     {"\\\n", "\n"},

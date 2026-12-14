@@ -719,6 +719,306 @@ BackupDRConnection::ListBindingMatchingResources(
       StreamRange<google::cloud::backupdr::v1::BindingMatchingResource>>();
 }
 
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRConnection::CreateRestoreTemplate(
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::CreateRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRConnection::CreateRestoreTemplate(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRConnection::GetRestoreTemplate(
+    google::cloud::backupdr::v1::GetRestoreTemplateRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRConnection::ListRestoreTemplates(
+    google::cloud::backupdr::v1::
+        ListRestoreTemplatesRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::backupdr::v1::RestoreTemplate>>();
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRConnection::UpdateRestoreTemplate(
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::UpdateRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRConnection::UpdateRestoreTemplate(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRConnection::DeleteRestoreTemplate(
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::DeleteRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRConnection::DeleteRestoreTemplate(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+BackupDRConnection::RunRestoreTemplate(
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation> BackupDRConnection::RunRestoreTemplate(
+    NoAwaitTag, google::cloud::backupdr::v1::RunRestoreTemplateRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+BackupDRConnection::RunRestoreTemplate(google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRConnection::GetRestoreTemplateExecution(
+    google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRConnection::ListRestoreTemplateExecutions(
+    google::cloud::backupdr::v1::
+        ListRestoreTemplateExecutionsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::backupdr::v1::RestoreTemplateExecution>>();
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+BackupDRConnection::TriggerRestoreCleanup(
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::TriggerRestoreCleanup(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+BackupDRConnection::TriggerRestoreCleanup(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+BackupDRConnection::CreateRestoreVerificationPlan(
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::CreateRestoreVerificationPlan(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+BackupDRConnection::CreateRestoreVerificationPlan(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+BackupDRConnection::CreateRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const&) {
+  return google::cloud::make_ready_future<StatusOr<
+      google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::CreateRestoreVerificationPlanAssociation(
+    NoAwaitTag, google::cloud::backupdr::v1::
+                    CreateRestoreVerificationPlanAssociationRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+BackupDRConnection::CreateRestoreVerificationPlanAssociation(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<StatusOr<
+      google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRConnection::GetRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        GetRestoreVerificationPlanAssociationRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRConnection::ListRestoreVerificationPlanAssociations(
+    google::cloud::backupdr::v1::
+        ListRestoreVerificationPlanAssociationsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<StreamRange<
+      google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>();
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRConnection::DeleteRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::DeleteRestoreVerificationPlanAssociation(
+    NoAwaitTag, google::cloud::backupdr::v1::
+                    DeleteRestoreVerificationPlanAssociationRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRConnection::DeleteRestoreVerificationPlanAssociation(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+BackupDRConnection::TriggerRestoreVerification(
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&) {
+  return google::cloud::make_ready_future<StatusOr<
+      google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::TriggerRestoreVerification(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+BackupDRConnection::TriggerRestoreVerification(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<StatusOr<
+      google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRConnection::GetRestoreVerificationPlan(
+    google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRConnection::ListRestoreVerificationPlans(
+    google::cloud::backupdr::v1::
+        ListRestoreVerificationPlansRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlan>>();
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRConnection::DeleteRestoreVerificationPlan(
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRConnection::DeleteRestoreVerificationPlan(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRConnection::DeleteRestoreVerificationPlan(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::backupdr::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 StreamRange<google::cloud::location::Location>
 BackupDRConnection::ListLocations(
     google::cloud::location::

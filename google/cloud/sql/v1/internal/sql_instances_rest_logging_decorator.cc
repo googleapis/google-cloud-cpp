@@ -317,6 +317,30 @@ SqlInstancesServiceRestLogging::Restart(
 }
 
 StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestLogging::Start(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::SqlInstancesStartRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](rest_internal::RestContext& rest_context, Options const& options,
+             google::cloud::sql::v1::SqlInstancesStartRequest const& request) {
+        return child_->Start(rest_context, options, request);
+      },
+      rest_context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestLogging::Stop(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::SqlInstancesStopRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](rest_internal::RestContext& rest_context, Options const& options,
+             google::cloud::sql::v1::SqlInstancesStopRequest const& request) {
+        return child_->Stop(rest_context, options, request);
+      },
+      rest_context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
 SqlInstancesServiceRestLogging::RestoreBackup(
     rest_internal::RestContext& rest_context, Options const& options,
     google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const& request) {
@@ -536,6 +560,21 @@ SqlInstancesServiceRestLogging::GetLatestRecoveryTime(
       rest_context, options, request, __func__, tracing_options_);
 }
 
+StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+SqlInstancesServiceRestLogging::ExecuteSqlReadOnly(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          rest_internal::RestContext& rest_context, Options const& options,
+          google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+              request) {
+        return child_->ExecuteSqlReadOnly(rest_context, options, request);
+      },
+      rest_context, options, request, __func__, tracing_options_);
+}
+
 StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>
 SqlInstancesServiceRestLogging::ExecuteSql(
     rest_internal::RestContext& rest_context, Options const& options,
@@ -604,6 +643,21 @@ SqlInstancesServiceRestLogging::PointInTimeRestore(
           google::cloud::sql::v1::SqlInstancesPointInTimeRestoreRequest const&
               request) {
         return child_->PointInTimeRestore(rest_context, options, request);
+      },
+      rest_context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceRestLogging::ReconcileNetworking(
+    rest_internal::RestContext& rest_context, Options const& options,
+    google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          rest_internal::RestContext& rest_context, Options const& options,
+          google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
+              request) {
+        return child_->ReconcileNetworking(rest_context, options, request);
       },
       rest_context, options, request, __func__, tracing_options_);
 }

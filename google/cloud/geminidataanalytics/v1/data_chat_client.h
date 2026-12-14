@@ -112,8 +112,8 @@ class DataChatServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.geminidataanalytics.v1.ChatRequest]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L160}
-  /// [google.cloud.geminidataanalytics.v1.Message]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L312}
+  /// [google.cloud.geminidataanalytics.v1.ChatRequest]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L166}
+  /// [google.cloud.geminidataanalytics.v1.Message]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L318}
   ///
   // clang-format on
   StreamRange<google::cloud::geminidataanalytics::v1::Message> Chat(
@@ -474,7 +474,7 @@ class DataChatServiceClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.geminidataanalytics.v1.ListMessagesRequest]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L112}
-  /// [google.cloud.geminidataanalytics.v1.StorageMessage]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L151}
+  /// [google.cloud.geminidataanalytics.v1.StorageMessage]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L157}
   ///
   // clang-format on
   StreamRange<google::cloud::geminidataanalytics::v1::StorageMessage>
@@ -513,7 +513,7 @@ class DataChatServiceClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.geminidataanalytics.v1.ListMessagesRequest]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L112}
-  /// [google.cloud.geminidataanalytics.v1.StorageMessage]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L151}
+  /// [google.cloud.geminidataanalytics.v1.StorageMessage]: @googleapis_reference_link{google/cloud/geminidataanalytics/v1/data_chat_service.proto#L157}
   ///
   // clang-format on
   StreamRange<google::cloud::geminidataanalytics::v1::StorageMessage>

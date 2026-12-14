@@ -735,9 +735,15 @@ void ObjectDescriptorImpl::OnFinish(
       it->stream->stream != stream) {
     return;
   }
-  stream_manager_->RemoveStreamAndNotifyRanges(it, status);
+  std::unordered_map<std::int64_t, std::shared_ptr<ReadRange>> ranges =
+      stream_manager_->RemoveStreamAndExtractRanges(it);
   // Since a stream died, we might want to ensure a replacement is queued.
   AssurePendingStreamQueued(lk);
+  // Release mu_ before notifying ranges to avoid deadlocks on re-entry.
+  lk.unlock();
+  for (auto const& [id, range] : ranges) {
+    range->OnFinish(status);
+  }
 }
 
 void ObjectDescriptorImpl::Resume(

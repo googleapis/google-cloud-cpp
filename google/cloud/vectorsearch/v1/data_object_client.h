@@ -112,7 +112,7 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.CreateDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L108}
+  /// [google.cloud.vectorsearch.v1.CreateDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L110}
   /// [google.cloud.vectorsearch.v1.DataObject]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object.proto#L33}
   ///
   // clang-format on
@@ -144,7 +144,7 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.CreateDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L108}
+  /// [google.cloud.vectorsearch.v1.CreateDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L110}
   /// [google.cloud.vectorsearch.v1.DataObject]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object.proto#L33}
   ///
   // clang-format on
@@ -175,8 +175,8 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.BatchCreateDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L131}
-  /// [google.cloud.vectorsearch.v1.BatchCreateDataObjectsResponse]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L151}
+  /// [google.cloud.vectorsearch.v1.BatchCreateDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L133}
+  /// [google.cloud.vectorsearch.v1.BatchCreateDataObjectsResponse]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L153}
   ///
   // clang-format on
   StatusOr<google::cloud::vectorsearch::v1::BatchCreateDataObjectsResponse>
@@ -206,7 +206,7 @@ class DataObjectServiceClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.vectorsearch.v1.DataObject]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object.proto#L33}
-  /// [google.cloud.vectorsearch.v1.GetDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L159}
+  /// [google.cloud.vectorsearch.v1.GetDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L161}
   ///
   // clang-format on
   StatusOr<google::cloud::vectorsearch::v1::DataObject> GetDataObject(
@@ -236,7 +236,7 @@ class DataObjectServiceClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.vectorsearch.v1.DataObject]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object.proto#L33}
-  /// [google.cloud.vectorsearch.v1.GetDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L159}
+  /// [google.cloud.vectorsearch.v1.GetDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L161}
   ///
   // clang-format on
   StatusOr<google::cloud::vectorsearch::v1::DataObject> GetDataObject(
@@ -264,7 +264,7 @@ class DataObjectServiceClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.vectorsearch.v1.DataObject]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object.proto#L33}
-  /// [google.cloud.vectorsearch.v1.UpdateDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L173}
+  /// [google.cloud.vectorsearch.v1.UpdateDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L175}
   /// [google.protobuf.FieldMask]: @googleapis_reference_link{google/protobuf/field_mask.proto#L240}
   ///
   // clang-format on
@@ -296,7 +296,7 @@ class DataObjectServiceClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.vectorsearch.v1.DataObject]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object.proto#L33}
-  /// [google.cloud.vectorsearch.v1.UpdateDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L173}
+  /// [google.cloud.vectorsearch.v1.UpdateDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L175}
   ///
   // clang-format on
   StatusOr<google::cloud::vectorsearch::v1::DataObject> UpdateDataObject(
@@ -326,8 +326,8 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.BatchUpdateDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L185}
-  /// [google.cloud.vectorsearch.v1.BatchUpdateDataObjectsResponse]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L205}
+  /// [google.cloud.vectorsearch.v1.BatchUpdateDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L187}
+  /// [google.cloud.vectorsearch.v1.BatchUpdateDataObjectsResponse]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L207}
   ///
   // clang-format on
   StatusOr<google::cloud::vectorsearch::v1::BatchUpdateDataObjectsResponse>
@@ -361,8 +361,8 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.BatchUpdateDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L185}
-  /// [google.cloud.vectorsearch.v1.BatchUpdateDataObjectsResponse]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L205}
+  /// [google.cloud.vectorsearch.v1.BatchUpdateDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L187}
+  /// [google.cloud.vectorsearch.v1.BatchUpdateDataObjectsResponse]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L207}
   ///
   // clang-format on
   StatusOr<google::cloud::vectorsearch::v1::BatchUpdateDataObjectsResponse>
@@ -389,7 +389,7 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.DeleteDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L209}
+  /// [google.cloud.vectorsearch.v1.DeleteDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L211}
   ///
   // clang-format on
   Status DeleteDataObject(std::string const& name, Options opts = {});
@@ -415,7 +415,7 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.DeleteDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L209}
+  /// [google.cloud.vectorsearch.v1.DeleteDataObjectRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L211}
   ///
   // clang-format on
   Status DeleteDataObject(
@@ -441,7 +441,7 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.BatchDeleteDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L228}
+  /// [google.cloud.vectorsearch.v1.BatchDeleteDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L230}
   ///
   // clang-format on
   Status BatchDeleteDataObjects(
@@ -472,7 +472,7 @@ class DataObjectServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.vectorsearch.v1.BatchDeleteDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L228}
+  /// [google.cloud.vectorsearch.v1.BatchDeleteDataObjectsRequest]: @googleapis_reference_link{google/cloud/vectorsearch/v1/data_object_service.proto#L230}
   ///
   // clang-format on
   Status BatchDeleteDataObjects(
