@@ -1091,6 +1091,87 @@ TEST(GrpcImpersonateServiceAccountTest,
               IsOkAndHolds(Eq("custom.net")));
 }
 
+TEST(GrpcImpersonateServiceAccountTest,
+     RejectsInvalidExternalAccountUrlsUpFront) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  CompletionQueue cq;
+  std::string const sa_path =
+      "/v1/projects/-/serviceAccounts/"
+      "sa@test-project.iam.gserviceaccount.com:generateAccessToken";
+
+  auto expect_rejected = [&](std::shared_ptr<Credentials> base,
+                             std::string const& configured_ud,
+                             std::string const& expected_substr) {
+    Options const opts = Options{}.set<UniverseDomainOption>(configured_ud);
+    ImpersonateServiceAccountConfig const config =
+        MakeConfig(std::move(base), Options{});
+    EXPECT_THAT(
+        MakeImpersonateIamCredentialsOptions(config, opts),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(expected_substr)));
+
+    std::shared_ptr<GrpcImpersonateServiceAccount> auth =
+        GrpcImpersonateServiceAccount::Create(cq, config, opts);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(expected_substr)));
+  };
+
+  // Direct external account with non-default universe + GDU token_url.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["token_url"] = "https://sts.googleapis.com/v1/token";
+    expect_rejected(MakeExternalAccountCredentials(j.dump()), "my-ud.net",
+                    "token_url");
+  }
+  // Direct external account with mismatched service_account_impersonation_url.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.googleapis.com" + sa_path;
+    expect_rejected(MakeExternalAccountCredentials(j.dump()), "my-ud.net",
+                    "Universe domain mismatch");
+  }
+  // ADC external account with non-default universe + GDU token_url.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["token_url"] = "https://sts.googleapis.com/v1/token";
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    expect_rejected(MakeGoogleDefaultCredentials(), "my-ud.net", "token_url");
+  }
+  // ADC external account with malformed service_account_impersonation_url.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
+    j["service_account_impersonation_url"] =
+        "http://iamcredentials.googleapis.com" + sa_path;
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    expect_rejected(MakeGoogleDefaultCredentials(), "googleapis.com",
+                    "service_account_impersonation_url");
+  }
+  // Valid non-default universe external account with matching URLs succeeds.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.my-ud.net" + sa_path;
+    ImpersonateServiceAccountConfig const config =
+        MakeConfig(MakeExternalAccountCredentials(j.dump()), Options{});
+    StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
+        config, Options{}.set<UniverseDomainOption>("my-ud.net"));
+    ASSERT_THAT(iam_options, IsOk());
+    EXPECT_THAT(iam_options->get<EndpointOption>(),
+                Eq("iamcredentials.my-ud.net"));
+    EXPECT_THAT(iam_options->get<UniverseDomainOption>(), Eq("my-ud.net"));
+  }
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

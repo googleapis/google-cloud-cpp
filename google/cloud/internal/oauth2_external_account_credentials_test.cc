@@ -1908,6 +1908,26 @@ TEST(ExternalAccount, ParseAndGetTokenValidateImpersonationUrl) {
     EXPECT_THAT(parsed->impersonation_config->email,
                 Eq("sa@test-project.iam.gserviceaccount.com"));
   }
+
+  // Empty info_.universe_domain with impersonation_config fails closed even
+  // when no configured universe domain is set.
+  {
+    ExternalAccountInfo info{"test-audience",
+                             "test-subject-token-type",
+                             "https://sts.googleapis.com/v1/token",
+                             mock_source,
+                             ExternalAccountImpersonationConfig{
+                                 "https://iamcredentials.googleapis.com" + path,
+                                 "sa@proj", std::chrono::seconds(3600)},
+                             {},
+                             std::nullopt,
+                             std::monostate{}};
+    ExternalAccountCredentials credentials(
+        std::move(info), client_factory.AsStdFunction(), Options{});
+    EXPECT_THAT(
+        credentials.GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
 }
 
 TEST(ExternalAccount, ParseAndGetTokenValidateNonGduTokenUrl) {
@@ -2027,6 +2047,40 @@ TEST(ExternalAccount, ParseAndGetTokenValidateNonGduTokenUrl) {
                 StatusIs(StatusCode::kInvalidArgument, HasSubstr("token_url")));
   }
 
+  // Empty token_url fails closed even when info_.universe_domain is empty and
+  // no configured universe domain is set.
+  {
+    ExternalAccountInfo ea_info{"test-audience",
+                                "test-subject-token-type",
+                                "",
+                                mock_source,
+                                std::nullopt,
+                                {},
+                                std::nullopt,
+                                std::monostate{}};
+    ExternalAccountCredentials ea_creds(
+        std::move(ea_info), client_factory.AsStdFunction(), Options{});
+    EXPECT_THAT(ea_creds.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("token_url"), HasSubstr("empty"))));
+
+    ExternalAccountInfo eaau_info{
+        {},
+        {},
+        "",
+        {},
+        std::nullopt,
+        {},
+        std::nullopt,
+        std::monostate{},
+        ExternalAccountAuthorizedUserInfo{"id", "secret", "refresh"}};
+    ExternalAccountCredentials eaau_creds(
+        std::move(eaau_info), client_factory.AsStdFunction(), Options{});
+    EXPECT_THAT(eaau_creds.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("token_url"), HasSubstr("empty"))));
+  }
+
   // GDU token_url allowed in GDU, and custom-universe token_url allowed in
   // non-default universe.
   EXPECT_THAT(ParseExternalAccountConfiguration(
@@ -2126,6 +2180,14 @@ TEST(ExternalAccount,
            absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
                         "pool-1/providers/prov-1"),
            absl::StrCat("//IAM.MY-DOMAIN.NET/locations/global/workforcePools/",
+                        "pool-1/providers/prov-1"),
+           absl::StrCat(
+               "https://iam.my-domain.net/locations/global/workforcePools/",
+               "pool-1/providers/prov-1"),
+           absl::StrCat(
+               "HTTPS://IAM.MY-DOMAIN.NET/locations/global/workforcePools/",
+               "pool-1/providers/prov-1"),
+           absl::StrCat("iam.my-domain.net/locations/global/workforcePools/",
                         "pool-1/providers/prov-1"),
        }) {
     SCOPED_TRACE(audience);
@@ -2301,6 +2363,18 @@ TEST(ExternalAccount, ParseIdentityFederationAudienceRejectsInvalidCases) {
                    "pool-1/providers/prov-1"),
       absl::StrCat("//evil-iam.my-domain.net/projects/12345/locations/global/",
                    "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//evil.example.com/iam.my-domain.net/locations/global/",
+                   "workforcePools/pool-1/providers/prov-1"),
+      absl::StrCat("//evil.example.com/iam.my-domain.net/projects/12345/",
+                   "locations/global/workloadIdentityPools/pool-1/providers/",
+                   "prov-1"),
+      absl::StrCat(
+          "https://evil.example.com/?x=/iam.my-domain.net/locations/global/",
+          "workforcePools/pool-1/providers/prov-1"),
+      absl::StrCat("http://iam.my-domain.net/locations/global/workforcePools/",
+                   "pool-1/providers/prov-1"),
+      absl::StrCat("///iam.my-domain.net/locations/global/workforcePools/",
+                   "pool-1/providers/prov-1"),
       absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
                    "pool 1/providers/prov-1"),
       absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
@@ -2309,6 +2383,30 @@ TEST(ExternalAccount, ParseIdentityFederationAudienceRejectsInvalidCases) {
                    "workloadIdentityPools/pool-1/providers/prov-1"),
       absl::StrCat("//iam.my-domain.net/projects/12345/locations/global/",
                    "workloadIdentityPools/pool\n1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                   "./providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                   "../providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/projects/./locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/projects/../locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                   "pool?foo=bar/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                   "pool#frag/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                   "pool\\bad/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/locations/global/workforcePools/",
+                   "pool%2f../providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/projects/123?x=1/locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/projects/123#frag/locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/projects/123\\x/locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
+      absl::StrCat("//iam.my-domain.net/projects/123%2f/locations/global/",
+                   "workloadIdentityPools/pool-1/providers/prov-1"),
   };
   for (std::string const& audience : non_matching_audiences) {
     SCOPED_TRACE(audience);

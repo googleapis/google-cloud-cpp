@@ -28,7 +28,7 @@
 #include "google/cloud/internal/rest_client.h"
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/universe_domain_options.h"
-#include "absl/strings/ascii.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
 #include <nlohmann/json.hpp>
@@ -62,25 +62,28 @@ StatusOr<ExternalAccountTokenSource> MakeExternalAccountTokenSource(
       GCP_ERROR_INFO().WithContext(ec));
 }
 
-bool HasControlOrSpace(std::string_view s) {
-  return std::any_of(s.begin(), s.end(), [](char c) {
+bool IsValidIdentityFederationSegment(std::string_view segment) {
+  if (segment.empty() || segment == "." || segment == "..") return false;
+  return std::none_of(segment.begin(), segment.end(), [](char c) {
     auto const uc = static_cast<unsigned char>(c);
-    return uc <= 0x20 || uc == 0x7f;
+    return uc <= 0x20 || uc == 0x7f || c == '?' || c == '#' || c == '\\' ||
+           c == '%';
   });
 }
 
 std::optional<std::string_view> StripIamHostPrefix(std::string_view audience,
                                                    std::string_view host) {
-  std::string const lower_audience = absl::AsciiStrToLower(audience);
-  std::string const needle = absl::StrCat(absl::AsciiStrToLower(host), "/");
-  std::size_t pos = 0;
-  while ((pos = lower_audience.find(needle, pos)) != std::string::npos) {
-    if (pos == 0 || audience[pos - 1] == '/') {
-      return audience.substr(pos + needle.size());
-    }
-    ++pos;
+  constexpr std::string_view kHttpsPrefix = "https://";
+  constexpr std::string_view kSchemeRelativePrefix = "//";
+  if (absl::StartsWithIgnoreCase(audience, kHttpsPrefix)) {
+    audience.remove_prefix(kHttpsPrefix.size());
+  } else if (absl::StartsWith(audience, kSchemeRelativePrefix)) {
+    audience.remove_prefix(kSchemeRelativePrefix.size());
   }
-  return std::nullopt;
+  std::string const prefix = absl::StrCat(host, "/");
+  if (!absl::StartsWithIgnoreCase(audience, prefix)) return std::nullopt;
+  audience.remove_prefix(prefix.size());
+  return audience;
 }
 
 std::variant<std::monostate, WorkforceIdentityFederationInfo,
@@ -101,13 +104,13 @@ IdentityFederationFromAudience(std::string_view audience,
       if (proj_end != std::string_view::npos && proj_end > 0) {
         std::string_view const project_id = p.substr(0, proj_end);
         std::string_view tail = p.substr(proj_end);
-        if (!HasControlOrSpace(project_id) &&
+        if (IsValidIdentityFederationSegment(project_id) &&
             absl::ConsumePrefix(&tail,
                                 "/locations/global/workloadIdentityPools/")) {
           std::size_t const pool_end = tail.find('/');
           if (pool_end != std::string_view::npos && pool_end > 0) {
             std::string_view const pool_id = tail.substr(0, pool_end);
-            if (!HasControlOrSpace(pool_id)) {
+            if (IsValidIdentityFederationSegment(pool_id)) {
               return WorkloadIdentityFederationInfo{std::string(project_id),
                                                     std::string(pool_id)};
             }
@@ -122,7 +125,7 @@ IdentityFederationFromAudience(std::string_view audience,
       std::size_t const pool_end = p.find('/');
       if (pool_end != std::string_view::npos && pool_end > 0) {
         std::string_view const pool_id = p.substr(0, pool_end);
-        if (!HasControlOrSpace(pool_id)) {
+        if (IsValidIdentityFederationSegment(pool_id)) {
           return WorkforceIdentityFederationInfo{std::string(pool_id)};
         }
       }
@@ -157,12 +160,15 @@ ValidateExternalAccountImpersonationUrl(std::string_view url,
             .WithMetadata("service_account_impersonation_url", std::string(url))
             .WithContext(ec));
   }
-  if (!universe_domain.empty()) {
-    Status match = internal::CheckUniverseDomainMatch(
-        parsed->universe_domain, "service_account_impersonation_url host",
-        universe_domain, ud_desc);
-    if (!match.ok()) return match;
+  if (universe_domain.empty()) {
+    return InvalidArgumentError(
+        "universe_domain field in ExternalAccountCredentials cannot be empty",
+        GCP_ERROR_INFO().WithContext(ec));
   }
+  Status match = internal::CheckUniverseDomainMatch(
+      parsed->universe_domain, "service_account_impersonation_url host",
+      universe_domain, ud_desc);
+  if (!match.ok()) return match;
   return parsed;
 }
 
@@ -361,12 +367,12 @@ StatusOr<AccessToken> ExternalAccountCredentials::GetToken(
         **configured_ud, "configured universe_domain");
     if (!match.ok()) return match;
   }
-  if (!info_.universe_domain.empty()) {
-    Status token_url_status = internal::ValidateTokenUriForUniverseDomain(
-        info_.token_url, info_.universe_domain, "ExternalAccountCredentials",
-        "token_url", "");
-    if (!token_url_status.ok()) return token_url_status;
-  }
+  Status token_url_status = internal::ValidateTokenUriForUniverseDomain(
+      info_.token_url,
+      info_.universe_domain.empty() ? internal::GoogleDefaultUniverseDomain()
+                                    : info_.universe_domain,
+      "ExternalAccountCredentials", "token_url", "");
+  if (!token_url_status.ok()) return token_url_status;
   if (info_.impersonation_config.has_value()) {
     StatusOr<internal::ParsedIamImpersonationUrl> parsed =
         ValidateExternalAccountImpersonationUrl(
@@ -502,12 +508,8 @@ ExternalAccountCredentials::AllowedLocationsRequest() const {
 
 StatusOr<AccessToken> ExternalAccountCredentials::GetTokenImpersonation(
     std::string const& access_token, internal::ErrorContext const& ec) {
-  StatusOr<internal::ParsedIamImpersonationUrl> parsed =
-      ValidateExternalAccountImpersonationUrl(
-          info_.impersonation_config->url, info_.universe_domain,
-          "ExternalAccountCredentials",
-          "ExternalAccountCredentials universe_domain", ec);
-  if (!parsed) return std::move(parsed).status();
+  // `info_.impersonation_config->url` is immutable and already validated in
+  // `GetToken()` before exchanging the subject token.
   auto request = rest_internal::RestRequest(info_.impersonation_config->url);
   request.AddHeader("Authorization", absl::StrCat("Bearer ", access_token));
   request.AddHeader("Content-Type", "application/json");

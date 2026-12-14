@@ -550,6 +550,32 @@ StatusOr<std::string> ResolveAuthorizedUserAdcUniverseDomain(
   return ud;
 }
 
+StatusOr<std::string> ResolveExternalAccountJsonUniverseDomain(
+    std::string const& contents, std::string_view source,
+    Options const& cred_options, Options const& caller_options) {
+  nlohmann::json const json = nlohmann::json::parse(contents, nullptr, false);
+  if (json.is_discarded() || !json.is_object()) {
+    return InvalidArgumentError(
+        absl::StrCat("Cannot parse credentials from ", source,
+                     ", it does not contain a JSON object."),
+        GCP_ERROR_INFO());
+  }
+  StatusOr<std::string> cred_ud = ExtractUniverseDomainFromJson(json);
+  if (!cred_ud) return std::move(cred_ud).status();
+  StatusOr<std::optional<std::string>> configured_ud =
+      ResolveExplicitConfiguredUniverseDomain(cred_options, caller_options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    Status match =
+        CheckUniverseDomainMatch(*cred_ud, "credentials universe_domain",
+                                 **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
+  Status url_status = ValidateExternalAccountJsonUrls(json, *cred_ud, source);
+  if (!url_status.ok()) return url_status;
+  return cred_ud;
+}
+
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     google::cloud::CompletionQueue cq, Options const& options) {
   if (options.has<google::cloud::UnifiedCredentialsOption>()) {
