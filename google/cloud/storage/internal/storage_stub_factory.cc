@@ -87,10 +87,12 @@ std::string_view UrlAuthority(std::string_view endpoint) {
   return endpoint;
 }
 
-// Returns true if `target` is a `host` or a `host:port` whose host is
-// `googleapis.com` or a subdomain of it. Nothing else matches: not a gRPC URI
-// such as "dns:///host", where the text before the first ':' is the scheme,
-// and not a value with user info, a path, a query, or a fragment.
+// Returns true if `target` (up to the first `:`, which if present must be
+// followed only by ASCII digits) is `googleapis.com` or ends with
+// `.googleapis.com`, case-insensitively, ignoring a single trailing `.`.
+// Excludes gRPC URIs such as "dns:///host" (whose scheme precedes `:`) and
+// values with user info, a path, a query, or a fragment. Does not validate DNS
+// labels or reject an empty port after `:`.
 bool IsGoogleapisHost(std::string_view target) {
   if (target.find_first_of("@/?#") != std::string_view::npos) return false;
   std::string_view::size_type const colon = target.find(':');
