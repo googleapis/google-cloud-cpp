@@ -550,6 +550,137 @@ StatusOr<google::longrunning::Operation> HubServiceLogging::UpdateGroup(
       context, options, request, __func__, tracing_options_);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+HubServiceLogging::AsyncCreateGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::networkconnectivity::v1::
+                 CreateGatewayAdvertisedRouteRequest const& request) {
+        return child_->AsyncCreateGatewayAdvertisedRoute(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceLogging::CreateGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 CreateGatewayAdvertisedRouteRequest const& request) {
+        return child_->CreateGatewayAdvertisedRoute(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceLogging::GetGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 GetGatewayAdvertisedRouteRequest const& request) {
+        return child_->GetGatewayAdvertisedRoute(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<
+    google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesResponse>
+HubServiceLogging::ListGatewayAdvertisedRoutes(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::networkconnectivity::v1::
+        ListGatewayAdvertisedRoutesRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 ListGatewayAdvertisedRoutesRequest const& request) {
+        return child_->ListGatewayAdvertisedRoutes(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+HubServiceLogging::AsyncUpdateGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::networkconnectivity::v1::
+                 UpdateGatewayAdvertisedRouteRequest const& request) {
+        return child_->AsyncUpdateGatewayAdvertisedRoute(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceLogging::UpdateGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 UpdateGatewayAdvertisedRouteRequest const& request) {
+        return child_->UpdateGatewayAdvertisedRoute(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+HubServiceLogging::AsyncDeleteGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::networkconnectivity::v1::
+                 DeleteGatewayAdvertisedRouteRequest const& request) {
+        return child_->AsyncDeleteGatewayAdvertisedRoute(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceLogging::DeleteGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 DeleteGatewayAdvertisedRouteRequest const& request) {
+        return child_->DeleteGatewayAdvertisedRoute(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 HubServiceLogging::ListLocations(
     grpc::ClientContext& context, Options const& options,

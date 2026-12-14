@@ -372,7 +372,7 @@ std::string Client::SigningEmail(SigningAccount const& signing_account) const {
       options.get<UnifiedCredentialsOption>();
   if (!unified) return {};
   auto const credentials =
-      WrapRestCredentials(rest_internal::MapCredentials(*unified));
+      WrapRestCredentials(rest_internal::MapCredentials(*unified, options));
   return credentials.AccountEmail();
 }
 
@@ -385,7 +385,7 @@ StatusOr<Client::SignBlobResponseRaw> Client::SignBlobImpl(
       options.get<UnifiedCredentialsOption>();
   if (unified) {
     auto const credentials =
-        WrapRestCredentials(rest_internal::MapCredentials(*unified));
+        WrapRestCredentials(rest_internal::MapCredentials(*unified, options));
     StatusOr<std::vector<std::uint8_t>> signed_blob =
         credentials.SignBlob(signing_account, string_to_sign);
     if (signed_blob) {

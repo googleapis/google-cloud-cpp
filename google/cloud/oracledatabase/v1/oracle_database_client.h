@@ -117,7 +117,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
-  /// [google.cloud.oracledatabase.v1.ListCloudExadataInfrastructuresRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1037}
+  /// [google.cloud.oracledatabase.v1.ListCloudExadataInfrastructuresRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1352}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>
@@ -156,7 +156,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
-  /// [google.cloud.oracledatabase.v1.ListCloudExadataInfrastructuresRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1037}
+  /// [google.cloud.oracledatabase.v1.ListCloudExadataInfrastructuresRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1352}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>
@@ -186,7 +186,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
-  /// [google.cloud.oracledatabase.v1.GetCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1076}
+  /// [google.cloud.oracledatabase.v1.GetCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1391}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>
@@ -216,7 +216,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
-  /// [google.cloud.oracledatabase.v1.GetCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1076}
+  /// [google.cloud.oracledatabase.v1.GetCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1391}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>
@@ -257,7 +257,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
-  /// [google.cloud.oracledatabase.v1.CreateCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1089}
+  /// [google.cloud.oracledatabase.v1.CreateCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1404}
   ///
   // clang-format on
   future<
@@ -316,7 +316,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
-  /// [google.cloud.oracledatabase.v1.CreateCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1089}
+  /// [google.cloud.oracledatabase.v1.CreateCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1404}
   ///
   // clang-format on
   future<
@@ -359,6 +359,143 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the parameters of a single Exadata Infrastructure.
+  ///
+  /// @param cloud_exadata_infrastructure  Required. The resource being updated. Note only `labels` can be updated.
+  ///  The provided `labels` will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing `labels` and `update_mask` will not update the
+  ///  labels. To clear all labels, specify `labels` in the `update_mask` and omit
+  ///  or leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. Field mask is used to specify the fields to be overwritten in the
+  ///  Exadata resource by the update. The fields specified in the `update_mask`
+  ///  are relative to the resource, not the full request. A field will be
+  ///  overwritten if it is in the mask. If the user does not provide a mask then
+  ///  the service treats this as an implied field mask equivalent to all fields
+  ///  that are populated (have a non-empty value). To clear or unset a field, the
+  ///  field must be explicitly specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.CloudExadataInfrastructure] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
+  /// [google.cloud.oracledatabase.v1.UpdateCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1440}
+  ///
+  // clang-format on
+  future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+  UpdateCloudExadataInfrastructure(
+      google::cloud::oracledatabase::v1::CloudExadataInfrastructure const&
+          cloud_exadata_infrastructure,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateCloudExadataInfrastructure
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateCloudExadataInfrastructure(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::CloudExadataInfrastructure const&
+          cloud_exadata_infrastructure,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the parameters of a single Exadata Infrastructure.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateCloudExadataInfrastructureRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.CloudExadataInfrastructure] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
+  /// [google.cloud.oracledatabase.v1.UpdateCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1440}
+  ///
+  // clang-format on
+  future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+  UpdateCloudExadataInfrastructure(
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateCloudExadataInfrastructure
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateCloudExadataInfrastructure(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateCloudExadataInfrastructure
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+  UpdateCloudExadataInfrastructure(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single Exadata Infrastructure.
   ///
   /// @param name  Required. The name of the Cloud Exadata Infrastructure in the following
@@ -384,8 +521,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1125}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1475}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -435,8 +572,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1125}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1475}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -504,7 +641,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
-  /// [google.cloud.oracledatabase.v1.ConfigureExascaleCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L316}
+  /// [google.cloud.oracledatabase.v1.ConfigureExascaleCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L324}
   ///
   // clang-format on
   future<
@@ -560,7 +697,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudExadataInfrastructure]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L37}
-  /// [google.cloud.oracledatabase.v1.ConfigureExascaleCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L316}
+  /// [google.cloud.oracledatabase.v1.ConfigureExascaleCloudExadataInfrastructureRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadata_infra.proto#L324}
   ///
   // clang-format on
   future<
@@ -631,7 +768,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
-  /// [google.cloud.oracledatabase.v1.ListCloudVmClustersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1156}
+  /// [google.cloud.oracledatabase.v1.ListCloudVmClustersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1506}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::CloudVmCluster>
@@ -670,7 +807,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
-  /// [google.cloud.oracledatabase.v1.ListCloudVmClustersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1156}
+  /// [google.cloud.oracledatabase.v1.ListCloudVmClustersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1506}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::CloudVmCluster>
@@ -698,7 +835,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
-  /// [google.cloud.oracledatabase.v1.GetCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1192}
+  /// [google.cloud.oracledatabase.v1.GetCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1542}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster> GetCloudVmCluster(
@@ -728,7 +865,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
-  /// [google.cloud.oracledatabase.v1.GetCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1192}
+  /// [google.cloud.oracledatabase.v1.GetCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1542}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster> GetCloudVmCluster(
@@ -768,7 +905,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
-  /// [google.cloud.oracledatabase.v1.CreateCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1204}
+  /// [google.cloud.oracledatabase.v1.CreateCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1554}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
@@ -824,7 +961,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
-  /// [google.cloud.oracledatabase.v1.CreateCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1204}
+  /// [google.cloud.oracledatabase.v1.CreateCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1554}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
@@ -865,6 +1002,136 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the parameters of a single Vm Cluster.
+  ///
+  /// @param cloud_vm_cluster  Required. The resource being updated. Note only `labels` can be updated.
+  ///  The provided `labels` will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing `labels` and `update_mask` will not update the
+  ///  labels. To clear all labels, specify `labels` in the `update_mask` and omit
+  ///  or leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. A mask specifying which fields in the VM Cluster should be
+  ///  updated. A field specified in the mask is overwritten. If a mask isn't
+  ///  provided, the service treats this as an implied field mask equivalent to
+  ///  all fields that are populated (have a non-empty value). To clear or unset
+  ///  a field, the field must be explicitly specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.CloudVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
+  /// [google.cloud.oracledatabase.v1.UpdateCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1588}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  UpdateCloudVmCluster(
+      google::cloud::oracledatabase::v1::CloudVmCluster const& cloud_vm_cluster,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateCloudVmCluster
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateCloudVmCluster(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::CloudVmCluster const& cloud_vm_cluster,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the parameters of a single Vm Cluster.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateCloudVmClusterRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.CloudVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
+  /// [google.cloud.oracledatabase.v1.UpdateCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1588}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  UpdateCloudVmCluster(
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateCloudVmCluster
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateCloudVmCluster(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateCloudVmCluster
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  UpdateCloudVmCluster(google::longrunning::Operation const& operation,
+                       Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single VM Cluster.
   ///
   /// @param name  Required. The name of the Cloud VM Cluster in the following format:
@@ -889,8 +1156,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1238}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1620}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -940,8 +1207,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1238}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteCloudVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1620}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -982,6 +1249,486 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Enables the Workload Identity Connector for a Cloud VM Cluster.
+  ///
+  /// @param name  Required. The name of the Cloud VM Cluster in the following format:
+  ///  projects/{project}/locations/{location}/cloudVmClusters/{cloud_vm_cluster}
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.CloudVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
+  /// [google.cloud.oracledatabase.v1.EnableCloudVmClusterIdentityConnectorRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2432}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  EnableCloudVmClusterIdentityConnector(std::string const& name,
+                                        Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief EnableCloudVmClusterIdentityConnector
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation>
+  EnableCloudVmClusterIdentityConnector(NoAwaitTag, std::string const& name,
+                                        Options opts = {});
+
+  // clang-format off
+  ///
+  /// Enables the Workload Identity Connector for a Cloud VM Cluster.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.EnableCloudVmClusterIdentityConnectorRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.CloudVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
+  /// [google.cloud.oracledatabase.v1.EnableCloudVmClusterIdentityConnectorRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2432}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  EnableCloudVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief EnableCloudVmClusterIdentityConnector
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation>
+  EnableCloudVmClusterIdentityConnector(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief EnableCloudVmClusterIdentityConnector
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  EnableCloudVmClusterIdentityConnector(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Disables the Workload Identity Connector for a Cloud VM Cluster.
+  ///
+  /// @param name  Required. The name of the Cloud VM Cluster in the following format:
+  ///  projects/{project}/locations/{location}/cloudVmClusters/{cloud_vm_cluster}
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.CloudVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
+  /// [google.cloud.oracledatabase.v1.DisableCloudVmClusterIdentityConnectorRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2456}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  DisableCloudVmClusterIdentityConnector(std::string const& name,
+                                         Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DisableCloudVmClusterIdentityConnector
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation>
+  DisableCloudVmClusterIdentityConnector(NoAwaitTag, std::string const& name,
+                                         Options opts = {});
+
+  // clang-format off
+  ///
+  /// Disables the Workload Identity Connector for a Cloud VM Cluster.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.DisableCloudVmClusterIdentityConnectorRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.CloudVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CloudVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/vm_cluster.proto#L35}
+  /// [google.cloud.oracledatabase.v1.DisableCloudVmClusterIdentityConnectorRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2456}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  DisableCloudVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DisableCloudVmClusterIdentityConnector
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation>
+  DisableCloudVmClusterIdentityConnector(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DisableCloudVmClusterIdentityConnector
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  DisableCloudVmClusterIdentityConnector(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Enables the Workload Identity Connector for an Exadb VM Cluster.
+  ///
+  /// @param name  Required. The name of the Exadb VM Cluster in the following format:
+  ///  projects/{project}/locations/{location}/exadbVmClusters/{exadb_vm_cluster}
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.ExadbVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.EnableExadbVmClusterIdentityConnectorRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2444}
+  /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  EnableExadbVmClusterIdentityConnector(std::string const& name,
+                                        Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief EnableExadbVmClusterIdentityConnector
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation>
+  EnableExadbVmClusterIdentityConnector(NoAwaitTag, std::string const& name,
+                                        Options opts = {});
+
+  // clang-format off
+  ///
+  /// Enables the Workload Identity Connector for an Exadb VM Cluster.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.EnableExadbVmClusterIdentityConnectorRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.ExadbVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.EnableExadbVmClusterIdentityConnectorRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2444}
+  /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  EnableExadbVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief EnableExadbVmClusterIdentityConnector
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation>
+  EnableExadbVmClusterIdentityConnector(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief EnableExadbVmClusterIdentityConnector
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  EnableExadbVmClusterIdentityConnector(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Disables the Workload Identity Connector for an Exadb VM Cluster.
+  ///
+  /// @param name  Required. The name of the Exadb VM Cluster in the following format:
+  ///  projects/{project}/locations/{location}/exadbVmClusters/{exadb_vm_cluster}
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.ExadbVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DisableExadbVmClusterIdentityConnectorRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2468}
+  /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  DisableExadbVmClusterIdentityConnector(std::string const& name,
+                                         Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DisableExadbVmClusterIdentityConnector
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation>
+  DisableExadbVmClusterIdentityConnector(NoAwaitTag, std::string const& name,
+                                         Options opts = {});
+
+  // clang-format off
+  ///
+  /// Disables the Workload Identity Connector for an Exadb VM Cluster.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.DisableExadbVmClusterIdentityConnectorRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.ExadbVmCluster] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DisableExadbVmClusterIdentityConnectorRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2468}
+  /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  DisableExadbVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DisableExadbVmClusterIdentityConnector
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation>
+  DisableExadbVmClusterIdentityConnector(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DisableExadbVmClusterIdentityConnector
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  DisableExadbVmClusterIdentityConnector(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
   /// Lists the entitlements in a given project.
   ///
   /// @param parent  Required. The parent value for the entitlement in the following format:
@@ -1009,7 +1756,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.Entitlement]: @googleapis_reference_link{google/cloud/oracledatabase/v1/entitlement.proto#L31}
-  /// [google.cloud.oracledatabase.v1.ListEntitlementsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1268}
+  /// [google.cloud.oracledatabase.v1.ListEntitlementsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1650}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::Entitlement> ListEntitlements(
@@ -1048,11 +1795,87 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.Entitlement]: @googleapis_reference_link{google/cloud/oracledatabase/v1/entitlement.proto#L31}
-  /// [google.cloud.oracledatabase.v1.ListEntitlementsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1268}
+  /// [google.cloud.oracledatabase.v1.ListEntitlementsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1650}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::Entitlement> ListEntitlements(
       google::cloud::oracledatabase::v1::ListEntitlementsRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists Flex Components in a given project and location.
+  ///
+  /// @param parent  Required. Parent value for ListFlexComponentsRequest
+  ///  Format: projects/{project}/locations/{location}
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.oracledatabase.v1.FlexComponent], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.FlexComponent]: @googleapis_reference_link{google/cloud/oracledatabase/v1/flex_component.proto#L32}
+  /// [google.cloud.oracledatabase.v1.ListFlexComponentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/flex_component.proto#L109}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::oracledatabase::v1::FlexComponent>
+  ListFlexComponents(std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists Flex Components in a given project and location.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.ListFlexComponentsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.oracledatabase.v1.FlexComponent], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.FlexComponent]: @googleapis_reference_link{google/cloud/oracledatabase/v1/flex_component.proto#L32}
+  /// [google.cloud.oracledatabase.v1.ListFlexComponentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/flex_component.proto#L109}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::oracledatabase::v1::FlexComponent>
+  ListFlexComponents(
+      google::cloud::oracledatabase::v1::ListFlexComponentsRequest request,
       Options opts = {});
 
   // clang-format off
@@ -1084,7 +1907,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.DbServer]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_server.proto#L32}
-  /// [google.cloud.oracledatabase.v1.ListDbServersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1297}
+  /// [google.cloud.oracledatabase.v1.ListDbServersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1679}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::DbServer> ListDbServers(
@@ -1123,7 +1946,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.DbServer]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_server.proto#L32}
-  /// [google.cloud.oracledatabase.v1.ListDbServersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1297}
+  /// [google.cloud.oracledatabase.v1.ListDbServersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1679}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::DbServer> ListDbServers(
@@ -1159,7 +1982,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.DbNode]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_node.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListDbNodesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1326}
+  /// [google.cloud.oracledatabase.v1.ListDbNodesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1708}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::DbNode> ListDbNodes(
@@ -1198,7 +2021,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.DbNode]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_node.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListDbNodesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1326}
+  /// [google.cloud.oracledatabase.v1.ListDbNodesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1708}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::DbNode> ListDbNodes(
@@ -1235,7 +2058,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.GiVersion]: @googleapis_reference_link{google/cloud/oracledatabase/v1/gi_version.proto#L32}
-  /// [google.cloud.oracledatabase.v1.ListGiVersionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1356}
+  /// [google.cloud.oracledatabase.v1.ListGiVersionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1738}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::GiVersion> ListGiVersions(
@@ -1275,7 +2098,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.GiVersion]: @googleapis_reference_link{google/cloud/oracledatabase/v1/gi_version.proto#L32}
-  /// [google.cloud.oracledatabase.v1.ListGiVersionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1356}
+  /// [google.cloud.oracledatabase.v1.ListGiVersionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1738}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::GiVersion> ListGiVersions(
@@ -1389,7 +2212,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.DbSystemShape]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system_shape.proto#L32}
-  /// [google.cloud.oracledatabase.v1.ListDbSystemShapesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1391}
+  /// [google.cloud.oracledatabase.v1.ListDbSystemShapesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1773}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::DbSystemShape>
@@ -1428,7 +2251,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.DbSystemShape]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system_shape.proto#L32}
-  /// [google.cloud.oracledatabase.v1.ListDbSystemShapesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1391}
+  /// [google.cloud.oracledatabase.v1.ListDbSystemShapesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1773}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::DbSystemShape>
@@ -1464,8 +2287,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabasesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1461}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabasesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1843}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::AutonomousDatabase>
@@ -1503,8 +2326,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabasesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1461}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabasesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1843}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::AutonomousDatabase>
@@ -1531,8 +2354,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.GetAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1500}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.GetAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1882}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>
@@ -1561,8 +2384,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.GetAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1500}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.GetAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1882}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>
@@ -1602,8 +2425,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.CreateAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1512}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.CreateAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1894}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -1660,8 +2483,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.CreateAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1512}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.CreateAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1894}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -1704,12 +2527,18 @@ class OracleDatabaseClient {
   ///
   /// Updates the parameters of a single Autonomous Database.
   ///
-  /// @param autonomous_database  Required. The resource being updated
+  /// @param autonomous_database  Required. The Autonomous Database resource being updated.
+  ///  For `labels`, the provided map completely replaces existing labels; any
+  ///  existing keys not included will be deleted. To clear all labels, specify
+  ///  `labels` in the `update_mask` and omit or leave the `labels` field empty in
+  ///  the update request.
   /// @param update_mask  Optional. Field mask is used to specify the fields to be overwritten in the
-  ///  Exadata resource by the update. The fields specified in the update_mask are
-  ///  relative to the resource, not the full request. A field will be overwritten
-  ///  if it is in the mask. If the user does not provide a mask then all fields
-  ///  will be overwritten.
+  ///  Exadata resource by the update. The fields specified in the `update_mask`
+  ///  are relative to the resource, not the full request. A field will be
+  ///  overwritten if it is in the mask. If the user does not provide a mask then
+  ///  the service treats this as an implied field mask equivalent to
+  ///  all fields that are populated (have a non-empty value). To clear or unset
+  ///  a field, the field must be explicitly specified in the `update_mask`.
   /// @param opts Optional. Override the class-level options, such as retry and
   ///     backoff policies.
   /// @return A [`future`] that becomes satisfied when the LRO
@@ -1730,8 +2559,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.UpdateAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1547}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.UpdateAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1929}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -1787,8 +2616,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.UpdateAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1547}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.UpdateAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1929}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -1853,8 +2682,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1575}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1963}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -1904,8 +2733,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1575}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1963}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -1971,8 +2800,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.RestoreAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1600}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.RestoreAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1988}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2025,8 +2854,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.RestoreAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1600}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.RestoreAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1988}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2090,8 +2919,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GenerateAutonomousDatabaseWalletRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1733}
-  /// [google.cloud.oracledatabase.v1.GenerateAutonomousDatabaseWalletResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1757}
+  /// [google.cloud.oracledatabase.v1.GenerateAutonomousDatabaseWalletRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2121}
+  /// [google.cloud.oracledatabase.v1.GenerateAutonomousDatabaseWalletResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2145}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::
@@ -2124,8 +2953,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GenerateAutonomousDatabaseWalletRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1733}
-  /// [google.cloud.oracledatabase.v1.GenerateAutonomousDatabaseWalletResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1757}
+  /// [google.cloud.oracledatabase.v1.GenerateAutonomousDatabaseWalletRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2121}
+  /// [google.cloud.oracledatabase.v1.GenerateAutonomousDatabaseWalletResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2145}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::
@@ -2165,7 +2994,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.AutonomousDbVersion]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_db_version.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListAutonomousDbVersionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1763}
+  /// [google.cloud.oracledatabase.v1.ListAutonomousDbVersionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2151}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::AutonomousDbVersion>
@@ -2205,7 +3034,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.AutonomousDbVersion]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_db_version.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListAutonomousDbVersionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1763}
+  /// [google.cloud.oracledatabase.v1.ListAutonomousDbVersionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2151}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::AutonomousDbVersion>
@@ -2243,7 +3072,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.AutonomousDatabaseCharacterSet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database_character_set.proto#L32}
-  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabaseCharacterSetsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1792}
+  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabaseCharacterSetsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2180}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::AutonomousDatabaseCharacterSet>
@@ -2283,7 +3112,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.AutonomousDatabaseCharacterSet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database_character_set.proto#L32}
-  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabaseCharacterSetsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1792}
+  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabaseCharacterSetsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2180}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::AutonomousDatabaseCharacterSet>
@@ -2321,7 +3150,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.AutonomousDatabaseBackup]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_db_backup.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabaseBackupsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1828}
+  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabaseBackupsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2216}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::AutonomousDatabaseBackup>
@@ -2360,7 +3189,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.AutonomousDatabaseBackup]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_db_backup.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabaseBackupsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1828}
+  /// [google.cloud.oracledatabase.v1.ListAutonomousDatabaseBackupsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2216}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::AutonomousDatabaseBackup>
@@ -2395,8 +3224,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.StopAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1616}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.StopAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2004}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2446,8 +3275,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.StopAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1616}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.StopAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2004}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2512,8 +3341,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.StartAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1628}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.StartAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2016}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2563,8 +3392,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.StartAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1628}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.StartAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2016}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2629,8 +3458,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.RestartAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1640}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.RestartAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2028}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2680,8 +3509,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.RestartAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1640}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.RestartAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2028}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2749,8 +3578,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.SwitchoverAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1652}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.SwitchoverAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2040}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2804,8 +3633,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.SwitchoverAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1652}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.SwitchoverAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2040}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2873,8 +3702,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.FailoverAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1673}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.FailoverAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2061}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2928,8 +3757,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.FailoverAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1673}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.FailoverAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2061}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -2998,8 +3827,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.RefreshAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1714}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.RefreshAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2102}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -3054,8 +3883,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L162}
-  /// [google.cloud.oracledatabase.v1.RefreshAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1714}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabase]: @googleapis_reference_link{google/cloud/oracledatabase/v1/autonomous_database.proto#L165}
+  /// [google.cloud.oracledatabase.v1.RefreshAutonomousDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2102}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::AutonomousDatabase>>
@@ -3114,8 +3943,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabaseRefreshableClones]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1707}
-  /// [google.cloud.oracledatabase.v1.GetAutonomousDatabaseRefreshableClonesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1694}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabaseRefreshableClones]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2095}
+  /// [google.cloud.oracledatabase.v1.GetAutonomousDatabaseRefreshableClonesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2082}
   ///
   // clang-format on
   StatusOr<
@@ -3146,8 +3975,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.AutonomousDatabaseRefreshableClones]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1707}
-  /// [google.cloud.oracledatabase.v1.GetAutonomousDatabaseRefreshableClonesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1694}
+  /// [google.cloud.oracledatabase.v1.AutonomousDatabaseRefreshableClones]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2095}
+  /// [google.cloud.oracledatabase.v1.GetAutonomousDatabaseRefreshableClonesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2082}
   ///
   // clang-format on
   StatusOr<
@@ -3185,8 +4014,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ListOdbNetworksRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L150}
-  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L33}
+  /// [google.cloud.oracledatabase.v1.ListOdbNetworksRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L203}
+  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L34}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::OdbNetwork> ListOdbNetworks(
@@ -3224,8 +4053,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ListOdbNetworksRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L150}
-  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L33}
+  /// [google.cloud.oracledatabase.v1.ListOdbNetworksRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L203}
+  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L34}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::OdbNetwork> ListOdbNetworks(
@@ -3251,8 +4080,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L189}
-  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L242}
+  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::OdbNetwork> GetOdbNetwork(
@@ -3281,8 +4110,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L189}
-  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L242}
+  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::OdbNetwork> GetOdbNetwork(
@@ -3320,8 +4149,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L91}
-  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L111}
+  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L34}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
@@ -3376,8 +4205,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L91}
-  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L111}
+  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L34}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
@@ -3416,6 +4245,137 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the `labels` and `service_connectivity_config` of a single
+  /// OdbNetwork.
+  ///
+  /// @param odb_network  Required. The resource being updated. Note only `labels` and
+  ///  `service_connectivity_config` can be updated.
+  ///  The provided labels will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing labels and update_mask will not update the labels.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. A mask specifying which fields in the OdbNetwork should be
+  ///  updated. A field specified in the mask is updated. If a mask isn't
+  ///  provided, the service treats this as an implied field mask equivalent to
+  ///  all fields that are populated (have a non-empty value). To clear or unset a
+  ///  field, the field must be explicitly specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.OdbNetwork] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L170}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+  UpdateOdbNetwork(
+      google::cloud::oracledatabase::v1::OdbNetwork const& odb_network,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbNetwork
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateOdbNetwork(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::OdbNetwork const& odb_network,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the `labels` and `service_connectivity_config` of a single
+  /// OdbNetwork.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateOdbNetworkRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.OdbNetwork] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.OdbNetwork]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L170}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+  UpdateOdbNetwork(
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbNetwork
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateOdbNetwork(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbNetwork
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+  UpdateOdbNetwork(google::longrunning::Operation const& operation,
+                   Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single ODB Network.
   ///
   /// @param name  Required. The name of the resource in the following format:
@@ -3440,8 +4400,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L125}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L145}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -3491,8 +4451,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L125}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteOdbNetworkRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_network.proto#L145}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -3557,8 +4517,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ListOdbSubnetsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L152}
-  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L33}
+  /// [google.cloud.oracledatabase.v1.ListOdbSubnetsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L191}
+  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L34}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::OdbSubnet> ListOdbSubnets(
@@ -3596,8 +4556,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ListOdbSubnetsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L152}
-  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L33}
+  /// [google.cloud.oracledatabase.v1.ListOdbSubnetsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L191}
+  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L34}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::OdbSubnet> ListOdbSubnets(
@@ -3623,8 +4583,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L191}
-  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L230}
+  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::OdbSubnet> GetOdbSubnet(
@@ -3653,8 +4613,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L191}
-  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L230}
+  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::OdbSubnet> GetOdbSubnet(
@@ -3692,8 +4652,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L93}
-  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L100}
+  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L34}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
@@ -3748,8 +4708,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L93}
-  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L100}
+  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L34}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
@@ -3788,6 +4748,134 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the `labels` of a single ODB Subnet.
+  ///
+  /// @param odb_subnet  Required. The resource being updated. Note only labels can be updated.
+  ///  The provided labels will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing labels and update_mask will not update the labels.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. A mask specifying which fields in the OdbSubnet should be
+  ///  updated. A field specified in the mask is updated. If a mask isn't
+  ///  provided, the service treats this as an implied field mask equivalent to
+  ///  all fields that are populated (have a non-empty value). To clear or unset a
+  ///  field, the field must be explicitly specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.OdbSubnet] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L134}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+  UpdateOdbSubnet(
+      google::cloud::oracledatabase::v1::OdbSubnet const& odb_subnet,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbSubnet
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateOdbSubnet(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::OdbSubnet const& odb_subnet,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the `labels` of a single ODB Subnet.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateOdbSubnetRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.OdbSubnet] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.OdbSubnet]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L134}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+  UpdateOdbSubnet(
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbSubnet
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateOdbSubnet(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbSubnet
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+  UpdateOdbSubnet(google::longrunning::Operation const& operation,
+                  Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single ODB Subnet.
   ///
   /// @param name  Required. The name of the resource in the following format:
@@ -3812,8 +4900,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L127}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L166}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -3863,8 +4951,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L127}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteOdbSubnetRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_subnet.proto#L166}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -3929,8 +5017,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ListOdbDnsZonesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L144}
-  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L33}
+  /// [google.cloud.oracledatabase.v1.ListOdbDnsZonesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L145}
+  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L34}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::OdbDnsZone> ListOdbDnsZones(
@@ -3968,8 +5056,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ListOdbDnsZonesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L144}
-  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L33}
+  /// [google.cloud.oracledatabase.v1.ListOdbDnsZonesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L145}
+  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L34}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::OdbDnsZone> ListOdbDnsZones(
@@ -3995,8 +5083,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L183}
-  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L184}
+  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone> GetOdbDnsZone(
@@ -4025,8 +5113,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L183}
-  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L184}
+  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone> GetOdbDnsZone(
@@ -4064,8 +5152,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L85}
-  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L86}
+  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L34}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
@@ -4120,8 +5208,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L85}
-  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L86}
+  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L34}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
@@ -4160,6 +5248,134 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the `labels` of a single ODB DNS Zone.
+  ///
+  /// @param odb_dns_zone  Required. The resource being updated. Note only labels can be updated.
+  ///  The provided labels will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing labels and update_mask will not update the labels.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. A mask specifying which fields in the OdbDnsZone should be
+  ///  updated. A field specified in the mask is updated. If a mask isn't
+  ///  provided, the service treats this as an implied field mask equivalent to
+  ///  all fields that are populated (have a non-empty value). To clear or unset a
+  ///  field, the field must be explicitly specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.OdbDnsZone] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L196}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+  UpdateOdbDnsZone(
+      google::cloud::oracledatabase::v1::OdbDnsZone const& odb_dns_zone,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbDnsZone
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateOdbDnsZone(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::OdbDnsZone const& odb_dns_zone,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the `labels` of a single ODB DNS Zone.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateOdbDnsZoneRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.OdbDnsZone] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.OdbDnsZone]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L196}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+  UpdateOdbDnsZone(
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbDnsZone
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateOdbDnsZone(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateOdbDnsZone
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+  UpdateOdbDnsZone(google::longrunning::Operation const& operation,
+                   Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single ODB DNS Zone.
   ///
   /// @param name  Required. The name of the resource in the following format:
@@ -4184,8 +5400,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L119}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L120}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -4235,8 +5451,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L119}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteOdbDnsZoneRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/odb_dns_zone.proto#L120}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -4303,7 +5519,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
-  /// [google.cloud.oracledatabase.v1.ListExadbVmClustersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1942}
+  /// [google.cloud.oracledatabase.v1.ListExadbVmClustersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2330}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::ExadbVmCluster>
@@ -4343,7 +5559,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
-  /// [google.cloud.oracledatabase.v1.ListExadbVmClustersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1942}
+  /// [google.cloud.oracledatabase.v1.ListExadbVmClustersRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2330}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::ExadbVmCluster>
@@ -4371,7 +5587,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
-  /// [google.cloud.oracledatabase.v1.GetExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1930}
+  /// [google.cloud.oracledatabase.v1.GetExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2318}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster> GetExadbVmCluster(
@@ -4401,7 +5617,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
-  /// [google.cloud.oracledatabase.v1.GetExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1930}
+  /// [google.cloud.oracledatabase.v1.GetExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2318}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster> GetExadbVmCluster(
@@ -4440,7 +5656,7 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1866}
+  /// [google.cloud.oracledatabase.v1.CreateExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2254}
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
   ///
   // clang-format on
@@ -4496,7 +5712,7 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1866}
+  /// [google.cloud.oracledatabase.v1.CreateExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2254}
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
   ///
   // clang-format on
@@ -4562,8 +5778,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1905}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2293}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -4613,8 +5829,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1905}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2293}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -4658,10 +5874,17 @@ class OracleDatabaseClient {
   /// Updates a single Exadb (Exascale) VM Cluster. To add virtual machines to
   /// existing exadb vm cluster, only pass the node count.
   ///
-  /// @param exadb_vm_cluster  Required. The resource being updated.
+  /// @param exadb_vm_cluster  Required. The ExadbVmCluster resource being updated.
+  ///  Mutable fields that can be updated include `labels` and
+  ///  `properties.node_count`. For `labels`, the provided map completely
+  ///  replaces existing labels; any existing keys not included will be deleted.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request.
   /// @param update_mask  Optional. A mask specifying which fields in th VM Cluster should be
   ///  updated. A field specified in the mask is overwritten. If a mask isn't
-  ///  provided then all the fields in the VM Cluster are overwritten.
+  ///  provided then the service treats this as an implied field mask equivalent
+  ///  to all fields that are populated (have a non-empty value). To clear or
+  ///  unset a field, the field must be explicitly specified in the `update_mask`.
   /// @param opts Optional. Override the class-level options, such as retry and
   ///     backoff policies.
   /// @return A [`future`] that becomes satisfied when the LRO
@@ -4683,7 +5906,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
-  /// [google.cloud.oracledatabase.v1.UpdateExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1983}
+  /// [google.cloud.oracledatabase.v1.UpdateExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2371}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
@@ -4739,7 +5962,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
-  /// [google.cloud.oracledatabase.v1.UpdateExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1983}
+  /// [google.cloud.oracledatabase.v1.UpdateExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2371}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
@@ -4807,7 +6030,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
-  /// [google.cloud.oracledatabase.v1.RemoveVirtualMachineExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2008}
+  /// [google.cloud.oracledatabase.v1.RemoveVirtualMachineExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2403}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
@@ -4861,7 +6084,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.ExadbVmCluster]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exadb_vm_cluster.proto#L36}
-  /// [google.cloud.oracledatabase.v1.RemoveVirtualMachineExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2008}
+  /// [google.cloud.oracledatabase.v1.RemoveVirtualMachineExadbVmClusterRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L2403}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
@@ -4929,8 +6152,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L35}
-  /// [google.cloud.oracledatabase.v1.ListExascaleDbStorageVaultsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L194}
+  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L36}
+  /// [google.cloud.oracledatabase.v1.ListExascaleDbStorageVaultsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L237}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>
@@ -4969,8 +6192,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L35}
-  /// [google.cloud.oracledatabase.v1.ListExascaleDbStorageVaultsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L194}
+  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L36}
+  /// [google.cloud.oracledatabase.v1.ListExascaleDbStorageVaultsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L237}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>
@@ -4998,8 +6221,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L35}
-  /// [google.cloud.oracledatabase.v1.GetExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L182}
+  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L36}
+  /// [google.cloud.oracledatabase.v1.GetExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L225}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>
@@ -5028,8 +6251,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L35}
-  /// [google.cloud.oracledatabase.v1.GetExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L182}
+  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L36}
+  /// [google.cloud.oracledatabase.v1.GetExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L225}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>
@@ -5069,8 +6292,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L238}
-  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L35}
+  /// [google.cloud.oracledatabase.v1.CreateExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L281}
+  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L36}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
@@ -5127,8 +6350,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L238}
-  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L35}
+  /// [google.cloud.oracledatabase.v1.CreateExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L281}
+  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L36}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
@@ -5169,6 +6392,138 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the `labels` of a single ExascaleDbStorageVault.
+  ///
+  /// @param exascale_db_storage_vault  Required. The resource being updated. Note only labels can be updated.
+  ///  The provided labels will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing labels and update_mask will not update the labels.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. A mask specifying which fields in the ExascaleDbStorageVault
+  ///  should be updated. A field specified in the mask is updated. If a mask
+  ///  isn't provided, the service treats this as an implied field mask equivalent
+  ///  to all fields that are populated (have a non-empty value). To clear or
+  ///  unset a field, the field must be explicitly specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.ExascaleDbStorageVault] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L36}
+  /// [google.cloud.oracledatabase.v1.UpdateExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L192}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+  UpdateExascaleDbStorageVault(
+      google::cloud::oracledatabase::v1::ExascaleDbStorageVault const&
+          exascale_db_storage_vault,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateExascaleDbStorageVault
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateExascaleDbStorageVault(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::ExascaleDbStorageVault const&
+          exascale_db_storage_vault,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the `labels` of a single ExascaleDbStorageVault.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateExascaleDbStorageVaultRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.ExascaleDbStorageVault] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.ExascaleDbStorageVault]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L36}
+  /// [google.cloud.oracledatabase.v1.UpdateExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L192}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+  UpdateExascaleDbStorageVault(
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateExascaleDbStorageVault
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateExascaleDbStorageVault(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateExascaleDbStorageVault
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+  UpdateExascaleDbStorageVault(google::longrunning::Operation const& operation,
+                               Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single ExascaleDB Storage Vault.
   ///
   /// @param name  Required. The name of the ExascaleDbStorageVault in the following format:
@@ -5193,8 +6548,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L279}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L322}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -5244,8 +6599,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L279}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteExascaleDbStorageVaultRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/exascale_db_storage_vault.proto#L322}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -5365,6 +6720,85 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Lists all the DbSystemComputePerformances for the given project and
+  /// location.
+  ///
+  /// @param parent  Required. Parent value for ListDbSystemComputePerformancesRequest
+  ///  Format: projects/{project}/locations/{location}
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.oracledatabase.v1.DbSystemComputePerformance], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DbSystemComputePerformance]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system_compute_performance.proto#L32}
+  /// [google.cloud.oracledatabase.v1.ListDbSystemComputePerformancesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system_compute_performance.proto#L70}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::oracledatabase::v1::DbSystemComputePerformance>
+  ListDbSystemComputePerformances(std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists all the DbSystemComputePerformances for the given project and
+  /// location.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.ListDbSystemComputePerformancesRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.oracledatabase.v1.DbSystemComputePerformance], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DbSystemComputePerformance]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system_compute_performance.proto#L32}
+  /// [google.cloud.oracledatabase.v1.ListDbSystemComputePerformancesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system_compute_performance.proto#L70}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::oracledatabase::v1::DbSystemComputePerformance>
+  ListDbSystemComputePerformances(
+      google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesRequest
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
   /// Lists all the Databases for the given project, location and DbSystem.
   ///
   /// @param parent  Required. The parent resource name in the following format:
@@ -5392,7 +6826,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.Database]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L35}
-  /// [google.cloud.oracledatabase.v1.ListDatabasesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L337}
+  /// [google.cloud.oracledatabase.v1.ListDatabasesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L345}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::Database> ListDatabases(
@@ -5431,7 +6865,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.Database]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L35}
-  /// [google.cloud.oracledatabase.v1.ListDatabasesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L337}
+  /// [google.cloud.oracledatabase.v1.ListDatabasesRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L345}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::Database> ListDatabases(
@@ -5458,7 +6892,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.Database]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L35}
-  /// [google.cloud.oracledatabase.v1.GetDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L325}
+  /// [google.cloud.oracledatabase.v1.GetDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L333}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::Database> GetDatabase(
@@ -5488,7 +6922,7 @@ class OracleDatabaseClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.oracledatabase.v1.Database]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L35}
-  /// [google.cloud.oracledatabase.v1.GetDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L325}
+  /// [google.cloud.oracledatabase.v1.GetDatabaseRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database.proto#L333}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::Database> GetDatabase(
@@ -5661,8 +7095,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L36}
-  /// [google.cloud.oracledatabase.v1.ListDbSystemsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L374}
+  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L37}
+  /// [google.cloud.oracledatabase.v1.ListDbSystemsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L419}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::DbSystem> ListDbSystems(
@@ -5700,8 +7134,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L36}
-  /// [google.cloud.oracledatabase.v1.ListDbSystemsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L374}
+  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L37}
+  /// [google.cloud.oracledatabase.v1.ListDbSystemsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L419}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::DbSystem> ListDbSystems(
@@ -5727,8 +7161,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L36}
-  /// [google.cloud.oracledatabase.v1.GetDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L362}
+  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L37}
+  /// [google.cloud.oracledatabase.v1.GetDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L407}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::DbSystem> GetDbSystem(
@@ -5757,8 +7191,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L36}
-  /// [google.cloud.oracledatabase.v1.GetDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L362}
+  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L37}
+  /// [google.cloud.oracledatabase.v1.GetDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L407}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::DbSystem> GetDbSystem(
@@ -5796,8 +7230,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L298}
-  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L36}
+  /// [google.cloud.oracledatabase.v1.CreateDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L311}
+  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L37}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>> CreateDbSystem(
@@ -5851,8 +7285,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L298}
-  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L36}
+  /// [google.cloud.oracledatabase.v1.CreateDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L311}
+  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L37}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>> CreateDbSystem(
@@ -5889,6 +7323,130 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the `labels` of a single DbSystem.
+  ///
+  /// @param db_system  Required. The resource being updated. Note only labels can be updated.
+  ///  The provided labels will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing labels and update_mask will not update the labels.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request. To clear or unset a
+  ///  field, the field must be explicitly specified in the `update_mask`.
+  /// @param update_mask  Optional. A mask specifying which fields in the DbSystem should be updated.
+  ///  A field specified in the mask is updated. If a mask isn't provided, the
+  ///  service treats this as an implied field mask equivalent to all fields that
+  ///  are populated (have a non-empty value).
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.DbSystem] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L37}
+  /// [google.cloud.oracledatabase.v1.UpdateDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L375}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>> UpdateDbSystem(
+      google::cloud::oracledatabase::v1::DbSystem const& db_system,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateDbSystem
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateDbSystem(
+      NoAwaitTag, google::cloud::oracledatabase::v1::DbSystem const& db_system,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the `labels` of a single DbSystem.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateDbSystemRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.DbSystem] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DbSystem]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L37}
+  /// [google.cloud.oracledatabase.v1.UpdateDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L375}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>> UpdateDbSystem(
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateDbSystem
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateDbSystem(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateDbSystem
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>> UpdateDbSystem(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single DbSystem.
   ///
   /// @param name  Required. The name of the DbSystem in the following format:
@@ -5913,8 +7471,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L337}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L350}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -5964,8 +7522,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L337}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteDbSystemRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/db_system.proto#L350}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -6030,8 +7588,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
-  /// [google.cloud.oracledatabase.v1.ListGoldengateDeploymentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L700}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
+  /// [google.cloud.oracledatabase.v1.ListGoldengateDeploymentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L748}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::GoldengateDeployment>
@@ -6069,8 +7627,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
-  /// [google.cloud.oracledatabase.v1.ListGoldengateDeploymentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L700}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
+  /// [google.cloud.oracledatabase.v1.ListGoldengateDeploymentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L748}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::GoldengateDeployment>
@@ -6098,8 +7656,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L688}
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
+  /// [google.cloud.oracledatabase.v1.GetGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L736}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>
@@ -6128,8 +7686,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L688}
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
+  /// [google.cloud.oracledatabase.v1.GetGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L736}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>
@@ -6169,8 +7727,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L623}
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
+  /// [google.cloud.oracledatabase.v1.CreateGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L638}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
@@ -6227,8 +7785,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L623}
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
+  /// [google.cloud.oracledatabase.v1.CreateGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L638}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
@@ -6269,6 +7827,138 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the `labels` of a single GoldengateDeployment.
+  ///
+  /// @param goldengate_deployment  Required. The resource being updated. Note only labels can be updated.
+  ///  The provided labels will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing labels and update_mask will not update the labels.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. A mask specifying which fields in the GoldengateDeployment should
+  ///  be updated. A field specified in the mask is updated. If a mask isn't
+  ///  provided, the service treats this as an implied field mask equivalent to
+  ///  all fields that are populated (have a non-empty value). To clear or unset
+  ///  a field, the field must be explicitly specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.GoldengateDeployment] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
+  /// [google.cloud.oracledatabase.v1.UpdateGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L678}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+  UpdateGoldengateDeployment(
+      google::cloud::oracledatabase::v1::GoldengateDeployment const&
+          goldengate_deployment,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateDeployment
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateGoldengateDeployment(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::GoldengateDeployment const&
+          goldengate_deployment,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the `labels` of a single GoldengateDeployment.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateGoldengateDeploymentRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.GoldengateDeployment] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
+  /// [google.cloud.oracledatabase.v1.UpdateGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L678}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+  UpdateGoldengateDeployment(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateDeployment
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateGoldengateDeployment(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateDeployment
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+  UpdateGoldengateDeployment(google::longrunning::Operation const& operation,
+                             Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single GoldengateDeployment.
   ///
   /// @param name  Required. The name of the GoldengateDeployment in the following format:
@@ -6293,8 +7983,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L663}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L711}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -6344,8 +8034,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L663}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L711}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -6410,8 +8100,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
-  /// [google.cloud.oracledatabase.v1.StopGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L739}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
+  /// [google.cloud.oracledatabase.v1.StopGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L787}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
@@ -6461,8 +8151,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
-  /// [google.cloud.oracledatabase.v1.StopGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L739}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
+  /// [google.cloud.oracledatabase.v1.StopGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L787}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
@@ -6527,8 +8217,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
-  /// [google.cloud.oracledatabase.v1.StartGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L751}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
+  /// [google.cloud.oracledatabase.v1.StartGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L799}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
@@ -6578,8 +8268,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L34}
-  /// [google.cloud.oracledatabase.v1.StartGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L751}
+  /// [google.cloud.oracledatabase.v1.GoldengateDeployment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L35}
+  /// [google.cloud.oracledatabase.v1.StartGoldengateDeploymentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_deployment.proto#L799}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
@@ -6646,8 +8336,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListGoldengateConnectionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2311}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.ListGoldengateConnectionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2352}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::GoldengateConnection>
@@ -6685,8 +8375,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListGoldengateConnectionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2311}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.ListGoldengateConnectionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2352}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::GoldengateConnection>
@@ -6714,8 +8404,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2299}
-  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2340}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>
@@ -6744,8 +8434,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2299}
-  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2340}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>
@@ -6785,8 +8475,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2234}
-  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2242}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L34}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
@@ -6843,8 +8533,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2234}
-  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2242}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L34}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
@@ -6885,6 +8575,138 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the `labels` of a single GoldengateConnection.
+  ///
+  /// @param goldengate_connection  Required. The resource being updated. Note only labels can be updated.
+  ///  The provided labels will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing labels and update_mask will not update the labels.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. A mask specifying which fields in the GoldengateConnection should
+  ///  be updated. A field specified in the mask is updated. If a mask isn't
+  ///  provided, the service treats this as an implied field mask equivalent to
+  ///  all fields that are populated (have a non-empty value). To clear or unset a
+  ///  field, the field must be explicitly specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.GoldengateConnection] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2282}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+  UpdateGoldengateConnection(
+      google::cloud::oracledatabase::v1::GoldengateConnection const&
+          goldengate_connection,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateConnection
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateGoldengateConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::GoldengateConnection const&
+          goldengate_connection,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the `labels` of a single GoldengateConnection.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateGoldengateConnectionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.GoldengateConnection] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.GoldengateConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2282}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+  UpdateGoldengateConnection(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateConnection
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateGoldengateConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateConnection
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+  UpdateGoldengateConnection(google::longrunning::Operation const& operation,
+                             Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single GoldengateConnection.
   ///
   /// @param name  Required. The name of the GoldengateConnection in the following format:
@@ -6909,8 +8731,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2274}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2315}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -6960,8 +8782,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2274}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteGoldengateConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection.proto#L2315}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -7493,8 +9315,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListGoldengateConnectionAssignmentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L121}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L34}
+  /// [google.cloud.oracledatabase.v1.ListGoldengateConnectionAssignmentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L128}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>
@@ -7533,8 +9355,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L33}
-  /// [google.cloud.oracledatabase.v1.ListGoldengateConnectionAssignmentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L121}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L34}
+  /// [google.cloud.oracledatabase.v1.ListGoldengateConnectionAssignmentsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L128}
   ///
   // clang-format on
   StreamRange<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>
@@ -7563,8 +9385,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L170}
-  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L177}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>
@@ -7593,8 +9415,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.GetGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L170}
-  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L33}
+  /// [google.cloud.oracledatabase.v1.GetGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L177}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L34}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>
@@ -7632,8 +9454,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L183}
-  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L190}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L34}
   ///
   // clang-format on
   future<StatusOr<
@@ -7694,8 +9516,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.CreateGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L183}
-  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L33}
+  /// [google.cloud.oracledatabase.v1.CreateGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L190}
+  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L34}
   ///
   // clang-format on
   future<StatusOr<
@@ -7738,6 +9560,142 @@ class OracleDatabaseClient {
 
   // clang-format off
   ///
+  /// Updates the `labels` of a single GoldengateConnectionAssignment.
+  ///
+  /// @param goldengate_connection_assignment  Required. The resource being updated. Note only labels can be updated.
+  ///  The provided labels will completely replace the existing labels.
+  ///  Any existing label keys that are not included in the update request will be
+  ///  deleted. Not providing labels and update_mask will not update the labels.
+  ///  To clear all labels, specify `labels` in the `update_mask` and omit or
+  ///  leave the `labels` field empty in the update request.
+  /// @param update_mask  Optional. A mask specifying which fields in the
+  ///  GoldengateConnectionAssignment should be updated. A field specified in the
+  ///  mask is updated. If a mask isn't provided, the service treats this as an
+  ///  implied field mask equivalent to all fields that are populated (have a
+  ///  non-empty value). To clear or unset a field, the field must be explicitly
+  ///  specified in the `update_mask`.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L296}
+  ///
+  // clang-format on
+  future<StatusOr<
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+  UpdateGoldengateConnectionAssignment(
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment const&
+          goldengate_connection_assignment,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateConnectionAssignment
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateGoldengateConnectionAssignment(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment const&
+          goldengate_connection_assignment,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the `labels` of a single GoldengateConnectionAssignment.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateGoldengateConnectionAssignmentRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.GoldengateConnectionAssignment]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L296}
+  ///
+  // clang-format on
+  future<StatusOr<
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+  UpdateGoldengateConnectionAssignment(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateConnectionAssignment
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateGoldengateConnectionAssignment(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateGoldengateConnectionAssignment
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+  UpdateGoldengateConnectionAssignment(
+      google::longrunning::Operation const& operation, Options opts = {});
+
+  // clang-format off
+  ///
   /// Deletes a single GoldengateConnectionAssignment.
   ///
   /// @param name  Required. The name of the GoldengateConnectionAssignment to delete.
@@ -7763,8 +9721,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L289}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L330}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -7815,8 +9773,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.DeleteGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L289}
-  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1427}
+  /// [google.cloud.oracledatabase.v1.DeleteGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L330}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
   ///
   // clang-format on
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -7874,8 +9832,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.TestGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L221}
-  /// [google.cloud.oracledatabase.v1.TestGoldengateConnectionAssignmentResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L262}
+  /// [google.cloud.oracledatabase.v1.TestGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L228}
+  /// [google.cloud.oracledatabase.v1.TestGoldengateConnectionAssignmentResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L269}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::
@@ -7906,8 +9864,8 @@ class OracleDatabaseClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.oracledatabase.v1.TestGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L221}
-  /// [google.cloud.oracledatabase.v1.TestGoldengateConnectionAssignmentResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L262}
+  /// [google.cloud.oracledatabase.v1.TestGoldengateConnectionAssignmentRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L228}
+  /// [google.cloud.oracledatabase.v1.TestGoldengateConnectionAssignmentResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/goldengate_connection_assignment.proto#L269}
   ///
   // clang-format on
   StatusOr<google::cloud::oracledatabase::v1::
@@ -7915,6 +9873,631 @@ class OracleDatabaseClient {
   TestGoldengateConnectionAssignment(
       google::cloud::oracledatabase::v1::
           TestGoldengateConnectionAssignmentRequest const& request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists DatabaseConnections in a given project and location.
+  ///
+  /// @param parent  Required. The parent value for the DatabaseConnection in the following
+  ///  format: projects/{project}/locations/{location}.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.oracledatabase.v1.DatabaseConnection], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DatabaseConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.ListDatabaseConnectionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L205}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>
+  ListDatabaseConnections(std::string const& parent, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Lists DatabaseConnections in a given project and location.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.ListDatabaseConnectionsRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return a [StreamRange](@ref google::cloud::StreamRange)
+  ///     to iterate of the results. See the documentation of this type for
+  ///     details. In brief, this class has `begin()` and `end()` member
+  ///     functions returning a iterator class meeting the
+  ///     [input iterator requirements]. The value type for this iterator is a
+  ///     [`StatusOr`] as the iteration may fail even after some values are
+  ///     retrieved successfully, for example, if there is a network disconnect.
+  ///     An empty set of results does not indicate an error, it indicates
+  ///     that there are no resources meeting the request criteria.
+  ///     On a successful iteration the `StatusOr<T>` contains elements of type
+  ///     [google.cloud.oracledatabase.v1.DatabaseConnection], or rather,
+  ///     the C++ class generated by Protobuf from that type. Please consult the
+  ///     Protobuf documentation for details on the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DatabaseConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.ListDatabaseConnectionsRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L205}
+  ///
+  // clang-format on
+  StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>
+  ListDatabaseConnections(
+      google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single DatabaseConnection.
+  ///
+  /// @param name  Required. The name of the DatabaseConnection in the following format:
+  ///  projects/{project}/locations/{location}/databaseConnections/{database_connection}.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.oracledatabase.v1.DatabaseConnection])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DatabaseConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.GetDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L244}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+  GetDatabaseConnection(std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Gets details of a single DatabaseConnection.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.GetDatabaseConnectionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.oracledatabase.v1.DatabaseConnection])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DatabaseConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.GetDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L244}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+  GetDatabaseConnection(
+      google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Creates a new DatabaseConnection in a given project and location.
+  ///
+  /// @param parent  Required. The parent value for the DatabaseConnection in the following
+  ///  format: projects/{project}/locations/{location}.
+  /// @param database_connection  Required. Details of the DatabaseConnection instance to create.
+  /// @param database_connection_id  Required. The ID of the DatabaseConnection to create. This value is
+  ///  restricted to (^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$) and must be a maximum of
+  ///  63 characters in length. The value must start with a letter and end with a
+  ///  letter or a number.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.DatabaseConnection] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CreateDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L145}
+  /// [google.cloud.oracledatabase.v1.DatabaseConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L34}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  CreateDatabaseConnection(
+      std::string const& parent,
+      google::cloud::oracledatabase::v1::DatabaseConnection const&
+          database_connection,
+      std::string const& database_connection_id, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateDatabaseConnection
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> CreateDatabaseConnection(
+      NoAwaitTag, std::string const& parent,
+      google::cloud::oracledatabase::v1::DatabaseConnection const&
+          database_connection,
+      std::string const& database_connection_id, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Creates a new DatabaseConnection in a given project and location.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.CreateDatabaseConnectionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.DatabaseConnection] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.CreateDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L145}
+  /// [google.cloud.oracledatabase.v1.DatabaseConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L34}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  CreateDatabaseConnection(
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateDatabaseConnection
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> CreateDatabaseConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief CreateDatabaseConnection
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  CreateDatabaseConnection(google::longrunning::Operation const& operation,
+                           Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the parameters of a single DatabaseConnection.
+  ///
+  /// @param database_connection  Required. The resource being updated.
+  /// @param update_mask  Optional. A mask specifying which fields in the DatabaseConnection should
+  ///  be updated. A field specified in the mask is overwritten. If a mask isn't
+  ///  provided then all the fields in the DatabaseConnection are overwritten.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.DatabaseConnection] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DatabaseConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L256}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  UpdateDatabaseConnection(
+      google::cloud::oracledatabase::v1::DatabaseConnection const&
+          database_connection,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateDatabaseConnection
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateDatabaseConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::DatabaseConnection const&
+          database_connection,
+      google::protobuf::FieldMask const& update_mask, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Updates the parameters of a single DatabaseConnection.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.UpdateDatabaseConnectionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.DatabaseConnection] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DatabaseConnection]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L34}
+  /// [google.cloud.oracledatabase.v1.UpdateDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L256}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  UpdateDatabaseConnection(
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateDatabaseConnection
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> UpdateDatabaseConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief UpdateDatabaseConnection
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  UpdateDatabaseConnection(google::longrunning::Operation const& operation,
+                           Options opts = {});
+
+  // clang-format off
+  ///
+  /// Deletes a single DatabaseConnection.
+  ///
+  /// @param name  Required. The name of the resource in the following format:
+  ///  projects/{project}/locations/{location}/databaseConnections/{database_connection}.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.OperationMetadata] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DeleteDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L180}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+  DeleteDatabaseConnection(std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteDatabaseConnection
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> DeleteDatabaseConnection(
+      NoAwaitTag, std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Deletes a single DatabaseConnection.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.DeleteDatabaseConnectionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return A [`future`] that becomes satisfied when the LRO
+  ///     ([Long Running Operation]) completes or the polling policy in effect
+  ///     for this call is exhausted. The future is satisfied with an error if
+  ///     the LRO completes with an error or the polling policy is exhausted.
+  ///     In this case the [`StatusOr`] returned by the future contains the
+  ///     error. If the LRO completes successfully the value of the future
+  ///     contains the LRO's result. For this RPC the result is a
+  ///     [google.cloud.oracledatabase.v1.OperationMetadata] proto message.
+  ///     The C++ class representing this message is created by Protobuf, using
+  ///     the [Protobuf mapping rules].
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [Long Running Operation]: https://google.aip.dev/151
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.DeleteDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L180}
+  /// [google.cloud.oracledatabase.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/oracledatabase/v1/oracledatabase.proto#L1809}
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+  DeleteDatabaseConnection(
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteDatabaseConnection
+  ///
+  /// Specifying the [`NoAwaitTag`] immediately returns the
+  /// [`google::longrunning::Operation`] that corresponds to the Long Running
+  /// Operation that has been started. No polling for operation status occurs.
+  ///
+  /// [`NoAwaitTag`]: @ref google::cloud::NoAwaitTag
+  ///
+  // clang-format on
+  StatusOr<google::longrunning::Operation> DeleteDatabaseConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// @copybrief DeleteDatabaseConnection
+  ///
+  /// This method accepts a `google::longrunning::Operation` that corresponds
+  /// to a previously started Long Running Operation (LRO) and polls the status
+  /// of the LRO in the background.
+  ///
+  // clang-format on
+  future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+  DeleteDatabaseConnection(google::longrunning::Operation const& operation,
+                           Options opts = {});
+
+  // clang-format off
+  ///
+  /// Tests connectivity of a DatabaseConnection.
+  ///
+  /// @param name  Required. The name of the DatabaseConnection to test.
+  ///  Format:
+  ///  projects/{project}/locations/{location}/databaseConnections/{database_connection}
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.oracledatabase.v1.TestDatabaseConnectionResponse])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.TestDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L282}
+  /// [google.cloud.oracledatabase.v1.TestDatabaseConnectionResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L295}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+  TestDatabaseConnection(std::string const& name, Options opts = {});
+
+  // clang-format off
+  ///
+  /// Tests connectivity of a DatabaseConnection.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.TestDatabaseConnectionRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.oracledatabase.v1.TestDatabaseConnectionResponse])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.TestDatabaseConnectionRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L282}
+  /// [google.cloud.oracledatabase.v1.TestDatabaseConnectionResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/database_connection.proto#L295}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+  TestDatabaseConnection(
+      google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+          request,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Executes a SQL statement on a DatabaseConnection.
+  ///
+  /// @param name  Required. The name of the DatabaseConnection in the following format:
+  ///  projects/{project}/locations/{location}/databaseConnections/{database_connection}.
+  /// @param sql_statement  Required. The SQL statement to execute.
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.oracledatabase.v1.ExecuteSqlResponse])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.ExecuteSqlRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/execute_sql.proto#L33}
+  /// [google.cloud.oracledatabase.v1.ExecuteSqlResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/execute_sql.proto#L70}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse> ExecuteSql(
+      std::string const& name, std::string const& sql_statement,
+      Options opts = {});
+
+  // clang-format off
+  ///
+  /// Executes a SQL statement on a DatabaseConnection.
+  ///
+  /// @param request Unary RPCs, such as the one wrapped by this
+  ///     function, receive a single `request` proto message which includes all
+  ///     the inputs for the RPC. In this case, the proto message is a
+  ///     [google.cloud.oracledatabase.v1.ExecuteSqlRequest].
+  ///     Proto messages are converted to C++ classes by Protobuf, using the
+  ///     [Protobuf mapping rules].
+  /// @param opts Optional. Override the class-level options, such as retry and
+  ///     backoff policies.
+  /// @return the result of the RPC. The response message type
+  ///     ([google.cloud.oracledatabase.v1.ExecuteSqlResponse])
+  ///     is mapped to a C++ class using the [Protobuf mapping rules].
+  ///     If the request fails, the [`StatusOr`] contains the error details.
+  ///
+  /// [Protobuf mapping rules]: https://protobuf.dev/reference/cpp/cpp-generated/
+  /// [input iterator requirements]: https://en.cppreference.com/w/cpp/named_req/InputIterator
+  /// [`std::string`]: https://en.cppreference.com/w/cpp/string/basic_string
+  /// [`future`]: @ref google::cloud::future
+  /// [`StatusOr`]: @ref google::cloud::StatusOr
+  /// [`Status`]: @ref google::cloud::Status
+  /// [google.cloud.oracledatabase.v1.ExecuteSqlRequest]: @googleapis_reference_link{google/cloud/oracledatabase/v1/execute_sql.proto#L33}
+  /// [google.cloud.oracledatabase.v1.ExecuteSqlResponse]: @googleapis_reference_link{google/cloud/oracledatabase/v1/execute_sql.proto#L70}
+  ///
+  // clang-format on
+  StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse> ExecuteSql(
+      google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request,
       Options opts = {});
 
   // clang-format off
