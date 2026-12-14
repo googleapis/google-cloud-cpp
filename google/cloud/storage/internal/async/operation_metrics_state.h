@@ -24,6 +24,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -49,8 +50,7 @@ class AsyncOperationState {
         client_method_(std::move(client_method)),
         rpc_method_(std::move(rpc_method)),
         start_(std::chrono::steady_clock::now()),
-        ctx_(opentelemetry::context::RuntimeContext::GetCurrent()),
-        teardown_status_(StatusCode::kCancelled, "operation abandoned") {}
+        ctx_(opentelemetry::context::RuntimeContext::GetCurrent()) {}
 
   ~AsyncOperationState() {
     Status status;
@@ -58,14 +58,20 @@ class AsyncOperationState {
       std::lock_guard<std::mutex> lk(mu_);
       if (recorded_) return;
       recorded_ = true;
-      status = teardown_status_;
+      if (observed_error_.has_value()) {
+        status = *observed_error_;
+      } else if (teardown_ok_) {
+        status = Status{};
+      } else {
+        status = Status(StatusCode::kCancelled, "operation abandoned");
+      }
     }
     Emit(status);
   }
 
   void SetTeardownOk() {
     std::lock_guard<std::mutex> lk(mu_);
-    teardown_status_ = Status{};
+    teardown_ok_ = true;
   }
 
   /// Records the first non-OK status observed on a multi-read handle (such as
@@ -74,7 +80,7 @@ class AsyncOperationState {
   void ObserveError(Status const& status) {
     if (status.ok()) return;
     std::lock_guard<std::mutex> lk(mu_);
-    if (teardown_status_.ok()) teardown_status_ = status;
+    if (!observed_error_.has_value()) observed_error_ = status;
   }
 
   void RecordOnce(Status const& status) {
@@ -88,6 +94,7 @@ class AsyncOperationState {
 
  private:
   void Emit(Status const& status) const {
+    if (!metrics_) return;
     std::chrono::steady_clock::duration const elapsed =
         std::chrono::steady_clock::now() - start_;
     std::string const error_type = ComputeErrorType(status);
@@ -103,7 +110,8 @@ class AsyncOperationState {
   opentelemetry::context::Context ctx_;
   std::mutex mu_;
   bool recorded_ = false;
-  Status teardown_status_;
+  bool teardown_ok_ = false;
+  std::optional<Status> observed_error_;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

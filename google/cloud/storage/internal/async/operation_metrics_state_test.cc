@@ -121,6 +121,7 @@ std::unique_ptr<MetricsHarness> MakeHarness() {
 
 TEST(AsyncOperationStateTest, AbandonedRecordsCancelledWithCapturedContext) {
   std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  std::unique_ptr<AsyncOperationState> state;
   {
     opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
         token = opentelemetry::context::RuntimeContext::Attach(
@@ -128,13 +129,14 @@ TEST(AsyncOperationStateTest, AbandonedRecordsCancelledWithCapturedContext) {
     std::string op = "GetBucket";
     std::string client_method = "AsyncClient::GetBucket";
     std::string rpc_method = "google.storage.v2.Storage/GetBucket";
-    AsyncOperationState state(harness->metrics, op, client_method, rpc_method);
+    state = std::make_unique<AsyncOperationState>(harness->metrics, op,
+                                                  client_method, rpc_method);
     // Overwrite source strings to verify AsyncOperationState owns its copies.
     op.assign(op.size(), 'x');
     client_method.assign(client_method.size(), 'x');
     rpc_method.assign(rpc_method.size(), 'x');
-    (void)state;
   }
+  state.reset();
   ASSERT_EQ(harness->ops.size(), 1U);
   EXPECT_EQ(harness->ops[0].op_attrs["gcp.storage.operation"], "GetBucket");
   EXPECT_EQ(harness->ops[0].op_attrs["gcp.client.method"],
@@ -173,6 +175,20 @@ TEST(AsyncOperationStateTest, ObserveErrorRecordsFirstNonOkStatusOnTeardown) {
   EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "UNAVAILABLE");
 }
 
+TEST(AsyncOperationStateTest, ObserveErrorBeforeSetTeardownOkRecordsError) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  {
+    AsyncOperationState state(harness->metrics, "ReadObject",
+                              "AsyncClient::Open",
+                              "google.storage.v2.Storage/BidiReadObject");
+    state.ObserveError(Status(StatusCode::kUnavailable, "first"));
+    state.SetTeardownOk();
+    state.ObserveError(Status(StatusCode::kInternal, "second"));
+  }
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "UNAVAILABLE");
+}
+
 TEST(AsyncOperationStateTest, RecordOnceIsIdempotentAndSuppressesTeardown) {
   std::unique_ptr<MetricsHarness> harness = MakeHarness();
   {
@@ -184,6 +200,21 @@ TEST(AsyncOperationStateTest, RecordOnceIsIdempotentAndSuppressesTeardown) {
   }
   ASSERT_EQ(harness->ops.size(), 1U);
   EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "ABORTED");
+}
+
+TEST(AsyncOperationStateTest, NullMetricsIsNoOp) {
+  {
+    AsyncOperationState state(nullptr, "GetBucket", "AsyncClient::GetBucket",
+                              "google.storage.v2.Storage/GetBucket");
+    state.SetTeardownOk();
+    state.ObserveError(Status(StatusCode::kInternal, "ignored"));
+    state.RecordOnce(Status{});
+  }
+  {
+    AsyncOperationState abandoned(nullptr, "GetBucket",
+                                  "AsyncClient::GetBucket",
+                                  "google.storage.v2.Storage/GetBucket");
+  }
 }
 
 }  // namespace

@@ -146,9 +146,10 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
                                               std::move(client_method),
                                               std::move(rpc_method));
     return std::forward<Fn>(start_fn)().then(
-        [state = std::move(state)](future<Result> f) -> Result {
+        [state = std::move(state)](future<Result> f) mutable -> Result {
+          auto local_state = std::move(state);
           Result result = f.get();
-          state->RecordOnce(ExtractStatus(result));
+          local_state->RecordOnce(ExtractStatus(result));
           return result;
         });
   }

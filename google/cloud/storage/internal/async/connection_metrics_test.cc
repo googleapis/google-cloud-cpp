@@ -45,7 +45,9 @@
 #include <opentelemetry/nostd/string_view.h>
 #include <opentelemetry/nostd/unique_ptr.h>
 #include <opentelemetry/nostd/variant.h>
+#include <cstddef>
 #include <cstdint>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -289,6 +291,63 @@ TEST(AsyncMetricsConnectionTest, NullMetricsReturnsImplUnchanged) {
   auto mock = std::make_shared<MockAsyncConnection>();
   EXPECT_EQ(MakeMetricsAsyncConnection(mock, nullptr), mock);
 }
+
+TEST(AsyncMetricsConnectionTest,
+     DroppedFutureRecordsStatusWhenPromiseResolves) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  promise<StatusOr<google::storage::v2::Bucket>> get_bucket_promise;
+  EXPECT_CALL(*mock, GetBucket)
+      .WillOnce(Return(ByMove(get_bucket_promise.get_future())));
+
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeMetricsAsyncConnection(mock, harness->metrics);
+  (void)conn->GetBucket({});
+  EXPECT_TRUE(harness->ops.empty());
+
+  get_bucket_promise.set_value(Status(StatusCode::kUnavailable, "try again"));
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["gcp.storage.operation"], "GetBucket");
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "UNAVAILABLE");
+}
+
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+TEST(AsyncMetricsConnectionTest,
+     BrokenPromiseRecordsCancelledBeforeDownstreamContinuation) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  auto get_bucket_promise =
+      std::make_unique<promise<StatusOr<google::storage::v2::Bucket>>>();
+  EXPECT_CALL(*mock, GetBucket)
+      .WillOnce(Return(ByMove(get_bucket_promise->get_future())));
+
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeMetricsAsyncConnection(mock, harness->metrics);
+
+  bool downstream_ran = false;
+  std::size_t recorded_ops_at_downstream = 0;
+  std::string recorded_error_at_downstream;
+  future<void> done = conn->GetBucket({}).then(
+      [&](future<StatusOr<google::storage::v2::Bucket>> f) {
+        downstream_ran = true;
+        recorded_ops_at_downstream = harness->ops.size();
+        if (!harness->ops.empty()) {
+          recorded_error_at_downstream = harness->ops[0].op_attrs["error.type"];
+        }
+        EXPECT_THROW((void)f.get(), std::future_error);
+      });
+
+  get_bucket_promise.reset();
+  done.get();
+
+  EXPECT_TRUE(downstream_ran);
+  EXPECT_EQ(recorded_ops_at_downstream, 1U);
+  EXPECT_EQ(recorded_error_at_downstream, "CANCELLED");
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["gcp.storage.operation"], "GetBucket");
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "CANCELLED");
+}
+#endif  // GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
