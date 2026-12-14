@@ -318,8 +318,8 @@ TEST(PayloadObjectReadSourceTest, CloseErrorWithZeroBytesOmitsMetric) {
 }
 
 TEST(PayloadObjectReadSourceTest, HttpErrorStatusWithZeroBytesOmitsMetric) {
-  for (long const code : {static_cast<long>(HttpStatusCode::kNotModified),
-                          static_cast<long>(HttpStatusCode::kNotFound)}) {
+  for (HttpStatusCode const code :
+       {HttpStatusCode::kNotModified, HttpStatusCode::kNotFound}) {
     SCOPED_TRACE("Read HTTP status=" + std::to_string(code));
     std::unique_ptr<PayloadHarness> harness = MakeHarness();
     auto child = std::make_unique<MockObjectReadSource>();
@@ -341,9 +341,8 @@ TEST(PayloadObjectReadSourceTest, HttpErrorStatusWithZeroBytesOmitsMetric) {
     EXPECT_TRUE(harness->recorded.empty());
   }
 
-  for (long const code :
-       {static_cast<long>(HttpStatusCode::kNotModified),
-        static_cast<long>(HttpStatusCode::kServiceUnavailable)}) {
+  for (HttpStatusCode const code :
+       {HttpStatusCode::kNotModified, HttpStatusCode::kServiceUnavailable}) {
     SCOPED_TRACE("Close HTTP status=" + std::to_string(code));
     std::unique_ptr<PayloadHarness> harness = MakeHarness();
     auto child = std::make_unique<MockObjectReadSource>();
