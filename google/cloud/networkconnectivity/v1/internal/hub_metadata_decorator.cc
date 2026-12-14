@@ -394,6 +394,100 @@ StatusOr<google::longrunning::Operation> HubServiceMetadata::UpdateGroup(
   return child_->UpdateGroup(context, options, request);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+HubServiceMetadata::AsyncCreateGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->AsyncCreateGatewayAdvertisedRoute(cq, std::move(context),
+                                                   std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceMetadata::CreateGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->CreateGatewayAdvertisedRoute(context, options, request);
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceMetadata::GetGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetGatewayAdvertisedRoute(context, options, request);
+}
+
+StatusOr<
+    google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesResponse>
+HubServiceMetadata::ListGatewayAdvertisedRoutes(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::networkconnectivity::v1::
+        ListGatewayAdvertisedRoutesRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListGatewayAdvertisedRoutes(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+HubServiceMetadata::AsyncUpdateGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("gateway_advertised_route.name=",
+                           internal::UrlEncode(
+                               request.gateway_advertised_route().name())));
+  return child_->AsyncUpdateGatewayAdvertisedRoute(cq, std::move(context),
+                                                   std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceMetadata::UpdateGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("gateway_advertised_route.name=",
+                           internal::UrlEncode(
+                               request.gateway_advertised_route().name())));
+  return child_->UpdateGatewayAdvertisedRoute(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+HubServiceMetadata::AsyncDeleteGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDeleteGatewayAdvertisedRoute(cq, std::move(context),
+                                                   std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceMetadata::DeleteGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DeleteGatewayAdvertisedRoute(context, options, request);
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 HubServiceMetadata::ListLocations(
     grpc::ClientContext& context, Options const& options,

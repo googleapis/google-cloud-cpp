@@ -133,15 +133,14 @@ ListJobsRequest::ListJobsRequest(std::string project_id)
     : project_id_(std::move(project_id)), all_users_(false), max_results_(0) {}
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(GetJobRequest const& r) {
-  auto const& opts = internal::CurrentOptions();
+  StatusOr<std::string> path =
+      BuildRestPath(internal::CurrentOptions(), "projects", r.project_id(),
+                    "jobs", r.job_id());
+  if (!path) return std::move(path).status();
 
   rest_internal::RestRequest request;
   // Builds GetJob request path based on endpoint provided.
-  std::string endpoint = GetBaseEndpoint(opts);
-
-  std::string path = absl::StrCat(endpoint, "/projects/", r.project_id(),
-                                  "/jobs/", r.job_id());
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   // Add query params.
   if (!r.location().empty()) {
@@ -158,14 +157,13 @@ auto TimePointToUnixMilliseconds(std::chrono::system_clock::time_point tp) {
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     ListJobsRequest const& r) {
-  rest_internal::RestRequest request;
-  auto const& opts = internal::CurrentOptions();
-  // Builds GetJob request path based on endpoint provided.
-  std::string endpoint = GetBaseEndpoint(opts);
+  StatusOr<std::string> path = BuildRestPath(
+      internal::CurrentOptions(), "projects", r.project_id(), "jobs");
+  if (!path) return std::move(path).status();
 
-  std::string path =
-      absl::StrCat(endpoint, "/projects/", r.project_id(), "/jobs");
-  request.SetPath(std::move(path));
+  rest_internal::RestRequest request;
+  // Builds ListJobs request path based on endpoint provided.
+  request.SetPath(*std::move(path));
 
   // Add query params.
   if (r.all_users()) {
@@ -216,28 +214,27 @@ std::ostream& operator<<(std::ostream& os, ListJobsRequest const& request) {
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     InsertJobRequest const& r) {
-  auto const& opts = internal::CurrentOptions();
+  StatusOr<std::string> path = BuildRestPath(
+      internal::CurrentOptions(), "projects", r.project_id(), "jobs");
+  if (!path) return std::move(path).status();
 
   rest_internal::RestRequest request;
   // Builds InsertJob request path based on endpoint provided.
-  std::string endpoint = GetBaseEndpoint(opts);
-  std::string path =
-      absl::StrCat(endpoint, "/projects/", r.project_id(), "/jobs");
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   return request;
 }
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     CancelJobRequest const& r) {
-  auto const& opts = internal::CurrentOptions();
+  StatusOr<std::string> path =
+      BuildRestPath(internal::CurrentOptions(), "projects", r.project_id(),
+                    "jobs", r.job_id(), "cancel");
+  if (!path) return std::move(path).status();
 
   rest_internal::RestRequest request;
   // Builds CancelJob request path based on endpoint provided.
-  std::string endpoint = GetBaseEndpoint(opts);
-  std::string path = absl::StrCat(endpoint, "/projects/", r.project_id(),
-                                  "/jobs/", r.job_id(), "/cancel");
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   // Add query params.
   if (!r.location().empty()) {
@@ -331,14 +328,13 @@ void from_json(nlohmann::json const& j, QueryRequest& q) {
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     PostQueryRequest const& r) {
-  auto const& opts = internal::CurrentOptions();
-  rest_internal::RestRequest request;
+  StatusOr<std::string> path = BuildRestPath(
+      internal::CurrentOptions(), "projects", r.project_id(), "queries");
+  if (!path) return std::move(path).status();
 
+  rest_internal::RestRequest request;
   // Builds PostQueryRequest path based on endpoint provided.
-  std::string endpoint = GetBaseEndpoint(opts);
-  std::string path =
-      absl::StrCat(endpoint, "/projects/", r.project_id(), "/queries");
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   return request;
 }
@@ -412,14 +408,14 @@ void from_json(nlohmann::json const& j, GetQueryResultsRequest& q) {
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     GetQueryResultsRequest const& r) {
-  auto const& opts = internal::CurrentOptions();
-  rest_internal::RestRequest request;
+  StatusOr<std::string> path =
+      BuildRestPath(internal::CurrentOptions(), "projects", r.project_id(),
+                    "queries", r.job_id());
+  if (!path) return std::move(path).status();
 
+  rest_internal::RestRequest request;
   // Builds GetQueryResultsRequest path based on endpoint provided.
-  std::string endpoint = GetBaseEndpoint(opts);
-  std::string path = absl::StrCat(endpoint, "/projects/", r.project_id(),
-                                  "/queries/", r.job_id());
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   // Add query params.
   // https://cloud.google.com/bigquery/docs/reference/rest/v2/jobs/getQueryResults#query-parameters
