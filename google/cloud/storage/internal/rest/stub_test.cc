@@ -1204,6 +1204,14 @@ INSTANTIATE_TEST_SUITE_P(
             Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
             "https://storage.googleapis.com]/upload", "malformed"},
         RejectSessionUrlCase{
+            "SpaceInAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com /upload", "malformed"},
+        RejectSessionUrlCase{
+            "DelCharInAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com\x7f/upload", "malformed"},
+        RejectSessionUrlCase{
             "ProtocolRelativeAuthority",
             Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
             "//other.example/upload", "protocol-relative"},
