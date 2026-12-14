@@ -33,6 +33,7 @@
 #include <grpcpp/grpcpp.h>
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -119,6 +120,25 @@ bool ShouldDefaultToDirectPath(
           gcp_detector->IsGoogleCloudServerless());
 }
 
+// Applies `storage::internal::DefaultOptions()`, which also sets
+// `IamEndpointOption` for REST: the default URL, or the address of the REST
+// emulator. The gRPC channel for IAM Credentials computes its own default
+// endpoint, and the address of the REST emulator is not a gRPC endpoint, so
+// the result has that option only if the application set it.
+Options DefaultOptionsWithApplicationIamEndpoint(Options options) {
+  std::optional<std::string> iam_endpoint;
+  if (options.has<storage::IamEndpointOption>()) {
+    iam_endpoint = options.get<storage::IamEndpointOption>();
+  }
+  options = storage::internal::DefaultOptions(std::move(options));
+  if (iam_endpoint.has_value()) {
+    options.set<storage::IamEndpointOption>(*std::move(iam_endpoint));
+  } else {
+    options.unset<storage::IamEndpointOption>();
+  }
+  return options;
+}
+
 bool IsGoogleDefaultUniverse(Options const& options) {
   StatusOr<std::string> const configured_ud =
       google::cloud::internal::ResolveConfiguredUniverseDomain(options);
@@ -177,7 +197,7 @@ Options DefaultOptionsGrpc(
   // `CLOUD_STORAGE_ENABLE_TRACING` components, and then propagate
   // `OpenTelemetryTracingOption` from `DefaultOptions()`.
   Options auth_options = google::cloud::internal::MakeAuthOptions(options);
-  options = storage::internal::DefaultOptions(std::move(options));
+  options = DefaultOptionsWithApplicationIamEndpoint(std::move(options));
   if (!options.has<UnifiedCredentialsOption>() &&
       !options.has<GrpcCredentialOption>()) {
     if (options.has<OpenTelemetryTracingOption>()) {
