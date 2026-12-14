@@ -16,6 +16,7 @@
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/options.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
@@ -210,7 +211,7 @@ TEST_F(HedgedOpenStreamTest, FastPrimaryCancelsTimer) {
 
   primary.set_value(101);
   StatusOr<OpenStreamResult> result = pending.get();
-  ASSERT_TRUE(result.ok());
+  ASSERT_STATUS_OK(result);
   EXPECT_EQ(result->first_response.metadata().generation(), 101);
   EXPECT_EQ(cancelled_timers_.load(), 1);
   EXPECT_EQ(cancelled_attempts_.load(), 0);
@@ -232,7 +233,7 @@ TEST_F(HedgedOpenStreamTest, SlowPrimaryHedgeWinsAndCancelsPrimary) {
 
   hedge1.set_value(202);
   StatusOr<OpenStreamResult> result = pending.get();
-  ASSERT_TRUE(result.ok());
+  ASSERT_STATUS_OK(result);
   EXPECT_EQ(result->first_response.metadata().generation(), 202);
   EXPECT_EQ(cancelled_attempts_.load(), 1);
   EXPECT_EQ(cancelled_timers_.load(), 1);
@@ -257,7 +258,7 @@ TEST_F(HedgedOpenStreamTest, PrimaryWinsAfterHedgeDispatched) {
 
   primary.set_value(1);
   StatusOr<OpenStreamResult> result = pending.get();
-  ASSERT_TRUE(result.ok());
+  ASSERT_STATUS_OK(result);
   EXPECT_EQ(result->first_response.metadata().generation(), 1);
   EXPECT_EQ(cancelled_attempts_.load(), 1);
 
@@ -282,7 +283,7 @@ TEST_P(HedgedOpenRescueTest, PrimaryTransientOrStallErrorRescuedByHedge) {
   hedge1.set_value(303);
 
   StatusOr<OpenStreamResult> result = pending.get();
-  ASSERT_TRUE(result.ok());
+  ASSERT_STATUS_OK(result);
   EXPECT_EQ(result->first_response.metadata().generation(), 303);
 }
 
@@ -336,10 +337,82 @@ TEST_F(HedgedOpenStreamTest, AllAttemptsFailReturnsPrimaryError) {
   promise<StepValue> hedge1 = PopStep("Hedge1");
 
   primary.set_value(Status(StatusCode::kUnavailable, "primary unavailable"));
+  EXPECT_FALSE(pending.is_ready());
   hedge1.set_value(Status(StatusCode::kDeadlineExceeded, "hedge deadline"));
 
+  EXPECT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               StatusIs(StatusCode::kUnavailable, HasSubstr("primary")));
+}
+
+TEST_F(HedgedOpenStreamTest, HedgeFailsBeforePrimaryStillReturnsPrimaryError) {
+  ExpectTimers({"Timer1"});
+
+  ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 1},
+                                       UnlimitedLimiter(), nullptr);
+  promise<StepValue> primary = PopStep("Primary");
+  PopStep("Timer1").set_value(0);
+  promise<StepValue> hedge1 = PopStep("Hedge1");
+
+  hedge1.set_value(Status(StatusCode::kDeadlineExceeded, "hedge deadline"));
+  EXPECT_FALSE(pending.is_ready());
+  primary.set_value(Status(StatusCode::kUnavailable, "primary unavailable"));
+
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              StatusIs(StatusCode::kUnavailable, HasSubstr("primary")));
+}
+
+TEST_F(HedgedOpenStreamTest, TransientThenPermanentErrorReturnsPermanentError) {
+  ExpectTimers({"Timer1", "Timer2"});
+
+  ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 2},
+                                       UnlimitedLimiter(), nullptr);
+  promise<StepValue> primary = PopStep("Primary");
+  PopStep("Timer1").set_value(0);
+  promise<StepValue> hedge1 = PopStep("Hedge1");
+  promise<StepValue> timer2 = PopStep("Timer2");
+
+  primary.set_value(Status(StatusCode::kUnavailable, "primary transient"));
+  EXPECT_FALSE(pending.is_ready());
+  hedge1.set_value(PermanentError());
+
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_EQ(cancelled_timers_.load(), 1);
+  EXPECT_THAT(pending.get(), StatusIs(PermanentError().code()));
+  timer2.set_value(CancelledError());
+}
+
+TEST_F(HedgedOpenStreamTest,
+       PrimaryFailsWhileTimerArmedCancelsTimerAndIgnoresLateTimerOk) {
+  ExpectTimers({"Timer1"});
+  std::atomic<int> factory_calls{0};
+  OpenStreamFactory sequenced = SequencedFactory();
+  OpenStreamFactory counting_factory =
+      [&factory_calls, sequenced = std::move(sequenced)](
+          google::storage::v2::BidiReadObjectRequest const& req) {
+        ++factory_calls;
+        return sequenced(req);
+      };
+
+  ResultFuture pending = HedgedOpenStream(
+      CompletionQueue(mock_cq_), std::move(counting_factory),
+      MakeInitialRequest(),
+      storage::LimitedErrorCountAsyncRetryPolicy(0).clone(),
+      {std::chrono::milliseconds(100), 1}, UnlimitedLimiter(), nullptr,
+      google::cloud::internal::MakeImmutableOptions(Options{}));
+  promise<StepValue> primary = PopStep("Primary");
+  promise<StepValue> timer1 = PopStep("Timer1");
+
+  primary.set_value(Status(StatusCode::kUnavailable, "primary failed"));
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_EQ(cancelled_timers_.load(), 1);
+  EXPECT_THAT(pending.get(),
+              StatusIs(StatusCode::kUnavailable, HasSubstr("primary failed")));
+
+  // A raced timer firing OK after resolution must not launch a hedge.
+  timer1.set_value(0);
+  EXPECT_EQ(factory_calls.load(), 1);
 }
 
 TEST_F(HedgedOpenStreamTest, CallerCancelCancelsAllAttemptsAndTimer) {
@@ -353,13 +426,19 @@ TEST_F(HedgedOpenStreamTest, CallerCancelCancelsAllAttemptsAndTimer) {
   promise<StepValue> timer2 = PopStep("Timer2");
 
   pending.cancel();
+  EXPECT_FALSE(pending.is_ready());
   EXPECT_EQ(cancelled_timers_.load(), 1);
   EXPECT_EQ(cancelled_attempts_.load(), 2);
 
   timer2.set_value(CancelledError());
+  EXPECT_FALSE(pending.is_ready());
+  // A permanent failure after caller cancel must still wait for all launched
+  // attempts to drain and resolve `kCancelled`.
+  hedge1.set_value(PermanentError());
+  EXPECT_FALSE(pending.is_ready());
   primary.set_value(TransientError());
-  hedge1.set_value(TransientError());
 
+  EXPECT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
 }
 
@@ -415,18 +494,18 @@ TEST_F(HedgedOpenStreamTest,
 
   // Finishing Call 1's hedge releases its concurrency slot.
   c1_hedge.set_value(601);
-  ASSERT_TRUE(call1.get().ok());
+  ASSERT_STATUS_OK(call1.get());
   c1_timer2.set_value(CancelledError());
 
   // Call 2's retry timer acquires the freed slot and spends total budget (2/2),
   // so no further timer is armed on Call 2 or on a subsequent Call 3.
   c2_retry.set_value(0);
   PopStep("Hedge1").set_value(602);
-  ASSERT_TRUE(call2.get().ok());
+  ASSERT_STATUS_OK(call2.get());
 
   ResultFuture call3 = RunHedgedOpen({ms(1), 2}, limiter, metrics);
   PopStep("Primary").set_value(603);
-  ASSERT_TRUE(call3.get().ok());
+  ASSERT_STATUS_OK(call3.get());
 
   c1_primary.set_value(CancelledError());
   c2_primary.set_value(CancelledError());
@@ -444,18 +523,234 @@ TEST_F(HedgedOpenStreamTest, CallerCancelDiscardsLateSucceedingAttempt) {
   promise<StepValue> hedge1 = PopStep("Hedge1");
 
   pending.cancel();
+  EXPECT_FALSE(pending.is_ready());
   EXPECT_EQ(cancelled_attempts_.load(), 2);
 
   // Both attempts ignore cancellation and succeed; both streams must be
-  // cancelled, the race must resolve `kCancelled`, and the concurrency slot
-  // must be released.
+  // cancelled, the race must wait for all attempts to drain, resolve
+  // `kCancelled`, and release the concurrency slot.
   primary.set_value(101);
+  EXPECT_FALSE(pending.is_ready());
   hedge1.set_value(102);
 
+  EXPECT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
   EXPECT_EQ(cancelled_streams_.load(), 2);
   ASSERT_TRUE(limiter->TryAcquireHedgeToken());
   limiter->ReleaseHedgeSlot();
+}
+
+TEST_F(HedgedOpenStreamTest,
+       CallerCancelDuringHedgeFactoryCancelsReturnedAttempt) {
+  ExpectTimers({"Timer1"});
+  ResultFuture pending;
+  OpenStreamFactory sequenced = SequencedFactory();
+  OpenStreamFactory factory =
+      [&pending, sequenced = std::move(sequenced),
+       n = std::make_shared<std::atomic<int>>(0)](
+          google::storage::v2::BidiReadObjectRequest const& req) {
+        if ((*n)++ == 1) pending.cancel();
+        return sequenced(req);
+      };
+
+  pending = HedgedOpenStream(
+      CompletionQueue(mock_cq_), std::move(factory), MakeInitialRequest(),
+      storage::LimitedErrorCountAsyncRetryPolicy(0).clone(),
+      {std::chrono::milliseconds(100), 2}, UnlimitedLimiter(), nullptr,
+      google::cloud::internal::MakeImmutableOptions(Options{}));
+  promise<StepValue> primary = PopStep("Primary");
+
+  // Firing Timer1 runs Hedge1's factory, which cancels `pending` before
+  // returning; `LaunchAttempt()` must cancel Hedge1 immediately and `ArmTimer`
+  // must not arm Timer2.
+  PopStep("Timer1").set_value(0);
+  EXPECT_EQ(cancelled_attempts_.load(), 2);
+  EXPECT_FALSE(pending.is_ready());
+
+  promise<StepValue> hedge1 = PopStep("Hedge1");
+  primary.set_value(CancelledError());
+  EXPECT_FALSE(pending.is_ready());
+  hedge1.set_value(CancelledError());
+
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST_F(HedgedOpenStreamTest,
+       PrimaryResolvesDuringHedgeFactoryCancelsReturnedAttempt) {
+  ExpectTimers({"Timer1"});
+  promise<StepValue> primary{null_promise_t{}};
+  OpenStreamFactory sequenced = SequencedFactory();
+  OpenStreamFactory factory =
+      [&primary, sequenced = std::move(sequenced),
+       n = std::make_shared<std::atomic<int>>(0)](
+          google::storage::v2::BidiReadObjectRequest const& req) {
+        if ((*n)++ == 1) primary.set_value(101);
+        return sequenced(req);
+      };
+
+  ResultFuture pending = HedgedOpenStream(
+      CompletionQueue(mock_cq_), std::move(factory), MakeInitialRequest(),
+      storage::LimitedErrorCountAsyncRetryPolicy(0).clone(),
+      {std::chrono::milliseconds(100), 2}, UnlimitedLimiter(), nullptr,
+      google::cloud::internal::MakeImmutableOptions(Options{}));
+  primary = PopStep("Primary");
+
+  // Primary resolves while Hedge1's factory is running; `LaunchAttempt()` must
+  // cancel Hedge1 immediately and `ArmTimer` must not arm Timer2.
+  PopStep("Timer1").set_value(0);
+  EXPECT_EQ(cancelled_attempts_.load(), 1);
+  EXPECT_TRUE(pending.is_ready());
+  StatusOr<OpenStreamResult> result = pending.get();
+  ASSERT_STATUS_OK(result);
+  EXPECT_EQ(result->first_response.metadata().generation(), 101);
+
+  PopStep("Hedge1").set_value(202);
+  EXPECT_EQ(cancelled_streams_.load(), 1);
+}
+
+TEST_F(HedgedOpenStreamTest, LateTimerOkAfterCallerCancelIsIgnored) {
+  ExpectTimers({"Timer1"});
+  std::atomic<int> factory_calls{0};
+  OpenStreamFactory sequenced = SequencedFactory();
+  OpenStreamFactory counting_factory =
+      [&factory_calls, sequenced = std::move(sequenced)](
+          google::storage::v2::BidiReadObjectRequest const& req) {
+        ++factory_calls;
+        return sequenced(req);
+      };
+
+  ResultFuture pending = HedgedOpenStream(
+      CompletionQueue(mock_cq_), std::move(counting_factory),
+      MakeInitialRequest(),
+      storage::LimitedErrorCountAsyncRetryPolicy(0).clone(),
+      {std::chrono::milliseconds(100), 1}, UnlimitedLimiter(), nullptr,
+      google::cloud::internal::MakeImmutableOptions(Options{}));
+  promise<StepValue> primary = PopStep("Primary");
+  promise<StepValue> timer1 = PopStep("Timer1");
+
+  pending.cancel();
+  EXPECT_EQ(cancelled_timers_.load(), 1);
+  EXPECT_EQ(cancelled_attempts_.load(), 1);
+  EXPECT_FALSE(pending.is_ready());
+
+  // A raced timer firing OK after caller cancel must not launch a hedge.
+  timer1.set_value(0);
+  EXPECT_EQ(factory_calls.load(), 1);
+  EXPECT_FALSE(pending.is_ready());
+
+  primary.set_value(CancelledError());
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST_F(HedgedOpenStreamTest, HedgeUsesCallerOptionsFromTimerPath) {
+  struct TestContextOption {
+    using Type = std::string;
+  };
+  std::vector<std::string> factory_options;
+  std::vector<std::string> timer_options;
+
+  EXPECT_CALL(*mock_cq_, MakeRelativeTimer)
+      .Times(2)
+      .WillRepeatedly([this, &timer_options](std::chrono::nanoseconds) {
+        timer_options.push_back(
+            internal::CurrentOptions().get<TestContextOption>());
+        future<StepValue> step =
+            sequencer_.PushBack("Timer" + std::to_string(timer_options.size()));
+        auto timer_promise = std::make_shared<
+            promise<StatusOr<std::chrono::system_clock::time_point>>>(
+            [this] { ++cancelled_timers_; });
+        TimerFuture timer_future = timer_promise->get_future();
+        step.then([timer_promise](future<StepValue> f) mutable {
+          if (!f.get().ok()) {
+            return timer_promise->set_value(CancelledError());
+          }
+          timer_promise->set_value(std::chrono::system_clock::now());
+        });
+        return timer_future;
+      });
+
+  OpenStreamFactory sequenced = SequencedFactory();
+  OpenStreamFactory factory =
+      [&factory_options, sequenced = std::move(sequenced)](
+          google::storage::v2::BidiReadObjectRequest const& req) {
+        factory_options.push_back(
+            internal::CurrentOptions().get<TestContextOption>());
+        return sequenced(req);
+      };
+
+  ResultFuture pending = HedgedOpenStream(
+      CompletionQueue(mock_cq_), std::move(factory), MakeInitialRequest(),
+      storage::LimitedErrorCountAsyncRetryPolicy(0).clone(),
+      {std::chrono::milliseconds(100), 2}, UnlimitedLimiter(), nullptr,
+      google::cloud::internal::MakeImmutableOptions(
+          Options{}.set<TestContextOption>("caller-context")));
+  promise<StepValue> primary = PopStep("Primary");
+  promise<StepValue> timer1 = PopStep("Timer1");
+
+  {
+    internal::OptionsSpan decoy(
+        Options{}.set<TestContextOption>("ambient-other"));
+    timer1.set_value(0);
+    EXPECT_EQ(internal::CurrentOptions().get<TestContextOption>(),
+              "ambient-other");
+  }
+
+  EXPECT_THAT(factory_options, ElementsAre("caller-context", "caller-context"));
+  ASSERT_EQ(timer_options.size(), 2);
+  EXPECT_EQ(timer_options[1], "caller-context");
+
+  promise<StepValue> hedge1 = PopStep("Hedge1");
+  promise<StepValue> timer2 = PopStep("Timer2");
+  primary.set_value(901);
+  StatusOr<OpenStreamResult> result = pending.get();
+  ASSERT_STATUS_OK(result);
+  EXPECT_EQ(result->first_response.metadata().generation(), 901);
+  timer2.set_value(CancelledError());
+  hedge1.set_value(CancelledError());
+}
+
+TEST_F(HedgedOpenStreamTest, NullLimiterAllowsHedges) {
+  ExpectTimers({"Timer1"});
+
+  ResultFuture pending = RunHedgedOpen({std::chrono::milliseconds(100), 1},
+                                       /*limiter=*/nullptr, nullptr);
+  promise<StepValue> primary = PopStep("Primary");
+  PopStep("Timer1").set_value(0);
+  promise<StepValue> hedge1 = PopStep("Hedge1");
+
+  primary.set_value(TransientError());
+  hedge1.set_value(951);
+
+  StatusOr<OpenStreamResult> result = pending.get();
+  ASSERT_STATUS_OK(result);
+  EXPECT_EQ(result->first_response.metadata().generation(), 951);
+}
+
+TEST_F(HedgedOpenStreamTest, LimiterDenialRearmsWithHedgeDelay) {
+  using ms = std::chrono::milliseconds;
+  auto limiter = std::make_shared<storage::internal::HedgeLimiter>(
+      0.0, 0.0, /*max_concurrent=*/1, /*max_total=*/0);
+  ASSERT_TRUE(limiter->TryAcquireHedgeToken());
+  ExpectTimers({"Timer1", "RetryTimer"});
+
+  ResultFuture pending = RunHedgedOpen({ms(25), 1}, limiter, nullptr);
+  promise<StepValue> primary = PopStep("Primary");
+
+  // Denied by `max_concurrent = 1`; re-arms at `hedge_delay_` (25ms > 10ms).
+  PopStep("Timer1").set_value(0);
+  promise<StepValue> retry_timer = PopStep("RetryTimer");
+  EXPECT_THAT(timer_delays_, ElementsAre(ms(25), ms(25)));
+
+  limiter->ReleaseHedgeSlot();
+  retry_timer.set_value(0);
+  PopStep("Hedge1").set_value(952);
+
+  StatusOr<OpenStreamResult> result = pending.get();
+  ASSERT_STATUS_OK(result);
+  EXPECT_EQ(result->first_response.metadata().generation(), 952);
+  primary.set_value(CancelledError());
 }
 
 TEST_F(HedgedOpenStreamTest, MultiHedgeChainingAndInlineHedgeWin) {
@@ -489,7 +784,7 @@ TEST_F(HedgedOpenStreamTest, MultiHedgeChainingAndInlineHedgeWin) {
   PopStep("Timer2").set_value(0);
 
   StatusOr<OpenStreamResult> result = pending.get();
-  ASSERT_TRUE(result.ok());
+  ASSERT_STATUS_OK(result);
   EXPECT_EQ(result->first_response.metadata().generation(), 303);
   EXPECT_THAT(timer_delays_, ElementsAre(ms(100), ms(100)));
   EXPECT_EQ(cancelled_attempts_.load(), 2);
@@ -511,7 +806,7 @@ TEST_F(HedgedOpenStreamTest, LimiterReleasesSlotOnLosingHedge) {
   EXPECT_FALSE(limiter->TryAcquireHedgeToken());
 
   c1_primary.set_value(401);
-  ASSERT_TRUE(call1.get().ok());
+  ASSERT_STATUS_OK(call1.get());
   EXPECT_EQ(cancelled_attempts_.load(), 1);
 
   // Completing the losing hedge cancels its stream and frees the slot.
@@ -524,7 +819,7 @@ TEST_F(HedgedOpenStreamTest, LimiterReleasesSlotOnLosingHedge) {
   PopStep("Call2Timer1").set_value(0);
   PopStep("Hedge1").set_value(403);
   StatusOr<OpenStreamResult> result2 = call2.get();
-  ASSERT_TRUE(result2.ok());
+  ASSERT_STATUS_OK(result2);
   EXPECT_EQ(result2->first_response.metadata().generation(), 403);
   c2_primary.set_value(CancelledError());
 }
@@ -545,7 +840,7 @@ TEST_F(HedgedOpenStreamTest, PrimaryCompletesInlineArmsNoTimer) {
       google::cloud::internal::MakeImmutableOptions(Options{}));
 
   StatusOr<OpenStreamResult> result = pending.get();
-  ASSERT_TRUE(result.ok());
+  ASSERT_STATUS_OK(result);
   EXPECT_EQ(result->first_response.metadata().generation(), 501);
 }
 
@@ -565,7 +860,7 @@ TEST_F(HedgedOpenStreamTest, NullRetryPolicyDoesNotAbortSiblingsOnPermanent) {
   hedge1.set_value(701);
 
   StatusOr<OpenStreamResult> result = pending.get();
-  ASSERT_TRUE(result.ok());
+  ASSERT_STATUS_OK(result);
   EXPECT_EQ(result->first_response.metadata().generation(), 701);
 }
 
@@ -578,7 +873,7 @@ TEST_F(HedgedOpenStreamTest, CancelledTimerIsIgnored) {
 
   primary.set_value(801);
   StatusOr<OpenStreamResult> result = pending.get();
-  ASSERT_TRUE(result.ok());
+  ASSERT_STATUS_OK(result);
   EXPECT_EQ(result->first_response.metadata().generation(), 801);
 }
 
@@ -588,7 +883,7 @@ TEST_F(HedgedOpenStreamTest, ClampsNegativeParamsToZero) {
   ResultFuture zero_hedges = RunHedgedOpen({std::chrono::milliseconds(-50), -3},
                                            UnlimitedLimiter(), nullptr);
   PopStep("Primary").set_value(42);
-  ASSERT_TRUE(zero_hedges.get().ok());
+  ASSERT_STATUS_OK(zero_hedges.get());
 
   // Negative `delay` clamps to 0ms.
   timer_delays_.clear();
@@ -599,7 +894,7 @@ TEST_F(HedgedOpenStreamTest, ClampsNegativeParamsToZero) {
   promise<StepValue> timer1 = PopStep("Timer1");
   EXPECT_THAT(timer_delays_, ElementsAre(std::chrono::milliseconds(0)));
   primary.set_value(43);
-  ASSERT_TRUE(zero_delay.get().ok());
+  ASSERT_STATUS_OK(zero_delay.get());
   timer1.set_value(CancelledError());
 }
 
@@ -680,7 +975,7 @@ TEST(HedgedOpenStreamConcurrencyTest, ConcurrentCompletionRace) {
     ASSERT_TRUE(workers_ready);
 
     StatusOr<OpenStreamResult> result = pending.get();
-    ASSERT_TRUE(result.ok());
+    ASSERT_STATUS_OK(result);
     EXPECT_THAT(result->first_response.metadata().generation(),
                 AnyOf(Eq(1), Eq(2)));
     // Exactly the losing attempt's `OpenStream` is cancelled, never the winner.
