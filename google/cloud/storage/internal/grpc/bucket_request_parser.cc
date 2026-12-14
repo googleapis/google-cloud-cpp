@@ -156,9 +156,8 @@ Status PatchLogging(Bucket& b, nlohmann::json const& l) {
   if (l.is_null()) {
     b.clear_logging();
   } else {
-    b.mutable_logging()->set_log_bucket(
-        GrpcBucketIdToName(l.value("logBucket", "")));
-    b.mutable_logging()->set_log_object_prefix(l.value("logObjectPrefix", ""));
+    *b.mutable_logging() = storage_internal::ToProto(storage::BucketLogging{
+        l.value("logBucket", ""), l.value("logObjectPrefix", "")});
   }
   return Status{};
 }
@@ -304,9 +303,7 @@ void UpdateVersioning(Bucket& bucket, storage::BucketMetadata const& metadata) {
 
 void UpdateLogging(Bucket& bucket, storage::BucketMetadata const& metadata) {
   if (!metadata.has_logging()) return;
-  bucket.mutable_logging()->set_log_bucket(metadata.logging().log_bucket);
-  bucket.mutable_logging()->set_log_object_prefix(
-      metadata.logging().log_object_prefix);
+  *bucket.mutable_logging() = storage_internal::ToProto(metadata.logging());
 }
 
 void UpdateEncryption(Bucket& bucket, storage::BucketMetadata const& metadata) {
