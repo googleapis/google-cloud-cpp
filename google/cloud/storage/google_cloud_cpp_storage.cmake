@@ -69,6 +69,8 @@ add_library(
     include_folders_as_prefixes.h
     internal/attempt_metrics.cc
     internal/attempt_metrics.h
+    internal/attempt_timing_metrics.cc
+    internal/attempt_timing_metrics.h
     internal/base64.cc
     internal/base64.h
     internal/binary_data_as_debug_string.h
@@ -119,6 +121,7 @@ add_library(
     internal/hash_validator_impl.h
     internal/hash_values.cc
     internal/hash_values.h
+    internal/hedge_limiter.h
     internal/hedged_object_read_source.cc
     internal/hedged_object_read_source.h
     internal/hedged_read_metrics.cc
@@ -185,6 +188,8 @@ add_library(
     internal/retry_logging.h
     internal/retry_object_read_source.cc
     internal/retry_object_read_source.h
+    internal/server_unreached_metrics.cc
+    internal/server_unreached_metrics.h
     internal/service_account_parser.cc
     internal/service_account_parser.h
     internal/service_account_requests.cc
@@ -442,6 +447,7 @@ if (BUILD_TESTING)
         hmac_key_metadata_test.cc
         idempotency_policy_test.cc
         internal/attempt_metrics_test.cc
+        internal/attempt_timing_metrics_test.cc
         internal/base64_test.cc
         internal/bucket_acl_requests_test.cc
         internal/bucket_metadata_cache_test.cc
@@ -468,6 +474,7 @@ if (BUILD_TESTING)
         internal/hash_function_impl_test.cc
         internal/hash_validator_test.cc
         internal/hash_values_test.cc
+        internal/hedge_limiter_test.cc
         internal/hedged_object_read_source_test.cc
         internal/hedged_read_metrics_test.cc
         internal/hedging_thread_pool_test.cc
@@ -494,6 +501,7 @@ if (BUILD_TESTING)
         internal/rest/stub_test.cc
         internal/retry_logging_test.cc
         internal/retry_object_read_source_test.cc
+        internal/server_unreached_metrics_test.cc
         internal/service_account_requests_test.cc
         internal/sign_blob_requests_test.cc
         internal/signed_url_requests_test.cc

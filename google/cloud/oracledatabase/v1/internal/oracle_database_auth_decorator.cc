@@ -87,6 +87,37 @@ OracleDatabaseAuth::CreateCloudExadataInfrastructure(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateCloudExadataInfrastructure(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateCloudExadataInfrastructure(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::UpdateCloudExadataInfrastructure(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateCloudExadataInfrastructure(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseAuth::AsyncDeleteCloudExadataInfrastructure(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -201,6 +232,37 @@ OracleDatabaseAuth::CreateCloudVmCluster(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateCloudVmCluster(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateCloudVmCluster(cq, *std::move(context),
+                                                std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::UpdateCloudVmCluster(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateCloudVmCluster(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseAuth::AsyncDeleteCloudVmCluster(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -231,6 +293,134 @@ OracleDatabaseAuth::DeleteCloudVmCluster(
   return child_->DeleteCloudVmCluster(context, options, request);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncEnableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncEnableCloudVmClusterIdentityConnector(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::EnableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->EnableCloudVmClusterIdentityConnector(context, options,
+                                                       request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncDisableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncDisableCloudVmClusterIdentityConnector(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::DisableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->DisableCloudVmClusterIdentityConnector(context, options,
+                                                        request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncEnableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncEnableExadbVmClusterIdentityConnector(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::EnableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->EnableExadbVmClusterIdentityConnector(context, options,
+                                                       request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncDisableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncDisableExadbVmClusterIdentityConnector(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::DisableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->DisableExadbVmClusterIdentityConnector(context, options,
+                                                        request);
+}
+
 StatusOr<google::cloud::oracledatabase::v1::ListEntitlementsResponse>
 OracleDatabaseAuth::ListEntitlements(
     grpc::ClientContext& context, Options const& options,
@@ -238,6 +428,16 @@ OracleDatabaseAuth::ListEntitlements(
   auto status = auth_->ConfigureContext(context);
   if (!status.ok()) return status;
   return child_->ListEntitlements(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListFlexComponentsResponse>
+OracleDatabaseAuth::ListFlexComponents(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ListFlexComponentsRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListFlexComponents(context, options, request);
 }
 
 StatusOr<google::cloud::oracledatabase::v1::ListDbServersResponse>
@@ -718,6 +918,34 @@ StatusOr<google::longrunning::Operation> OracleDatabaseAuth::CreateOdbNetwork(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateOdbNetwork(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateOdbNetwork(cq, *std::move(context),
+                                            std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseAuth::UpdateOdbNetwork(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateOdbNetwork(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseAuth::AsyncDeleteOdbNetwork(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -792,6 +1020,34 @@ StatusOr<google::longrunning::Operation> OracleDatabaseAuth::CreateOdbSubnet(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateOdbSubnet(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateOdbSubnet(cq, *std::move(context),
+                                           std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseAuth::UpdateOdbSubnet(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateOdbSubnet(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseAuth::AsyncDeleteOdbSubnet(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -863,6 +1119,34 @@ StatusOr<google::longrunning::Operation> OracleDatabaseAuth::CreateOdbDnsZone(
   auto status = auth_->ConfigureContext(context);
   if (!status.ok()) return status;
   return child_->CreateOdbDnsZone(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateOdbDnsZone(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateOdbDnsZone(cq, *std::move(context),
+                                            std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseAuth::UpdateOdbDnsZone(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateOdbDnsZone(context, options, request);
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -1089,6 +1373,37 @@ OracleDatabaseAuth::CreateExascaleDbStorageVault(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateExascaleDbStorageVault(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateExascaleDbStorageVault(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::UpdateExascaleDbStorageVault(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateExascaleDbStorageVault(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseAuth::AsyncDeleteExascaleDbStorageVault(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1128,6 +1443,17 @@ OracleDatabaseAuth::ListDbSystemInitialStorageSizes(
   auto status = auth_->ConfigureContext(context);
   if (!status.ok()) return status;
   return child_->ListDbSystemInitialStorageSizes(context, options, request);
+}
+
+StatusOr<
+    google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesResponse>
+OracleDatabaseAuth::ListDbSystemComputePerformances(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::
+        ListDbSystemComputePerformancesRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListDbSystemComputePerformances(context, options, request);
 }
 
 StatusOr<google::cloud::oracledatabase::v1::ListDatabasesResponse>
@@ -1215,6 +1541,34 @@ StatusOr<google::longrunning::Operation> OracleDatabaseAuth::CreateDbSystem(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateDbSystem(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateDbSystem(cq, *std::move(context),
+                                          std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseAuth::UpdateDbSystem(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateDbSystem(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseAuth::AsyncDeleteDbSystem(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1291,6 +1645,37 @@ OracleDatabaseAuth::CreateGoldengateDeployment(
   auto status = auth_->ConfigureContext(context);
   if (!status.ok()) return status;
   return child_->CreateGoldengateDeployment(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateGoldengateDeployment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateGoldengateDeployment(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::UpdateGoldengateDeployment(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateGoldengateDeployment(context, options, request);
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -1435,6 +1820,37 @@ OracleDatabaseAuth::CreateGoldengateConnection(
   auto status = auth_->ConfigureContext(context);
   if (!status.ok()) return status;
   return child_->CreateGoldengateConnection(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateGoldengateConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateGoldengateConnection(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::UpdateGoldengateConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateGoldengateConnection(context, options, request);
 }
 
 future<StatusOr<google::longrunning::Operation>>
@@ -1586,6 +2002,38 @@ OracleDatabaseAuth::CreateGoldengateConnectionAssignment(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateGoldengateConnectionAssignment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateGoldengateConnectionAssignment(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::UpdateGoldengateConnectionAssignment(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateGoldengateConnectionAssignment(context, options,
+                                                      request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseAuth::AsyncDeleteGoldengateConnectionAssignment(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1626,6 +2074,138 @@ OracleDatabaseAuth::TestGoldengateConnectionAssignment(
   auto status = auth_->ConfigureContext(context);
   if (!status.ok()) return status;
   return child_->TestGoldengateConnectionAssignment(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListDatabaseConnectionsResponse>
+OracleDatabaseAuth::ListDatabaseConnections(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListDatabaseConnections(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseAuth::GetDatabaseConnection(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetDatabaseConnection(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncCreateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncCreateDatabaseConnection(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::CreateDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->CreateDatabaseConnection(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncUpdateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateDatabaseConnection(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::UpdateDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateDatabaseConnection(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseAuth::AsyncDeleteDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncDeleteDatabaseConnection(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseAuth::DeleteDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->DeleteDatabaseConnection(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+OracleDatabaseAuth::TestDatabaseConnection(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->TestDatabaseConnection(context, options, request);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+OracleDatabaseAuth::ExecuteSql(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ExecuteSql(context, options, request);
 }
 
 StatusOr<google::cloud::location::ListLocationsResponse>

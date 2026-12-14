@@ -131,9 +131,13 @@ class ListDatasetsRequest {
 };
 
 // Builds RestRequest from GetDatasetRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     GetDatasetRequest const& r);
 // Builds RestRequest from ListDatasetsRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     ListDatasetsRequest const& r);
 

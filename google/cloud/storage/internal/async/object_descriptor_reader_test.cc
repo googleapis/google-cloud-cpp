@@ -17,6 +17,9 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <memory>
+#include <optional>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -51,17 +54,109 @@ TEST(ObjectDescriptorReader, Basic) {
                   ElementsAre("0123456789"))));
 }
 
-TEST(ObjectDescriptorReader, DestroyAsyncReaderWithPendingRead) {
+TEST(ObjectDescriptorReader, CancelCompletesPendingReadAndStopsResume) {
   auto impl = std::make_shared<ReadRange>(10000, 30);
-  auto connection = std::make_unique<ObjectDescriptorReader>(impl);
-  auto token = MakeAsyncToken(connection.get());
-  auto reader = std::make_unique<storage::AsyncReader>(std::move(connection));
-  auto pending = reader->Read(std::move(token));
-  reader.reset();
+  ObjectDescriptorReader tested(impl);
+
+  future<ObjectDescriptorReader::ReadResponse> pending = tested.Read();
   EXPECT_FALSE(pending.is_ready());
 
-  impl->OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  tested.Cancel();
+
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_TRUE(impl->IsDone());
+  EXPECT_EQ(impl->RangeForResume(7), std::nullopt);
+}
+
+TEST(ObjectDescriptorReader, AsyncReaderDestructorCompletesPendingRead) {
+  auto impl = std::make_shared<ReadRange>(0, 100);
+  auto conn = std::make_unique<ObjectDescriptorReader>(impl);
+  storage::AsyncToken token = MakeAsyncToken(conn.get());
+
+  future<StatusOr<std::pair<ReadPayload, storage::AsyncToken>>> pending;
+  {
+    storage::AsyncReader reader(std::move(conn));
+    pending = reader.Read(std::move(token));
+    EXPECT_FALSE(pending.is_ready());
+  }
+
+  ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(ObjectDescriptorReader, AsyncReaderDestructorReleasesReadRange) {
+  std::weak_ptr<ReadRange> weak;
+  {
+    auto impl = std::make_shared<ReadRange>(0, 100);
+    weak = impl;
+    auto conn = std::make_unique<ObjectDescriptorReader>(std::move(impl));
+    storage::AsyncReader reader(std::move(conn));
+  }
+  EXPECT_TRUE(weak.expired());
+}
+
+TEST(ObjectDescriptorReader, CancelStopsFutureChunksAndReturnsCancelled) {
+  auto impl = std::make_shared<ReadRange>(0, 20);
+  ObjectDescriptorReader tested(impl);
+
+  auto data0 = google::storage::v2::ObjectRangeData{};
+  constexpr char const* kData0 = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: false
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kData0, &data0));
+  impl->OnRead(std::move(data0), /*is_transcoded=*/false);
+
+  tested.Cancel();
+
+  // Subsequent chunks arriving after Cancel() must be ignored.
+  auto data1 = google::storage::v2::ObjectRangeData{};
+  constexpr char const* kData1 = R"pb(
+    checksummed_data { content: "abcdefghij" }
+    read_range { read_offset: 10 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kData1, &data1));
+  impl->OnRead(std::move(data1), /*is_transcoded=*/false);
+
+  // Draining any previously buffered chunk followed by Read() ends with
+  // kCancelled (never delivering post-cancel data or OK).
+  ObjectDescriptorReader::ReadResponse first = tested.Read().get();
+  EXPECT_THAT(first,
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("0123456789"))));
+  ObjectDescriptorReader::ReadResponse second = tested.Read().get();
+  EXPECT_THAT(second, VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
+TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
+  auto impl = std::make_shared<ReadRange>(0, 10);
+  ObjectDescriptorReader tested(impl);
+
+  auto data = google::storage::v2::ObjectRangeData{};
+  constexpr char const* kData = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kData, &data));
+  impl->OnRead(std::move(data), /*is_transcoded=*/false);
+
+  // `~AsyncReader()` calls `Cancel()` when the final status has not yet been
+  // read; `ReadRange::OnFinish()` must keep the original OK status.
+  tested.Cancel();
+
+  ObjectDescriptorReader::ReadResponse first = tested.Read().get();
+  EXPECT_THAT(first,
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("0123456789"))));
+  ObjectDescriptorReader::ReadResponse second = tested.Read().get();
+  EXPECT_THAT(second, VariantWith<Status>(StatusIs(StatusCode::kOk)));
 }
 
 }  // namespace
