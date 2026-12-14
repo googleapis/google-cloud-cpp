@@ -390,6 +390,92 @@ TEST(RestStubTest, InsertObjectMedia) {
               StatusIs(PermanentError().code(), PermanentError().message()));
 }
 
+TEST(RestStubTest, InsertObjectMediaMultipartRejectsInvalidContentType) {
+  for (std::string_view content_type :
+       {"text/plain\r\nexample", "text/plain\rexample",
+        "text/plain\nexample"}) {
+    SCOPED_TRACE(content_type);
+    auto mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*mock, Post(_, _, ExpectedPayload())).Times(0);
+    RestStub tested(Options{}, mock, mock);
+    RestContext context = TestContext();
+    // Default options keep checksum validation enabled, selecting multipart
+    // upload.
+    EXPECT_THAT(
+        tested.InsertObjectMedia(
+            context, TestOptions(),
+            InsertObjectMediaRequest("test-bucket", "test-object",
+                                     "test-payload")
+                .set_option(ContentType(std::string(content_type)))),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("Content-Type")));
+  }
+}
+
+TEST(RestStubTest,
+     InsertObjectMediaMultipartRejectsInvalidMetadataContentType) {
+  for (std::string_view content_type :
+       {"text/plain\r\nexample", "text/plain\rexample",
+        "text/plain\nexample"}) {
+    SCOPED_TRACE(content_type);
+    auto mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*mock, Post(_, _, ExpectedPayload())).Times(0);
+    RestStub tested(Options{}, mock, mock);
+    RestContext context = TestContext();
+    EXPECT_THAT(
+        tested.InsertObjectMedia(
+            context, TestOptions(),
+            InsertObjectMediaRequest("test-bucket", "test-object",
+                                     "test-payload")
+                .set_option(
+                    WithObjectMetadata(ObjectMetadata().set_content_type(
+                        std::string(content_type))))),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("Content-Type")));
+  }
+}
+
+TEST(RestStubTest, InsertObjectMediaMultipartFormatsValidContentType) {
+  auto payload_has_content_type = [](std::string_view expected_header)
+      -> Matcher<std::vector<absl::Span<char const>> const&> {
+    return ResultOf(
+        "multipart header span",
+        [](std::vector<absl::Span<char const>> const& payload) {
+          return payload.empty() ? std::string{}
+                                 : std::string(payload.front().data(),
+                                               payload.front().size());
+        },
+        HasSubstr(std::string(expected_header)));
+  };
+
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(
+      *mock,
+      Post(ExpectedContext(), ExpectedRequest(),
+           payload_has_content_type("\r\ncontent-type: text/plain\r\n\r\n")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Post(ExpectedContext(), ExpectedRequest(),
+                          payload_has_content_type(
+                              "\r\ncontent-type: application/json\r\n\r\n")))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub tested(Options{}, mock, mock);
+  RestContext context = TestContext();
+  // Default options keep checksum validation enabled, selecting multipart
+  // upload.
+  EXPECT_THAT(
+      tested.InsertObjectMedia(
+          context, TestOptions(),
+          InsertObjectMediaRequest("test-bucket", "test-object", "test-payload")
+              .set_option(ContentType("text/plain"))),
+      StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested.InsertObjectMedia(
+          context, TestOptions(),
+          InsertObjectMediaRequest("test-bucket", "test-object", "test-payload")
+              .set_option(WithObjectMetadata(
+                  ObjectMetadata().set_content_type("application/json")))),
+      StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
 TEST(RestStubTest, GetObjectMetadata) {
   auto mock = std::make_shared<MockRestClient>();
   EXPECT_CALL(*mock, Get(ExpectedContext(), ExpectedRequest()))

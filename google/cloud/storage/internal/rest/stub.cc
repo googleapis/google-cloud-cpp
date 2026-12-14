@@ -407,6 +407,22 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
 
+  std::string const content_type = [&]() -> std::string {
+    if (request.HasOption<ContentType>()) {
+      return request.GetOption<ContentType>().value();
+    }
+    if (request.HasOption<WithObjectMetadata>()) {
+      std::string const& metadata_content_type =
+          request.GetOption<WithObjectMetadata>().value().content_type();
+      if (!metadata_content_type.empty()) return metadata_content_type;
+    }
+    return "application/octet-stream";
+  }();
+  if (content_type.find_first_of("\r\n") != std::string::npos) {
+    return google::cloud::internal::InvalidArgumentError(
+        "Content-Type must not contain CR or LF characters", GCP_ERROR_INFO());
+  }
+
   AddOptionsWithSkip<RestRequestBuilder, ContentType> no_content_type{builder};
   request.ForEachOption(no_content_type);
 
@@ -453,15 +469,7 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
 
   // 5. Format the second part, which includes all the contents and a final
   //    separator.
-  if (request.HasOption<ContentType>()) {
-    writer << "content-type: " << request.GetOption<ContentType>().value()
-           << crlf;
-  } else if (metadata.count("contentType") != 0) {
-    writer << "content-type: "
-           << metadata.value("contentType", "application/octet-stream") << crlf;
-  } else {
-    writer << "content-type: application/octet-stream" << crlf;
-  }
+  writer << "content-type: " << content_type << crlf;
 
   writer << crlf;
   auto header = std::move(writer).str();
