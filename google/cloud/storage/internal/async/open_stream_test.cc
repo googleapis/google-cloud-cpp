@@ -37,7 +37,7 @@ using MockStream = google::cloud::mocks::MockAsyncStreamingReadWriteRpc<
 TEST(OpenStream, CancelBlocksAllRequest) {
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Start).Times(0);
+  EXPECT_CALL(*mock, StartWithCorkedInitialMetadata).Times(0);
   EXPECT_CALL(*mock, Write).Times(0);
   EXPECT_CALL(*mock, Read).Times(0);
   EXPECT_CALL(*mock, Cancel).Times(1);
