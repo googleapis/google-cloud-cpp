@@ -5595,6 +5595,52 @@ TEST(ObjectDescriptorImpl, CancelledQueuedRangeLeavesStreamIdle) {
               VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
 }
 
+/// @test When `Flush()` drops a cancelled queued range while another range is
+/// still active, the parked `Read()` keeps its stall timer armed.
+TEST(ObjectDescriptorImpl, CancelledQueuedRangeKeepsStallTimerArmed) {
+  FakeTimers timers;
+  ParkedReads reads;
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+  std::unique_ptr<storage::AsyncReaderConnection> queued;
+  bool first_write = true;
+  // While the first write from the descriptor is pending, queue a second range
+  // and cancel it before it is sent, leaving the first range active.
+  // The handshake write runs before `tested` is set, so skip it.
+  auto on_write = [&] {
+    if (!tested || !first_write) return;
+    first_write = false;
+    queued = tested->Read({4, 4});
+    EXPECT_EQ(timers.pending(), std::size_t{1});
+    queued->Cancel();
+  };
+  tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads, on_write),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_FALSE(first_write);
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  future<storage::AsyncReaderConnection::ReadResponse> cancelled =
+      queued->Read();
+  ASSERT_TRUE(cancelled.is_ready());
+  EXPECT_THAT(cancelled.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+
+  reads.Complete(RangeData(1));
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  future<storage::AsyncReaderConnection::ReadResponse> payload = reader->Read();
+  ASSERT_TRUE(payload.is_ready());
+  EXPECT_THAT(payload.get(), VariantWith<storage::ReadPayload>(_));
+  future<storage::AsyncReaderConnection::ReadResponse> done = reader->Read();
+  ASSERT_TRUE(done.is_ready());
+  EXPECT_THAT(done.get(), VariantWith<Status>(IsOk()));
+}
+
 /// @test Verify that an unbounded initial read range receives all chunks
 /// without logging an overrun warning.
 TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedReceivesAllChunks) {
