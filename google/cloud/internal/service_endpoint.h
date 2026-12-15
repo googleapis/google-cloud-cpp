@@ -47,12 +47,15 @@ bool IsGoogleapisHost(std::string_view host);
 
 /**
  * Validates a `host[:port]` (or bracketed IPv6 `[addr][:port]`) authority and
- * returns the host portion as a view into @p authority, or `std::nullopt` if
+ * returns the host portion as a view into @p authority (preserving brackets for
+ * IPv6 hosts, e.g., `"[::1]:8443"` returns `"[::1]"`), or `std::nullopt` if
  * invalid.
  *
  * Rejects empty values, whitespace or control characters, `@`, `%`, `/`, `?`,
- * `#`, `\`, empty or non-numeric ports, malformed IPv6 literals, and invalid
- * DNS labels. For non-IPv6 hostnames, strips at most one trailing `.`.
+ * `#`, `\`, empty or non-numeric ports, malformed bracketed IPv6 authorities
+ * (checks matching brackets, an optional numeric port, and non-empty
+ * `[0-9a-fA-F:.]` contents rather than full RFC 4291 syntax), and invalid DNS
+ * labels. For non-IPv6 hostnames, strips at most one trailing `.`.
  */
 std::optional<std::string_view> ExtractValidatedAuthorityHost(
     std::string_view authority);

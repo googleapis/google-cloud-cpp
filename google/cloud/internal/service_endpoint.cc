@@ -85,11 +85,7 @@ std::optional<std::string_view> ExtractValidatedTokenUriHost(
     return std::nullopt;
   }
 
-  std::size_t const authority_end = uri.find_first_of("/?#\\");
-  if (authority_end != std::string_view::npos && uri[authority_end] == '\\') {
-    return std::nullopt;
-  }
-  return ExtractValidatedAuthorityHost(uri.substr(0, authority_end));
+  return ExtractValidatedAuthorityHost(uri.substr(0, uri.find_first_of("/?#")));
 }
 
 bool IsGoogleDefaultUniverseHost(std::string_view host) {

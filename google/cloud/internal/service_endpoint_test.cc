@@ -65,6 +65,8 @@ TEST(IsGoogleapisHost, MatchesGoogleapisAndSubdomainsOnly) {
 TEST(ExtractValidatedAuthorityHost, ValidAuthorities) {
   EXPECT_THAT(ExtractValidatedAuthorityHost("googleapis.com"),
               Optional(Eq("googleapis.com")));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("my-host.googleapis.com"),
+              Optional(Eq("my-host.googleapis.com")));
   EXPECT_THAT(ExtractValidatedAuthorityHost("PRIVATE.GOOGLEAPIS.COM:443"),
               Optional(Eq("PRIVATE.GOOGLEAPIS.COM")));
   EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com."),
@@ -76,6 +78,8 @@ TEST(ExtractValidatedAuthorityHost, ValidAuthorities) {
   EXPECT_THAT(ExtractValidatedAuthorityHost("[::1]"), Optional(Eq("[::1]")));
   EXPECT_THAT(ExtractValidatedAuthorityHost("[::1]:8443"),
               Optional(Eq("[::1]")));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[::ffff:127.0.0.1]"),
+              Optional(Eq("[::ffff:127.0.0.1]")));
 }
 
 TEST(ExtractValidatedAuthorityHost, RejectsInvalidAuthorities) {
@@ -113,6 +117,8 @@ TEST(ExtractValidatedAuthorityHost, RejectsInvalidAuthorities) {
   EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com.."),
               Eq(std::nullopt));
   EXPECT_THAT(ExtractValidatedAuthorityHost("foo..googleapis.com"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("bad_host.googleapis.com"),
               Eq(std::nullopt));
   EXPECT_THAT(ExtractValidatedAuthorityHost("-bad.googleapis.com"),
               Eq(std::nullopt));
