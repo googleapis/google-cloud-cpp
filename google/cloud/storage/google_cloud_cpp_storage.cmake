@@ -98,6 +98,8 @@ add_library(
     internal/crc32c.h
     internal/curl/request.h
     internal/curl/request_builder.h
+    internal/debug_request_metrics.cc
+    internal/debug_request_metrics.h
     internal/default_object_acl_requests.cc
     internal/default_object_acl_requests.h
     internal/empty_response.cc
@@ -472,6 +474,7 @@ if (BUILD_TESTING)
         internal/connection_impl_test.cc
         internal/const_buffer_test.cc
         internal/crc32c_test.cc
+        internal/debug_request_metrics_test.cc
         internal/default_object_acl_requests_test.cc
         internal/generate_message_boundary_test.cc
         internal/generic_request_test.cc

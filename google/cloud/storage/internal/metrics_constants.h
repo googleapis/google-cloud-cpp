@@ -53,6 +53,12 @@ inline constexpr std::string_view kRpcCallDurationMetric =
 inline constexpr std::string_view kServerUnreachedMetric =
     "gcp.storage.client.server.unreached";
 inline constexpr std::string_view kRetriesMetric = "gcp.storage.client.retries";
+inline constexpr std::string_view kRequestActiveMetric =
+    "gcp.storage.client.request.active";
+inline constexpr std::string_view kStallDurationMetric =
+    "gcp.storage.client.stall.duration";
+inline constexpr std::string_view kAuthCredentialRefreshDurationMetric =
+    "gcp.storage.client.auth.credential_refresh.duration";
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
