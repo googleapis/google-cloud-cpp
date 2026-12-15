@@ -15,6 +15,8 @@
 #include "google/cloud/internal/sha256_hmac.h"
 #include "google/cloud/internal/sha256_hash.h"
 #include <gmock/gmock.h>
+#include <cstddef>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -62,6 +64,38 @@ TEST(Sha256Hmac, Rehash) {
   EXPECT_EQ(expected, HexEncode(Sha256Hmac(key, absl::Span<std::uint8_t>(v))));
   EXPECT_EQ(expected,
             HexEncode(Sha256Hmac(key, absl::Span<std::uint8_t const>(v))));
+}
+
+TEST(Sha256Hmac, StdByte) {
+  std::string const data = "The quick brown fox jumps over the lazy dog";
+  std::vector<std::uint8_t> const u8_data(data.begin(), data.end());
+  std::vector<std::byte> byte_data;
+  byte_data.reserve(data.size());
+  for (char c : data) {
+    byte_data.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));
+  }
+  std::string const key_str = "key";
+  std::vector<std::byte> byte_key;
+  byte_key.reserve(key_str.size());
+  for (char c : key_str) {
+    byte_key.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));
+  }
+
+  std::string const expected =
+      "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8";
+  EXPECT_EQ(expected, HexEncode(Sha256Hmac(key_str, byte_data)));
+  EXPECT_EQ(expected,
+            HexEncode(Sha256Hmac(key_str, absl::Span<std::byte>(byte_data))));
+  EXPECT_EQ(expected, HexEncode(Sha256Hmac(
+                          key_str, absl::Span<std::byte const>(byte_data))));
+  EXPECT_EQ(expected, HexEncode(Sha256Hmac(byte_key, data)));
+  EXPECT_EQ(expected, HexEncode(Sha256Hmac(byte_key, u8_data)));
+  EXPECT_EQ(expected, HexEncode(Sha256Hmac(byte_key, byte_data)));
+
+  std::string const expected_rehash =
+      "f61f354e69e4e35dd936913f098993f4a07254ef9c156e26842f07e998d6e61e";
+  Sha256Type const key = Sha256Hmac(key_str, byte_data);
+  EXPECT_EQ(expected_rehash, HexEncode(Sha256Hmac(key, byte_data)));
 }
 
 }  // namespace

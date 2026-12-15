@@ -76,6 +76,31 @@ Sha256Type Sha256Hmac(std::string const& key,
                         data.size());
 }
 
+Sha256Type Sha256Hmac(std::string const& key,
+                      absl::Span<std::byte const> data) {
+  return Sha256HmacImpl(absl::Span<char const>(key),
+                        reinterpret_cast<unsigned char const*>(data.data()),
+                        data.size());
+}
+
+Sha256Type Sha256Hmac(absl::Span<std::byte const> key,
+                      absl::Span<char const> data) {
+  return Sha256HmacImpl(
+      key, reinterpret_cast<unsigned char const*>(data.data()), data.size());
+}
+
+Sha256Type Sha256Hmac(absl::Span<std::byte const> key,
+                      absl::Span<std::uint8_t const> data) {
+  return Sha256HmacImpl(
+      key, reinterpret_cast<unsigned char const*>(data.data()), data.size());
+}
+
+Sha256Type Sha256Hmac(absl::Span<std::byte const> key,
+                      absl::Span<std::byte const> data) {
+  return Sha256HmacImpl(
+      key, reinterpret_cast<unsigned char const*>(data.data()), data.size());
+}
+
 Sha256Type Sha256Hmac(Sha256Type const& key, absl::Span<char const> data) {
   return Sha256HmacImpl(absl::Span<std::uint8_t const>(key),
                         reinterpret_cast<unsigned char const*>(data.data()),
@@ -84,6 +109,12 @@ Sha256Type Sha256Hmac(Sha256Type const& key, absl::Span<char const> data) {
 
 Sha256Type Sha256Hmac(Sha256Type const& key,
                       absl::Span<std::uint8_t const> data) {
+  return Sha256HmacImpl(absl::Span<std::uint8_t const>(key),
+                        reinterpret_cast<unsigned char const*>(data.data()),
+                        data.size());
+}
+
+Sha256Type Sha256Hmac(Sha256Type const& key, absl::Span<std::byte const> data) {
   return Sha256HmacImpl(absl::Span<std::uint8_t const>(key),
                         reinterpret_cast<unsigned char const*>(data.data()),
                         data.size());

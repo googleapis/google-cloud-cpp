@@ -14,6 +14,7 @@
 
 #include "google/cloud/internal/random.h"
 #include <gmock/gmock.h>
+#include <cstddef>
 #include <future>
 #include <vector>
 
@@ -28,6 +29,20 @@ TEST(Random, Basic) {
   std::string s0 = gen_string();
   std::string s1 = gen_string();
   EXPECT_NE(s0, s1);
+}
+
+TEST(Random, RandomDataStdStringAndStdByte) {
+  auto g = google::cloud::internal::MakeDefaultPRNG();
+  auto const str = google::cloud::internal::RandomData<std::string>(g, 32);
+  EXPECT_EQ(str.size(), 32);
+
+  auto const bytes =
+      google::cloud::internal::RandomData<std::vector<std::byte>>(g, 32);
+  EXPECT_EQ(bytes.size(), 32);
+
+  auto const empty =
+      google::cloud::internal::RandomData<std::vector<std::byte>>(g, 0);
+  EXPECT_TRUE(empty.empty());
 }
 
 #if GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS

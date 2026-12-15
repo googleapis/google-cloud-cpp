@@ -60,6 +60,10 @@ Sha256Type Sha256Hash(std::vector<std::uint8_t> const& bytes) {
   return Sha256Hash(bytes.data(), bytes.size());
 }
 
+Sha256Type Sha256Hash(absl::Span<std::byte const> bytes) {
+  return Sha256Hash(bytes.data(), bytes.size());
+}
+
 std::string HexEncode(absl::Span<std::uint8_t const> bytes) {
   std::string result;
   std::array<char, sizeof("ff")> buf{};
@@ -68,6 +72,12 @@ std::string HexEncode(absl::Span<std::uint8_t const> bytes) {
     result += buf.data();
   }
   return result;
+}
+
+std::string HexEncode(absl::Span<std::byte const> bytes) {
+  if (bytes.empty()) return {};
+  return HexEncode(absl::MakeConstSpan(
+      reinterpret_cast<std::uint8_t const*>(bytes.data()), bytes.size()));
 }
 
 std::vector<std::uint8_t> HexDecode(std::string const& str) {

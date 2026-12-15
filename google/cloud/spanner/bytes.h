@@ -17,6 +17,7 @@
 
 #include "google/cloud/spanner/version.h"
 #include "google/cloud/internal/base64_transforms.h"
+#include "google/cloud/internal/type_traits.h"
 #include "google/cloud/status_or.h"
 #include <array>
 #include <cstddef>
@@ -62,7 +63,12 @@ class Bytes {
   template <typename Container>
   Container get() const {
     google::cloud::internal::Base64Decoder decoder(base64_rep_);
-    return Container(decoder.begin(), decoder.end());
+    if constexpr (google::cloud::internal::HasStdByteValueType<
+                      Container>::value) {
+      return Container(decoder.byte_begin(), decoder.byte_end());
+    } else {
+      return Container(decoder.begin(), decoder.end());
+    }
   }
 
   /// @name Relational operators

@@ -18,6 +18,7 @@
 #include "google/cloud/internal/sha256_type.h"
 #include "google/cloud/version.h"
 #include "absl/types/span.h"
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -35,6 +36,13 @@ namespace internal {
 Sha256Type Sha256Hmac(std::string const& key, absl::Span<char const> data);
 Sha256Type Sha256Hmac(std::string const& key,
                       absl::Span<std::uint8_t const> data);
+Sha256Type Sha256Hmac(std::string const& key, absl::Span<std::byte const> data);
+Sha256Type Sha256Hmac(absl::Span<std::byte const> key,
+                      absl::Span<char const> data);
+Sha256Type Sha256Hmac(absl::Span<std::byte const> key,
+                      absl::Span<std::uint8_t const> data);
+Sha256Type Sha256Hmac(absl::Span<std::byte const> key,
+                      absl::Span<std::byte const> data);
 ///@}
 
 ///@{
@@ -47,6 +55,7 @@ Sha256Type Sha256Hmac(std::string const& key,
 Sha256Type Sha256Hmac(Sha256Type const& key, absl::Span<char const> data);
 Sha256Type Sha256Hmac(Sha256Type const& key,
                       absl::Span<std::uint8_t const> data);
+Sha256Type Sha256Hmac(Sha256Type const& key, absl::Span<std::byte const> data);
 ///@}
 
 }  // namespace internal
