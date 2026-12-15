@@ -207,7 +207,7 @@ EOF
     cmake -P "${CMAKE_SCRIPT}"
   )
 
-  git commit -m"chore(compute): update generator_config.textproto and service_dirs files" \
+  git commit -m"chore(compute): update generator_config.textproto, service_dirs, and libraries.bzl" \
     "${PROJECT_ROOT}/${GENERATOR_CONFIG_RELATIVE_PATH}" \
     "${PROJECT_ROOT}/${COMPUTE_SERVICE_DIRS_CMAKE_RELATIVE_PATH}" \
     "${PROJECT_ROOT}/${COMPUTE_SERVICE_DIRS_BZL_RELATIVE_PATH}" \
@@ -234,8 +234,13 @@ if [[ -n "${NEW_FILES}" ]]; then
   )
 
   if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-    io::log_h2 "Cleaning generate-libraries build cache to free disk space"
-    rm -rf "${PROJECT_ROOT}/build-out/checkers/generate-libraries"
+    if [[ -d "${PROJECT_ROOT}/build-out/checkers/generate-libraries" ]]; then
+      io::log_h2 "Cleaning generate-libraries build cache to free disk space"
+      chmod -R u+w "${PROJECT_ROOT}/build-out/checkers/generate-libraries" || true
+      rm -rf "${PROJECT_ROOT}/build-out/checkers/generate-libraries"
+    fi
+    io::log_h2 "Pruning Docker build cache to free disk space"
+    docker builder prune -af || true
   fi
 
   io::log_h2 "Generating ABI dumps for new compute libraries: ${new_compute_libs_csv}"
@@ -257,8 +262,13 @@ if [[ -n "${NEW_FILES}" ]]; then
     ci/cloudbuild/build.sh -t check-api-pr
 
   if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-    io::log_h2 "Cleaning check-api build cache to free disk space"
-    rm -rf "${PROJECT_ROOT}/build-out/fedora-latest-cmake"
+    io::log_h2 "Cleaning check-api build cache and image to free disk space"
+    if [[ -d "${PROJECT_ROOT}/build-out/fedora-latest-cmake" ]]; then
+      chmod -R u+w "${PROJECT_ROOT}/build-out/fedora-latest-cmake" || true
+      rm -rf "${PROJECT_ROOT}/build-out/fedora-latest-cmake"
+    fi
+    docker rmi -f gcb-fedora-latest-cmake:latest || true
+    docker builder prune -af || true
   fi
 
   git add "${PROJECT_ROOT}/ci/abi-dumps"
