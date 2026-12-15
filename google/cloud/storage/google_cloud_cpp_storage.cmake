@@ -152,6 +152,8 @@ add_library(
     internal/metrics_connection.cc
     internal/metrics_connection.h
     internal/metrics_constants.h
+    internal/metrics_credentials.cc
+    internal/metrics_credentials.h
     internal/metrics_error_type.cc
     internal/metrics_error_type.h
     internal/network_metrics.cc
@@ -498,6 +500,7 @@ if (BUILD_TESTING)
         internal/metadata_parser_test.cc
         internal/metrics_attributes_test.cc
         internal/metrics_connection_test.cc
+        internal/metrics_credentials_test.cc
         internal/metrics_error_type_test.cc
         internal/network_metrics_test.cc
         internal/notification_requests_test.cc
