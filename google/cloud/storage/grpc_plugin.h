@@ -69,16 +69,18 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * certificates file, and proxy configuration. Telemetry is exported only when
  * the client's endpoint host belongs to the client's universe domain, the
  * client does not use `google::cloud::MakeInsecureCredentials()`,
- * `google::cloud::MakeApiKeyCredentials()`, or
- * `google::cloud::MakeGDCHServiceAccountCredentials()`, and any credentials
- * file's universe domain matches the client's universe domain. A credentials
- * file without a `universe_domain` field defaults to `googleapis.com`; export
- * is disabled if the file's universe domain cannot be determined. Credential
- * types without a file (such as access tokens, metadata-server credentials, or
- * `google::cloud::GrpcCredentialOption`) skip the universe-domain check. These
- * requirements apply to `EnableGrpcMetricsOption`, `EnableOTelMetricsOption`,
- * and `EnableOTelDebugMetricsOption`; setting any of those options to `true`
- * does not override them.
+ * `google::cloud::MakeApiKeyCredentials()`,
+ * `google::cloud::MakeGDCHServiceAccountCredentials()`, or error credentials,
+ * and the credentials' universe domain (from a credentials file, access token,
+ * or credential-level universe domain option) matches the client's universe
+ * domain. A credentials file or access token without an explicit universe
+ * domain defaults to `googleapis.com`; export is disabled if the credentials'
+ * universe domain cannot be determined. Metadata-server credentials without a
+ * universe domain option and opaque `google::cloud::GrpcCredentialOption` skip
+ * the universe-domain check. These requirements apply to
+ * `EnableGrpcMetricsOption`, `EnableOTelMetricsOption`, and
+ * `EnableOTelDebugMetricsOption`; setting any of those options to `true` does
+ * not override them.
  *
  * Clients with the same `google::cloud::AuthorityOption` (by default,
  * `storage.` followed by the universe domain) share one Cloud Monitoring
