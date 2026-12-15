@@ -16,12 +16,15 @@
 #include "google/cloud/bigtable/data_connection.h"
 #include "google/cloud/bigtable/internal/bigtable_stub_factory.h"
 #include "google/cloud/bigtable/internal/data_connection_impl.h"
+#include "google/cloud/bigtable/internal/grpc_metrics_exporter.h"
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/testing_util/scoped_log.h"
+#include "google/cloud/universe_domain_options.h"
 #include "rpc_retry_policy.h"
 #include <gmock/gmock.h>
 #include <chrono>
@@ -35,10 +38,16 @@ namespace {
 using ms = std::chrono::milliseconds;
 using ::google::cloud::testing_util::DisableTracing;
 using ::google::cloud::testing_util::EnableTracing;
+using ::google::cloud::testing_util::ScopedEnvironment;
+using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::SpanNamed;
+using ::testing::AllOf;
 using ::testing::Contains;
+using ::testing::Each;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
+using ::testing::Not;
 
 Options TestOptions() {
   return Options{}
@@ -96,84 +105,448 @@ TEST(MakeDataConnection, WithInstances) {
       << "Options are not defaulted in MakeDataConnection()";
   EXPECT_EQ(options.get<AppProfileIdOption>(), "user-supplied")
       << "User supplied Options are overridden in MakeDataConnection()";
+  EXPECT_TRUE(
+      options.get<experimental::EnableClientConfigurationPollingOption>());
+  EXPECT_TRUE(
+      options.get<bigtable_internal::EnableClientConfigurationManagerOption>());
   ASSERT_TRUE(options.has<bigtable_internal::InstanceChannelAffinityOption>());
   EXPECT_THAT(
       options.get<bigtable_internal::InstanceChannelAffinityOption>().size(),
       Eq(2));
 }
 
+TEST(MakeDataConnection, ClientConfigurationPollingDisabledOnEmulator) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           "localhost:8086");
+  InstanceResource instance_a{Project("my-project"), "instance-a"};
+  std::shared_ptr<DataConnection> conn =
+      MakeDataConnection({instance_a}, TestOptions());
+  Options options = conn->options();
+  EXPECT_FALSE(
+      options.get<experimental::EnableClientConfigurationPollingOption>());
+  EXPECT_FALSE(
+      options.get<bigtable_internal::EnableClientConfigurationManagerOption>());
+}
+
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
+Options InUniverseMetricsTestOptions() {
+  Options options =
+      TestOptions()
+          .set<EnableMetricsOption>(true)
+          .set<experimental::EnableClientConfigurationPollingOption>(false)
+          .set<UnifiedCredentialsOption>(MakeAccessTokenCredentials(
+              "test-only-invalid",
+              std::chrono::system_clock::now() + std::chrono::minutes(15)));
+  options.unset<EndpointOption>();
+  return options;
+}
+
 TEST(MakeDataConnection, TestingOtelCollectorEnvVar) {
-  testing_util::ScopedEnvironment env("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR",
-                                      "1");
-  auto conn = MakeDataConnection(TestOptions().set<EnableMetricsOption>(true));
-  EXPECT_NE(conn, nullptr);
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment env("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
+  ScopedLog log;
+  std::shared_ptr<DataConnection> conn =
+      MakeDataConnection(InUniverseMetricsTestOptions());
+  EXPECT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(log.ExtractLines(),
+              Each(Not(HasSubstr("metrics export is disabled"))));
 }
 
 TEST(MakeDataConnection, DirectPathMetricsModeOptionDisabled) {
-  testing_util::ScopedEnvironment env("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR",
-                                      "1");
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment env("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
   InstanceResource instance_a{Project("my-project"), "instance-a"};
-  auto conn = MakeDataConnection(
-      {instance_a}, TestOptions()
-                        .set<EnableMetricsOption>(true)
+  ScopedLog log;
+  std::shared_ptr<DataConnection> conn = MakeDataConnection(
+      {instance_a}, InUniverseMetricsTestOptions()
                         .set<experimental::DirectPathMetricsModeOption>(
                             experimental::DirectPathMetricsMode::kDisabled));
-  EXPECT_NE(conn, nullptr);
+  EXPECT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(log.ExtractLines(),
+              Each(Not(HasSubstr("metrics export is disabled"))));
 }
 
 TEST(MakeDataConnection, DirectPathMetricsModeOptionEnabled) {
-  testing_util::ScopedEnvironment env("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR",
-                                      "1");
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                std::nullopt);
+  ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment env("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
   InstanceResource instance_a{Project("my-project"), "instance-a"};
-  auto conn = MakeDataConnection(
-      {instance_a}, TestOptions()
-                        .set<EnableMetricsOption>(true)
-                        .set<experimental::DirectPathModeOption>(
-                            experimental::DirectPathMode::kEnabled)
-                        .set<experimental::DirectPathMetricsModeOption>(
-                            experimental::DirectPathMetricsMode::kEnabled));
-  EXPECT_NE(conn, nullptr);
+  Options options =
+      InUniverseMetricsTestOptions()
+          .set<experimental::DirectPathModeOption>(
+              experimental::DirectPathMode::kEnabled)
+          .set<experimental::DirectPathMetricsModeOption>(
+              experimental::DirectPathMetricsMode::kEnabled)
+          .set<experimental::DirectPathProbeTimeoutOption>(ms(100));
+  ScopedLog log;
+  std::shared_ptr<DataConnection> conn =
+      MakeDataConnection({instance_a}, std::move(options));
+  EXPECT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(log.ExtractLines(),
+              Each(Not(HasSubstr("metrics export is disabled"))));
+#ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_GRPC_OTEL_METRICS
+  EXPECT_FALSE(
+      bigtable_internal::GrpcMetricsExporterRegistry::Singleton().Register(
+          "bigtable.googleapis.com"));
+#endif
 }
 
 TEST(MakeDataConnection, DirectPathModeOptionDisabledNoGrpcMetrics) {
-  testing_util::ScopedEnvironment env("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR",
-                                      "1");
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment env("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
   InstanceResource instance_a{Project("my-project"), "instance-a"};
-  auto conn = MakeDataConnection(
-      {instance_a}, TestOptions()
-                        .set<EnableMetricsOption>(true)
+  ScopedLog log;
+  std::shared_ptr<DataConnection> conn = MakeDataConnection(
+      {instance_a}, InUniverseMetricsTestOptions()
                         .set<experimental::DirectPathModeOption>(
                             experimental::DirectPathMode::kDisabled)
                         .set<experimental::DirectPathMetricsModeOption>(
                             experimental::DirectPathMetricsMode::kEnabled));
-  EXPECT_NE(conn, nullptr);
+  EXPECT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(log.ExtractLines(),
+              Each(Not(HasSubstr("metrics export is disabled"))));
 }
 
 TEST(MakeDataConnection, DirectPathInitializationModeBlocking) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                              std::nullopt);
+  testing_util::ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH",
+                                                  std::nullopt);
   InstanceResource instance_a{Project("my-project"), "instance-a"};
-  auto conn = MakeDataConnection(
-      {instance_a},
+  Options options =
       TestOptions()
           .set<experimental::DirectPathModeOption>(
               experimental::DirectPathMode::kEnabled)
           .set<experimental::DirectPathInitializationModeOption>(
-              experimental::DirectPathInitializationMode::kBlocking));
+              experimental::DirectPathInitializationMode::kBlocking)
+          .set<experimental::DirectPathProbeTimeoutOption>(ms(100));
+  options.unset<EndpointOption>();
+  auto conn = MakeDataConnection({instance_a}, std::move(options));
   EXPECT_NE(conn, nullptr);
 }
 
 TEST(MakeDataConnection, DirectPathInitializationModeSpeculative) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                              std::nullopt);
+  testing_util::ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH",
+                                                  std::nullopt);
   InstanceResource instance_a{Project("my-project"), "instance-a"};
-  auto conn = MakeDataConnection(
-      {instance_a}, TestOptions()
-                        .set<experimental::DirectPathModeOption>(
-                            experimental::DirectPathMode::kEnabled)
-                        .set<experimental::DirectPathInitializationModeOption>(
-                            experimental::DirectPathInitializationMode::
-                                kAsynchronousSpeculative));
+  Options options =
+      TestOptions()
+          .set<experimental::DirectPathModeOption>(
+              experimental::DirectPathMode::kEnabled)
+          .set<experimental::DirectPathInitializationModeOption>(
+              experimental::DirectPathInitializationMode::
+                  kAsynchronousSpeculative)
+          .set<experimental::DirectPathProbeTimeoutOption>(ms(100));
+  options.unset<EndpointOption>();
+  auto conn = MakeDataConnection({instance_a}, std::move(options));
   EXPECT_NE(conn, nullptr);
 }
+
+TEST(MakeDataConnection, MetricsDisabledForTpcEndpointWithoutUniverseDomain) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
+
+  std::shared_ptr<Credentials> const access_token = MakeAccessTokenCredentials(
+      "test-only-invalid",
+      std::chrono::system_clock::now() + std::chrono::minutes(15));
+
+  {
+    ScopedLog log;
+    std::shared_ptr<DataConnection> conn =
+        MakeDataConnection(TestOptions()
+                               .set<EnableMetricsOption>(true)
+                               .set<EndpointOption>("bigtable.tpc.invalid")
+                               .set<UnifiedCredentialsOption>(access_token));
+    ASSERT_THAT(conn, testing::NotNull());
+    EXPECT_THAT(log.ExtractLines(),
+                Contains(AllOf(HasSubstr("metrics export is disabled"),
+                               HasSubstr("endpoint_host=bigtable.tpc.invalid,"),
+                               HasSubstr("universe_domain=googleapis.com"))));
+  }
+  {
+    ScopedLog log;
+    Options opts =
+        TestOptions()
+            .set<EnableMetricsOption>(true)
+            .set<EndpointOption>("bigtable.tpc.invalid")
+            .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials());
+    opts.unset<UnifiedCredentialsOption>();
+    std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
+    ASSERT_THAT(conn, testing::NotNull());
+    EXPECT_THAT(log.ExtractLines(),
+                Contains(AllOf(HasSubstr("metrics export is disabled"),
+                               HasSubstr("endpoint_host=bigtable.tpc.invalid,"),
+                               HasSubstr("universe_domain=googleapis.com"))));
+  }
+}
+
+TEST(MakeDataConnection, MetricsDisabledForMismatchedCredentialsUniverse) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
+
+  constexpr char kTpcSaJson[] = R"json({
+    "type": "service_account",
+    "project_id": "test-only-project",
+    "private_key_id": "test-only-key-id",
+    "private_key": "test-only-key",
+    "client_email": "sa@test-only-project.iam.gserviceaccount.com",
+    "client_id": "test-only-client-id",
+    "auth_uri": "https://accounts.tpc.invalid/o/oauth2/auth",
+    "token_uri": "https://accounts.tpc.invalid/o/oauth2/token",
+    "universe_domain": "tpc.invalid"
+  })json";
+
+  ScopedLog log;
+  Options opts = TestOptions()
+                     .set<EnableMetricsOption>(true)
+                     .set<UnifiedCredentialsOption>(
+                         MakeServiceAccountCredentials(kTpcSaJson));
+  opts.unset<EndpointOption>();
+  std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
+  ASSERT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(
+      log.ExtractLines(),
+      Contains(AllOf(HasSubstr("metrics export is disabled"),
+                     HasSubstr("credentials_universe_domain=tpc.invalid"),
+                     HasSubstr("universe_domain=googleapis.com"))));
+}
+
+TEST(MakeDataConnection, MetricsEnabledForProperlyConfiguredTpc) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
+
+  constexpr char kTpcSaJson[] = R"json({
+    "type": "service_account",
+    "project_id": "test-only-project",
+    "private_key_id": "test-only-key-id",
+    "private_key": "test-only-key",
+    "client_email": "sa@test-only-project.iam.gserviceaccount.com",
+    "client_id": "test-only-client-id",
+    "auth_uri": "https://accounts.tpc.invalid/o/oauth2/auth",
+    "token_uri": "https://accounts.tpc.invalid/o/oauth2/token",
+    "universe_domain": "tpc.invalid"
+  })json";
+
+  ScopedLog log;
+  Options opts =
+      TestOptions()
+          .set<EnableMetricsOption>(true)
+          .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
+          .set<UnifiedCredentialsOption>(
+              MakeServiceAccountCredentials(kTpcSaJson));
+  opts.unset<EndpointOption>();
+  std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
+  ASSERT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(log.ExtractLines(),
+              Each(Not(HasSubstr("metrics export is disabled"))));
+}
 #endif
+
+TEST(MakeDataConnection, DirectPathDisabledOutsideGoogleDefaultUniverse) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                              "bigtable");
+  testing_util::ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH",
+                                                  "true");
+  InstanceResource const instance_a{Project("my-project"), "instance-a"};
+  Options options =
+      TestOptions()
+          .set<EnableMetricsOption>(false)
+          .set<google::cloud::internal::UniverseDomainOption>("ud.invalid")
+          .set<experimental::DirectPathModeOption>(
+              experimental::DirectPathMode::kEnabled)
+          .set<experimental::DirectPathInitializationModeOption>(
+              experimental::DirectPathInitializationMode::kBlocking)
+          .set<experimental::DirectPathProbeTimeoutOption>(ms(100));
+  options.unset<EndpointOption>();
+
+  std::shared_ptr<DataConnection> blocking_conn =
+      MakeDataConnection({instance_a}, options);
+  ASSERT_THAT(blocking_conn, testing::NotNull());
+  EXPECT_THAT(blocking_conn->options().get<EndpointOption>(),
+              Eq("bigtable.ud.invalid"));
+  EXPECT_THAT(blocking_conn->options().get<AuthorityOption>(),
+              Eq("bigtable.ud.invalid"));
+
+  std::shared_ptr<DataConnection> speculative_conn = MakeDataConnection(
+      {instance_a},
+      Options(options).set<experimental::DirectPathInitializationModeOption>(
+          experimental::DirectPathInitializationMode::
+              kAsynchronousSpeculative));
+  ASSERT_THAT(speculative_conn, testing::NotNull());
+  EXPECT_THAT(speculative_conn->options().get<EndpointOption>(),
+              Eq("bigtable.ud.invalid"));
+  EXPECT_THAT(speculative_conn->options().get<AuthorityOption>(),
+              Eq("bigtable.ud.invalid"));
+
+  std::shared_ptr<DataConnection> single_stub_conn =
+      MakeDataConnection(options);
+  ASSERT_THAT(single_stub_conn, testing::NotNull());
+  EXPECT_THAT(single_stub_conn->options().get<EndpointOption>(),
+              Eq("bigtable.ud.invalid"));
+  EXPECT_THAT(single_stub_conn->options().get<AuthorityOption>(),
+              Eq("bigtable.ud.invalid"));
+}
+
+TEST(MakeDataConnection, DirectPathDisabledOutsideGoogleDefaultUniverseEnvVar) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     "ud-env.invalid");
+  testing_util::ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                              "bigtable");
+  testing_util::ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH",
+                                                  "true");
+  InstanceResource const instance_a{Project("my-project"), "instance-a"};
+  Options options =
+      TestOptions()
+          .set<EnableMetricsOption>(false)
+          .set<google::cloud::internal::UniverseDomainOption>("googleapis.com")
+          .set<experimental::DirectPathModeOption>(
+              experimental::DirectPathMode::kEnabled)
+          .set<experimental::DirectPathInitializationModeOption>(
+              experimental::DirectPathInitializationMode::kBlocking)
+          .set<experimental::DirectPathProbeTimeoutOption>(ms(100));
+  options.unset<EndpointOption>();
+
+  std::shared_ptr<DataConnection> blocking_conn =
+      MakeDataConnection({instance_a}, options);
+  ASSERT_THAT(blocking_conn, testing::NotNull());
+  EXPECT_THAT(blocking_conn->options().get<EndpointOption>(),
+              Eq("bigtable.ud-env.invalid"));
+  EXPECT_THAT(blocking_conn->options().get<AuthorityOption>(),
+              Eq("bigtable.ud-env.invalid"));
+
+  std::shared_ptr<DataConnection> speculative_conn = MakeDataConnection(
+      {instance_a},
+      Options(options).set<experimental::DirectPathInitializationModeOption>(
+          experimental::DirectPathInitializationMode::
+              kAsynchronousSpeculative));
+  ASSERT_THAT(speculative_conn, testing::NotNull());
+  EXPECT_THAT(speculative_conn->options().get<EndpointOption>(),
+              Eq("bigtable.ud-env.invalid"));
+  EXPECT_THAT(speculative_conn->options().get<AuthorityOption>(),
+              Eq("bigtable.ud-env.invalid"));
+
+  std::shared_ptr<DataConnection> single_stub_conn =
+      MakeDataConnection(options);
+  ASSERT_THAT(single_stub_conn, testing::NotNull());
+  EXPECT_THAT(single_stub_conn->options().get<EndpointOption>(),
+              Eq("bigtable.ud-env.invalid"));
+  EXPECT_THAT(single_stub_conn->options().get<AuthorityOption>(),
+              Eq("bigtable.ud-env.invalid"));
+}
+
+TEST(MakeDataConnection, DirectPathDisabledWithCustomEndpoint) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                              "bigtable");
+  testing_util::ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH",
+                                                  "true");
+  InstanceResource const instance_a{Project("my-project"), "instance-a"};
+  Options const options =
+      TestOptions()
+          .set<EnableMetricsOption>(false)
+          .set<EndpointOption>("custom.tpc.invalid")
+          .set<AuthorityOption>("custom.tpc.invalid")
+          .set<experimental::DirectPathModeOption>(
+              experimental::DirectPathMode::kEnabled)
+          .set<experimental::DirectPathInitializationModeOption>(
+              experimental::DirectPathInitializationMode::kBlocking)
+          .set<experimental::DirectPathProbeTimeoutOption>(ms(100));
+
+  std::shared_ptr<DataConnection> blocking_conn =
+      MakeDataConnection({instance_a}, options);
+  ASSERT_THAT(blocking_conn, testing::NotNull());
+  EXPECT_THAT(blocking_conn->options().get<EndpointOption>(),
+              Eq("custom.tpc.invalid"));
+  EXPECT_THAT(blocking_conn->options().get<AuthorityOption>(),
+              Eq("custom.tpc.invalid"));
+
+  std::shared_ptr<DataConnection> speculative_conn = MakeDataConnection(
+      {instance_a},
+      Options(options).set<experimental::DirectPathInitializationModeOption>(
+          experimental::DirectPathInitializationMode::
+              kAsynchronousSpeculative));
+  ASSERT_THAT(speculative_conn, testing::NotNull());
+  EXPECT_THAT(speculative_conn->options().get<EndpointOption>(),
+              Eq("custom.tpc.invalid"));
+  EXPECT_THAT(speculative_conn->options().get<AuthorityOption>(),
+              Eq("custom.tpc.invalid"));
+
+  std::shared_ptr<DataConnection> single_stub_conn =
+      MakeDataConnection(options);
+  ASSERT_THAT(single_stub_conn, testing::NotNull());
+  EXPECT_THAT(single_stub_conn->options().get<EndpointOption>(),
+              Eq("custom.tpc.invalid"));
+  EXPECT_THAT(single_stub_conn->options().get<AuthorityOption>(),
+              Eq("custom.tpc.invalid"));
+}
+
+TEST(MakeDataConnection, DirectPathDisabledWithEmulator) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           "localhost:1");
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                              "bigtable");
+  testing_util::ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH",
+                                                  "true");
+  InstanceResource const instance_a{Project("my-project"), "instance-a"};
+  Options options =
+      TestOptions()
+          .set<EnableMetricsOption>(false)
+          .set<experimental::DirectPathModeOption>(
+              experimental::DirectPathMode::kEnabled)
+          .set<experimental::DirectPathInitializationModeOption>(
+              experimental::DirectPathInitializationMode::kBlocking)
+          .set<experimental::DirectPathProbeTimeoutOption>(ms(100));
+  options.unset<EndpointOption>();
+
+  std::shared_ptr<DataConnection> conn =
+      MakeDataConnection({instance_a}, std::move(options));
+  ASSERT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(conn->options().get<EndpointOption>(), Eq("localhost:1"));
+}
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

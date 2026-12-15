@@ -3,17 +3,13 @@ name: Windows-Builds
 on:
   workflow_call:
     inputs:
-      checkout-ref:
-        required: true
-        description: "The ref we want to compile"
-        type: string
       full-matrix:
         required: true
         description: "Build the full matrix"
         type: boolean
       sccache-mode:
         required: true
-        description: "READ_WRITE or DISABLED"
+        description: "READ_WRITE, READ_ONLY, or DISABLED"
         type: string
       vcpkg-cache-mode:
         required: true
@@ -67,15 +63,13 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
-        ref: ${{ inputs.checkout-ref }}
         persist-credentials: false
-        allow-unsafe-pr-checkout: true
     - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
       if: ${{ inputs.sccache-mode == 'READ_WRITE' && inputs.vcpkg-cache-mode == 'readwrite' }}
       with:
         create_credentials_file: true
         credentials_json: ${{ secrets.BUILD_CACHE_KEY }}
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
       id: py311
       with:
         python-version: '3.14'
@@ -113,7 +107,6 @@ jobs:
           universe_domain
         )
         shard2_features=(
-          beyondcorp
           billing
           binaryauthorization
           gkemulticloud
@@ -279,12 +272,6 @@ jobs:
     - name: Pre Build Disk Space
       shell: bash
       run: df -m
-    - name: Download and Install CMake
-      shell: bash
-      run: |
-        choco install -y --allow-downgrade cmake --version 3.31.6 || \
-        (sleep 60  ; choco install -y --allow-downgrade cmake --version 3.31.6) || \
-        (sleep 120 ; choco install -y --allow-downgrade cmake --version 3.31.6)
     - name: Download and Install sccache
       if: ${{ inputs.sccache-mode != 'DISABLED' }}
       working-directory: "${{runner.temp}}"
@@ -316,17 +303,17 @@ jobs:
         arch: ${{ matrix.arch }}
     - name: Build google-cloud-cpp
       shell: bash
+      env:
+        STEPS_PY311_OUTPUTS_PYTHON_PATH: ${{ steps.py311.outputs.python-path }}
+        STEPS_DYNAMIC_OUTPUTS_FEATURES: ${{ steps.dynamic.outputs.features }}
+        EXECUTE_INTEGRATION_TESTS: ${{ inputs.execute-integration-tests }}
       run: |
         export VCPKG_ROOT="${TEMP}/.build/vcpkg"
         export CLOUDSDK_PYTHON="${STEPS_PY311_OUTPUTS_PYTHON_PATH}"
         # Put the CMake output in a directory with more space and keep it short
         # to avoid running into the MSVC limits.
         export CMAKE_OUT='c:\b'
-        export EXECUTE_INTEGRATION_TESTS=${{ inputs.execute-integration-tests }}
         ci/gha/builds/windows-cmake.sh ${{ matrix.build_type }} ${STEPS_DYNAMIC_OUTPUTS_FEATURES}
-      env:
-        STEPS_PY311_OUTPUTS_PYTHON_PATH: ${{ steps.py311.outputs.python-path }}
-        STEPS_DYNAMIC_OUTPUTS_FEATURES: ${{ steps.dynamic.outputs.features }}
     - name: Post Build Disk Space
       shell: bash
       run: df -m

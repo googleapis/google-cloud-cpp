@@ -125,10 +125,10 @@ def gl_cpp_workspace0(name = None):
         http_archive,
         name = "googletest",
         urls = [
-            "https://github.com/google/googletest/archive/v1.17.0.tar.gz",
+            "https://github.com/google/googletest/archive/v1.18.0.tar.gz",
         ],
-        sha256 = "65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c",
-        strip_prefix = "googletest-1.17.0",
+        sha256 = "6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5",
+        strip_prefix = "googletest-1.18.0",
     )
 
     # Load the googleapis dependency.
@@ -136,10 +136,10 @@ def gl_cpp_workspace0(name = None):
         http_archive,
         name = "googleapis",
         urls = [
-            "https://github.com/googleapis/googleapis/archive/28769825ec5fa31815f172b0de490a84e74cb97a.tar.gz",
+            "https://github.com/googleapis/googleapis/archive/fc38bc195c0db21fbf363f2b6d824b191e7496d1.tar.gz",
         ],
-        sha256 = "cb09c099216c71d00cc62b2007168b08ba84306841aadd1bdfd1d4998e1b88a6",
-        strip_prefix = "googleapis-28769825ec5fa31815f172b0de490a84e74cb97a",
+        sha256 = "9353af8ee98308f265fc6229770b0f9a54ef48e7a1923d6c8f1e13fa66b4c398",
+        strip_prefix = "googleapis-fc38bc195c0db21fbf363f2b6d824b191e7496d1",
         build_file = Label("//bazel:googleapis.BUILD"),
         # Scaffolding for patching googleapis after download. For example:
         patches = [
@@ -196,10 +196,10 @@ def gl_cpp_workspace0(name = None):
     maybe(
         http_archive,
         name = "io_bazel_rules_go",
-        sha256 = "4306d89e9541b5ce31108c2bd34c319dbfd6589a272dcbdc04dccdd89ff009d9",
+        sha256 = "d4a6e93dc63944172bc3b915a11bfa8d7391c9f1fdc11d7e43724f497617f0e5",
         urls = [
-            "https://mirror.bazel.build/github.com/bazel-contrib/rules_go/releases/download/v0.64.1/rules_go-v0.64.1.zip",
-            "https://github.com/bazel-contrib/rules_go/releases/download/v0.64.1/rules_go-v0.64.1.zip",
+            "https://mirror.bazel.build/github.com/bazel-contrib/rules_go/releases/download/v0.65.0/rules_go-v0.65.0.zip",
+            "https://github.com/bazel-contrib/rules_go/releases/download/v0.65.0/rules_go-v0.65.0.zip",
         ],
         patch_args = ["-p1"],
     )

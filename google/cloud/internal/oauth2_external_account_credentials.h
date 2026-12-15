@@ -24,6 +24,7 @@
 #include <nlohmann/json_fwd.hpp>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 
 namespace google {
@@ -67,6 +68,12 @@ struct WorkloadIdentityFederationInfo {
   std::string pool_id;
 };
 
+struct ExternalAccountAuthorizedUserInfo {
+  std::string client_id;
+  std::string client_secret;
+  std::string refresh_token;
+};
+
 /**
  * An external account configuration.
  *
@@ -84,6 +91,8 @@ struct ExternalAccountInfo {
   std::variant<std::monostate, WorkforceIdentityFederationInfo,
                WorkloadIdentityFederationInfo>
       identity_federation_info;
+  std::optional<ExternalAccountAuthorizedUserInfo> authorized_user_info =
+      std::nullopt;
   bool IsWorkforceIdentityFederation() const;
   bool IsWorkloadIdentityFederation() const;
 };
@@ -106,16 +115,18 @@ class ExternalAccountCredentials : public oauth2_internal::Credentials {
   StatusOr<AccessToken> GetToken(
       std::chrono::system_clock::time_point tp) override;
 
-  StatusOr<std::string> universe_domain(Options const&) const override {
-    return info_.universe_domain;
-  }
+  StatusOr<std::string> universe_domain() const override;
+  StatusOr<std::string> universe_domain(Options const& options) const override;
 
   AllowedLocationsRequestType AllowedLocationsRequest() const override;
 
  private:
   StatusOr<AccessToken> GetTokenImpersonation(std::string const& access_token,
                                               internal::ErrorContext const& ec);
+  StatusOr<AccessToken> GetTokenAuthorizedUser(
+      std::chrono::system_clock::time_point tp);
 
+  mutable std::mutex mu_;
   ExternalAccountInfo info_;
   HttpClientFactory client_factory_;
   Options options_;

@@ -14,10 +14,13 @@
 
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/tracked_features.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/credentials.h"
+#include "google/cloud/grpc_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
+#include "google/cloud/testing_util/mock_minimal_iam_credentials_stub.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
@@ -554,6 +557,24 @@ TEST_F(GrpcClientTest, CopyObjectTooLarge) {
   EXPECT_THAT(response.status(), StatusIs(StatusCode::kOutOfRange));
 }
 
+TEST_F(GrpcClientTest, CopyObjectInvalidRetentionMode) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, RewriteObject).Times(0);
+  std::unique_ptr<GrpcStub> client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  storage::ObjectMetadata const invalid_metadata =
+      storage::ObjectMetadata{}.set_retention(storage::ObjectRetention{
+          "test-only-invalid", std::chrono::system_clock::time_point{} +
+                                   std::chrono::seconds(1643126687)});
+  StatusOr<ObjectMetadata> response = client->CopyObject(
+      context, TestOptions(),
+      storage::internal::CopyObjectRequest("test-source-bucket",
+                                           "test-source-object", "test-bucket",
+                                           "test-object")
+          .set_multiple_options(storage::WithObjectMetadata(invalid_metadata)));
+  EXPECT_THAT(response.status(), StatusIs(StatusCode::kInvalidArgument));
+}
+
 TEST_F(GrpcClientTest, GetObjectMetadata) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, GetObject)
@@ -603,6 +624,47 @@ TEST_F(GrpcClientTest, ReadObject) {
       storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")
           .set_multiple_options(Fields("field1,field2"),
                                 QuotaUser("test-quota-user")));
+}
+
+// The connection layer records the client features in effect for a read on
+// the `RestContext`. The gRPC stub must forward them as metadata, the same
+// way it forwards the idempotency token.
+TEST_F(GrpcClientTest, ReadObjectForwardsFeaturesHeader) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce([this](auto context, Options const&,
+                       v2::ReadObjectRequest const&) {
+        EXPECT_THAT(GetMetadata(*context),
+                    UnorderedElementsAre(
+                        Pair(kIdempotencyTokenHeader, "test-token-1234"),
+                        Pair(storage_internal::kFeaturesHeader, "AAAAAg==")));
+        return std::make_unique<storage::testing::MockObjectMediaStream>();
+      });
+  auto client = CreateTestClient(mock);
+  auto context =
+      TestContext().AddHeader(storage_internal::kFeaturesHeader, "AAAAAg==");
+  auto stream = client->ReadObject(
+      context, TestOptions(),
+      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object"));
+}
+
+// Without the header on the `RestContext` there must be no metadata entry at
+// all, not an empty one.
+TEST_F(GrpcClientTest, ReadObjectWithoutFeaturesHeader) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(
+          [this](auto context, Options const&, v2::ReadObjectRequest const&) {
+            EXPECT_THAT(GetMetadata(*context),
+                        UnorderedElementsAre(
+                            Pair(kIdempotencyTokenHeader, "test-token-1234")));
+            return std::make_unique<storage::testing::MockObjectMediaStream>();
+          });
+  auto client = CreateTestClient(mock);
+  auto context = TestContext();
+  auto stream = client->ReadObject(
+      context, TestOptions(),
+      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object"));
 }
 
 TEST_F(GrpcClientTest, ListObjects) {
@@ -848,6 +910,95 @@ TEST_F(GrpcClientTest, CreateResumableUpload) {
           .set_multiple_options(Fields("field1,field2"),
                                 QuotaUser("test-quota-user")));
   EXPECT_EQ(response.status(), PermanentError());
+}
+
+TEST_F(GrpcClientTest, UnaryRpcAppliesTransferStallTimeoutAndGrpcSetupOption) {
+  std::chrono::seconds const stall_timeout(30);
+  std::chrono::system_clock::time_point const custom_deadline =
+      std::chrono::system_clock::now() + std::chrono::seconds(5);
+
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, GetBucket)
+      .WillOnce([stall_timeout](grpc::ClientContext& context, Options const&,
+                                google::storage::v2::GetBucketRequest const&) {
+        std::chrono::system_clock::time_point const now =
+            std::chrono::system_clock::now();
+        EXPECT_GT(context.deadline(), now);
+        EXPECT_LE(context.deadline(),
+                  now + stall_timeout + std::chrono::seconds(2));
+        return PermanentError();
+      })
+      .WillOnce(
+          [custom_deadline](grpc::ClientContext& context, Options const&,
+                            google::storage::v2::GetBucketRequest const&) {
+            EXPECT_LE(std::chrono::abs(context.deadline() - custom_deadline),
+                      std::chrono::milliseconds(5));
+            return PermanentError();
+          });
+
+  EXPECT_CALL(*mock, StartResumableWrite)
+      .WillOnce([custom_deadline](grpc::ClientContext& context, Options const&,
+                                  v2::StartResumableWriteRequest const&) {
+        EXPECT_LE(std::chrono::abs(context.deadline() - custom_deadline),
+                  std::chrono::milliseconds(5));
+        return PermanentError();
+      });
+
+  EXPECT_CALL(*mock, QueryWriteStatus)
+      .WillOnce([custom_deadline](grpc::ClientContext& context, Options const&,
+                                  v2::QueryWriteStatusRequest const&) {
+        EXPECT_LE(std::chrono::abs(context.deadline() - custom_deadline),
+                  std::chrono::milliseconds(5));
+        return PermanentError();
+      });
+
+  EXPECT_CALL(*mock, CancelResumableWrite)
+      .WillOnce([custom_deadline](grpc::ClientContext& context, Options const&,
+                                  v2::CancelResumableWriteRequest const&) {
+        EXPECT_LE(std::chrono::abs(context.deadline() - custom_deadline),
+                  std::chrono::milliseconds(5));
+        return PermanentError();
+      });
+
+  auto mock_iam = std::make_shared<
+      google::cloud::testing_util::MockMinimalIamCredentialsStub>();
+  EXPECT_CALL(*mock_iam, SignBlob)
+      .WillOnce([custom_deadline](
+                    grpc::ClientContext& context,
+                    google::iam::credentials::v1::SignBlobRequest const&) {
+        EXPECT_LE(std::chrono::abs(context.deadline() - custom_deadline),
+                  std::chrono::milliseconds(5));
+        return PermanentError();
+      });
+
+  auto client = std::make_unique<GrpcStub>(mock, mock_iam, TestOptions());
+  rest_internal::RestContext context = TestContext();
+  Options options_with_stall =
+      TestOptions().set<storage::TransferStallTimeoutOption>(stall_timeout);
+  (void)client->GetBucketMetadata(
+      context, options_with_stall,
+      storage::internal::GetBucketMetadataRequest("test-bucket"));
+
+  Options const options_with_setup =
+      options_with_stall.set<google::cloud::internal::GrpcSetupOption>(
+          [custom_deadline](grpc::ClientContext& c) {
+            c.set_deadline(custom_deadline);
+          });
+  (void)client->GetBucketMetadata(
+      context, options_with_setup,
+      storage::internal::GetBucketMetadataRequest("test-bucket"));
+  (void)client->CreateResumableUpload(
+      context, options_with_setup,
+      storage::internal::ResumableUploadRequest("test-bucket", "test-object"));
+  (void)client->QueryResumableUpload(
+      context, options_with_setup,
+      storage::internal::QueryResumableUploadRequest("test-upload-id"));
+  (void)client->DeleteResumableUpload(
+      context, options_with_setup,
+      storage::internal::DeleteResumableUploadRequest("test-upload-id"));
+  (void)client->SignBlob(
+      context, options_with_setup,
+      storage::internal::SignBlobRequest("sa@example.com", "blob", {}));
 }
 
 }  // namespace

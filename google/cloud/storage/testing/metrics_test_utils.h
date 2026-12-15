@@ -1,0 +1,95 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_TESTING_METRICS_TEST_UTILS_H
+#define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_TESTING_METRICS_TEST_UTILS_H
+
+#include <gtest/gtest.h>
+#include <opentelemetry/common/attribute_value.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/nostd/string_view.h>
+#include <opentelemetry/nostd/variant.h>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+
+namespace google {
+namespace cloud {
+namespace storage {
+namespace testing {
+
+struct CapturedMetricAttrs {
+  std::map<std::string, std::string> strings;
+  std::map<std::string, std::int64_t> ints;
+};
+
+/// Extracts string and `int64_t` attributes from a `KeyValueIterable`, failing
+/// the test on any unexpected attribute type or duplicate key (including
+/// across string and integer attributes).
+inline CapturedMetricAttrs ExtractMetricAttrs(
+    opentelemetry::common::KeyValueIterable const& iterable) {
+  CapturedMetricAttrs result;
+  std::set<std::string> seen;
+  iterable.ForEachKeyValue(
+      [&](opentelemetry::nostd::string_view key,
+          opentelemetry::common::AttributeValue value) noexcept {
+        std::string const k(key.data(), key.size());
+        if (!seen.insert(k).second) {
+          ADD_FAILURE() << "Duplicate attribute key: " << k;
+        }
+        if (auto const* sv =
+                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
+                    &value)) {
+          result.strings.emplace(k, std::string(sv->data(), sv->size()));
+        } else if (auto const* i =
+                       opentelemetry::nostd::get_if<std::int64_t>(&value)) {
+          result.ints.emplace(k, *i);
+        } else {
+          ADD_FAILURE() << "Unexpected attribute type for key: " << k;
+        }
+        return true;
+      });
+  return result;
+}
+
+/// Extracts string-only attributes from a `KeyValueIterable`, failing the test
+/// on any non-string attribute or duplicate key.
+inline std::map<std::string, std::string> ExtractStringMetricAttrs(
+    opentelemetry::common::KeyValueIterable const& iterable) {
+  std::map<std::string, std::string> result;
+  iterable.ForEachKeyValue(
+      [&](opentelemetry::nostd::string_view key,
+          opentelemetry::common::AttributeValue value) noexcept {
+        std::string const k(key.data(), key.size());
+        if (auto const* sv =
+                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
+                    &value)) {
+          if (!result.emplace(k, std::string(sv->data(), sv->size())).second) {
+            ADD_FAILURE() << "Duplicate attribute key: " << k;
+          }
+        } else {
+          ADD_FAILURE() << "Unexpected non-string attribute for key: " << k;
+        }
+        return true;
+      });
+  return result;
+}
+
+}  // namespace testing
+}  // namespace storage
+}  // namespace cloud
+}  // namespace google
+
+#endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_TESTING_METRICS_TEST_UTILS_H

@@ -20,9 +20,9 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/tracing_options.h"
 #include "google/cloud/version.h"
-#include "absl/strings/string_view.h"
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -56,7 +56,7 @@ class GetDatasetRequest {
     return std::move(set_dataset_id(std::move(dataset_id)));
   }
 
-  std::string DebugString(absl::string_view name,
+  std::string DebugString(std::string_view name,
                           TracingOptions const& options = {},
                           int indent = 0) const;
 
@@ -117,7 +117,7 @@ class ListDatasetsRequest {
     return std::move(set_filter(std::move(filter)));
   }
 
-  std::string DebugString(absl::string_view name,
+  std::string DebugString(std::string_view name,
                           TracingOptions const& options = {},
                           int indent = 0) const;
 
@@ -131,9 +131,13 @@ class ListDatasetsRequest {
 };
 
 // Builds RestRequest from GetDatasetRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     GetDatasetRequest const& r);
 // Builds RestRequest from ListDatasetsRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     ListDatasetsRequest const& r);
 

@@ -31,6 +31,7 @@
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <type_traits>
 
 namespace google {
 namespace cloud {
@@ -1361,6 +1362,1339 @@ TEST(AsyncWriterConnectionTest, FlushConsumesIntermediateMessagesBeforeSize) {
   next = sequencer.PopFrontWithName();
   ASSERT_EQ(next.second, "Finish");
   next.first.set_value(true);
+}
+
+/// @test Verify that `Flush()` completes on the first response carrying
+/// `persisted_size`, even when it is smaller than the bytes sent. Regular
+/// buckets only persist 256 KiB multiples until the upload is finalized, and
+/// the service sends no further response for the flush.
+TEST(AsyncWriterConnectionTest, FlushPersistedSizeLagsExpectedOffset) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_TRUE(request.flush());
+        EXPECT_TRUE(request.state_lookup());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        return sequencer.PushBack("Write");
+      });
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read1").then([](future<bool> f) {
+          if (!f.get()) return std::optional<Response>();
+          Response response;
+          response.set_persisted_size(0);
+          return std::make_optional(std::move(response));
+        });
+      })
+      // The service sends nothing else for this flush; a second `Read()` would
+      // block until the stream is cancelled.
+      .WillRepeatedly([&]() {
+        return sequencer.PushBack("UnexpectedExtraRead")
+            .then([](future<bool> f) {
+              f.get();
+              return std::optional<Response>();
+            });
+      });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+  EXPECT_CALL(*hash, Finish).Times(0);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+  // 15,890 bytes matches the 1,000-line payload in `StartBufferedUpload`
+  // (`storage_async_samples.cc`); a regular bucket persists none of it.
+  future<Status> flush = tested->Flush(WritePayload(std::string(15890, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read1");
+  next.first.set_value(true);
+
+  EXPECT_TRUE(flush.is_ready());
+  if (!flush.is_ready()) {
+    // Unblock the extra `Read()` and the resulting `Finish()` so a regression
+    // fails this test instead of hanging it.
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, "UnexpectedExtraRead");
+    next.first.set_value(false);
+    next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, "Finish");
+    next.first.set_value(false);
+    return;
+  }
+  EXPECT_THAT(flush.get(), IsOk());
+  EXPECT_THAT(tested->PersistedState(), VariantWith<std::int64_t>(0));
+
+  tested.reset();
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+/// @test Verify that consecutive `Flush()` calls on one stream each consume
+/// exactly the one response the service sends for them, so a lagging
+/// `persisted_size` from an earlier flush is never mistaken for a later one.
+TEST(AsyncWriterConnectionTest, ConsecutiveFlushesEachReadOneResponse) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .Times(2)
+      .WillRepeatedly([&](Request const& request, grpc::WriteOptions) {
+        EXPECT_TRUE(request.flush());
+        EXPECT_TRUE(request.state_lookup());
+        return sequencer.PushBack("Write");
+      });
+  // 200 KiB persists nothing; 200 KiB more crosses one 256 KiB boundary.
+  auto respond = [&](std::string name, std::int64_t persisted_size) {
+    return sequencer.PushBack(std::move(name))
+        .then([persisted_size](future<bool> f) {
+          if (!f.get()) return std::optional<Response>();
+          Response response;
+          response.set_persisted_size(persisted_size);
+          return std::make_optional(std::move(response));
+        });
+  };
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&] { return respond("Read1", 0); })
+      .WillOnce([&] { return respond("Read2", 256 * 1024); });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(2);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush1 =
+      tested->Flush(WritePayload(std::string(200 * 1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read1");
+  next.first.set_value(true);
+  ASSERT_TRUE(flush1.is_ready());
+  EXPECT_THAT(flush1.get(), IsOk());
+  EXPECT_THAT(tested->PersistedState(), VariantWith<std::int64_t>(0));
+
+  future<Status> flush2 =
+      tested->Flush(WritePayload(std::string(200 * 1024, 'A')));
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read2");
+  next.first.set_value(true);
+  ASSERT_TRUE(flush2.is_ready());
+  EXPECT_THAT(flush2.get(), IsOk());
+  EXPECT_THAT(tested->PersistedState(), VariantWith<std::int64_t>(256 * 1024));
+
+  tested.reset();
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithWriteInFlightSucceeds) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> write = tested->Write(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+
+  // Destroy while Write() is still in flight. Finish() must not be called until
+  // the in-flight Write() completes.
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(true);
+  EXPECT_THAT(write.get(), IsOk());
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithWriteInFlightFails) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> write = tested->Write(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(false);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+  EXPECT_THAT(write.get(), StatusIs(PermanentError().code()));
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithFlushWriteInFlight) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).Times(0);
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+  EXPECT_THAT(flush.get(), StatusIs(PermanentError().code()));
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithFlushReadInFlight) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then([](future<bool> f) {
+      if (!f.get()) return std::optional<Response>();
+      Response response;
+      response.set_persisted_size(1024);
+      return std::make_optional(std::move(response));
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(true);
+  EXPECT_THAT(flush.get(), IsOk());
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithFinalizeReadInFlight) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then(
+        [](future<bool>) { return std::optional<Response>(); });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+  EXPECT_CALL(*hash, Finish).WillOnce(Return(storage::internal::HashValues{}));
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<StatusOr<google::storage::v2::Object>> finalize =
+      tested->Finalize(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(false);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+  EXPECT_THAT(finalize.get(), StatusIs(PermanentError().code()));
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithCloseReadInFlight) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then(
+        [](future<bool>) { return std::optional<Response>(); });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> close = tested->Close(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(false);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+  EXPECT_THAT(close.get(), StatusIs(PermanentError().code()));
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithFlushWriteInFlightFinishOk) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).Times(0);
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+  EXPECT_THAT(flush.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithFlushReadWriteHandleOnlyInFlight) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then([](future<bool> f) {
+      if (!f.get()) return std::optional<Response>();
+      Response response;
+      response.mutable_write_handle()->set_handle("refreshed-handle");
+      return std::make_optional(std::move(response));
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+  EXPECT_THAT(flush.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithFinalizeWriteInFlightFinishOk) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).Times(0);
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+  EXPECT_CALL(*hash, Finish).WillOnce(Return(storage::internal::HashValues{}));
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<StatusOr<google::storage::v2::Object>> finalize =
+      tested->Finalize(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+  EXPECT_THAT(finalize.get(), StatusIs(StatusCode::kCancelled));
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithCloseWriteInFlightFinishOk) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).Times(0);
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> close = tested->Close(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+  EXPECT_THAT(close.get(), StatusIs(StatusCode::kCancelled));
+}
+
+static_assert(!std::is_copy_constructible<AsyncWriterConnectionImpl>::value,
+              "copies would share the stream state");
+static_assert(!std::is_copy_assignable<AsyncWriterConnectionImpl>::value,
+              "copies would share the stream state");
+
+/// @test Destroying the connection cancels the stream, so a pending `Flush()`
+/// read normally completes with no response.
+TEST(AsyncWriterConnectionTest, DestroyWithFlushReadInFlightReadFails) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then([](future<bool> f) {
+      if (!f.get()) return std::optional<Response>();
+      Response response;
+      response.set_persisted_size(1024);
+      return std::make_optional(std::move(response));
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(false);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+  EXPECT_THAT(flush.get(), StatusIs(PermanentError().code()));
+}
+
+/// @test A `Flush()` response with the object resource completes the
+/// operation, so `Finish()` still runs once the connection is destroyed.
+TEST(AsyncWriterConnectionTest, FlushReturnsResource) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then([](future<bool> f) {
+      if (!f.get()) return std::optional<Response>();
+      return std::make_optional(MakeTestResponse());
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read");
+  next.first.set_value(true);
+  EXPECT_THAT(flush.get(), IsOk());
+  EXPECT_THAT(
+      tested->PersistedState(),
+      VariantWith<google::storage::v2::Object>(IsProtoEqual(MakeTestObject())));
+
+  tested.reset();
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+/// @test Destroying the connection while `Finish()` is already pending (after
+/// a failed `Write()`) does not call `Finish()` again.
+TEST(AsyncWriterConnectionTest, DestroyWithFinishInFlight) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+
+  future<Status> write = tested->Write(WritePayload(std::string(1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write");
+  next.first.set_value(false);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(false);
+  EXPECT_THAT(write.get(), StatusIs(PermanentError().code()));
+}
+
+TEST(AsyncWriterConnectionTest, FinalizeMultiChunk) {
+  std::int64_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::int64_t constexpr kInitialOffset = 1024;
+  std::uint32_t constexpr kExpectedCrc32c = 123456;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset);
+        EXPECT_TRUE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        EXPECT_EQ(request.common_object_request_params().encryption_algorithm(),
+                  "test-only-algo");
+        return sequencer.PushBack("Write1");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + kChunk);
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write2");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + 2 * kChunk);
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_TRUE(request.finish_write());
+        EXPECT_TRUE(wopt.is_last_message());
+        EXPECT_TRUE(request.has_object_checksums());
+        EXPECT_EQ(request.object_checksums().crc32c(), kExpectedCrc32c);
+        EXPECT_TRUE(request.object_checksums().md5_hash().empty());
+        return sequencer.PushBack("Write3");
+      });
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read1").then([](future<bool> f) {
+          if (!f.get()) return std::optional<Response>();
+          return std::make_optional(MakeTestResponse());
+        });
+      })
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read2").then([](future<bool> f) {
+          f.get();
+          return std::optional<Response>();
+        });
+      });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(3);
+  EXPECT_CALL(*hash, Finish)
+      .WillOnce(Return(
+          storage::internal::HashValues{Crc32cFromProto(kExpectedCrc32c), ""}));
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash, kInitialOffset);
+  future<StatusOr<google::storage::v2::Object>> response =
+      tested->Finalize(WritePayload(std::string(2 * kChunk + 1024, 'A')));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write3");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  StatusOr<google::storage::v2::Object> object = response.get();
+  EXPECT_THAT(object, IsOkAndHolds(IsProtoEqual(MakeTestObject())));
+  tested.reset();
+}
+
+TEST(AsyncWriterConnectionTest,
+     FinalizeMultiChunkNonAppendableWithExpectedChecksums) {
+  std::int64_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::int64_t constexpr kInitialOffset = 1024;
+  std::uint32_t constexpr kExpectedCrc32c = 654321;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset);
+        EXPECT_TRUE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        EXPECT_EQ(request.common_object_request_params().encryption_algorithm(),
+                  "test-only-algo");
+        return sequencer.PushBack("Write1");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + kChunk);
+        EXPECT_FALSE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write2");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + 2 * kChunk);
+        EXPECT_FALSE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_TRUE(request.finish_write());
+        EXPECT_TRUE(wopt.is_last_message());
+        EXPECT_TRUE(request.has_object_checksums());
+        EXPECT_EQ(request.object_checksums().crc32c(), kExpectedCrc32c);
+        EXPECT_EQ(request.object_checksums().md5_hash(), "test-md5");
+        return sequencer.PushBack("Write3");
+      });
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read1").then([](future<bool> f) {
+          if (!f.get()) return std::optional<Response>();
+          return std::make_optional(MakeTestResponse());
+        });
+      })
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read2").then([](future<bool> f) {
+          f.get();
+          return std::optional<Response>();
+        });
+      });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(3);
+  EXPECT_CALL(*hash, Finish).Times(0);
+
+  Request request = MakeRequest();
+  request.mutable_write_object_spec()->set_appendable(false);
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), std::move(request), std::move(mock), hash, kInitialOffset);
+
+  internal::OptionsSpan span(
+      Options{}
+          .set<storage::UseCrc32cValueOption>(kExpectedCrc32c)
+          .set<storage::UseMD5ValueOption>("test-md5"));
+  future<StatusOr<google::storage::v2::Object>> response =
+      tested->Finalize(WritePayload(std::string(2 * kChunk + 1024, 'A')));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write3");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  StatusOr<google::storage::v2::Object> object = response.get();
+  EXPECT_THAT(object, IsOkAndHolds(IsProtoEqual(MakeTestObject())));
+  tested.reset();
+}
+
+TEST(AsyncWriterConnectionTest,
+     FinalizeMultiChunkAppendableWithExpectedChecksum) {
+  std::int64_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::int64_t constexpr kInitialOffset = 1024;
+  std::uint32_t constexpr kExpectedCrc32c = 123456;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset);
+        EXPECT_TRUE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        EXPECT_EQ(request.common_object_request_params().encryption_algorithm(),
+                  "test-only-algo");
+        return sequencer.PushBack("Write1");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + kChunk);
+        EXPECT_FALSE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write2");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + 2 * kChunk);
+        EXPECT_FALSE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_TRUE(request.finish_write());
+        EXPECT_TRUE(wopt.is_last_message());
+        EXPECT_TRUE(request.has_object_checksums());
+        EXPECT_EQ(request.object_checksums().crc32c(), kExpectedCrc32c);
+        EXPECT_TRUE(request.object_checksums().md5_hash().empty());
+        return sequencer.PushBack("Write3");
+      });
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read1").then([](future<bool> f) {
+          if (!f.get()) return std::optional<Response>();
+          return std::make_optional(MakeTestResponse());
+        });
+      })
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read2").then([](future<bool> f) {
+          f.get();
+          return std::optional<Response>();
+        });
+      });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(3);
+  EXPECT_CALL(*hash, Finish).Times(0);
+
+  Request request = MakeRequest();
+  request.mutable_write_object_spec()->set_appendable(true);
+  google::cloud::internal::ImmutableOptions options =
+      internal::MakeImmutableOptions(
+          Options{}.set<storage::UseCrc32cValueOption>(kExpectedCrc32c));
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      std::move(options), std::move(request), std::move(mock), hash,
+      kInitialOffset);
+
+  future<StatusOr<google::storage::v2::Object>> response =
+      tested->Finalize(WritePayload(std::string(2 * kChunk + 1024, 'A')));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write3");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  StatusOr<google::storage::v2::Object> object = response.get();
+  EXPECT_THAT(object, IsOkAndHolds(IsProtoEqual(MakeTestObject())));
+  tested.reset();
+}
+
+TEST(AsyncWriterConnectionTest, FinalizeExactChunkBoundary) {
+  std::int64_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::int64_t constexpr kInitialOffset = 1024;
+  std::uint32_t constexpr kExpectedCrc32c = 123456;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset);
+        EXPECT_TRUE(request.has_upload_id());
+        EXPECT_TRUE(request.finish_write());
+        EXPECT_TRUE(wopt.is_last_message());
+        EXPECT_TRUE(request.has_object_checksums());
+        EXPECT_EQ(request.object_checksums().crc32c(), kExpectedCrc32c);
+        EXPECT_TRUE(request.object_checksums().md5_hash().empty());
+        EXPECT_EQ(request.common_object_request_params().encryption_algorithm(),
+                  "test-only-algo");
+        return sequencer.PushBack("Write1");
+      });
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read1").then([](future<bool> f) {
+          if (!f.get()) return std::optional<Response>();
+          return std::make_optional(MakeTestResponse());
+        });
+      })
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read2").then([](future<bool> f) {
+          f.get();
+          return std::optional<Response>();
+        });
+      });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+  EXPECT_CALL(*hash, Finish)
+      .WillOnce(Return(
+          storage::internal::HashValues{Crc32cFromProto(kExpectedCrc32c), ""}));
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash, kInitialOffset);
+  future<StatusOr<google::storage::v2::Object>> response =
+      tested->Finalize(WritePayload(std::string(kChunk, 'A')));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  StatusOr<google::storage::v2::Object> object = response.get();
+  EXPECT_THAT(object, IsOkAndHolds(IsProtoEqual(MakeTestObject())));
+  tested.reset();
+}
+
+TEST(AsyncWriterConnectionTest, FinalizeMultiChunkExactBoundary) {
+  std::int64_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::int64_t constexpr kInitialOffset = 1024;
+  std::uint32_t constexpr kExpectedCrc32c = 123456;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset);
+        EXPECT_TRUE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        EXPECT_EQ(request.common_object_request_params().encryption_algorithm(),
+                  "test-only-algo");
+        return sequencer.PushBack("Write1");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + kChunk);
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_TRUE(request.finish_write());
+        EXPECT_TRUE(wopt.is_last_message());
+        EXPECT_TRUE(request.has_object_checksums());
+        EXPECT_EQ(request.object_checksums().crc32c(), kExpectedCrc32c);
+        EXPECT_TRUE(request.object_checksums().md5_hash().empty());
+        return sequencer.PushBack("Write2");
+      });
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read1").then([](future<bool> f) {
+          if (!f.get()) return std::optional<Response>();
+          return std::make_optional(MakeTestResponse());
+        });
+      })
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read2").then([](future<bool> f) {
+          f.get();
+          return std::optional<Response>();
+        });
+      });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(2);
+  EXPECT_CALL(*hash, Finish)
+      .WillOnce(Return(
+          storage::internal::HashValues{Crc32cFromProto(kExpectedCrc32c), ""}));
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash, kInitialOffset);
+  future<StatusOr<google::storage::v2::Object>> response =
+      tested->Finalize(WritePayload(std::string(2 * kChunk, 'A')));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  StatusOr<google::storage::v2::Object> object = response.get();
+  EXPECT_THAT(object, IsOkAndHolds(IsProtoEqual(MakeTestObject())));
+  tested.reset();
+}
+
+TEST(AsyncWriterConnectionTest, FinalizeMultiChunkAppendableWithoutChecksum) {
+  std::int64_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::int64_t constexpr kInitialOffset = 1024;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset);
+        EXPECT_TRUE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        EXPECT_EQ(request.common_object_request_params().encryption_algorithm(),
+                  "test-only-algo");
+        return sequencer.PushBack("Write1");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + kChunk);
+        EXPECT_FALSE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write2");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + 2 * kChunk);
+        EXPECT_FALSE(request.has_write_object_spec());
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_TRUE(request.finish_write());
+        EXPECT_TRUE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write3");
+      });
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read1").then([](future<bool> f) {
+          if (!f.get()) return std::optional<Response>();
+          return std::make_optional(MakeTestResponse());
+        });
+      })
+      .WillOnce([&]() {
+        return sequencer.PushBack("Read2").then([](future<bool> f) {
+          f.get();
+          return std::optional<Response>();
+        });
+      });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(3);
+  EXPECT_CALL(*hash, Finish).Times(0);
+
+  Request request = MakeRequest();
+  request.mutable_write_object_spec()->set_appendable(true);
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), std::move(request), std::move(mock), hash, kInitialOffset);
+
+  future<StatusOr<google::storage::v2::Object>> response =
+      tested->Finalize(WritePayload(std::string(2 * kChunk + 1024, 'A')));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write3");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read1");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Read2");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  StatusOr<google::storage::v2::Object> object = response.get();
+  EXPECT_THAT(object, IsOkAndHolds(IsProtoEqual(MakeTestObject())));
+  tested.reset();
+}
+
+TEST(AsyncWriterConnectionTest, DestroyWithFinalizeMultiChunkInFlight) {
+  std::int64_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::int64_t constexpr kInitialOffset = 1024;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset);
+        EXPECT_TRUE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write1");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + kChunk);
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write2");
+      });
+  EXPECT_CALL(*mock, Read).Times(0);
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(2);
+  EXPECT_CALL(*hash, Finish).Times(0);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash, kInitialOffset);
+
+  future<StatusOr<google::storage::v2::Object>> finalize =
+      tested->Finalize(WritePayload(std::string(2 * kChunk + 1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+
+  // Destroy while chunk 1 is in flight. Finish() must wait until the in-flight
+  // multi-chunk Finalize() completes.
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write2");
+  EXPECT_TRUE(sequencer.empty());
+
+  next.first.set_value(false);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+  EXPECT_THAT(finalize.get(), StatusIs(PermanentError().code()));
+}
+
+TEST(AsyncWriterConnectionTest, FinalizeMultiChunkFailsMidStream) {
+  std::int64_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::int64_t constexpr kInitialOffset = 1024;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset);
+        EXPECT_TRUE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write1");
+      })
+      .WillOnce([&](Request const& request, grpc::WriteOptions wopt) {
+        EXPECT_EQ(request.write_offset(), kInitialOffset + kChunk);
+        EXPECT_FALSE(request.has_upload_id());
+        EXPECT_FALSE(request.finish_write());
+        EXPECT_FALSE(wopt.is_last_message());
+        EXPECT_FALSE(request.has_object_checksums());
+        return sequencer.PushBack("Write2");
+      });
+  EXPECT_CALL(*mock, Read).Times(0);
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(2);
+  EXPECT_CALL(*hash, Finish).Times(0);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash, kInitialOffset);
+
+  future<StatusOr<google::storage::v2::Object>> finalize =
+      tested->Finalize(WritePayload(std::string(2 * kChunk + 1024, 'A')));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write2");
+  next.first.set_value(false);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+  EXPECT_THAT(finalize.get(), StatusIs(PermanentError().code()));
+  tested.reset();
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

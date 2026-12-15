@@ -27,6 +27,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /**
  * Create a `google::cloud::storage::Client` object configured to use gRPC.
  *
+ * @par Credentials
+ * Use `google::cloud::UnifiedCredentialsOption` to configure the credentials.
+ * The client also accepts `google::cloud::GrpcCredentialOption`. These gRPC
+ * credentials do not expose a service account, so creating signed URLs or
+ * signed policy documents with such a client requires the
+ * `google::cloud::storage::SigningAccount` option. The client then signs
+ * using the IAM Credentials API, authenticated with the configured
+ * credentials.
+ *
  * @param opts the configuration parameters for the Client.
  *
  * @par Example
@@ -55,6 +64,35 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * Sending this data does not incur any billing charges, and requires minimal
  * CPU (a single RPC every few minutes) or memory (a few KiB to batch the
  * telemetry).
+ *
+ * The exporter connects to Cloud Monitoring using the client's credentials, CA
+ * certificates file, and proxy configuration. Telemetry is exported only when
+ * the client's endpoint host belongs to the client's universe domain, the
+ * client does not use `google::cloud::MakeInsecureCredentials()`,
+ * `google::cloud::MakeApiKeyCredentials()`,
+ * `google::cloud::MakeGDCHServiceAccountCredentials()`, or error credentials,
+ * and the credentials' universe domain (from a credentials file, access token,
+ * or credential-level universe domain option) matches the client's universe
+ * domain. A credentials file or access token without an explicit universe
+ * domain defaults to `googleapis.com`; export is disabled if the credentials'
+ * universe domain cannot be determined. Metadata-server credentials without a
+ * universe domain option and opaque `google::cloud::GrpcCredentialOption` skip
+ * the universe-domain check. These requirements apply to
+ * `EnableGrpcMetricsOption`, `EnableOTelMetricsOption`, and
+ * `EnableOTelDebugMetricsOption`; setting any of those options to `true` does
+ * not override them.
+ *
+ * Clients with the same `google::cloud::AuthorityOption` (by default,
+ * `storage.` followed by the universe domain) share one Cloud Monitoring
+ * exporter for the life of the process. The first qualifying client creates
+ * the exporter, and subsequent clients sharing that authority reuse it without
+ * re-checking these requirements.
+ *
+ * Monitored resource attributes from the host (project, zone, and instance)
+ * are used when the client authenticates through the host's metadata server.
+ * For other credential types, the monitoring project comes from
+ * `google::cloud::storage::ProjectIdOption` or the credentials, and metrics
+ * export is skipped when neither specifies a project.
  *
  * [gRFC/66]: https://github.com/grpc/proposal/blob/master/A66-otel-stats.md
  * [gRFC/78]:
@@ -133,10 +171,14 @@ struct GrpcMetricsExcludedLabelsOption {
  *
  * When this option is enabled, the client bypasses GCE VM environment/BIOS
  * checks and configures the gRPC channel to target
- * `google-c2p:///storage-direct.googleapis.com?force-xds` with standard TLS.
+ * `google-c2p:///storage-direct.googleapis.com?force-xds` with standard TLS,
+ * sending `storage-direct.googleapis.com` as the `:authority` of each RPC.
  * This makes DirectPath usable from on-premise hosts reaching Google Cloud over
  * [Cloud Interconnect], where the usual GCE environment detection would
- * otherwise disable it.
+ * otherwise disable it. The service identifies DirectPath over Interconnect
+ * traffic by that `:authority`, so setting `AuthorityOption` to a different
+ * value disables the feature even when this option is enabled; the client
+ * logs a warning in that case.
  *
  * This requires gRPC 1.85.0 or later. Older versions accept the `force-xds`
  * query parameter but ignore it, and would silently connect over regular
@@ -150,7 +192,26 @@ struct GrpcMetricsExcludedLabelsOption {
  * values are recognized, and the comparison is case-sensitive; any other
  * value, for example `"1"` or `"TRUE"`, is treated as if the variable were not
  * set. This lets a deployment turn the feature on or off without rebuilding
- * the application.
+ * the application. Neither the option nor the variable overrides an
+ * application-supplied `EndpointOption`: an application that targets the
+ * Interconnect endpoint itself gets the Interconnect `:authority` by default
+ * even when the variable is `"false"`. The same applies to the preprod
+ * Interconnect host: an application-supplied `force-xds` endpoint for
+ * `storage-preprod-direct.sandbox.googleapis.com` gets that host as its
+ * default `:authority`.
+ *
+ * @par Credentials
+ * Interconnect hosts are outside Google Cloud, so the ALTS transport security
+ * that `grpc::GoogleDefaultCredentials()` would select for DirectPath is not
+ * available. On Interconnect channels the default credentials
+ * (`MakeGoogleDefaultCredentials()`) therefore use TLS composed with the
+ * [Application Default Credentials] attached to the channel. Explicit
+ * credentials such as `MakeServiceAccountCredentials()` already use TLS and
+ * are unchanged. An application that supplies raw gRPC credentials through
+ * `GrpcCredentialOption` must not use ALTS-based credentials here. Application
+ * Default Credentials must be configured even when explicit credentials are
+ * used, because gRPC's `google-c2p` resolver uses them for its own connection
+ * to the control plane.
  *
  * @par Example: Enable DirectPath over Interconnect
  * @code
@@ -160,6 +221,8 @@ struct GrpcMetricsExcludedLabelsOption {
  *         .set<gcs_ex::DirectPathXdsOverInterconnectOption>(true));
  * @endcode
  *
+ * [Application Default Credentials]:
+ * https://cloud.google.com/docs/authentication/application-default-credentials
  * [Cloud Interconnect]:
  * https://cloud.google.com/network-connectivity/docs/interconnect
  */

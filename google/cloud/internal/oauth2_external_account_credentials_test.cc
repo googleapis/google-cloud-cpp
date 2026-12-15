@@ -20,10 +20,12 @@
 #include "google/cloud/testing_util/mock_rest_response.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -34,6 +36,8 @@ namespace {
 using ::google::cloud::rest_internal::HttpStatusCode;
 using ::google::cloud::rest_internal::RestRequest;
 using ::google::cloud::rest_internal::RestResponse;
+using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
 using ::google::cloud::testing_util::MockHttpPayload;
 using ::google::cloud::testing_util::MockRestClient;
@@ -703,6 +707,7 @@ auto make_expected_token_exchange_request = [](std::string const& path) {
 };
 
 TEST(ExternalAccount, Working) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -770,6 +775,7 @@ TEST(ExternalAccount, Working) {
 }
 
 TEST(ExternalAccount, WorkingWorkforceIdentity) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -837,6 +843,7 @@ MATCHER_P(RequestServiceAccountEmailIs, email, "has service account email") {
 }
 
 TEST(ExternalAccount, WorkingWithImpersonation) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const sts_test_url = std::string{"https://sts.example.com/"};
   auto const sts_access_token = std::string{"test-sts-access-token"};
   auto const sts_expires_in = std::chrono::seconds(3456);
@@ -944,6 +951,7 @@ TEST(ExternalAccount, WorkingWithImpersonation) {
 }
 
 TEST(ExternalAccount, HandleHttpError) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -989,6 +997,7 @@ TEST(ExternalAccount, HandleHttpError) {
 }
 
 TEST(ExternalAccount, HandleHttpPartialError) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const response = std::string{R"""({"access_token": "1234--uh-oh)"""};
@@ -1029,6 +1038,7 @@ TEST(ExternalAccount, HandleHttpPartialError) {
 }
 
 TEST(ExternalAccount, HandleNotJson) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const payload = std::string{R"""("abc--unterminated)"""};
@@ -1069,6 +1079,7 @@ TEST(ExternalAccount, HandleNotJson) {
 }
 
 TEST(ExternalAccount, HandleNotJsonObject) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const payload = std::string{R"""("json-string-is-not-object")"""};
@@ -1109,6 +1120,7 @@ TEST(ExternalAccount, HandleNotJsonObject) {
 }
 
 TEST(ExternalAccount, MissingToken) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -1144,6 +1156,7 @@ TEST(ExternalAccount, MissingToken) {
 }
 
 TEST(ExternalAccount, MissingIssuedTokenType) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -1179,6 +1192,7 @@ TEST(ExternalAccount, MissingIssuedTokenType) {
 }
 
 TEST(ExternalAccount, MissingTokenType) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -1214,6 +1228,7 @@ TEST(ExternalAccount, MissingTokenType) {
 }
 
 TEST(ExternalAccount, InvalidIssuedTokenType) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -1251,6 +1266,7 @@ TEST(ExternalAccount, InvalidIssuedTokenType) {
 }
 
 TEST(ExternalAccount, InvalidTokenType) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -1288,6 +1304,7 @@ TEST(ExternalAccount, InvalidTokenType) {
 }
 
 TEST(ExternalAccount, MissingExpiresIn) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const expected_expires_in = std::chrono::seconds(3456);
@@ -1326,6 +1343,7 @@ TEST(ExternalAccount, MissingExpiresIn) {
 }
 
 TEST(ExternalAccount, InvalidExpiresIn) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   auto const test_url = std::string{"https://sts.example.com/"};
   auto const expected_access_token = std::string{"test-access-token"};
   auto const json_response = nlohmann::json{
@@ -1359,6 +1377,394 @@ TEST(ExternalAccount, InvalidExpiresIn) {
               StatusIs(StatusCode::kInvalidArgument,
                        HasSubstr("invalid type for `expires_in` field")));
   EXPECT_THAT(access_token.status().error_info().domain(), "gcloud-cpp");
+}
+
+TEST(ExternalAccountAuthorizedUser, ParseSuccess) {
+  auto constexpr kUniverseDomain = "my-domain.net";
+  auto const configuration = nlohmann::json{
+      {"type", "external_account_authorized_user"},
+      {"audience",
+       "//iam.googleapis.com/locations/global/workforcePools/pool-id/providers/"
+       "provider-id"},
+      {"client_id", "test-client-id"},
+      {"client_secret", "test-client-secret"},
+      {"refresh_token", "test-refresh-token"},
+      {"token_url", "https://sts.example.com/v1/oauthtoken"},
+      {"token_info_url", "https://sts.example.com/v1/introspect"},
+      {"universe_domain", kUniverseDomain},
+  };
+  auto ec = internal::ErrorContext(
+      {{"program", "test"}, {"full-configuration", configuration.dump()}});
+  auto const actual =
+      ParseExternalAccountConfiguration(configuration.dump(), ec);
+  ASSERT_STATUS_OK(actual);
+  ASSERT_TRUE(actual->authorized_user_info.has_value());
+  EXPECT_EQ(actual->authorized_user_info->client_id, "test-client-id");
+  EXPECT_EQ(actual->authorized_user_info->client_secret, "test-client-secret");
+  EXPECT_EQ(actual->authorized_user_info->refresh_token, "test-refresh-token");
+  EXPECT_EQ(actual->token_url, "https://sts.example.com/v1/oauthtoken");
+  EXPECT_EQ(actual->universe_domain, kUniverseDomain);
+  EXPECT_THAT(actual->identity_federation_info,
+              VariantWith<WorkforceIdentityFederationInfo>(
+                  WorkforceIdentityIs("pool-id")));
+}
+
+TEST(ExternalAccountAuthorizedUser, ParseMissingUniverseDomain) {
+  auto const configuration = nlohmann::json{
+      {"type", "external_account_authorized_user"},
+      {"client_id", "test-client-id"},
+      {"client_secret", "test-client-secret"},
+      {"refresh_token", "test-refresh-token"},
+      {"token_url", "https://sts.example.com/v1/oauthtoken"},
+  };
+  auto ec = internal::ErrorContext(
+      {{"program", "test"}, {"full-configuration", configuration.dump()}});
+  auto const actual =
+      ParseExternalAccountConfiguration(configuration.dump(), ec);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_EQ(actual->universe_domain, "googleapis.com");
+}
+
+TEST(ExternalAccountAuthorizedUser, ParseErrors) {
+  auto const valid = nlohmann::json{
+      {"type", "external_account_authorized_user"},
+      {"client_id", "test-client-id"},
+      {"client_secret", "test-client-secret"},
+      {"refresh_token", "test-refresh-token"},
+      {"token_url", "https://sts.example.com/v1/oauthtoken"},
+  };
+  auto ec = internal::ErrorContext(
+      {{"program", "test"}, {"full-configuration", valid.dump()}});
+
+  for (auto const* field :
+       {"type", "client_id", "client_secret", "refresh_token", "token_url"}) {
+    auto missing = valid;
+    missing.erase(field);
+    EXPECT_THAT(
+        ParseExternalAccountConfiguration(missing.dump(), ec),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr(absl::StrCat("cannot find `", field, "` field"))));
+
+    auto invalid_type = valid;
+    invalid_type[field] = true;
+    EXPECT_THAT(ParseExternalAccountConfiguration(invalid_type.dump(), ec),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr(absl::StrCat("invalid type for `", field,
+                                                "` field"))));
+  }
+
+  {
+    auto invalid_audience = valid;
+    invalid_audience["audience"] = true;
+    EXPECT_THAT(ParseExternalAccountConfiguration(invalid_audience.dump(), ec),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("invalid type for `audience` field")));
+  }
+
+  {
+    auto empty_ud = valid;
+    empty_ud["universe_domain"] = "";
+    EXPECT_THAT(
+        ParseExternalAccountConfiguration(empty_ud.dump(), ec),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            HasSubstr(
+                "universe_domain field in credentials file cannot be empty")));
+  }
+}
+
+TEST(ExternalAccountAuthorizedUser, Working) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  auto const test_url = std::string{"https://sts.example.com/v1/oauthtoken"};
+  auto const expected_access_token = std::string{"test-access-token"};
+  auto const expected_expires_in = std::chrono::seconds(3456);
+  auto const json_response = nlohmann::json{
+      {"access_token", expected_access_token},
+      {"expires_in", expected_expires_in.count()},
+      {"token_type", "Bearer"},
+  };
+  auto const info = ExternalAccountInfo{
+      {},
+      {},
+      test_url,
+      {},
+      std::nullopt,
+      "my-domain.net",
+      std::nullopt,
+      std::monostate{},
+      ExternalAccountAuthorizedUserInfo{"test-client-id", "test-client-secret",
+                                        "test-refresh-token"}};
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call(make_expected_options())).WillOnce([&]() {
+    auto mock = std::make_unique<MockRestClient>();
+    auto expected_request = AllOf(
+        make_expected_token_exchange_request(test_url),
+        Property(
+            &RestRequest::headers,
+            Contains(Pair(
+                "authorization",
+                Contains("Basic "
+                         "dGVzdC1jbGllbnQtaWQ6dGVzdC1jbGllbnQtc2VjcmV0")))));
+    auto expected_payload = MatcherCast<FormDataType const&>(
+        UnorderedElementsAre(Pair("grant_type", "refresh_token"),
+                             Pair("refresh_token", "test-refresh-token")));
+    EXPECT_CALL(*mock, Post(_, expected_request, expected_payload))
+        .WillOnce(
+            Return(ByMove(MakeMockResponseSuccess(json_response.dump()))));
+    return mock;
+  });
+
+  auto credentials =
+      ExternalAccountCredentials(info, client_factory.AsStdFunction(),
+                                 Options{}.set<TestOnlyOption>("test-option"));
+  auto const now = std::chrono::system_clock::now();
+  auto access_token = credentials.GetToken(now);
+  ASSERT_STATUS_OK(access_token);
+  EXPECT_EQ(access_token->expiration, now + expected_expires_in);
+  EXPECT_EQ(access_token->token, expected_access_token);
+  StatusOr<std::string> ud = credentials.universe_domain(Options{});
+  ASSERT_STATUS_OK(ud);
+  EXPECT_EQ(*ud, "my-domain.net");
+  EXPECT_THAT(credentials.universe_domain(),
+              testing_util::IsOkAndHolds("my-domain.net"));
+}
+
+TEST(ExternalAccountAuthorizedUser, WorkingWithRefreshTokenRotation) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  auto const test_url = std::string{"https://sts.example.com/v1/oauthtoken"};
+  auto const expected_expires_in = std::chrono::seconds(3456);
+  auto const json_response_1 = nlohmann::json{
+      {"access_token", "test-access-token-1"},
+      {"expires_in", expected_expires_in.count()},
+      {"refresh_token", "rotated-refresh-token"},
+      {"token_type", "Bearer"},
+  };
+  auto const json_response_2 = nlohmann::json{
+      {"access_token", "test-access-token-2"},
+      {"expires_in", expected_expires_in.count()},
+      {"token_type", "Bearer"},
+  };
+  auto const info = ExternalAccountInfo{
+      {},
+      {},
+      test_url,
+      {},
+      std::nullopt,
+      "googleapis.com",
+      std::nullopt,
+      std::monostate{},
+      ExternalAccountAuthorizedUserInfo{"test-client-id", "test-client-secret",
+                                        "initial-refresh-token"}};
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call)
+      .WillOnce([&]() {
+        auto mock = std::make_unique<MockRestClient>();
+        auto expected_payload =
+            MatcherCast<FormDataType const&>(UnorderedElementsAre(
+                Pair("grant_type", "refresh_token"),
+                Pair("refresh_token", "initial-refresh-token")));
+        EXPECT_CALL(*mock, Post(_, _, expected_payload))
+            .WillOnce(Return(
+                ByMove(MakeMockResponseSuccess(json_response_1.dump()))));
+        return mock;
+      })
+      .WillOnce([&]() {
+        auto mock = std::make_unique<MockRestClient>();
+        auto expected_payload =
+            MatcherCast<FormDataType const&>(UnorderedElementsAre(
+                Pair("grant_type", "refresh_token"),
+                Pair("refresh_token", "rotated-refresh-token")));
+        EXPECT_CALL(*mock, Post(_, _, expected_payload))
+            .WillOnce(Return(
+                ByMove(MakeMockResponseSuccess(json_response_2.dump()))));
+        return mock;
+      });
+
+  auto credentials =
+      ExternalAccountCredentials(info, client_factory.AsStdFunction());
+  auto const now = std::chrono::system_clock::now();
+  auto token1 = credentials.GetToken(now);
+  ASSERT_STATUS_OK(token1);
+  EXPECT_EQ(token1->token, "test-access-token-1");
+
+  auto token2 = credentials.GetToken(now);
+  ASSERT_STATUS_OK(token2);
+  EXPECT_EQ(token2->token, "test-access-token-2");
+}
+
+TEST(ExternalAccountAuthorizedUser, HandleErrors) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  auto const test_url = std::string{"https://sts.example.com/v1/oauthtoken"};
+  auto const info = ExternalAccountInfo{
+      {},
+      {},
+      test_url,
+      {},
+      std::nullopt,
+      "googleapis.com",
+      std::nullopt,
+      std::monostate{},
+      ExternalAccountAuthorizedUserInfo{"test-client-id", "test-client-secret",
+                                        "test-refresh-token"}};
+  auto const now = std::chrono::system_clock::now();
+
+  {
+    MockClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call).WillOnce([&]() {
+      auto mock = std::make_unique<MockRestClient>();
+      EXPECT_CALL(*mock, Post(_, _, An<FormDataType const&>()))
+          .WillOnce(Return(ByMove(MakeMockResponseError())));
+      return mock;
+    });
+    auto credentials =
+        ExternalAccountCredentials(info, client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.GetToken(now), StatusIs(StatusCode::kNotFound));
+  }
+
+  {
+    MockClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call).WillOnce([&]() {
+      auto mock = std::make_unique<MockRestClient>();
+      EXPECT_CALL(*mock, Post(_, _, An<FormDataType const&>()))
+          .WillOnce([]() -> StatusOr<std::unique_ptr<RestResponse>> {
+            auto response = std::make_unique<MockRestResponse>();
+            EXPECT_CALL(*response, StatusCode)
+                .WillRepeatedly(Return(HttpStatusCode::kOk));
+            EXPECT_CALL(std::move(*response), ExtractPayload).WillOnce([] {
+              auto payload = std::make_unique<MockHttpPayload>();
+              EXPECT_CALL(*payload, Read)
+                  .WillOnce(
+                      Return(Status(StatusCode::kUnavailable, "read error")));
+              return payload;
+            });
+            return std::unique_ptr<RestResponse>(std::move(response));
+          });
+      return mock;
+    });
+    auto credentials =
+        ExternalAccountCredentials(info, client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.GetToken(now),
+                StatusIs(StatusCode::kUnavailable, HasSubstr("read error")));
+  }
+
+  for (
+      auto const& bad_payload : std::vector<std::string>{
+          "not-json",
+          R"({"expires_in": 3600})",
+          R"({"access_token": "tok"})",
+          R"({"access_token": "tok", "expires_in": "invalid"})",
+          R"({"access_token": "tok", "expires_in": 3600, "refresh_token": 123})",
+      }) {
+    MockClientFactory client_factory;
+    EXPECT_CALL(client_factory, Call).WillOnce([&]() {
+      auto mock = std::make_unique<MockRestClient>();
+      EXPECT_CALL(*mock, Post(_, _, An<FormDataType const&>()))
+          .WillOnce(Return(ByMove(MakeMockResponseSuccess(bad_payload))));
+      return mock;
+    });
+    auto credentials =
+        ExternalAccountCredentials(info, client_factory.AsStdFunction());
+    EXPECT_THAT(credentials.GetToken(now),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(ExternalAccount, UniverseDomainValidatesConfiguredOptionsAndEnv) {
+  auto const json = nlohmann::json{
+      {"type", "external_account"},
+      {"audience", "test-audience"},
+      {"subject_token_type", "test-subject-token-type"},
+      {"token_url", "https://sts.tpc-b.net/v1/token"},
+      {"universe_domain", "tpc-b.net"},
+      {"credential_source",
+       nlohmann::json{{"url", "https://subject.example.com/"}}},
+  };
+  StatusOr<ExternalAccountInfo> info =
+      ParseExternalAccountConfiguration(json.dump(), internal::ErrorContext{});
+  ASSERT_THAT(info, IsOk());
+
+  MockClientFactory client_factory;
+  EXPECT_CALL(client_factory, Call).Times(0);
+
+  // Case-insensitive match succeeds.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    ExternalAccountCredentials credentials(
+        *info, client_factory.AsStdFunction(),
+        Options{}.set<internal::UniverseDomainOption>("TPC-B.NET"));
+    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("tpc-b.net"));
+    EXPECT_THAT(credentials.universe_domain(
+                    Options{}.set<internal::UniverseDomainOption>("tpc-b.net")),
+                IsOkAndHolds("tpc-b.net"));
+  }
+
+  // Mismatched credential option fails closed on both universe_domain() and
+  // GetToken() without making any HTTP request.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    ExternalAccountCredentials credentials(
+        *info, client_factory.AsStdFunction(),
+        Options{}.set<internal::UniverseDomainOption>("tpc-a.net"));
+    EXPECT_THAT(
+        credentials.universe_domain(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(
+        credentials.GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+  }
+
+  // Mismatched call-time option and empty option fail closed.
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    ExternalAccountCredentials credentials(
+        *info, client_factory.AsStdFunction(), Options{});
+    EXPECT_THAT(
+        credentials.universe_domain(
+            Options{}.set<internal::UniverseDomainOption>("tpc-a.net")),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(credentials.universe_domain(
+                    Options{}.set<internal::UniverseDomainOption>("")),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("universe_domain option cannot be empty")));
+  }
+
+  // GOOGLE_CLOUD_UNIVERSE_DOMAIN mismatch fails closed on both
+  // universe_domain() and GetToken().
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-a.net");
+    ExternalAccountCredentials credentials(
+        *info, client_factory.AsStdFunction(), Options{});
+    EXPECT_THAT(
+        credentials.universe_domain(),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(
+        credentials.GetToken(std::chrono::system_clock::now()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 AllOf(HasSubstr("Universe domain mismatch"),
+                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+  }
+
+  // Empty info.universe_domain fails closed on universe_domain().
+  {
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+    ExternalAccountInfo empty_ud_info = *info;
+    empty_ud_info.universe_domain.clear();
+    ExternalAccountCredentials credentials(
+        std::move(empty_ud_info), client_factory.AsStdFunction(), Options{});
+    EXPECT_THAT(
+        credentials.universe_domain(),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr("cannot be empty")));
+  }
 }
 
 }  // namespace

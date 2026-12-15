@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <functional>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -41,12 +42,12 @@ GDCHServiceAccountCredentials::Parse(std::string const& content,
   }
 
   using Validator =
-      std::function<Status(absl::string_view name, nlohmann::json::iterator)>;
+      std::function<Status(std::string_view name, nlohmann::json::iterator)>;
   using Store = std::function<void(Info&, nlohmann::json::iterator const&)>;
-  auto optional_field = [](absl::string_view, nlohmann::json::iterator const&) {
+  auto optional_field = [](std::string_view, nlohmann::json::iterator const&) {
     return Status{};
   };
-  auto non_empty_field = [&](absl::string_view name,
+  auto non_empty_field = [&](std::string_view name,
                              nlohmann::json::iterator const& l) {
     if (l == credentials.end()) return Status{};
     if (!l->get<std::string>().empty()) return Status{};
@@ -54,7 +55,7 @@ GDCHServiceAccountCredentials::Parse(std::string const& content,
         absl::StrCat("Invalid GDCHServiceAccountCredentials, the ", name,
                      " field is empty on data loaded from ", source));
   };
-  auto required_field = [&](absl::string_view name,
+  auto required_field = [&](std::string_view name,
                             nlohmann::json::iterator const& l) {
     if (l == credentials.end()) {
       return internal::InvalidArgumentError(
@@ -254,6 +255,17 @@ StatusOr<AccessToken> GDCHServiceAccountCredentials::GetToken(
   if (!response) return std::move(response).status();
   if (IsHttpError(**response)) return AsStatus(std::move(**response));
   return ParseRefreshResponse(**response, tp);
+}
+
+StatusOr<std::string> GDCHServiceAccountCredentials::universe_domain() const {
+  return internal::UnimplementedError(
+      "GDCHServiceAccountCredentials do not support universe_domain",
+      GCP_ERROR_INFO());
+}
+
+StatusOr<std::string> GDCHServiceAccountCredentials::universe_domain(
+    Options const&) const {
+  return universe_domain();
 }
 
 StatusOr<std::string> GDCHServiceAccountCredentials::project_id() const {

@@ -19,10 +19,10 @@
 #include "google/cloud/options.h"
 #include "google/cloud/ssl_certificate.h"
 #include "google/cloud/version.h"
-#include "absl/strings/string_view.h"
 #include <chrono>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace google {
@@ -63,7 +63,7 @@ struct ClientSslCertificateOption {
  * @note Not supported on Windows.
  */
 struct CAInMemoryOption {
-  using Type = std::vector<absl::string_view>;
+  using Type = std::vector<std::string_view>;
 };
 
 }  // namespace experimental
@@ -189,6 +189,14 @@ std::shared_ptr<Credentials> MakeGoogleDefaultCredentials(Options opts = {});
  * These credentials are useful when using an out-of-band mechanism to fetch
  * access tokens. Note that access tokens are time limited. You will need to
  * manually refresh the tokens, and pass the new `Credentials` to a new client.
+ *
+ * Because raw access tokens do not carry universe domain metadata, the
+ * universe domain associated with these credentials defaults to the Google
+ * Default Universe (`"googleapis.com"`). To associate these credentials with a
+ * non-default universe domain (for example, when using
+ * `AddUniverseDomainOption()` or service account impersonation in a
+ * non-default universe), set the `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment
+ * variable to a non-empty value when creating the credentials.
  *
  * @see https://cloud.google.com/docs/authentication for more information on
  *     authentication in GCP.
@@ -342,7 +350,8 @@ std::shared_ptr<Credentials> MakeServiceAccountCredentials(
  * @ingroup guac
  *
  * @note While JSON file formats are supported for both REST and gRPC transport,
- *   PKCS#12 is only supported for REST transport.
+ *   PKCS#12 is only supported for REST transport in the Google Default Universe
+ *   (`googleapis.com`).
  *
  * @param file_path path to file containing the service account key
  * Typically applications read this from a file, or download the contents from

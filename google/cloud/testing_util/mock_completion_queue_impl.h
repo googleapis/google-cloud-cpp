@@ -37,6 +37,8 @@ class MockCompletionQueueImpl : public internal::CompletionQueueImpl {
               MakeRelativeTimer, (std::chrono::nanoseconds), (override));
   MOCK_METHOD(void, RunAsync, (std::unique_ptr<internal::RunAsyncBase>),
               (override));
+  MOCK_METHOD(void, RunAsyncOrInline, (std::unique_ptr<internal::RunAsyncBase>),
+              (override));
 
   MOCK_METHOD(void, StartOperation,
               (std::shared_ptr<internal::AsyncGrpcOperation>,

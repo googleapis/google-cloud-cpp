@@ -457,6 +457,281 @@ class BackupDRConnection {
       StatusOr<google::cloud::backupdr::v1::InitializeServiceResponse>>
   InitializeService(google::longrunning::Operation const& operation);
 
+  virtual future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+  CreateAutoProtectionPolicy(
+      google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation> CreateAutoProtectionPolicy(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest const&
+          request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+  CreateAutoProtectionPolicy(google::longrunning::Operation const& operation);
+
+  virtual StreamRange<google::cloud::backupdr::v1::AutoProtectionPolicy>
+  ListAutoProtectionPolicies(
+      google::cloud::backupdr::v1::ListAutoProtectionPoliciesRequest request);
+
+  virtual StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>
+  GetAutoProtectionPolicy(
+      google::cloud::backupdr::v1::GetAutoProtectionPolicyRequest const&
+          request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+  UpdateAutoProtectionPolicy(
+      google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation> UpdateAutoProtectionPolicy(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest const&
+          request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+  UpdateAutoProtectionPolicy(google::longrunning::Operation const& operation);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteAutoProtectionPolicy(
+      google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation> DeleteAutoProtectionPolicy(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest const&
+          request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteAutoProtectionPolicy(google::longrunning::Operation const& operation);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+  CreateAutoProtectionPolicyBinding(
+      google::cloud::backupdr::v1::
+          CreateAutoProtectionPolicyBindingRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation>
+  CreateAutoProtectionPolicyBinding(
+      NoAwaitTag, google::cloud::backupdr::v1::
+                      CreateAutoProtectionPolicyBindingRequest const& request);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+  CreateAutoProtectionPolicyBinding(
+      google::longrunning::Operation const& operation);
+
+  virtual StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>
+  GetAutoProtectionPolicyBinding(
+      google::cloud::backupdr::v1::GetAutoProtectionPolicyBindingRequest const&
+          request);
+
+  virtual StreamRange<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>
+  ListAutoProtectionPolicyBindings(
+      google::cloud::backupdr::v1::ListAutoProtectionPolicyBindingsRequest
+          request);
+
+  virtual StreamRange<google::cloud::backupdr::v1::AppliedAutoProtectionPolicy>
+  ListAppliedAutoProtectionPolicies(
+      google::cloud::backupdr::v1::ListAppliedAutoProtectionPoliciesRequest
+          request);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+  InitiateDeleteAutoProtectionPolicyBinding(
+      google::cloud::backupdr::v1::
+          InitiateDeleteAutoProtectionPolicyBindingRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation>
+  InitiateDeleteAutoProtectionPolicyBinding(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::
+          InitiateDeleteAutoProtectionPolicyBindingRequest const& request);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+  InitiateDeleteAutoProtectionPolicyBinding(
+      google::longrunning::Operation const& operation);
+
+  virtual StreamRange<google::cloud::backupdr::v1::BindingMatchingResource>
+  ListBindingMatchingResources(
+      google::cloud::backupdr::v1::ListBindingMatchingResourcesRequest request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+  CreateRestoreTemplate(
+      google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> CreateRestoreTemplate(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+  CreateRestoreTemplate(google::longrunning::Operation const& operation);
+
+  virtual StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+  GetRestoreTemplate(
+      google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request);
+
+  virtual StreamRange<google::cloud::backupdr::v1::RestoreTemplate>
+  ListRestoreTemplates(
+      google::cloud::backupdr::v1::ListRestoreTemplatesRequest request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+  UpdateRestoreTemplate(
+      google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> UpdateRestoreTemplate(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+  UpdateRestoreTemplate(google::longrunning::Operation const& operation);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreTemplate(
+      google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> DeleteRestoreTemplate(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreTemplate(google::longrunning::Operation const& operation);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+  RunRestoreTemplate(
+      google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> RunRestoreTemplate(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+  RunRestoreTemplate(google::longrunning::Operation const& operation);
+
+  virtual StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+  GetRestoreTemplateExecution(
+      google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+          request);
+
+  virtual StreamRange<google::cloud::backupdr::v1::RestoreTemplateExecution>
+  ListRestoreTemplateExecutions(
+      google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest
+          request);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+  TriggerRestoreCleanup(
+      google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation> TriggerRestoreCleanup(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+  TriggerRestoreCleanup(google::longrunning::Operation const& operation);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+  CreateRestoreVerificationPlan(
+      google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation>
+  CreateRestoreVerificationPlan(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+          request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+  CreateRestoreVerificationPlan(
+      google::longrunning::Operation const& operation);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+  CreateRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          CreateRestoreVerificationPlanAssociationRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation>
+  CreateRestoreVerificationPlanAssociation(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::
+          CreateRestoreVerificationPlanAssociationRequest const& request);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+  CreateRestoreVerificationPlanAssociation(
+      google::longrunning::Operation const& operation);
+
+  virtual StatusOr<
+      google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+  GetRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          GetRestoreVerificationPlanAssociationRequest const& request);
+
+  virtual StreamRange<
+      google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+  ListRestoreVerificationPlanAssociations(
+      google::cloud::backupdr::v1::
+          ListRestoreVerificationPlanAssociationsRequest request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          DeleteRestoreVerificationPlanAssociationRequest const& request);
+
+  virtual StatusOr<google::longrunning::Operation>
+  DeleteRestoreVerificationPlanAssociation(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::
+          DeleteRestoreVerificationPlanAssociationRequest const& request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreVerificationPlanAssociation(
+      google::longrunning::Operation const& operation);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+  TriggerRestoreVerification(
+      google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation> TriggerRestoreVerification(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+          request);
+
+  virtual future<
+      StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+  TriggerRestoreVerification(google::longrunning::Operation const& operation);
+
+  virtual StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+  GetRestoreVerificationPlan(
+      google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+          request);
+
+  virtual StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlan>
+  ListRestoreVerificationPlans(
+      google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreVerificationPlan(
+      google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+          request);
+
+  virtual StatusOr<google::longrunning::Operation>
+  DeleteRestoreVerificationPlan(
+      NoAwaitTag,
+      google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+          request);
+
+  virtual future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+  DeleteRestoreVerificationPlan(
+      google::longrunning::Operation const& operation);
+
   virtual StreamRange<google::cloud::location::Location> ListLocations(
       google::cloud::location::ListLocationsRequest request);
 

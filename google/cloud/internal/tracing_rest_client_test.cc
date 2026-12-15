@@ -22,6 +22,8 @@
 #include <gmock/gmock.h>
 #include <opentelemetry/context/propagation/global_propagator.h>
 #include <opentelemetry/trace/propagation/http_trace_context.h>
+#include <memory>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -311,6 +313,129 @@ TEST(TracingRestClient, CensorsAuthFields) {
                                      "bearer: ABCDEFGHIJKLMNOPQRSTUVWX"),
           OTelAttribute<std::string>("http.request.header.x-goog-api-key",
                                      "ABCDEFGHIJKL..."))));
+}
+
+/// @test Verify encryption key headers on RestContext are formatted as
+/// [censored] on HTTP spans (including when also set on RestRequest), while
+/// sibling headers and headers with no values keep their existing attribute
+/// values.
+TEST(TracingRestClient, EncryptionKeyHeaders) {
+  std::shared_ptr<testing_util::SpanCatcher> const span_catcher =
+      InstallSpanCatcher();
+
+  auto impl = std::make_unique<MockRestClient>();
+  EXPECT_CALL(*impl, Delete)
+      .WillRepeatedly([](RestContext&, RestRequest const&) {
+        auto response = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*response, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*response, Headers).WillRepeatedly(Return(MockHeaders()));
+        EXPECT_CALL(std::move(*response), ExtractPayload).WillOnce([] {
+          return MakeMockHttpPayloadSuccess(MockContents());
+        });
+        return std::unique_ptr<RestResponse>(std::move(response));
+      });
+
+  std::string_view constexpr kUrl =
+      "https://storage.googleapis.com/storage/v1/b/my-bucket/o/my-object";
+  std::string_view constexpr kKey =
+      "MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=";
+  std::string_view constexpr kSourceKey =
+      "QUJDRDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg=";
+  std::string_view constexpr kKeySha256 =
+      "dGVzdC1zaGEyNTYtaGFzaC12YWx1ZS0wMTIzNDU2Nzg5";
+  std::string_view constexpr kSourceKeySha256 =
+      "c291cmNlLXNoYTI1Ni1oYXNoLXZhbHVlLTAxMjM0NTY3";
+
+  std::unique_ptr<RestClient> const client =
+      MakeTracingRestClient(std::move(impl));
+
+  // Set the header on both request and context so the context attribute keeps
+  // [censored].
+  RestRequest request(std::string{kUrl});
+  request.AddHeader("x-goog-encryption-key", std::string{kKey});
+
+  RestContext context;
+  context.AddHeader("x-goog-encryption-algorithm", "AES256");
+  context.AddHeader("x-goog-encryption-key", std::string{kKey});
+  context.AddHeader("x-goog-encryption-key-sha256", std::string{kKeySha256});
+  context.AddHeader("x-goog-copy-source-encryption-algorithm", "AES256");
+  context.AddHeader("x-goog-copy-source-encryption-key",
+                    std::string{kSourceKey});
+  context.AddHeader("x-goog-copy-source-encryption-key-sha256",
+                    std::string{kSourceKeySha256});
+  context.AddHeader("x-custom-x-goog-encryption-key", "custom-value");
+
+  StatusOr<std::unique_ptr<RestResponse>> r1 = client->Delete(context, request);
+  ASSERT_STATUS_OK(r1);
+  std::unique_ptr<RestResponse> response1 = *std::move(r1);
+  ASSERT_THAT(response1, NotNull());
+  EXPECT_THAT(ReadAll(std::move(*response1).ExtractPayload()),
+              IsOkAndHolds(MockContents()));
+
+  RestContext mixed_case_context;
+  mixed_case_context.AddHeader("X-Goog-Encryption-Key", "");
+  mixed_case_context.AddHeader("X-Goog-Copy-Source-Encryption-Key", "s");
+  StatusOr<std::unique_ptr<RestResponse>> r2 =
+      client->Delete(mixed_case_context, RestRequest(std::string{kUrl}));
+  ASSERT_STATUS_OK(r2);
+  std::unique_ptr<RestResponse> response2 = *std::move(r2);
+  ASSERT_THAT(response2, NotNull());
+  EXPECT_THAT(ReadAll(std::move(*response2).ExtractPayload()),
+              IsOkAndHolds(MockContents()));
+
+  RestContext no_values_context(
+      HttpHeaders{{"x-goog-encryption-key", HttpHeader{}}});
+  StatusOr<std::unique_ptr<RestResponse>> r3 =
+      client->Delete(no_values_context, RestRequest(std::string{kUrl}));
+  ASSERT_STATUS_OK(r3);
+  std::unique_ptr<RestResponse> response3 = *std::move(r3);
+  ASSERT_THAT(response3, NotNull());
+  EXPECT_THAT(ReadAll(std::move(*response3).ExtractPayload()),
+              IsOkAndHolds(MockContents()));
+
+  EXPECT_THAT(
+      span_catcher->GetSpans(),
+      UnorderedElementsAre(
+          AllOf(SpanNamed("HTTP/DELETE"),
+                SpanHasAttributes(
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-goog-encryption-algorithm",
+                        "AES256"),
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-goog-encryption-key",
+                        "[censored]"),
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-goog-encryption-key-sha256",
+                        std::string{kKeySha256}),
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-goog-copy-source-encryption-"
+                        "algorithm",
+                        "AES256"),
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-goog-copy-source-encryption-key",
+                        "[censored]"),
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-goog-copy-source-encryption-key-"
+                        "sha256",
+                        std::string{kSourceKeySha256}),
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-custom-x-goog-encryption-key",
+                        "custom-value"))),
+          SpanNamed("SendRequest"),
+          AllOf(SpanNamed("HTTP/DELETE"),
+                SpanHasAttributes(
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-goog-encryption-key",
+                        "[censored]"),
+                    OTelAttribute<std::string>(
+                        "http.request.header.x-goog-copy-source-encryption-key",
+                        "[censored]"))),
+          SpanNamed("SendRequest"),
+          AllOf(SpanNamed("HTTP/DELETE"),
+                SpanHasAttributes(OTelAttribute<std::string>(
+                    "http.request.header.x-goog-encryption-key", ""))),
+          SpanNamed("SendRequest")));
 }
 
 TEST(TracingRestClient, CachedConnection) {

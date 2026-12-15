@@ -20,10 +20,12 @@
 #include "google/cloud/pubsub/topic.h"
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <gmock/gmock.h>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -32,9 +34,11 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::testing_util::IsProtoEqual;
+using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::Eq;
 using ::testing::HasSubstr;
 using ::testing::Return;
 
@@ -391,6 +395,21 @@ TEST(SubscriptionAdminConnectionTest, Seek) {
   auto response = snapshot_admin->Seek({request});
   ASSERT_STATUS_OK(response);
 }
+
+#include "google/cloud/internal/disable_deprecation_warnings.inc"
+TEST(SubscriptionAdminConnectionTest,
+     ConnectionOptionsRespectsUniverseDomainEnvVar) {
+  ScopedEnvironment emulator("PUBSUB_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+  std::shared_ptr<SubscriptionAdminConnection> connection =
+      MakeSubscriptionAdminConnection(
+          ConnectionOptions(grpc::InsecureChannelCredentials()));
+  EXPECT_THAT(connection->options().get<EndpointOption>(),
+              Eq("pubsub.env-ud.net"));
+  EXPECT_THAT(connection->options().get<AuthorityOption>(),
+              Eq("pubsub.env-ud.net"));
+}
+#include "google/cloud/internal/diagnostics_pop.inc"
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

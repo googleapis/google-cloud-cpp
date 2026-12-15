@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/populate_rest_options.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/rest_options.h"
@@ -20,8 +21,11 @@
 #include "google/cloud/rest_options.h"
 #include "google/cloud/testing_util/credentials.h"
 #include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -31,6 +35,7 @@ namespace {
 
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::TestCredentialsVisitor;
+using ::testing::Eq;
 
 TEST(PopulateRestOptions, EndpointOption) {
   struct TestCase {
@@ -38,14 +43,16 @@ TEST(PopulateRestOptions, EndpointOption) {
     std::string output;
   };
   std::vector<TestCase> cases = {
+      {"", ""},
       {"example.com", "https://example.com"},
       {"http-but-not-the-schema.com", "https://http-but-not-the-schema.com"},
       {"http://example.com", "http://example.com"},
       {"https://example.com", "https://example.com"}};
 
   for (auto const& c : cases) {
-    auto options = PopulateRestOptions(Options{}.set<EndpointOption>(c.input));
-    EXPECT_EQ(options.get<EndpointOption>(), c.output);
+    Options options =
+        PopulateRestOptions(Options{}.set<EndpointOption>(c.input));
+    EXPECT_THAT(options.get<EndpointOption>(), Eq(c.output));
   }
 }
 
@@ -83,16 +90,69 @@ TEST(PopulateRestOptions, CustomCredentials) {
 
 TEST(PopulateRestOptions, LongrunningEndpointOption) {
   using ::google::cloud::rest_internal::LongrunningEndpointOption;
-  auto options = Options{};
-  options = PopulateRestOptions(std::move(options));
-  EXPECT_EQ(options.get<LongrunningEndpointOption>(),
-            "https://longrunning.googleapis.com");
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  Options options = PopulateRestOptions(Options{});
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://longrunning.googleapis.com"));
+
+  options = PopulateRestOptions(
+      Options{}.set<EndpointOption>("spanner.googleapis.com"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://spanner.googleapis.com"));
+
+  options = PopulateRestOptions(
+      Options{}.set<EndpointOption>("http://localhost:9020"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("http://localhost:9020"));
+
+  options = PopulateRestOptions(Options{}.set<EndpointOption>(""));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://longrunning.googleapis.com"));
 
   options =
-      Options{}.set<LongrunningEndpointOption>("https://foo.googleapis.com");
-  options = PopulateRestOptions(std::move(options));
-  EXPECT_EQ(options.get<LongrunningEndpointOption>(),
-            "https://foo.googleapis.com");
+      PopulateRestOptions(Options{}.set<UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://longrunning.my-ud.net"));
+
+  options = PopulateRestOptions(
+      Options{}.set<EndpointOption>("").set<UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://longrunning.my-ud.net"));
+
+  options = PopulateRestOptions(Options{}
+                                    .set<EndpointOption>("private.my-ud.net")
+                                    .set<UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://private.my-ud.net"));
+
+  options = PopulateRestOptions(
+      Options{}.set<LongrunningEndpointOption>("https://foo.googleapis.com"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://foo.googleapis.com"));
+
+  options = PopulateRestOptions(
+      Options{}.set<LongrunningEndpointOption>("foo.googleapis.com"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://foo.googleapis.com"));
+
+  options = PopulateRestOptions(
+      Options{}
+          .set<LongrunningEndpointOption>("https://foo.googleapis.com")
+          .set<EndpointOption>("spanner.my-ud.net")
+          .set<UniverseDomainOption>("my-ud.net"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://foo.googleapis.com"));
+
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+  options = PopulateRestOptions(Options{});
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://longrunning.env-ud.net"));
+
+  options =
+      PopulateRestOptions(Options{}.set<EndpointOption>("private.env-ud.net"));
+  EXPECT_THAT(options.get<LongrunningEndpointOption>(),
+              Eq("https://private.env-ud.net"));
 }
 
 TEST(PopulateRestOptions, TracingOptions) {

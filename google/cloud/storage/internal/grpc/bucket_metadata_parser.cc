@@ -21,10 +21,13 @@
 #include "google/cloud/storage/version.h"
 #include "google/cloud/internal/time_utils.h"
 #include "absl/algorithm/container.h"
-#include "absl/strings/match.h"
+#include "absl/strings/numbers.h"
+#include "absl/strings/strip.h"
 #include "absl/time/civil_time.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -113,6 +116,10 @@ google::storage::v2::Bucket ToProto(storage::BucketMetadata const& rhs) {
   if (rhs.has_soft_delete_policy()) {
     *result.mutable_soft_delete_policy() = ToProto(rhs.soft_delete_policy());
   }
+  if (rhs.has_object_retention()) {
+    result.mutable_object_retention()->set_enabled(
+        rhs.object_retention().enabled);
+  }
   return result;
 }
 
@@ -161,6 +168,10 @@ storage::BucketMetadata FromProto(google::storage::v2::Bucket const& rhs,
   if (rhs.has_logging()) metadata.set_logging(FromProto(rhs.logging()));
   metadata.set_metageneration(rhs.metageneration());
   metadata.set_name(GrpcBucketNameToId(rhs.name()));
+  if (rhs.has_object_retention()) {
+    metadata.set_object_retention(
+        storage::BucketObjectRetention{rhs.object_retention().enabled()});
+  }
   if (rhs.has_owner()) {
     metadata.set_owner(storage_internal::FromProto(rhs.owner()));
   }
@@ -169,11 +180,10 @@ storage::BucketMetadata FromProto(google::storage::v2::Bucket const& rhs,
   // may have a project id (instead of number), we need to do some parsing. We
   // are forgiving here. It is better to drop one field rather than dropping
   // the full message.
-  if (absl::StartsWith(rhs.project(), "projects/")) {
-    auto s = rhs.project().substr(std::strlen("projects/"));
-    char* end;
-    auto number = std::strtol(s.c_str(), &end, 10);
-    if (end != nullptr && *end == '\0') metadata.set_project_number(number);
+  std::string_view project = rhs.project();
+  if (absl::ConsumePrefix(&project, "projects/")) {
+    std::int64_t number = 0;
+    if (absl::SimpleAtoi(project, &number)) metadata.set_project_number(number);
   }
 
   if (rhs.has_retention_policy()) {
@@ -476,7 +486,9 @@ storage::BucketLifecycle FromProto(google::storage::v2::Bucket::Lifecycle rhs) {
 google::storage::v2::Bucket::Logging ToProto(
     storage::BucketLogging const& rhs) {
   google::storage::v2::Bucket::Logging result;
-  result.set_log_bucket(GrpcBucketIdToName(rhs.log_bucket));
+  if (!rhs.log_bucket.empty()) {
+    result.set_log_bucket(GrpcBucketIdToName(rhs.log_bucket));
+  }
   result.set_log_object_prefix(rhs.log_object_prefix);
   return result;
 }

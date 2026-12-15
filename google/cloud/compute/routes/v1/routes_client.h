@@ -38,7 +38,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Service for the routes resource.
 /// https://cloud.google.com/compute/docs/reference/rest/v1/routes
 ///
-/// This client uses Routes version 2026-09-01.
+/// This client uses Routes version 2026-11-01.
 ///
 /// @par Equality
 ///
@@ -482,7 +482,7 @@ class RoutesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.routes.v1.TestIamPermissionsRequest]: @cloud_cpp_reference_link{google/cloud/compute/routes/v1/routes.proto#L263}
+  /// [google.cloud.cpp.compute.routes.v1.TestIamPermissionsRequest]: @cloud_cpp_reference_link{google/cloud/compute/routes/v1/routes.proto#L272}
   /// [google.cloud.cpp.compute.v1.TestPermissionsResponse]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_177.proto#L30}
   ///
   // clang-format on
@@ -517,7 +517,7 @@ class RoutesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.routes.v1.TestIamPermissionsRequest]: @cloud_cpp_reference_link{google/cloud/compute/routes/v1/routes.proto#L263}
+  /// [google.cloud.cpp.compute.routes.v1.TestIamPermissionsRequest]: @cloud_cpp_reference_link{google/cloud/compute/routes/v1/routes.proto#L272}
   /// [google.cloud.cpp.compute.v1.TestPermissionsResponse]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_177.proto#L30}
   ///
   // clang-format on

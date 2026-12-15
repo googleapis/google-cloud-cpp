@@ -213,6 +213,17 @@ class DataformStub {
       grpc::ClientContext& context, Options const& options,
       google::cloud::dataform::v1::CreateWorkspaceRequest const& request) = 0;
 
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateWorkspaceLongRunning(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> CreateWorkspaceLongRunning(
+      grpc::ClientContext& context, Options options,
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request) = 0;
+
   virtual Status DeleteWorkspace(
       grpc::ClientContext& context, Options const& options,
       google::cloud::dataform::v1::DeleteWorkspaceRequest const& request) = 0;
@@ -346,6 +357,20 @@ class DataformStub {
   virtual StatusOr<google::cloud::dataform::v1::CompilationResult>
   CreateCompilationResult(
       grpc::ClientContext& context, Options const& options,
+      google::cloud::dataform::v1::CreateCompilationResultRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateCompilationResultLongRunning(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::dataform::v1::CreateCompilationResultRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation>
+  CreateCompilationResultLongRunning(
+      grpc::ClientContext& context, Options options,
       google::cloud::dataform::v1::CreateCompilationResultRequest const&
           request) = 0;
 
@@ -675,6 +700,19 @@ class DefaultDataformStub : public DataformStub {
       google::cloud::dataform::v1::CreateWorkspaceRequest const& request)
       override;
 
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateWorkspaceLongRunning(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> CreateWorkspaceLongRunning(
+      grpc::ClientContext& context, Options options,
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request)
+      override;
+
   Status DeleteWorkspace(
       grpc::ClientContext& context, Options const& options,
       google::cloud::dataform::v1::DeleteWorkspaceRequest const& request)
@@ -806,6 +844,19 @@ class DefaultDataformStub : public DataformStub {
   StatusOr<google::cloud::dataform::v1::CompilationResult>
   CreateCompilationResult(
       grpc::ClientContext& context, Options const& options,
+      google::cloud::dataform::v1::CreateCompilationResultRequest const&
+          request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateCompilationResultLongRunning(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::dataform::v1::CreateCompilationResultRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> CreateCompilationResultLongRunning(
+      grpc::ClientContext& context, Options options,
       google::cloud::dataform::v1::CreateCompilationResultRequest const&
           request) override;
 

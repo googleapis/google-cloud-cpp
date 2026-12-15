@@ -31,13 +31,13 @@
 #include "google/cloud/storage/upload_options.h"
 #include "google/cloud/storage/version.h"
 #include "google/cloud/storage/well_known_parameters.h"
-#include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -124,10 +124,10 @@ class InsertObjectMediaRequest
  public:
   InsertObjectMediaRequest();
   InsertObjectMediaRequest(std::string bucket_name, std::string object_name,
-                           absl::string_view payload);
+                           std::string_view payload);
 
-  absl::string_view payload() const { return payload_; }
-  void set_payload(absl::string_view payload);
+  std::string_view payload() const { return payload_; }
+  void set_payload(std::string_view payload);
 
   ///@{
   /**
@@ -145,7 +145,7 @@ class InsertObjectMediaRequest
   ///@}
 
  private:
-  absl::string_view payload_;
+  std::string_view payload_;
   mutable std::string contents_;
   mutable bool dirty_ = true;
 };
@@ -452,6 +452,11 @@ class ResumableUploadRequest
 };
 
 std::ostream& operator<<(std::ostream& os, ResumableUploadRequest const& r);
+
+/// Formats a resumable upload session identifier: returns an empty view when
+/// @p session_id is empty, and `"[censored]"` otherwise. The returned view
+/// refers to static storage and does not borrow @p session_id.
+std::string_view FormatSessionId(std::string_view session_id);
 
 struct CreateResumableUploadResponse {
   static StatusOr<CreateResumableUploadResponse> FromHttpResponse(

@@ -13,7 +13,12 @@
 // limitations under the License.
 #include "google/cloud/internal/disable_deprecation_warnings.inc"
 #include "google/cloud/spanner/session_pool_options.h"
+#include "google/cloud/spanner/options.h"
 #include "google/cloud/spanner/version.h"
+#include "google/cloud/common_options.h"
+#include "google/cloud/credentials.h"
+#include "google/cloud/grpc_options.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include <gmock/gmock.h>
 
 namespace google {
@@ -75,6 +80,39 @@ TEST(SessionPoolOptionsTest, MakeOptions) {
   EXPECT_EQ(expected.keep_alive_interval(),
             opts.get<SessionPoolKeepAliveIntervalOption>());
   EXPECT_EQ(expected.labels(), opts.get<SessionPoolLabelsOption>());
+}
+
+TEST(SessionPoolOptionsTest, MakeOptionsDoesNotPopulateUnrelatedDefaults) {
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               std::nullopt);
+  testing_util::ScopedEnvironment endpoint_env(
+      "GOOGLE_CLOUD_CPP_SPANNER_DEFAULT_ENDPOINT", "foo.bar.baz");
+
+  auto verify_no_unrelated_options = [](Options const& opts) {
+    EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+    EXPECT_FALSE(opts.has<GrpcCredentialOption>());
+    EXPECT_FALSE(opts.has<EndpointOption>());
+    EXPECT_FALSE(opts.has<AuthorityOption>());
+    EXPECT_FALSE(opts.has<GrpcNumChannelsOption>());
+    EXPECT_FALSE(opts.has<SpannerRetryPolicyOption>());
+    EXPECT_FALSE(opts.has<SpannerBackoffPolicyOption>());
+    EXPECT_FALSE(opts.has<EnableMultiplexedSessionOption>());
+  };
+
+  verify_no_unrelated_options(
+      spanner_internal::MakeOptions(SessionPoolOptions{}));
+
+  SessionPoolOptions constrained;
+  constrained.set_min_sessions(10)
+      .set_max_sessions_per_channel(2)
+      .EnforceConstraints(/*num_channels=*/3);
+  Options const constrained_opts =
+      spanner_internal::MakeOptions(std::move(constrained));
+  verify_no_unrelated_options(constrained_opts);
+  EXPECT_THAT(constrained_opts.get<SessionPoolMinSessionsOption>(),
+              testing::Eq(6));
+  EXPECT_THAT(constrained_opts.get<SessionPoolMaxSessionsPerChannelOption>(),
+              testing::Eq(2));
 }
 
 }  // namespace

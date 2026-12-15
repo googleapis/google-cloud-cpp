@@ -32,6 +32,15 @@ using ::google::cloud::bigquery_v2_minimal_testing::
     MakeFullGetQueryResultsRequest;
 using ::google::cloud::bigquery_v2_minimal_testing::MakeJob;
 using ::google::cloud::bigquery_v2_minimal_testing::MakePostQueryRequest;
+using ::google::cloud::bigquery_v2_minimal_testing::MakeQueryRequest;
+using ::google::cloud::testing_util::IsOkAndHolds;
+using ::google::cloud::testing_util::StatusIs;
+using ::testing::Eq;
+using ::testing::HasSubstr;
+using ::testing::IsEmpty;
+using ::testing::IsFalse;
+using ::testing::IsTrue;
+using ::testing::Property;
 
 auto static const kMinCreationTimeMs = 1111111111111;
 auto static const kMaxCreationTimeMs = 1111111111211;
@@ -1115,6 +1124,54 @@ TEST(PostQueryRequestTest, DebugString) {
 })");
 }
 
+TEST(QueryRequestTest, ToJsonWithJobCreationMode) {
+  QueryRequest request = MakeQueryRequest();
+  request.set_job_creation_mode(JobCreationMode::Optional());
+
+  nlohmann::json j;
+  to_json(j, request);
+
+  EXPECT_THAT(j.contains("jobCreationMode"), IsTrue());
+  EXPECT_THAT(j["jobCreationMode"].get<std::string>(),
+              Eq("JOB_CREATION_OPTIONAL"));
+}
+
+TEST(QueryRequestTest, ToJsonWithoutJobCreationMode) {
+  QueryRequest request("SELECT 1");
+
+  nlohmann::json j;
+  to_json(j, request);
+
+  EXPECT_THAT(j.contains("jobCreationMode"), IsFalse());
+}
+
+TEST(QueryRequestTest, FromJsonRoundTripWithJobCreationMode) {
+  QueryRequest expected = MakeQueryRequest();
+  expected.set_job_creation_mode(JobCreationMode::Optional());
+
+  nlohmann::json j;
+  to_json(j, expected);
+
+  QueryRequest actual;
+  from_json(j, actual);
+
+  bigquery_v2_minimal_testing::AssertEquals(expected, actual);
+  EXPECT_THAT(actual.job_creation_mode().value, Eq("JOB_CREATION_OPTIONAL"));
+}
+
+TEST(QueryRequestTest, FromJsonWithoutOrNullJobCreationMode) {
+  nlohmann::json j_missing = nlohmann::json{{"query", "SELECT 1"}};
+  QueryRequest actual_missing;
+  from_json(j_missing, actual_missing);
+  EXPECT_THAT(actual_missing.job_creation_mode().value, IsEmpty());
+
+  nlohmann::json j_null =
+      nlohmann::json{{"query", "SELECT 1"}, {"jobCreationMode", nullptr}};
+  QueryRequest actual_null;
+  from_json(j_null, actual_null);
+  EXPECT_THAT(actual_null.job_creation_mode().value, IsEmpty());
+}
+
 TEST(GetQueryResultsRequestTest, SuccessWithDifferentEndpoints) {
   GetQueryResultsRequest request("1", "2");
 
@@ -1219,6 +1276,211 @@ TEST(GetQueryResultsRequestTest, DebugString) {
     "30ms"
   }
 })");
+}
+
+TEST(GetJobRequestTest, EncodesPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(
+      BuildRestRequest(
+          GetJobRequest("example.com:my-proj", "job?location=EU#frag")),
+      IsOkAndHolds(Property(
+          &rest_internal::RestRequest::path,
+          Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+             "example.com%3Amy-proj/jobs/job%3Flocation%3DEU%23frag"))));
+}
+
+TEST(GetJobRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(BuildRestRequest(GetJobRequest("", "job-1")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects//jobs/job-1")));
+  EXPECT_THAT(BuildRestRequest(GetJobRequest("proj-1", "")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects/proj-1/jobs/")));
+
+  for (char const* bad :
+       {".", "..", "a/b", "my-proj/jobs/target-job/cancel#"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    EXPECT_THAT(BuildRestRequest(GetJobRequest(bad, "job-1")),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_THAT(BuildRestRequest(GetJobRequest("proj-1", bad)),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(ListJobsRequestTest, EncodesPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(
+      BuildRestRequest(ListJobsRequest("example.com:my-proj?allUsers=true#")),
+      IsOkAndHolds(
+          Property(&rest_internal::RestRequest::path,
+                   Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+                      "example.com%3Amy-proj%3FallUsers%3Dtrue%23/jobs"))));
+}
+
+TEST(ListJobsRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(
+      BuildRestRequest(ListJobsRequest("")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("/projects//jobs")));
+
+  for (char const* bad :
+       {".", "..", "a/b", "my-proj/jobs/target-job/cancel#"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    EXPECT_THAT(BuildRestRequest(ListJobsRequest(bad)),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(InsertJobRequestTest, EncodesPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  InsertJobRequest request;
+  request.set_project_id("example.com:my-proj#frag");
+  EXPECT_THAT(BuildRestRequest(request),
+              IsOkAndHolds(Property(
+                  &rest_internal::RestRequest::path,
+                  Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+                     "example.com%3Amy-proj%23frag/jobs"))));
+}
+
+TEST(InsertJobRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  InsertJobRequest empty_request;
+  EXPECT_THAT(
+      BuildRestRequest(empty_request),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("/projects//jobs")));
+
+  for (char const* bad :
+       {".", "..", "a/b", "my-proj/jobs/target-job/cancel#"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    InsertJobRequest request;
+    request.set_project_id(bad);
+    EXPECT_THAT(BuildRestRequest(request),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(CancelJobRequestTest, EncodesPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(
+      BuildRestRequest(
+          CancelJobRequest("example.com:my-proj", "job%20id?x=1#")),
+      IsOkAndHolds(Property(
+          &rest_internal::RestRequest::path,
+          Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+             "example.com%3Amy-proj/jobs/job%2520id%3Fx%3D1%23/cancel"))));
+}
+
+TEST(CancelJobRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(BuildRestRequest(CancelJobRequest("", "job-1")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects//jobs/job-1/cancel")));
+  EXPECT_THAT(BuildRestRequest(CancelJobRequest("proj-1", "")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects/proj-1/jobs//cancel")));
+
+  for (char const* bad :
+       {".", "..", "a/b", "my-proj/jobs/target-job/cancel#"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    EXPECT_THAT(BuildRestRequest(CancelJobRequest(bad, "job-1")),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_THAT(BuildRestRequest(CancelJobRequest("proj-1", bad)),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(PostQueryRequestTest, EncodesPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  PostQueryRequest request;
+  request.set_project_id("example.com:my-proj?dryRun=true#");
+  EXPECT_THAT(BuildRestRequest(request),
+              IsOkAndHolds(Property(
+                  &rest_internal::RestRequest::path,
+                  Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+                     "example.com%3Amy-proj%3FdryRun%3Dtrue%23/queries"))));
+}
+
+TEST(PostQueryRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  PostQueryRequest empty_request;
+  EXPECT_THAT(
+      BuildRestRequest(empty_request),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("/projects//queries")));
+
+  for (char const* bad :
+       {".", "..", "a/b", "my-proj/jobs/target-job/cancel#"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    PostQueryRequest request;
+    request.set_project_id(bad);
+    EXPECT_THAT(BuildRestRequest(request),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(GetQueryResultsRequestTest, EncodesPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(BuildRestRequest(
+                  GetQueryResultsRequest("example.com:my-proj", "job#frag")),
+              IsOkAndHolds(Property(
+                  &rest_internal::RestRequest::path,
+                  Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+                     "example.com%3Amy-proj/queries/job%23frag"))));
+}
+
+TEST(GetQueryResultsRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(BuildRestRequest(GetQueryResultsRequest("", "job-1")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects//queries/job-1")));
+  EXPECT_THAT(BuildRestRequest(GetQueryResultsRequest("proj-1", "")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects/proj-1/queries/")));
+
+  for (char const* bad :
+       {".", "..", "a/b", "my-proj/jobs/target-job/cancel#"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    EXPECT_THAT(BuildRestRequest(GetQueryResultsRequest(bad, "job-1")),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_THAT(BuildRestRequest(GetQueryResultsRequest("proj-1", bad)),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

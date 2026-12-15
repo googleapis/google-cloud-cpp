@@ -18,6 +18,9 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <cstdint>
+#include <limits>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -28,6 +31,8 @@ namespace {
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::testing::ElementsAreArray;
+using ::testing::Eq;
+using ::testing::IsEmpty;
 
 TEST(GrpcBucketMetadataParser, BucketAllFieldsRoundtrip) {
   google::storage::v2::Bucket input;
@@ -133,6 +138,7 @@ TEST(GrpcBucketMetadataParser, BucketAllFieldsRoundtrip) {
       effective_time { seconds: 1708000496 nanos: 700000000 }
       retention_duration { seconds: 864000 }
     }
+    object_retention { enabled: true }
   )pb";
   EXPECT_TRUE(google::protobuf::TextFormat::ParseFromString(kText, &input));
 
@@ -254,6 +260,9 @@ TEST(GrpcBucketMetadataParser, BucketAllFieldsRoundtrip) {
     "softDeletePolicy": {
       "effectiveTime": "2024-02-15T12:34:56.700Z",
       "retentionDurationSeconds": "864000"
+    },
+    "objectRetention": {
+      "mode": "Enabled"
     }
   })""");
   ASSERT_THAT(expected, IsOk());
@@ -498,6 +507,32 @@ TEST(GrpcBucketMetadataParser, BucketLoggingRoundtrip) {
   EXPECT_THAT(end, IsProtoEqual(start));
 }
 
+TEST(GrpcBucketMetadataParser, BucketLoggingEmptyLogBucketRoundtrip) {
+  google::storage::v2::Bucket::Logging start_with_prefix;
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        log_object_prefix: "test-object-prefix/"
+      )pb",
+      &start_with_prefix));
+  storage::BucketLogging const expected_with_prefix{"", "test-object-prefix/"};
+  storage::BucketLogging const middle_with_prefix =
+      FromProto(start_with_prefix);
+  EXPECT_THAT(middle_with_prefix, Eq(expected_with_prefix));
+  google::storage::v2::Bucket::Logging const end_with_prefix =
+      ToProto(middle_with_prefix);
+  EXPECT_THAT(end_with_prefix.log_bucket(), IsEmpty());
+  EXPECT_THAT(end_with_prefix, IsProtoEqual(start_with_prefix));
+
+  google::storage::v2::Bucket::Logging const start_empty;
+  storage::BucketLogging const expected_empty{"", ""};
+  storage::BucketLogging const middle_empty = FromProto(start_empty);
+  EXPECT_THAT(middle_empty, Eq(expected_empty));
+  google::storage::v2::Bucket::Logging const end_empty = ToProto(middle_empty);
+  EXPECT_THAT(end_empty.log_bucket(), IsEmpty());
+  EXPECT_THAT(end_empty.log_object_prefix(), IsEmpty());
+  EXPECT_THAT(end_empty, IsProtoEqual(start_empty));
+}
+
 TEST(GrpcBucketMetadataParser, BucketRetentionPolicyRoundtrip) {
   auto constexpr kText = R"pb(
     retention_duration { seconds: 3600 }
@@ -575,6 +610,65 @@ TEST(GrpcBucketMetadataParser, BucketCustomPlacementConfigRoundtrip) {
   EXPECT_EQ(middle, expected);
   auto const end = ToProto(middle);
   EXPECT_THAT(end, IsProtoEqual(start));
+}
+
+TEST(GrpcBucketMetadataParser, BucketObjectRetentionRoundtrip) {
+  google::storage::v2::Bucket input;
+  storage::BucketMetadata const empty_metadata = FromProto(input, Options{});
+  EXPECT_FALSE(empty_metadata.has_object_retention());
+  google::storage::v2::Bucket const empty_roundtrip = ToProto(empty_metadata);
+  EXPECT_FALSE(empty_roundtrip.has_object_retention());
+
+  input.mutable_object_retention()->set_enabled(false);
+  storage::BucketMetadata const metadata = FromProto(input, Options{});
+  ASSERT_TRUE(metadata.has_object_retention());
+  EXPECT_EQ(metadata.object_retention(), storage::BucketObjectRetention{false});
+
+  google::storage::v2::Bucket const roundtrip = ToProto(metadata);
+  ASSERT_TRUE(roundtrip.has_object_retention());
+  EXPECT_FALSE(roundtrip.object_retention().enabled());
+}
+
+TEST(GrpcBucketMetadataParser, ProjectNumberParsing) {
+  struct TestCase {
+    std::string project;
+    std::int64_t expected;
+  };
+  TestCase const cases[] = {
+      {"projects/123456789012", std::int64_t{123456789012}},
+      {"projects/9223372036854775807",
+       std::numeric_limits<std::int64_t>::max()},
+      {"projects/0", 0},
+      // Negative values are kept, same as the JSON parser.
+      {"projects/-1", -1},
+      {"projects/-9223372036854775808",
+       std::numeric_limits<std::int64_t>::min()},
+      {"projects/9223372036854775808", 0},
+      {"projects/-9223372036854775809", 0},
+      {"projects/my-project", 0},
+      {"projects/", 0},
+      {"", 0},
+      {"other/123", 0},
+      {"123456", 0},
+      {"projects/123abc", 0},
+      {"projects/0x10", 0},
+  };
+  for (TestCase const& tc : cases) {
+    SCOPED_TRACE("project=" + tc.project);
+    google::storage::v2::Bucket input;
+    input.set_bucket_id("test-bucket");
+    input.set_project(tc.project);
+    storage::BucketMetadata const actual = FromProto(input, Options{});
+    EXPECT_THAT(actual.project_number(), Eq(tc.expected));
+    EXPECT_THAT(actual.id(), Eq("test-bucket"));
+  }
+
+  google::storage::v2::Bucket input;
+  input.set_project("projects/123456789012");
+  storage::BucketMetadata const metadata = FromProto(input, Options{});
+  EXPECT_THAT(metadata.project_number(), Eq(std::int64_t{123456789012}));
+  google::storage::v2::Bucket const roundtrip = ToProto(metadata);
+  EXPECT_THAT(roundtrip.project(), Eq("projects/123456789012"));
 }
 
 }  // namespace

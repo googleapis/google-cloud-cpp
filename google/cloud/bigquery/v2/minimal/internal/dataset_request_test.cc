@@ -25,6 +25,10 @@ namespace cloud {
 namespace bigquery_v2_minimal_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
+using ::google::cloud::testing_util::StatusIs;
+using ::testing::Eq;
+using ::testing::HasSubstr;
+
 TEST(GetDatasetRequestTest, Success) {
   GetDatasetRequest request("1", "2");
   Options opts;
@@ -95,6 +99,70 @@ TEST(ListDatasetsRequestTest, Success) {
   expected.AddQueryParameter("filter", filter);
 
   EXPECT_EQ(expected, *actual);
+}
+
+TEST(GetDatasetRequestTest, EncodesPathSegments) {
+  GetDatasetRequest request("example.com:my-project", "my_ds?all=true#frag");
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  StatusOr<rest_internal::RestRequest> actual = BuildRestRequest(request);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(
+      actual->path(),
+      Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+         "example.com%3Amy-project/datasets/my_ds%3Fall%3Dtrue%23frag"));
+}
+
+TEST(GetDatasetRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(BuildRestRequest(GetDatasetRequest("", "ds")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects//datasets/ds")));
+  EXPECT_THAT(BuildRestRequest(GetDatasetRequest("proj", "")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects/proj/datasets/")));
+
+  for (char const* bad : {".", "..", "a/b", "../../tenant-b/datasets/secret"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    EXPECT_THAT(BuildRestRequest(GetDatasetRequest(bad, "ds")),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_THAT(BuildRestRequest(GetDatasetRequest("proj", bad)),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(ListDatasetsRequestTest, EncodesPathSegments) {
+  ListDatasetsRequest request("example.com:my-proj?all=true#");
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  StatusOr<rest_internal::RestRequest> actual = BuildRestRequest(request);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(actual->path(),
+              Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+                 "example.com%3Amy-proj%3Fall%3Dtrue%23/datasets"));
+}
+
+TEST(ListDatasetsRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(
+      BuildRestRequest(ListDatasetsRequest("")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("/projects//datasets")));
+
+  for (char const* bad : {".", "..", "a/b", "my-proj/datasets?all=true#"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    EXPECT_THAT(BuildRestRequest(ListDatasetsRequest(bad)),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
 }
 
 TEST(GetDatasetRequest, DebugString) {

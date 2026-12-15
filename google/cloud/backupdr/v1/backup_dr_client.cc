@@ -1091,6 +1091,975 @@ BackupDRClient::InitializeService(
   return connection_->InitializeService(operation);
 }
 
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+BackupDRClient::CreateAutoProtectionPolicy(
+    std::string const& parent,
+    google::cloud::backupdr::v1::AutoProtectionPolicy const&
+        auto_protection_policy,
+    std::string const& auto_protection_policy_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest request;
+  request.set_parent(parent);
+  *request.mutable_auto_protection_policy() = auto_protection_policy;
+  request.set_auto_protection_policy_id(auto_protection_policy_id);
+  return connection_->CreateAutoProtectionPolicy(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::CreateAutoProtectionPolicy(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::backupdr::v1::AutoProtectionPolicy const&
+        auto_protection_policy,
+    std::string const& auto_protection_policy_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest request;
+  request.set_parent(parent);
+  *request.mutable_auto_protection_policy() = auto_protection_policy;
+  request.set_auto_protection_policy_id(auto_protection_policy_id);
+  return connection_->CreateAutoProtectionPolicy(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+BackupDRClient::CreateAutoProtectionPolicy(
+    google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateAutoProtectionPolicy(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::CreateAutoProtectionPolicy(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateAutoProtectionPolicy(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+BackupDRClient::CreateAutoProtectionPolicy(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateAutoProtectionPolicy(operation);
+}
+
+StreamRange<google::cloud::backupdr::v1::AutoProtectionPolicy>
+BackupDRClient::ListAutoProtectionPolicies(std::string const& parent,
+                                           Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::ListAutoProtectionPoliciesRequest request;
+  request.set_parent(parent);
+  return connection_->ListAutoProtectionPolicies(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::AutoProtectionPolicy>
+BackupDRClient::ListAutoProtectionPolicies(
+    google::cloud::backupdr::v1::ListAutoProtectionPoliciesRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListAutoProtectionPolicies(std::move(request));
+}
+
+StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>
+BackupDRClient::GetAutoProtectionPolicy(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::GetAutoProtectionPolicyRequest request;
+  request.set_name(name);
+  return connection_->GetAutoProtectionPolicy(request);
+}
+
+StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>
+BackupDRClient::GetAutoProtectionPolicy(
+    google::cloud::backupdr::v1::GetAutoProtectionPolicyRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetAutoProtectionPolicy(request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+BackupDRClient::UpdateAutoProtectionPolicy(
+    google::cloud::backupdr::v1::AutoProtectionPolicy const&
+        auto_protection_policy,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest request;
+  *request.mutable_auto_protection_policy() = auto_protection_policy;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateAutoProtectionPolicy(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::UpdateAutoProtectionPolicy(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::AutoProtectionPolicy const&
+        auto_protection_policy,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest request;
+  *request.mutable_auto_protection_policy() = auto_protection_policy;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateAutoProtectionPolicy(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+BackupDRClient::UpdateAutoProtectionPolicy(
+    google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateAutoProtectionPolicy(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::UpdateAutoProtectionPolicy(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateAutoProtectionPolicy(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>
+BackupDRClient::UpdateAutoProtectionPolicy(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateAutoProtectionPolicy(operation);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteAutoProtectionPolicy(std::string const& name,
+                                           Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest request;
+  request.set_name(name);
+  return connection_->DeleteAutoProtectionPolicy(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::DeleteAutoProtectionPolicy(NoAwaitTag, std::string const& name,
+                                           Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest request;
+  request.set_name(name);
+  return connection_->DeleteAutoProtectionPolicy(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteAutoProtectionPolicy(
+    google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteAutoProtectionPolicy(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::DeleteAutoProtectionPolicy(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteAutoProtectionPolicy(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteAutoProtectionPolicy(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteAutoProtectionPolicy(operation);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+BackupDRClient::CreateAutoProtectionPolicyBinding(
+    std::string const& parent,
+    google::cloud::backupdr::v1::AutoProtectionPolicyBinding const&
+        auto_protection_policy_binding,
+    std::string const& auto_protection_policy_binding_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateAutoProtectionPolicyBindingRequest request;
+  request.set_parent(parent);
+  *request.mutable_auto_protection_policy_binding() =
+      auto_protection_policy_binding;
+  request.set_auto_protection_policy_binding_id(
+      auto_protection_policy_binding_id);
+  return connection_->CreateAutoProtectionPolicyBinding(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::CreateAutoProtectionPolicyBinding(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::backupdr::v1::AutoProtectionPolicyBinding const&
+        auto_protection_policy_binding,
+    std::string const& auto_protection_policy_binding_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateAutoProtectionPolicyBindingRequest request;
+  request.set_parent(parent);
+  *request.mutable_auto_protection_policy_binding() =
+      auto_protection_policy_binding;
+  request.set_auto_protection_policy_binding_id(
+      auto_protection_policy_binding_id);
+  return connection_->CreateAutoProtectionPolicyBinding(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+BackupDRClient::CreateAutoProtectionPolicyBinding(
+    google::cloud::backupdr::v1::CreateAutoProtectionPolicyBindingRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateAutoProtectionPolicyBinding(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::CreateAutoProtectionPolicyBinding(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::CreateAutoProtectionPolicyBindingRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateAutoProtectionPolicyBinding(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+BackupDRClient::CreateAutoProtectionPolicyBinding(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateAutoProtectionPolicyBinding(operation);
+}
+
+StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>
+BackupDRClient::GetAutoProtectionPolicyBinding(std::string const& name,
+                                               Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::GetAutoProtectionPolicyBindingRequest request;
+  request.set_name(name);
+  return connection_->GetAutoProtectionPolicyBinding(request);
+}
+
+StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>
+BackupDRClient::GetAutoProtectionPolicyBinding(
+    google::cloud::backupdr::v1::GetAutoProtectionPolicyBindingRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetAutoProtectionPolicyBinding(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>
+BackupDRClient::ListAutoProtectionPolicyBindings(std::string const& parent,
+                                                 Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::ListAutoProtectionPolicyBindingsRequest request;
+  request.set_parent(parent);
+  return connection_->ListAutoProtectionPolicyBindings(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>
+BackupDRClient::ListAutoProtectionPolicyBindings(
+    google::cloud::backupdr::v1::ListAutoProtectionPolicyBindingsRequest
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListAutoProtectionPolicyBindings(std::move(request));
+}
+
+StreamRange<google::cloud::backupdr::v1::AppliedAutoProtectionPolicy>
+BackupDRClient::ListAppliedAutoProtectionPolicies(std::string const& parent,
+                                                  Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::ListAppliedAutoProtectionPoliciesRequest request;
+  request.set_parent(parent);
+  return connection_->ListAppliedAutoProtectionPolicies(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::AppliedAutoProtectionPolicy>
+BackupDRClient::ListAppliedAutoProtectionPolicies(
+    google::cloud::backupdr::v1::ListAppliedAutoProtectionPoliciesRequest
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListAppliedAutoProtectionPolicies(std::move(request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+BackupDRClient::InitiateDeleteAutoProtectionPolicyBinding(
+    std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::InitiateDeleteAutoProtectionPolicyBindingRequest
+      request;
+  request.set_name(name);
+  return connection_->InitiateDeleteAutoProtectionPolicyBinding(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::InitiateDeleteAutoProtectionPolicyBinding(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::InitiateDeleteAutoProtectionPolicyBindingRequest
+      request;
+  request.set_name(name);
+  return connection_->InitiateDeleteAutoProtectionPolicyBinding(NoAwaitTag{},
+                                                                request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+BackupDRClient::InitiateDeleteAutoProtectionPolicyBinding(
+    google::cloud::backupdr::v1::
+        InitiateDeleteAutoProtectionPolicyBindingRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->InitiateDeleteAutoProtectionPolicyBinding(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::InitiateDeleteAutoProtectionPolicyBinding(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::
+        InitiateDeleteAutoProtectionPolicyBindingRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->InitiateDeleteAutoProtectionPolicyBinding(NoAwaitTag{},
+                                                                request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>
+BackupDRClient::InitiateDeleteAutoProtectionPolicyBinding(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->InitiateDeleteAutoProtectionPolicyBinding(operation);
+}
+
+StreamRange<google::cloud::backupdr::v1::BindingMatchingResource>
+BackupDRClient::ListBindingMatchingResources(std::string const& parent,
+                                             Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::ListBindingMatchingResourcesRequest request;
+  request.set_parent(parent);
+  return connection_->ListBindingMatchingResources(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::BindingMatchingResource>
+BackupDRClient::ListBindingMatchingResources(
+    google::cloud::backupdr::v1::ListBindingMatchingResourcesRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListBindingMatchingResources(std::move(request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRClient::CreateRestoreTemplate(
+    std::string const& parent,
+    google::cloud::backupdr::v1::RestoreTemplate const& restore_template,
+    std::string const& restore_template_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateRestoreTemplateRequest request;
+  request.set_parent(parent);
+  *request.mutable_restore_template() = restore_template;
+  request.set_restore_template_id(restore_template_id);
+  return connection_->CreateRestoreTemplate(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::CreateRestoreTemplate(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::backupdr::v1::RestoreTemplate const& restore_template,
+    std::string const& restore_template_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateRestoreTemplateRequest request;
+  request.set_parent(parent);
+  *request.mutable_restore_template() = restore_template;
+  request.set_restore_template_id(restore_template_id);
+  return connection_->CreateRestoreTemplate(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRClient::CreateRestoreTemplate(
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreTemplate(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::CreateRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreTemplate(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRClient::CreateRestoreTemplate(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreTemplate(operation);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRClient::GetRestoreTemplate(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::GetRestoreTemplateRequest request;
+  request.set_name(name);
+  return connection_->GetRestoreTemplate(request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRClient::GetRestoreTemplate(
+    google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetRestoreTemplate(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRClient::ListRestoreTemplates(std::string const& parent, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::ListRestoreTemplatesRequest request;
+  request.set_parent(parent);
+  return connection_->ListRestoreTemplates(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRClient::ListRestoreTemplates(
+    google::cloud::backupdr::v1::ListRestoreTemplatesRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListRestoreTemplates(std::move(request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRClient::UpdateRestoreTemplate(
+    google::cloud::backupdr::v1::RestoreTemplate const& restore_template,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::UpdateRestoreTemplateRequest request;
+  *request.mutable_restore_template() = restore_template;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateRestoreTemplate(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::UpdateRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::RestoreTemplate const& restore_template,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::UpdateRestoreTemplateRequest request;
+  *request.mutable_restore_template() = restore_template;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateRestoreTemplate(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRClient::UpdateRestoreTemplate(
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateRestoreTemplate(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::UpdateRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateRestoreTemplate(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRClient::UpdateRestoreTemplate(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateRestoreTemplate(operation);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreTemplate(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::DeleteRestoreTemplateRequest request;
+  request.set_name(name);
+  return connection_->DeleteRestoreTemplate(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::DeleteRestoreTemplate(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::DeleteRestoreTemplateRequest request;
+  request.set_name(name);
+  return connection_->DeleteRestoreTemplate(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreTemplate(
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreTemplate(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::DeleteRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreTemplate(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreTemplate(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreTemplate(operation);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+BackupDRClient::RunRestoreTemplate(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::RunRestoreTemplateRequest request;
+  request.set_name(name);
+  return connection_->RunRestoreTemplate(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::RunRestoreTemplate(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::RunRestoreTemplateRequest request;
+  request.set_name(name);
+  return connection_->RunRestoreTemplate(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+BackupDRClient::RunRestoreTemplate(
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->RunRestoreTemplate(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::RunRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->RunRestoreTemplate(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+BackupDRClient::RunRestoreTemplate(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->RunRestoreTemplate(operation);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRClient::GetRestoreTemplateExecution(std::string const& name,
+                                            Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest request;
+  request.set_name(name);
+  return connection_->GetRestoreTemplateExecution(request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRClient::GetRestoreTemplateExecution(
+    google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetRestoreTemplateExecution(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRClient::ListRestoreTemplateExecutions(std::string const& parent,
+                                              Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest request;
+  request.set_parent(parent);
+  return connection_->ListRestoreTemplateExecutions(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRClient::ListRestoreTemplateExecutions(
+    google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListRestoreTemplateExecutions(std::move(request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+BackupDRClient::TriggerRestoreCleanup(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::TriggerRestoreCleanupRequest request;
+  request.set_name(name);
+  return connection_->TriggerRestoreCleanup(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::TriggerRestoreCleanup(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::TriggerRestoreCleanupRequest request;
+  request.set_name(name);
+  return connection_->TriggerRestoreCleanup(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+BackupDRClient::TriggerRestoreCleanup(
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->TriggerRestoreCleanup(request);
+}
+
+StatusOr<google::longrunning::Operation> BackupDRClient::TriggerRestoreCleanup(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->TriggerRestoreCleanup(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+BackupDRClient::TriggerRestoreCleanup(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->TriggerRestoreCleanup(operation);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+BackupDRClient::CreateRestoreVerificationPlan(
+    std::string const& parent,
+    google::cloud::backupdr::v1::RestoreVerificationPlan const&
+        restore_verification_plan,
+    std::string const& restore_verification_plan_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest request;
+  request.set_parent(parent);
+  *request.mutable_restore_verification_plan() = restore_verification_plan;
+  request.set_restore_verification_plan_id(restore_verification_plan_id);
+  return connection_->CreateRestoreVerificationPlan(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::CreateRestoreVerificationPlan(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::backupdr::v1::RestoreVerificationPlan const&
+        restore_verification_plan,
+    std::string const& restore_verification_plan_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest request;
+  request.set_parent(parent);
+  *request.mutable_restore_verification_plan() = restore_verification_plan;
+  request.set_restore_verification_plan_id(restore_verification_plan_id);
+  return connection_->CreateRestoreVerificationPlan(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+BackupDRClient::CreateRestoreVerificationPlan(
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreVerificationPlan(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::CreateRestoreVerificationPlan(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreVerificationPlan(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+BackupDRClient::CreateRestoreVerificationPlan(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreVerificationPlan(operation);
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+BackupDRClient::CreateRestoreVerificationPlanAssociation(
+    std::string const& parent,
+    google::cloud::backupdr::v1::RestoreVerificationPlanAssociation const&
+        restore_verification_plan_association,
+    std::string const& restore_verification_plan_association_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateRestoreVerificationPlanAssociationRequest
+      request;
+  request.set_parent(parent);
+  *request.mutable_restore_verification_plan_association() =
+      restore_verification_plan_association;
+  request.set_restore_verification_plan_association_id(
+      restore_verification_plan_association_id);
+  return connection_->CreateRestoreVerificationPlanAssociation(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::CreateRestoreVerificationPlanAssociation(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::backupdr::v1::RestoreVerificationPlanAssociation const&
+        restore_verification_plan_association,
+    std::string const& restore_verification_plan_association_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::CreateRestoreVerificationPlanAssociationRequest
+      request;
+  request.set_parent(parent);
+  *request.mutable_restore_verification_plan_association() =
+      restore_verification_plan_association;
+  request.set_restore_verification_plan_association_id(
+      restore_verification_plan_association_id);
+  return connection_->CreateRestoreVerificationPlanAssociation(NoAwaitTag{},
+                                                               request);
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+BackupDRClient::CreateRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreVerificationPlanAssociation(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::CreateRestoreVerificationPlanAssociation(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreVerificationPlanAssociation(NoAwaitTag{},
+                                                               request);
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+BackupDRClient::CreateRestoreVerificationPlanAssociation(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateRestoreVerificationPlanAssociation(operation);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRClient::GetRestoreVerificationPlanAssociation(std::string const& name,
+                                                      Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::GetRestoreVerificationPlanAssociationRequest
+      request;
+  request.set_name(name);
+  return connection_->GetRestoreVerificationPlanAssociation(request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRClient::GetRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        GetRestoreVerificationPlanAssociationRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetRestoreVerificationPlanAssociation(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRClient::ListRestoreVerificationPlanAssociations(
+    std::string const& parent, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::ListRestoreVerificationPlanAssociationsRequest
+      request;
+  request.set_parent(parent);
+  return connection_->ListRestoreVerificationPlanAssociations(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRClient::ListRestoreVerificationPlanAssociations(
+    google::cloud::backupdr::v1::ListRestoreVerificationPlanAssociationsRequest
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListRestoreVerificationPlanAssociations(
+      std::move(request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreVerificationPlanAssociation(
+    std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::DeleteRestoreVerificationPlanAssociationRequest
+      request;
+  request.set_name(name);
+  return connection_->DeleteRestoreVerificationPlanAssociation(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::DeleteRestoreVerificationPlanAssociation(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::DeleteRestoreVerificationPlanAssociationRequest
+      request;
+  request.set_name(name);
+  return connection_->DeleteRestoreVerificationPlanAssociation(NoAwaitTag{},
+                                                               request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreVerificationPlanAssociation(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::DeleteRestoreVerificationPlanAssociation(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreVerificationPlanAssociation(NoAwaitTag{},
+                                                               request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreVerificationPlanAssociation(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreVerificationPlanAssociation(operation);
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+BackupDRClient::TriggerRestoreVerification(std::string const& name,
+                                           Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::TriggerRestoreVerificationRequest request;
+  request.set_name(name);
+  return connection_->TriggerRestoreVerification(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::TriggerRestoreVerification(NoAwaitTag, std::string const& name,
+                                           Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::TriggerRestoreVerificationRequest request;
+  request.set_name(name);
+  return connection_->TriggerRestoreVerification(NoAwaitTag{}, request);
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+BackupDRClient::TriggerRestoreVerification(
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->TriggerRestoreVerification(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::TriggerRestoreVerification(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->TriggerRestoreVerification(NoAwaitTag{}, request);
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+BackupDRClient::TriggerRestoreVerification(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->TriggerRestoreVerification(operation);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRClient::GetRestoreVerificationPlan(std::string const& name,
+                                           Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest request;
+  request.set_name(name);
+  return connection_->GetRestoreVerificationPlan(request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRClient::GetRestoreVerificationPlan(
+    google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetRestoreVerificationPlan(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRClient::ListRestoreVerificationPlans(std::string const& parent,
+                                             Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest request;
+  request.set_parent(parent);
+  return connection_->ListRestoreVerificationPlans(request);
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRClient::ListRestoreVerificationPlans(
+    google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListRestoreVerificationPlans(std::move(request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreVerificationPlan(std::string const& name,
+                                              Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest request;
+  request.set_name(name);
+  return connection_->DeleteRestoreVerificationPlan(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::DeleteRestoreVerificationPlan(NoAwaitTag,
+                                              std::string const& name,
+                                              Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest request;
+  request.set_name(name);
+  return connection_->DeleteRestoreVerificationPlan(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreVerificationPlan(
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreVerificationPlan(request);
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRClient::DeleteRestoreVerificationPlan(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreVerificationPlan(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRClient::DeleteRestoreVerificationPlan(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteRestoreVerificationPlan(operation);
+}
+
 StreamRange<google::cloud::location::Location> BackupDRClient::ListLocations(
     google::cloud::location::ListLocationsRequest request, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));

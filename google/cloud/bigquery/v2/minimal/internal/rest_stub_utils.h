@@ -17,9 +17,15 @@
 
 #include "google/cloud/bigquery/v2/minimal/internal/bigquery_http_response.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/rest_encode_path.h"
 #include "google/cloud/internal/rest_request.h"
+#include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
+#include <array>
+#include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -57,6 +63,26 @@ StatusOr<rest_internal::RestRequest> PrepareRestRequest(
 }
 
 std::string GetBaseEndpoint(Options const& opts);
+
+// Validates that no segment is empty, encodes `segments` via
+// `rest_internal::EncodePath`, and prepends `GetBaseEndpoint(opts)`.
+template <typename... Segments>
+StatusOr<std::string> BuildRestPath(Options const& opts,
+                                    Segments const&... segments) {
+  std::array<std::string_view, sizeof...(Segments)> const segment_list{
+      segments...};
+  for (std::string_view segment : segment_list) {
+    if (segment.empty()) {
+      return internal::InvalidArgumentError(
+          absl::StrCat("Invalid URI path \"/", absl::StrJoin(segment_list, "/"),
+                       "\": path segments must not be empty."),
+          GCP_ERROR_INFO());
+    }
+  }
+  StatusOr<std::string> encoded_path = rest_internal::EncodePath(segments...);
+  if (!encoded_path) return encoded_path;
+  return absl::StrCat(GetBaseEndpoint(opts), *encoded_path);
+}
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigquery_v2_minimal_internal

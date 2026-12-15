@@ -71,6 +71,20 @@ class OracleDatabaseStub {
           CreateCloudExadataInfrastructureRequest const& request) = 0;
 
   virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateCloudExadataInfrastructure(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation>
+  UpdateCloudExadataInfrastructure(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteCloudExadataInfrastructure(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -127,6 +141,19 @@ class OracleDatabaseStub {
           request) = 0;
 
   virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateCloudVmCluster(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateCloudVmCluster(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteCloudVmCluster(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -139,10 +166,73 @@ class OracleDatabaseStub {
       google::cloud::oracledatabase::v1::DeleteCloudVmClusterRequest const&
           request) = 0;
 
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncEnableCloudVmClusterIdentityConnector(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation>
+  EnableCloudVmClusterIdentityConnector(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncDisableCloudVmClusterIdentityConnector(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation>
+  DisableCloudVmClusterIdentityConnector(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncEnableExadbVmClusterIdentityConnector(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation>
+  EnableExadbVmClusterIdentityConnector(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncDisableExadbVmClusterIdentityConnector(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation>
+  DisableExadbVmClusterIdentityConnector(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request) = 0;
+
   virtual StatusOr<google::cloud::oracledatabase::v1::ListEntitlementsResponse>
   ListEntitlements(
       grpc::ClientContext& context, Options const& options,
       google::cloud::oracledatabase::v1::ListEntitlementsRequest const&
+          request) = 0;
+
+  virtual StatusOr<
+      google::cloud::oracledatabase::v1::ListFlexComponentsResponse>
+  ListFlexComponents(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::ListFlexComponentsRequest const&
           request) = 0;
 
   virtual StatusOr<google::cloud::oracledatabase::v1::ListDbServersResponse>
@@ -376,6 +466,19 @@ class OracleDatabaseStub {
           request) = 0;
 
   virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateOdbNetwork(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateOdbNetwork(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteOdbNetwork(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -410,6 +513,18 @@ class OracleDatabaseStub {
       google::cloud::oracledatabase::v1::CreateOdbSubnetRequest const&
           request) = 0;
 
+  virtual future<StatusOr<google::longrunning::Operation>> AsyncUpdateOdbSubnet(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateOdbSubnet(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&
+          request) = 0;
+
   virtual future<StatusOr<google::longrunning::Operation>> AsyncDeleteOdbSubnet(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -420,6 +535,56 @@ class OracleDatabaseStub {
   virtual StatusOr<google::longrunning::Operation> DeleteOdbSubnet(
       grpc::ClientContext& context, Options options,
       google::cloud::oracledatabase::v1::DeleteOdbSubnetRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::cloud::oracledatabase::v1::ListOdbDnsZonesResponse>
+  ListOdbDnsZones(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::ListOdbDnsZonesRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone> GetOdbDnsZone(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::GetOdbDnsZoneRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateOdbDnsZone(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::CreateOdbDnsZoneRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> CreateOdbDnsZone(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::CreateOdbDnsZoneRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateOdbDnsZone(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateOdbDnsZone(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncDeleteOdbDnsZone(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::DeleteOdbDnsZoneRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> DeleteOdbDnsZone(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::DeleteOdbDnsZoneRequest const&
           request) = 0;
 
   virtual StatusOr<
@@ -515,6 +680,19 @@ class OracleDatabaseStub {
           CreateExascaleDbStorageVaultRequest const& request) = 0;
 
   virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateExascaleDbStorageVault(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateExascaleDbStorageVault(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteExascaleDbStorageVault(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -533,6 +711,13 @@ class OracleDatabaseStub {
       grpc::ClientContext& context, Options const& options,
       google::cloud::oracledatabase::v1::
           ListDbSystemInitialStorageSizesRequest const& request) = 0;
+
+  virtual StatusOr<google::cloud::oracledatabase::v1::
+                       ListDbSystemComputePerformancesResponse>
+  ListDbSystemComputePerformances(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::
+          ListDbSystemComputePerformancesRequest const& request) = 0;
 
   virtual StatusOr<google::cloud::oracledatabase::v1::ListDatabasesResponse>
   ListDatabases(grpc::ClientContext& context, Options const& options,
@@ -577,6 +762,18 @@ class OracleDatabaseStub {
       google::cloud::oracledatabase::v1::CreateDbSystemRequest const&
           request) = 0;
 
+  virtual future<StatusOr<google::longrunning::Operation>> AsyncUpdateDbSystem(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateDbSystem(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const&
+          request) = 0;
+
   virtual future<StatusOr<google::longrunning::Operation>> AsyncDeleteDbSystem(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -614,6 +811,19 @@ class OracleDatabaseStub {
       grpc::ClientContext& context, Options options,
       google::cloud::oracledatabase::v1::
           CreateGoldengateDeploymentRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateGoldengateDeployment(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateGoldengateDeployment(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request) = 0;
 
   virtual future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteGoldengateDeployment(
@@ -679,6 +889,19 @@ class OracleDatabaseStub {
       grpc::ClientContext& context, Options options,
       google::cloud::oracledatabase::v1::
           CreateGoldengateConnectionRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateGoldengateConnection(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateGoldengateConnection(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request) = 0;
 
   virtual future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteGoldengateConnection(
@@ -762,6 +985,20 @@ class OracleDatabaseStub {
           CreateGoldengateConnectionAssignmentRequest const& request) = 0;
 
   virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateGoldengateConnectionAssignment(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation>
+  UpdateGoldengateConnectionAssignment(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteGoldengateConnectionAssignment(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -781,6 +1018,70 @@ class OracleDatabaseStub {
       grpc::ClientContext& context, Options const& options,
       google::cloud::oracledatabase::v1::
           TestGoldengateConnectionAssignmentRequest const& request) = 0;
+
+  virtual StatusOr<
+      google::cloud::oracledatabase::v1::ListDatabaseConnectionsResponse>
+  ListDatabaseConnections(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+  GetDatabaseConnection(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateDatabaseConnection(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> CreateDatabaseConnection(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateDatabaseConnection(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateDatabaseConnection(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncDeleteDatabaseConnection(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> DeleteDatabaseConnection(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request) = 0;
+
+  virtual StatusOr<
+      google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+  TestDatabaseConnection(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+  ExecuteSql(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request) = 0;
 
   virtual StatusOr<google::cloud::location::ListLocationsResponse>
   ListLocations(
@@ -861,6 +1162,19 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
           CreateCloudExadataInfrastructureRequest const& request) override;
 
   future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateCloudExadataInfrastructure(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateCloudExadataInfrastructure(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteCloudExadataInfrastructure(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -912,6 +1226,18 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       google::cloud::oracledatabase::v1::CreateCloudVmClusterRequest const&
           request) override;
 
+  future<StatusOr<google::longrunning::Operation>> AsyncUpdateCloudVmCluster(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateCloudVmCluster(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request) override;
+
   future<StatusOr<google::longrunning::Operation>> AsyncDeleteCloudVmCluster(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -924,11 +1250,77 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       google::cloud::oracledatabase::v1::DeleteCloudVmClusterRequest const&
           request) override;
 
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncEnableCloudVmClusterIdentityConnector(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation>
+  EnableCloudVmClusterIdentityConnector(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncDisableCloudVmClusterIdentityConnector(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation>
+  DisableCloudVmClusterIdentityConnector(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncEnableExadbVmClusterIdentityConnector(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation>
+  EnableExadbVmClusterIdentityConnector(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncDisableExadbVmClusterIdentityConnector(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation>
+  DisableExadbVmClusterIdentityConnector(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request)
+      override;
+
   StatusOr<google::cloud::oracledatabase::v1::ListEntitlementsResponse>
   ListEntitlements(
       grpc::ClientContext& context, Options const& options,
       google::cloud::oracledatabase::v1::ListEntitlementsRequest const& request)
       override;
+
+  StatusOr<google::cloud::oracledatabase::v1::ListFlexComponentsResponse>
+  ListFlexComponents(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::ListFlexComponentsRequest const&
+          request) override;
 
   StatusOr<google::cloud::oracledatabase::v1::ListDbServersResponse>
   ListDbServers(grpc::ClientContext& context, Options const& options,
@@ -1155,6 +1547,18 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       google::cloud::oracledatabase::v1::CreateOdbNetworkRequest const& request)
       override;
 
+  future<StatusOr<google::longrunning::Operation>> AsyncUpdateOdbNetwork(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateOdbNetwork(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request)
+      override;
+
   future<StatusOr<google::longrunning::Operation>> AsyncDeleteOdbNetwork(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -1189,6 +1593,18 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       google::cloud::oracledatabase::v1::CreateOdbSubnetRequest const& request)
       override;
 
+  future<StatusOr<google::longrunning::Operation>> AsyncUpdateOdbSubnet(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateOdbSubnet(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request)
+      override;
+
   future<StatusOr<google::longrunning::Operation>> AsyncDeleteOdbSubnet(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -1199,6 +1615,53 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
   StatusOr<google::longrunning::Operation> DeleteOdbSubnet(
       grpc::ClientContext& context, Options options,
       google::cloud::oracledatabase::v1::DeleteOdbSubnetRequest const& request)
+      override;
+
+  StatusOr<google::cloud::oracledatabase::v1::ListOdbDnsZonesResponse>
+  ListOdbDnsZones(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::ListOdbDnsZonesRequest const& request)
+      override;
+
+  StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone> GetOdbDnsZone(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::GetOdbDnsZoneRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncCreateOdbDnsZone(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::CreateOdbDnsZoneRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> CreateOdbDnsZone(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::CreateOdbDnsZoneRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncUpdateOdbDnsZone(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateOdbDnsZone(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncDeleteOdbDnsZone(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::DeleteOdbDnsZoneRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> DeleteOdbDnsZone(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::DeleteOdbDnsZoneRequest const& request)
       override;
 
   StatusOr<google::cloud::oracledatabase::v1::ListExadbVmClustersResponse>
@@ -1288,6 +1751,19 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
           CreateExascaleDbStorageVaultRequest const& request) override;
 
   future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateExascaleDbStorageVault(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateExascaleDbStorageVault(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteExascaleDbStorageVault(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -1306,6 +1782,13 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       grpc::ClientContext& context, Options const& options,
       google::cloud::oracledatabase::v1::
           ListDbSystemInitialStorageSizesRequest const& request) override;
+
+  StatusOr<google::cloud::oracledatabase::v1::
+               ListDbSystemComputePerformancesResponse>
+  ListDbSystemComputePerformances(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::
+          ListDbSystemComputePerformancesRequest const& request) override;
 
   StatusOr<google::cloud::oracledatabase::v1::ListDatabasesResponse>
   ListDatabases(grpc::ClientContext& context, Options const& options,
@@ -1351,6 +1834,18 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       google::cloud::oracledatabase::v1::CreateDbSystemRequest const& request)
       override;
 
+  future<StatusOr<google::longrunning::Operation>> AsyncUpdateDbSystem(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateDbSystem(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request)
+      override;
+
   future<StatusOr<google::longrunning::Operation>> AsyncDeleteDbSystem(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -1387,6 +1882,19 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       grpc::ClientContext& context, Options options,
       google::cloud::oracledatabase::v1::
           CreateGoldengateDeploymentRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateGoldengateDeployment(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateGoldengateDeployment(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request) override;
 
   future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteGoldengateDeployment(
@@ -1451,6 +1959,19 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       grpc::ClientContext& context, Options options,
       google::cloud::oracledatabase::v1::
           CreateGoldengateConnectionRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateGoldengateConnection(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateGoldengateConnection(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request) override;
 
   future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteGoldengateConnection(
@@ -1531,6 +2052,19 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
           CreateGoldengateConnectionAssignmentRequest const& request) override;
 
   future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateGoldengateConnectionAssignment(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateGoldengateConnectionAssignment(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
   AsyncDeleteGoldengateConnectionAssignment(
       google::cloud::CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
@@ -1549,6 +2083,68 @@ class DefaultOracleDatabaseStub : public OracleDatabaseStub {
       grpc::ClientContext& context, Options const& options,
       google::cloud::oracledatabase::v1::
           TestGoldengateConnectionAssignmentRequest const& request) override;
+
+  StatusOr<google::cloud::oracledatabase::v1::ListDatabaseConnectionsResponse>
+  ListDatabaseConnections(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest const&
+          request) override;
+
+  StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+  GetDatabaseConnection(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+          request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateDatabaseConnection(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> CreateDatabaseConnection(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateDatabaseConnection(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateDatabaseConnection(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncDeleteDatabaseConnection(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> DeleteDatabaseConnection(
+      grpc::ClientContext& context, Options options,
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+  TestDatabaseConnection(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse> ExecuteSql(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request)
+      override;
 
   StatusOr<google::cloud::location::ListLocationsResponse> ListLocations(
       grpc::ClientContext& context, Options const& options,

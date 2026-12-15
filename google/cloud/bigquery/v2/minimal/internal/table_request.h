@@ -21,9 +21,9 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/tracing_options.h"
 #include "google/cloud/version.h"
-#include "absl/strings/string_view.h"
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -90,7 +90,7 @@ class GetTableRequest {
     return std::move(set_view(std::move(view)));
   }
 
-  std::string DebugString(absl::string_view name,
+  std::string DebugString(std::string_view name,
                           TracingOptions const& options = {},
                           int indent = 0) const;
 
@@ -145,7 +145,7 @@ class ListTablesRequest {
     return std::move(set_page_token(std::move(page_token)));
   }
 
-  std::string DebugString(absl::string_view name,
+  std::string DebugString(std::string_view name,
                           TracingOptions const& options = {},
                           int indent = 0) const;
 
@@ -158,8 +158,12 @@ class ListTablesRequest {
 };
 
 // Builds RestRequest from GetTableRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(GetTableRequest const& r);
 // Builds RestRequest from ListTablesRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     ListTablesRequest const& r);
 

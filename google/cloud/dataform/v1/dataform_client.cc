@@ -585,6 +585,56 @@ DataformClient::CreateWorkspace(
   return connection_->CreateWorkspace(request);
 }
 
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformClient::CreateWorkspaceLongRunning(
+    std::string const& parent,
+    google::cloud::dataform::v1::Workspace const& workspace,
+    std::string const& workspace_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::dataform::v1::CreateWorkspaceRequest request;
+  request.set_parent(parent);
+  *request.mutable_workspace() = workspace;
+  request.set_workspace_id(workspace_id);
+  return connection_->CreateWorkspaceLongRunning(request);
+}
+
+StatusOr<google::longrunning::Operation>
+DataformClient::CreateWorkspaceLongRunning(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::dataform::v1::Workspace const& workspace,
+    std::string const& workspace_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::dataform::v1::CreateWorkspaceRequest request;
+  request.set_parent(parent);
+  *request.mutable_workspace() = workspace;
+  request.set_workspace_id(workspace_id);
+  return connection_->CreateWorkspaceLongRunning(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformClient::CreateWorkspaceLongRunning(
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateWorkspaceLongRunning(request);
+}
+
+StatusOr<google::longrunning::Operation>
+DataformClient::CreateWorkspaceLongRunning(
+    NoAwaitTag,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateWorkspaceLongRunning(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformClient::CreateWorkspaceLongRunning(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateWorkspaceLongRunning(operation);
+}
+
 Status DataformClient::DeleteWorkspace(std::string const& name, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   google::cloud::dataform::v1::DeleteWorkspaceRequest request;
@@ -870,6 +920,54 @@ DataformClient::CreateCompilationResult(
     Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   return connection_->CreateCompilationResult(request);
+}
+
+future<StatusOr<google::cloud::dataform::v1::CompilationResult>>
+DataformClient::CreateCompilationResultLongRunning(
+    std::string const& parent,
+    google::cloud::dataform::v1::CompilationResult const& compilation_result,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::dataform::v1::CreateCompilationResultRequest request;
+  request.set_parent(parent);
+  *request.mutable_compilation_result() = compilation_result;
+  return connection_->CreateCompilationResultLongRunning(request);
+}
+
+StatusOr<google::longrunning::Operation>
+DataformClient::CreateCompilationResultLongRunning(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::dataform::v1::CompilationResult const& compilation_result,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::dataform::v1::CreateCompilationResultRequest request;
+  request.set_parent(parent);
+  *request.mutable_compilation_result() = compilation_result;
+  return connection_->CreateCompilationResultLongRunning(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::dataform::v1::CompilationResult>>
+DataformClient::CreateCompilationResultLongRunning(
+    google::cloud::dataform::v1::CreateCompilationResultRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateCompilationResultLongRunning(request);
+}
+
+StatusOr<google::longrunning::Operation>
+DataformClient::CreateCompilationResultLongRunning(
+    NoAwaitTag,
+    google::cloud::dataform::v1::CreateCompilationResultRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateCompilationResultLongRunning(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::dataform::v1::CompilationResult>>
+DataformClient::CreateCompilationResultLongRunning(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateCompilationResultLongRunning(operation);
 }
 
 StreamRange<google::cloud::dataform::v1::CompilationResultAction>

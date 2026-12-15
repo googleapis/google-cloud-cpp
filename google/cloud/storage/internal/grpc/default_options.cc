@@ -14,17 +14,28 @@
 
 #include "google/cloud/storage/internal/grpc/default_options.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/grpc/channel_telemetry.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/common_options.h"
+#include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
+#include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/detect_gcp.h"
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/populate_common_options.h"
 #include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/internal/unified_grpc_credentials.h"
+#include "google/cloud/opentelemetry_options.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include <grpcpp/grpcpp.h>
 #include <algorithm>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -44,8 +55,8 @@ int DefaultGrpcNumChannels(std::string const& endpoint) {
   // When using Direct Connectivity the gRPC library already does load balancing
   // across multiple sockets, it makes little sense to perform additional load
   // balancing in the client library.
-  if (absl::StartsWith(endpoint, "google-c2p:///") ||
-      absl::StartsWith(endpoint, "google-c2p-experimental:///")) {
+  if (absl::StartsWith(endpoint, kC2pPrefix) ||
+      absl::StartsWith(endpoint, kC2pExperimentalPrefix)) {
     return 1;
   }
   // When not using Direct Connectivity, there are limits to the bandwidth per
@@ -57,6 +68,106 @@ int DefaultGrpcNumChannels(std::string const& endpoint) {
   auto constexpr kMinimumChannels = 4;
   auto const count = std::thread::hardware_concurrency();
   return (std::max)(kMinimumChannels, static_cast<int>(count));
+}
+
+// Regular DirectPath (`google-c2p:///storage.googleapis.com`) relies on ALTS.
+// With TLS-only channel credentials, handshakes to DirectPath backends fail and
+// gRPC falls back to the front-end cluster over the single `google-c2p`
+// channel. This visitor mirrors
+// `google::cloud::internal::CreateAuthenticationStrategy()` in
+// `google/cloud/internal/unified_grpc_credentials.cc`, where only
+// `GoogleDefaultCredentialsConfig` builds ALTS-capable channel credentials. A
+// caller-supplied `GrpcCredentialOption` without `UnifiedCredentialsOption` is
+// opaque and keeps existing behavior.
+bool MaySupportDirectPathAlts(Options const& options) {
+  if (!options.has<UnifiedCredentialsOption>()) return true;
+  std::shared_ptr<Credentials> const& credentials =
+      options.get<UnifiedCredentialsOption>();
+  if (!credentials) return false;
+
+  struct Visitor : public google::cloud::internal::CredentialsVisitor {
+    bool supported = false;
+    void visit(
+        google::cloud::internal::ErrorCredentialsConfig const&) override {}
+    void visit(
+        google::cloud::internal::InsecureCredentialsConfig const&) override {}
+    void visit(google::cloud::internal::GoogleDefaultCredentialsConfig const&)
+        override {
+      supported = true;
+    }
+    void visit(google::cloud::internal::AccessTokenConfig const&) override {}
+    void visit(google::cloud::internal::ImpersonateServiceAccountConfig const&)
+        override {}
+    void visit(google::cloud::internal::ServiceAccountConfig const&) override {}
+    void visit(google::cloud::internal::ExternalAccountConfig const&) override {
+    }
+    void visit(google::cloud::internal::ApiKeyConfig const&) override {}
+    void visit(google::cloud::internal::ComputeEngineCredentialsConfig const&)
+        override {}
+    void visit(google::cloud::internal::AuthorizedUserConfig const&) override {}
+    void visit(
+        google::cloud::internal::GDCHServiceAccountConfig const&) override {}
+  } visitor;
+  google::cloud::internal::CredentialsVisitor::dispatch(*credentials, visitor);
+  return visitor.supported;
+}
+
+bool ShouldDefaultToDirectPath(
+    Options const& options,
+    std::shared_ptr<internal::GcpDetector> const& gcp_detector) {
+  return MaySupportDirectPathAlts(options) &&
+         (gcp_detector->IsGoogleCloudBios() ||
+          gcp_detector->IsGoogleCloudServerless());
+}
+
+// Applies `storage::internal::DefaultOptions()`, which also sets
+// `IamEndpointOption` for REST: the default URL, or the address of the REST
+// emulator. The gRPC channel for IAM Credentials computes its own default
+// endpoint, and the address of the REST emulator is not a gRPC endpoint, so
+// the result has that option only if the application set it.
+Options DefaultOptionsWithApplicationIamEndpoint(Options options) {
+  std::optional<std::string> iam_endpoint;
+  if (options.has<storage::IamEndpointOption>()) {
+    iam_endpoint = options.get<storage::IamEndpointOption>();
+  }
+  options = storage::internal::DefaultOptions(std::move(options));
+  if (iam_endpoint.has_value()) {
+    options.set<storage::IamEndpointOption>(*std::move(iam_endpoint));
+  } else {
+    options.unset<storage::IamEndpointOption>();
+  }
+  return options;
+}
+
+bool IsGoogleDefaultUniverse(Options const& options) {
+  StatusOr<std::string> const configured_ud =
+      google::cloud::internal::ResolveConfiguredUniverseDomain(options);
+  return configured_ud.ok() &&
+         google::cloud::internal::IsGoogleDefaultUniverseDomain(*configured_ud);
+}
+
+// Unless the application configured an endpoint or a non-default universe
+// domain, default to direct connectivity: the Interconnect target when that
+// feature is enabled and supported (which uses TLS), otherwise the standard
+// target when running in GCP and the configured credentials may support ALTS.
+void ApplyDefaultDirectConnectivity(
+    Options& options,
+    std::shared_ptr<internal::GcpDetector> const& gcp_detector,
+    bool direct_path_interconnect) {
+  if (options.has<EndpointOption>() || !IsGoogleDefaultUniverse(options)) {
+    return;
+  }
+  if (direct_path_interconnect) {
+    options.set<EndpointOption>(absl::StrCat(
+        "google-c2p:///", kDirectPathInterconnectHost, "?force-xds"));
+    return;
+  }
+  if (ShouldDefaultToDirectPath(options, gcp_detector)) {
+    options.set<EndpointOption>("google-c2p:///storage.googleapis.com");
+    if (!options.has<AuthorityOption>()) {
+      options.set<AuthorityOption>("storage.googleapis.com");
+    }
+  }
 }
 
 }  // namespace
@@ -78,13 +189,23 @@ Options DefaultOptionsGrpc(
   options = google::cloud::internal::MergeOptions(
       std::move(options), Options{}.set<storage::UploadBufferSizeOption>(
                               kDefaultGrpcUploadBufferSize));
-  options =
-      storage::internal::DefaultOptionsWithCredentials(std::move(options));
+  // `DefaultOptions()` sets no credentials. Use Application Default
+  // Credentials unless `UnifiedCredentialsOption` or `GrpcCredentialOption` is
+  // set, so the REST emulator endpoint does not change gRPC credentials and
+  // `GrpcCredentialOption` is honored. As in `DefaultOptionsWithCredentials()`,
+  // capture the auth options before `DefaultOptions()` adds the
+  // `CLOUD_STORAGE_ENABLE_TRACING` components, and then propagate
+  // `OpenTelemetryTracingOption` from `DefaultOptions()`.
+  Options auth_options = google::cloud::internal::MakeAuthOptions(options);
+  options = DefaultOptionsWithApplicationIamEndpoint(std::move(options));
   if (!options.has<UnifiedCredentialsOption>() &&
       !options.has<GrpcCredentialOption>()) {
+    if (options.has<OpenTelemetryTracingOption>()) {
+      auth_options.set<OpenTelemetryTracingOption>(
+          options.get<OpenTelemetryTracingOption>());
+    }
     options.set<UnifiedCredentialsOption>(
-        google::cloud::MakeGoogleDefaultCredentials(
-            google::cloud::internal::MakeAuthOptions(options)));
+        google::cloud::MakeGoogleDefaultCredentials(std::move(auth_options)));
   }
 
   auto const preserve_creds =
@@ -140,22 +261,42 @@ Options DefaultOptionsGrpc(
       grpc_supports_force_xds &&
       options.get<storage_experimental::DirectPathXdsOverInterconnectOption>();
 
-  // Unless the application configured an endpoint or universe domain, default
-  // to direct connectivity: the Interconnect target when that feature is
-  // enabled and supported, otherwise the standard target when running in GCP.
-  if (!options.has<EndpointOption>() &&
-      !options.has<internal::UniverseDomainOption>()) {
-    if (direct_path_interconnect) {
-      options.set<EndpointOption>(
-          "google-c2p:///storage-direct.googleapis.com?force-xds");
-      if (!options.has<AuthorityOption>()) {
-        options.set<AuthorityOption>("storage.googleapis.com");
-      }
-    } else if (gcp_detector->IsGoogleCloudBios() ||
-               gcp_detector->IsGoogleCloudServerless()) {
-      options.set<EndpointOption>("google-c2p:///storage.googleapis.com");
-    }
+  ApplyDefaultDirectConnectivity(options, gcp_detector,
+                                 direct_path_interconnect);
+
+  // The service identifies DirectPath over Interconnect traffic by the
+  // `:authority` of each RPC, which must be the Interconnect host itself,
+  // `storage-direct.googleapis.com` or, in preprod,
+  // `storage-preprod-direct.sandbox.googleapis.com` (otherwise requests are
+  // routed as regular DirectPath and the feature is silently inactive). Key
+  // this default on the effective endpoint so an application-supplied
+  // Interconnect endpoint gets the same authority, and skip it when gRPC
+  // ignores `force-xds` because the channel does not use Interconnect then.
+  // This is deliberately narrower than `DetectTransportType()`, which treats a
+  // `force-xds` target for any host as Interconnect; any other host keeps the
+  // standard default. gRPC also uses the authority as the TLS target name;
+  // as it is the dialed host for both Interconnect hosts, TLS verifies the
+  // name actually dialed and neither host needs an override. Set
+  // `AuthorityOption` explicitly here because `MergeOptions()` below would
+  // otherwise default it to `storage.googleapis.com`.
+  std::string const& endpoint = options.get<EndpointOption>();
+  bool const interconnect_endpoint =
+      grpc_supports_force_xds &&
+      DetectTransportType(endpoint) == TransportType::kDirectPathInterconnect;
+  std::string_view const target_host = C2pTargetHost(endpoint);
+  if (!options.has<AuthorityOption>() && interconnect_endpoint &&
+      IsDirectPathInterconnectHost(target_host)) {
+    options.set<AuthorityOption>(std::string(target_host));
   }
+
+  // Interconnect clients run outside Google Cloud, where ALTS is unavailable,
+  // yet `grpc::GoogleDefaultCredentials()` selects ALTS for the (non-CFE) xDS
+  // cluster behind a `force-xds` target. Have default credentials use TLS plus
+  // the Application Default Credentials there instead. Unlike the authority
+  // above this applies to any `force-xds` host: the choice of transport
+  // security does not depend on which host is dialed.
+  options.set<google::cloud::internal::GrpcGoogleDefaultTlsOnlyOption>(
+      interconnect_endpoint);
 
   options = google::cloud::internal::MergeOptions(
       std::move(options),

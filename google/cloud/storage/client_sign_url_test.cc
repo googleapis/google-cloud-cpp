@@ -18,7 +18,9 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
+#include <ostream>
 #include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -107,6 +109,48 @@ TEST_F(CreateSignedUrlTest, V2SignRemote) {
                                Options{}.set<UserProjectOption>("u-p-test"));
   ASSERT_STATUS_OK(actual);
   EXPECT_THAT(*actual, HasSubstr(expected_signed_blob_safe));
+}
+
+/// @test Verify CreateV2SignedUrl() signs remotely when the connection has no
+/// `UnifiedCredentialsOption`, as in a gRPC client using
+/// `GrpcCredentialOption`.
+TEST_F(CreateSignedUrlTest, V2SignRemoteWithoutUnifiedCredentials) {
+  // Use `echo -n test-signed-blob | openssl base64 -e` to create the magic
+  // string.
+  std::string const expected_signed_blob = "dGVzdC1zaWduZWQtYmxvYg==";
+  std::string const expected_signed_blob_safe = "dGVzdC1zaWduZWQtYmxvYg%3D%3D";
+
+  EXPECT_CALL(*mock_, options)
+      .WillRepeatedly(Return(storage::internal::DefaultOptions(
+          Options{}.set<AuthorityOption>("a-default"))));
+  EXPECT_CALL(*mock_, SignBlob)
+      .WillOnce([&expected_signed_blob](internal::SignBlobRequest const& r) {
+        EXPECT_EQ(r.service_account(), "test-only-invalid@example.com");
+        return make_status_or(
+            internal::SignBlobResponse{"test-key-id", expected_signed_blob});
+      });
+  Client client = ClientForMock();
+  StatusOr<std::string> actual =
+      client.CreateV2SignedUrl("GET", "test-bucket", "test-object",
+                               SigningAccount("test-only-invalid@example.com"));
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(*actual,
+              HasSubstr("GoogleAccessId=test-only-invalid@example.com"));
+  EXPECT_THAT(*actual, HasSubstr(expected_signed_blob_safe));
+}
+
+/// @test Verify CreateV2SignedUrl() reports a missing signing account when the
+/// connection has no `UnifiedCredentialsOption`.
+TEST_F(CreateSignedUrlTest, V2SignWithoutUnifiedCredentialsOrSigningAccount) {
+  EXPECT_CALL(*mock_, options)
+      .WillRepeatedly(Return(storage::internal::DefaultOptions(
+          Options{}.set<AuthorityOption>("a-default"))));
+  EXPECT_CALL(*mock_, SignBlob).Times(0);
+  Client client = ClientForMock();
+  StatusOr<std::string> actual =
+      client.CreateV2SignedUrl("GET", "test-bucket", "test-object");
+  EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
+                               HasSubstr("signing account cannot be empty")));
 }
 
 /// @test Verify that CreateV2SignedUrl() respects the custom endpoint.
@@ -263,6 +307,48 @@ TEST_F(CreateSignedUrlTest, V4SignRemote) {
   EXPECT_THAT(*actual, HasSubstr(expected_signed_blob_hex));
 }
 
+/// @test Verify CreateV4SignedUrl() signs remotely when the connection has no
+/// `UnifiedCredentialsOption`, as in a gRPC client using
+/// `GrpcCredentialOption`.
+TEST_F(CreateSignedUrlTest, V4SignRemoteWithoutUnifiedCredentials) {
+  // Use `echo -n test-signed-blob | openssl base64 -e` to create the magic
+  // string.
+  std::string const expected_signed_blob = "dGVzdC1zaWduZWQtYmxvYg==";
+  // Use `echo -n test-signed-blob | od -x` to create the magic string.
+  std::string const expected_signed_blob_hex =
+      "746573742d7369676e65642d626c6f62";
+
+  EXPECT_CALL(*mock_, options)
+      .WillRepeatedly(Return(storage::internal::DefaultOptions(
+          Options{}.set<AuthorityOption>("a-default"))));
+  EXPECT_CALL(*mock_, SignBlob)
+      .WillOnce([&expected_signed_blob](internal::SignBlobRequest const& r) {
+        EXPECT_EQ(r.service_account(), "test-only-invalid@example.com");
+        return make_status_or(
+            internal::SignBlobResponse{"test-key-id", expected_signed_blob});
+      });
+  Client client = ClientForMock();
+  StatusOr<std::string> actual =
+      client.CreateV4SignedUrl("GET", "test-bucket", "test-object",
+                               SigningAccount("test-only-invalid@example.com"));
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(*actual, HasSubstr(expected_signed_blob_hex));
+}
+
+/// @test Verify CreateV4SignedUrl() reports a missing signing account when the
+/// connection has no `UnifiedCredentialsOption`.
+TEST_F(CreateSignedUrlTest, V4SignWithoutUnifiedCredentialsOrSigningAccount) {
+  EXPECT_CALL(*mock_, options)
+      .WillRepeatedly(Return(storage::internal::DefaultOptions(
+          Options{}.set<AuthorityOption>("a-default"))));
+  EXPECT_CALL(*mock_, SignBlob).Times(0);
+  Client client = ClientForMock();
+  StatusOr<std::string> actual =
+      client.CreateV4SignedUrl("GET", "test-bucket", "test-object");
+  EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
+                               HasSubstr("signing account cannot be empty")));
+}
+
 /// @test Verify that CreateV4SignedUrl() respects the custom endpoint.
 TEST_F(CreateSignedUrlTest, V4SignCustomEndpoint) {
   auto const custom_endpoint = std::string{"https://storage.mydomain.com"};
@@ -313,6 +399,164 @@ TEST_F(CreateSignedUrlTest, V4SignRemoteNoSigningEmail) {
       "GET", "test-bucket", "test-object", SigningAccount(""));
   EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument,
                                HasSubstr("signing account cannot be empty")));
+}
+
+struct SignedUrlNameCase {
+  std::string label;
+  std::string value;
+};
+
+void PrintTo(SignedUrlNameCase const& test_case, std::ostream* os) {
+  *os << test_case.label;
+}
+
+std::string SignedUrlNameCaseLabel(
+    ::testing::TestParamInfo<SignedUrlNameCase> const& info) {
+  return info.param.label;
+}
+
+std::vector<SignedUrlNameCase> InvalidSignedUrlBucketNames() {
+  return {
+      {"Empty", ""},
+      {"SingleDot", "."},
+      {"DoubleDot", ".."},
+      {"EmbeddedSlash", "b/c"},
+      {"LeadingSlash", "/b"},
+      {"TrailingSlash", "b/"},
+      {"QuestionMark", "b?c"},
+      {"HashSign", "b#c"},
+      {"AtSign", "b@c"},
+      {"Colon", "b:c"},
+      {"Backslash", "b\\c"},
+      {"Space", "b c"},
+      {"CrLf", "b\r\n"},
+      {"NonAscii", "b\x80"},
+      {"EmbeddedNul", std::string("b\0c", 3)},
+      {"Percent", "b%20"},
+      {"Plus", "b+c"},
+  };
+}
+
+class CreateSignedUrlInvalidBucketTest
+    : public CreateSignedUrlTest,
+      public ::testing::WithParamInterface<SignedUrlNameCase> {};
+
+/// @test Verify `CreateV2SignedUrl` rejects invalid bucket names before calling
+/// `SignBlob`.
+TEST_P(CreateSignedUrlInvalidBucketTest,
+       CreateV2SignedUrlRejectsInvalidBucket) {
+  EXPECT_CALL(*mock_, SignBlob).Times(0);
+  Client client = ClientForMock();
+  StatusOr<std::string> actual =
+      client.CreateV2SignedUrl("GET", GetParam().value, "test-object",
+                               SigningAccount("test-only-invalid@example.com"));
+  EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument));
+}
+
+/// @test Verify `CreateV4SignedUrl` rejects invalid bucket names in path-style
+/// and virtual-hosted modes before calling `SignBlob`.
+TEST_P(CreateSignedUrlInvalidBucketTest,
+       CreateV4SignedUrlRejectsInvalidBucket) {
+  EXPECT_CALL(*mock_, SignBlob).Times(0);
+  Client client = ClientForMock();
+  std::string const& bucket = GetParam().value;
+
+  StatusOr<std::string> path_style =
+      client.CreateV4SignedUrl("GET", bucket, "test-object",
+                               SigningAccount("test-only-invalid@example.com"));
+  EXPECT_THAT(path_style, StatusIs(StatusCode::kInvalidArgument));
+
+  StatusOr<std::string> virtual_host = client.CreateV4SignedUrl(
+      "GET", bucket, "test-object", VirtualHostname(true),
+      SigningAccount("test-only-invalid@example.com"));
+  EXPECT_THAT(virtual_host, StatusIs(StatusCode::kInvalidArgument));
+}
+
+INSTANTIATE_TEST_SUITE_P(InvalidBuckets, CreateSignedUrlInvalidBucketTest,
+                         ::testing::ValuesIn(InvalidSignedUrlBucketNames()),
+                         SignedUrlNameCaseLabel);
+
+class CreateSignedUrlDotObjectTest
+    : public CreateSignedUrlTest,
+      public ::testing::WithParamInterface<SignedUrlNameCase> {};
+
+/// @test Verify `CreateV2SignedUrl` and `CreateV4SignedUrl` reject `.` and `..`
+/// object names before calling `SignBlob`, including with
+/// `BucketBoundHostname`.
+TEST_P(CreateSignedUrlDotObjectTest, CreateSignedUrlsRejectDotObjectNames) {
+  EXPECT_CALL(*mock_, SignBlob).Times(0);
+  Client client = ClientForMock();
+  std::string const& object = GetParam().value;
+
+  StatusOr<std::string> v2 =
+      client.CreateV2SignedUrl("GET", "test-bucket", object,
+                               SigningAccount("test-only-invalid@example.com"));
+  EXPECT_THAT(v2, StatusIs(StatusCode::kInvalidArgument));
+
+  StatusOr<std::string> v4 =
+      client.CreateV4SignedUrl("GET", "test-bucket", object,
+                               SigningAccount("test-only-invalid@example.com"));
+  EXPECT_THAT(v4, StatusIs(StatusCode::kInvalidArgument));
+
+  StatusOr<std::string> v4_bucket_bound = client.CreateV4SignedUrl(
+      "GET", "", object, BucketBoundHostname("mydomain.tld"),
+      SigningAccount("test-only-invalid@example.com"));
+  EXPECT_THAT(v4_bucket_bound, StatusIs(StatusCode::kInvalidArgument));
+}
+
+INSTANTIATE_TEST_SUITE_P(DotObjectNames, CreateSignedUrlDotObjectTest,
+                         ::testing::Values(SignedUrlNameCase{"SingleDot", "."},
+                                           SignedUrlNameCase{"DoubleDot",
+                                                             ".."}),
+                         SignedUrlNameCaseLabel);
+
+/// @test Verify `CreateV4SignedUrl` skips bucket validation when a non-empty
+/// `BucketBoundHostname` is set, and enforces it when `BucketBoundHostname` is
+/// empty.
+TEST_F(CreateSignedUrlTest, V4SignWithBucketBoundHostnameIgnoresBucketName) {
+  Client client(Options{}.set<UnifiedCredentialsOption>(
+      MakeServiceAccountCredentials(kJsonKeyfileContentsForV4)));
+
+  StatusOr<std::string> empty_bucket = client.CreateV4SignedUrl(
+      "GET", "", "test-object", BucketBoundHostname("mydomain.tld"));
+  EXPECT_THAT(empty_bucket,
+              IsOkAndHolds(StartsWith("https://mydomain.tld/test-object?")));
+
+  StatusOr<std::string> ignored_bucket = client.CreateV4SignedUrl(
+      "GET", "b/c", "test-object", BucketBoundHostname("mydomain.tld"));
+  EXPECT_THAT(ignored_bucket,
+              IsOkAndHolds(StartsWith("https://mydomain.tld/test-object?")));
+
+  StatusOr<std::string> with_empty_host = client.CreateV4SignedUrl(
+      "GET", "", "test-object", BucketBoundHostname(""));
+  EXPECT_THAT(with_empty_host, StatusIs(StatusCode::kInvalidArgument));
+}
+
+/// @test Verify `CreateV2SignedUrl` and `CreateV4SignedUrl` accept valid bucket
+/// names containing dots and underscores and non-dot multi-segment object
+/// names.
+TEST_F(CreateSignedUrlTest, SignedUrlsAcceptValidNames) {
+  Client client(Options{}.set<UnifiedCredentialsOption>(
+      MakeServiceAccountCredentials(kJsonKeyfileContentsForV4)));
+
+  StatusOr<std::string> v2 =
+      client.CreateV2SignedUrl("GET", "my.bucket_123", "a/../b");
+  EXPECT_THAT(v2, IsOkAndHolds(HasSubstr("/my.bucket_123/")));
+
+  StatusOr<std::string> v4 =
+      client.CreateV4SignedUrl("GET", "my.bucket_123", "a/../b");
+  EXPECT_THAT(v4, IsOkAndHolds(HasSubstr("/my.bucket_123/a/../b")));
+
+  StatusOr<std::string> v4_virtual = client.CreateV4SignedUrl(
+      "GET", "my.bucket_123", "dir/file.txt", VirtualHostname(true));
+  EXPECT_THAT(
+      v4_virtual,
+      IsOkAndHolds(StartsWith(
+          "https://my.bucket_123.storage.googleapis.com/dir/file.txt")));
+
+  StatusOr<std::string> v4_bucket_only =
+      client.CreateV4SignedUrl("GET", "my.bucket_123", "");
+  EXPECT_THAT(v4_bucket_only, IsOkAndHolds(HasSubstr("/my.bucket_123")));
 }
 
 }  // namespace

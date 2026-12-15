@@ -188,6 +188,11 @@ Idempotency DataformConnectionIdempotencyPolicy::CreateWorkspace(
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency DataformConnectionIdempotencyPolicy::CreateWorkspaceLongRunning(
+    google::cloud::dataform::v1::CreateWorkspaceRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency DataformConnectionIdempotencyPolicy::DeleteWorkspace(
     google::cloud::dataform::v1::DeleteWorkspaceRequest const&) {
   return Idempotency::kNonIdempotent;
@@ -314,6 +319,12 @@ Idempotency DataformConnectionIdempotencyPolicy::GetCompilationResult(
 }
 
 Idempotency DataformConnectionIdempotencyPolicy::CreateCompilationResult(
+    google::cloud::dataform::v1::CreateCompilationResultRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
+DataformConnectionIdempotencyPolicy::CreateCompilationResultLongRunning(
     google::cloud::dataform::v1::CreateCompilationResultRequest const&) {
   return Idempotency::kNonIdempotent;
 }

@@ -22,7 +22,9 @@
 #include "google/cloud/storage/internal/async/open_stream.h"
 #include "google/cloud/storage/internal/async/read_range.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/future.h"
 #include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
 #include <cstdint>
@@ -33,6 +35,8 @@
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -63,6 +67,11 @@ struct ReadStream : public storage_internal::StreamBase {
   // failure has been retried, not how many times the download has ever hiccuped
   // since it started.
   int resume_count = 0;
+  // `read_id`s that finished locally (e.g. cancelled) and were swept from
+  // `active_ranges` while the server may still have them in flight. Cleared on
+  // `range_end`, when dropped unsent in `Flush()`, or when `OnResume()` creates
+  // a new `ReadStream`. Guarded by the descriptor's `mu_`.
+  std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 
 class ObjectDescriptorImpl
@@ -131,9 +140,24 @@ class ObjectDescriptorImpl
     return shared_from_this();
   }
 
-  // Logic to ensure a background stream is always connecting which must be
-  // invoked while holding `mu_`.
+  // Starts opening the background stream used by `MakeSubsequentStream()`,
+  // unless one is already pending, the multi-stream optimization is disabled,
+  // or the descriptor is cancelled. Must be invoked while holding `mu_`.
   void AssurePendingStreamQueued(std::unique_lock<std::mutex> const&);
+
+  // Receives the result of an open tracked by `TrackPendingOpen()`, if the
+  // descriptor still exists when the open completes. It may run after, or
+  // concurrently with, `Cancel()`: it must check `cancelled_` under `mu_` and
+  // close any stream it does not adopt.
+  using OnOpen =
+      std::function<void(ObjectDescriptorImpl&, StatusOr<OpenStreamResult>)>;
+  // Keep @p pending reachable from `Cancel()` until it completes, then pass its
+  // result to @p on_open. If the descriptor no longer exists by then, any
+  // stream the open produced is closed instead. Must be invoked without holding
+  // `mu_`.
+  void TrackPendingOpen(future<StatusOr<OpenStreamResult>> pending,
+                        OnOpen on_open);
+  void OnSubsequentStream(StatusOr<OpenStreamResult> result);
 
   void Flush(std::unique_lock<std::mutex> lk,
              std::shared_ptr<ReadStream> const& read_stream);
@@ -176,13 +200,16 @@ class ObjectDescriptorImpl
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
+  void RecordAndCleanupDoneRanges(StreamIterator it,
+                                  std::vector<std::int64_t> const& ended_ids);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
 
   std::shared_ptr<storage::internal::HashFunction> CreateHashFunction(
       bool is_full_read) const;
+  // Must be invoked while holding `mu_`.
   std::unique_ptr<storage::internal::HashValidator> CreateHashValidator(
-      bool is_full_read) const;
+      bool is_full_read, std::unique_lock<std::mutex> const&) const;
 
   std::unique_ptr<storage::ResumePolicy> resume_policy_prototype_;
   OpenStreamFactory make_stream_;
@@ -227,6 +254,10 @@ class ObjectDescriptorImpl
   google::cloud::future<
       google::cloud::StatusOr<storage_internal::OpenStreamResult>>
       pending_stream_;
+  // Opens claimed by `MakeSubsequentStream()` or started by `Resume()` that
+  // have not completed yet. `Cancel()` cancels them.
+  std::int64_t pending_open_id_generator_ = 0;
+  std::unordered_map<std::int64_t, future<void>> pending_opens_;
   bool cancelled_ = false;
   bool has_initial_read_ranges_ = false;
   std::function<bool()> transport_ok_;

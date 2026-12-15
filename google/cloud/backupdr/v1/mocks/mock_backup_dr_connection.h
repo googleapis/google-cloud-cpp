@@ -830,6 +830,738 @@ class MockBackupDRConnection : public backupdr_v1::BackupDRConnection {
       InitializeService, (google::longrunning::Operation const& operation),
       (override));
 
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateAutoProtectionPolicy(Matcher<google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>,
+      CreateAutoProtectionPolicy,
+      (google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, CreateAutoProtectionPolicy(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, CreateAutoProtectionPolicy,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::CreateAutoProtectionPolicyRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateAutoProtectionPolicy(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>,
+      CreateAutoProtectionPolicy,
+      (google::longrunning::Operation const& operation), (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::backupdr::v1::AutoProtectionPolicy>),
+      ListAutoProtectionPolicies,
+      (google::cloud::backupdr::v1::ListAutoProtectionPoliciesRequest request),
+      (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>,
+      GetAutoProtectionPolicy,
+      (google::cloud::backupdr::v1::GetAutoProtectionPolicyRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateAutoProtectionPolicy(Matcher<google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>,
+      UpdateAutoProtectionPolicy,
+      (google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateAutoProtectionPolicy(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, UpdateAutoProtectionPolicy,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::UpdateAutoProtectionPolicyRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateAutoProtectionPolicy(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicy>>,
+      UpdateAutoProtectionPolicy,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteAutoProtectionPolicy(Matcher<google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>,
+      DeleteAutoProtectionPolicy,
+      (google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, DeleteAutoProtectionPolicy(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, DeleteAutoProtectionPolicy,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::DeleteAutoProtectionPolicyRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteAutoProtectionPolicy(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>,
+              DeleteAutoProtectionPolicy,
+              (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateAutoProtectionPolicyBinding(Matcher<google::cloud::backupdr::v1::CreateAutoProtectionPolicyBindingRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<
+          StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>,
+      CreateAutoProtectionPolicyBinding,
+      (google::cloud::backupdr::v1::
+           CreateAutoProtectionPolicyBindingRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, CreateAutoProtectionPolicyBinding(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>,
+              CreateAutoProtectionPolicyBinding,
+              (NoAwaitTag,
+               google::cloud::backupdr::v1::
+                   CreateAutoProtectionPolicyBindingRequest const& request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateAutoProtectionPolicyBinding(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<
+          StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>,
+      CreateAutoProtectionPolicyBinding,
+      (google::longrunning::Operation const& operation), (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>,
+      GetAutoProtectionPolicyBinding,
+      (google::cloud::backupdr::v1::GetAutoProtectionPolicyBindingRequest const&
+           request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>),
+      ListAutoProtectionPolicyBindings,
+      (google::cloud::backupdr::v1::ListAutoProtectionPolicyBindingsRequest
+           request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::backupdr::v1::AppliedAutoProtectionPolicy>),
+      ListAppliedAutoProtectionPolicies,
+      (google::cloud::backupdr::v1::ListAppliedAutoProtectionPoliciesRequest
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// InitiateDeleteAutoProtectionPolicyBinding(Matcher<google::cloud::backupdr::v1::InitiateDeleteAutoProtectionPolicyBindingRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<
+          StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>,
+      InitiateDeleteAutoProtectionPolicyBinding,
+      (google::cloud::backupdr::v1::
+           InitiateDeleteAutoProtectionPolicyBindingRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, InitiateDeleteAutoProtectionPolicyBinding(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>,
+      InitiateDeleteAutoProtectionPolicyBinding,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::
+           InitiateDeleteAutoProtectionPolicyBindingRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// InitiateDeleteAutoProtectionPolicyBinding(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<
+          StatusOr<google::cloud::backupdr::v1::AutoProtectionPolicyBinding>>,
+      InitiateDeleteAutoProtectionPolicyBinding,
+      (google::longrunning::Operation const& operation), (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::backupdr::v1::BindingMatchingResource>),
+      ListBindingMatchingResources,
+      (google::cloud::backupdr::v1::ListBindingMatchingResourcesRequest
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateRestoreTemplate(Matcher<google::cloud::backupdr::v1::CreateRestoreTemplateRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>,
+              CreateRestoreTemplate,
+              (google::cloud::backupdr::v1::CreateRestoreTemplateRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, CreateRestoreTemplate(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>, CreateRestoreTemplate,
+              (NoAwaitTag,
+               google::cloud::backupdr::v1::CreateRestoreTemplateRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateRestoreTemplate(Matcher<google::longrunning::Operation const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>,
+              CreateRestoreTemplate,
+              (google::longrunning::Operation const& operation), (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplate>,
+      GetRestoreTemplate,
+      (google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::backupdr::v1::RestoreTemplate>),
+      ListRestoreTemplates,
+      (google::cloud::backupdr::v1::ListRestoreTemplatesRequest request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateRestoreTemplate(Matcher<google::cloud::backupdr::v1::UpdateRestoreTemplateRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>,
+              UpdateRestoreTemplate,
+              (google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, UpdateRestoreTemplate(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>, UpdateRestoreTemplate,
+              (NoAwaitTag,
+               google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// UpdateRestoreTemplate(Matcher<google::longrunning::Operation const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>,
+              UpdateRestoreTemplate,
+              (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteRestoreTemplate(Matcher<google::cloud::backupdr::v1::DeleteRestoreTemplateRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>,
+              DeleteRestoreTemplate,
+              (google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, DeleteRestoreTemplate(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>, DeleteRestoreTemplate,
+              (NoAwaitTag,
+               google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteRestoreTemplate(Matcher<google::longrunning::Operation const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>,
+              DeleteRestoreTemplate,
+              (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// RunRestoreTemplate(Matcher<google::cloud::backupdr::v1::RunRestoreTemplateRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>,
+      RunRestoreTemplate,
+      (google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, RunRestoreTemplate(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, RunRestoreTemplate,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// RunRestoreTemplate(Matcher<google::longrunning::Operation const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>,
+      RunRestoreTemplate, (google::longrunning::Operation const& operation),
+      (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>,
+      GetRestoreTemplateExecution,
+      (google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+           request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::backupdr::v1::RestoreTemplateExecution>),
+      ListRestoreTemplateExecutions,
+      (google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// TriggerRestoreCleanup(Matcher<google::cloud::backupdr::v1::TriggerRestoreCleanupRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>,
+      TriggerRestoreCleanup,
+      (google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, TriggerRestoreCleanup(_, _))
+  /// @endcode
+  MOCK_METHOD(StatusOr<google::longrunning::Operation>, TriggerRestoreCleanup,
+              (NoAwaitTag,
+               google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const&
+                   request),
+              (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// TriggerRestoreCleanup(Matcher<google::longrunning::Operation const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>,
+      TriggerRestoreCleanup, (google::longrunning::Operation const& operation),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateRestoreVerificationPlan(Matcher<google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>,
+      CreateRestoreVerificationPlan,
+      (google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, CreateRestoreVerificationPlan(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, CreateRestoreVerificationPlan,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateRestoreVerificationPlan(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>,
+      CreateRestoreVerificationPlan,
+      (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateRestoreVerificationPlanAssociation(Matcher<google::cloud::backupdr::v1::CreateRestoreVerificationPlanAssociationRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>,
+      CreateRestoreVerificationPlanAssociation,
+      (google::cloud::backupdr::v1::
+           CreateRestoreVerificationPlanAssociationRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, CreateRestoreVerificationPlanAssociation(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>,
+      CreateRestoreVerificationPlanAssociation,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::
+           CreateRestoreVerificationPlanAssociationRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// CreateRestoreVerificationPlanAssociation(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>,
+      CreateRestoreVerificationPlanAssociation,
+      (google::longrunning::Operation const& operation), (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>,
+      GetRestoreVerificationPlanAssociation,
+      (google::cloud::backupdr::v1::
+           GetRestoreVerificationPlanAssociationRequest const& request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<
+          google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>),
+      ListRestoreVerificationPlanAssociations,
+      (google::cloud::backupdr::v1::
+           ListRestoreVerificationPlanAssociationsRequest request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteRestoreVerificationPlanAssociation(Matcher<google::cloud::backupdr::v1::DeleteRestoreVerificationPlanAssociationRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>,
+      DeleteRestoreVerificationPlanAssociation,
+      (google::cloud::backupdr::v1::
+           DeleteRestoreVerificationPlanAssociationRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, DeleteRestoreVerificationPlanAssociation(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>,
+      DeleteRestoreVerificationPlanAssociation,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::
+           DeleteRestoreVerificationPlanAssociationRequest const& request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteRestoreVerificationPlanAssociation(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>,
+              DeleteRestoreVerificationPlanAssociation,
+              (google::longrunning::Operation const& operation), (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// TriggerRestoreVerification(Matcher<google::cloud::backupdr::v1::TriggerRestoreVerificationRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>,
+      TriggerRestoreVerification,
+      (google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, TriggerRestoreVerification(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, TriggerRestoreVerification,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// TriggerRestoreVerification(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<
+          google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>,
+      TriggerRestoreVerification,
+      (google::longrunning::Operation const& operation), (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>,
+      GetRestoreVerificationPlan,
+      (google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+           request),
+      (override));
+
+  MOCK_METHOD(
+      (StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlan>),
+      ListRestoreVerificationPlans,
+      (google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteRestoreVerificationPlan(Matcher<google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(
+      future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>,
+      DeleteRestoreVerificationPlan,
+      (google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// EXPECT_CALL(*mock, DeleteRestoreVerificationPlan(_, _))
+  /// @endcode
+  MOCK_METHOD(
+      StatusOr<google::longrunning::Operation>, DeleteRestoreVerificationPlan,
+      (NoAwaitTag,
+       google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+           request),
+      (override));
+
+  /// To disambiguate calls, use:
+  ///
+  /// @code
+  /// using ::testing::_;
+  /// using ::testing::Matcher;
+  /// EXPECT_CALL(*mock,
+  /// DeleteRestoreVerificationPlan(Matcher<google::longrunning::Operation
+  /// const&>(_)))
+  /// @endcode
+  MOCK_METHOD(future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>,
+              DeleteRestoreVerificationPlan,
+              (google::longrunning::Operation const& operation), (override));
+
   MOCK_METHOD((StreamRange<google::cloud::location::Location>), ListLocations,
               (google::cloud::location::ListLocationsRequest request),
               (override));

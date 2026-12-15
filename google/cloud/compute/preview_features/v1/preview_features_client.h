@@ -38,7 +38,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Service for the previewFeatures resource.
 /// https://cloud.google.com/compute/docs/reference/rest/v1/previewFeatures
 ///
-/// This client uses PreviewFeatures version 2026-09-01.
+/// This client uses PreviewFeatures version 2026-11-01.
 ///
 /// @par Equality
 ///
@@ -256,7 +256,7 @@ class PreviewFeaturesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.preview_features.v1.UpdatePreviewFeatureRequest]: @cloud_cpp_reference_link{google/cloud/compute/preview_features/v1/preview_features.proto#L182}
+  /// [google.cloud.cpp.compute.preview_features.v1.UpdatePreviewFeatureRequest]: @cloud_cpp_reference_link{google/cloud/compute/preview_features/v1/preview_features.proto#L191}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>
@@ -316,7 +316,7 @@ class PreviewFeaturesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.preview_features.v1.UpdatePreviewFeatureRequest]: @cloud_cpp_reference_link{google/cloud/compute/preview_features/v1/preview_features.proto#L182}
+  /// [google.cloud.cpp.compute.preview_features.v1.UpdatePreviewFeatureRequest]: @cloud_cpp_reference_link{google/cloud/compute/preview_features/v1/preview_features.proto#L191}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>

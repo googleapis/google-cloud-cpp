@@ -27,7 +27,7 @@ namespace cloud {
 namespace bigquery_v2_minimal_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
-std::string GetDatasetRequest::DebugString(absl::string_view name,
+std::string GetDatasetRequest::DebugString(std::string_view name,
                                            TracingOptions const& options,
                                            int indent) const {
   return internal::DebugFormatter(name, options, indent)
@@ -36,7 +36,7 @@ std::string GetDatasetRequest::DebugString(absl::string_view name,
       .Build();
 }
 
-std::string ListDatasetsRequest::DebugString(absl::string_view name,
+std::string ListDatasetsRequest::DebugString(std::string_view name,
                                              TracingOptions const& options,
                                              int indent) const {
   return internal::DebugFormatter(name, options, indent)
@@ -55,29 +55,25 @@ ListDatasetsRequest::ListDatasetsRequest(std::string project_id)
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     GetDatasetRequest const& r) {
-  auto const& opts = internal::CurrentOptions();
+  StatusOr<std::string> path =
+      BuildRestPath(internal::CurrentOptions(), "projects", r.project_id(),
+                    "datasets", r.dataset_id());
+  if (!path) return std::move(path).status();
 
   rest_internal::RestRequest request;
-
-  std::string endpoint = GetBaseEndpoint(opts);
-
-  std::string path = absl::StrCat(endpoint, "/projects/", r.project_id(),
-                                  "/datasets/", r.dataset_id());
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   return request;
 }
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     ListDatasetsRequest const& r) {
+  StatusOr<std::string> path = BuildRestPath(
+      internal::CurrentOptions(), "projects", r.project_id(), "datasets");
+  if (!path) return std::move(path).status();
+
   rest_internal::RestRequest request;
-  auto const& opts = internal::CurrentOptions();
-
-  std::string endpoint = GetBaseEndpoint(opts);
-
-  std::string path =
-      absl::StrCat(endpoint, "/projects/", r.project_id(), "/datasets");
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   // Add query params.
   if (r.all_datasets()) {

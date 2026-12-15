@@ -301,6 +301,29 @@ DataformConnection::CreateWorkspace(
   return Status(StatusCode::kUnimplemented, "not implemented");
 }
 
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformConnection::CreateWorkspaceLongRunning(
+    google::cloud::dataform::v1::CreateWorkspaceRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::dataform::v1::Workspace>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+DataformConnection::CreateWorkspaceLongRunning(
+    NoAwaitTag, google::cloud::dataform::v1::CreateWorkspaceRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformConnection::CreateWorkspaceLongRunning(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::dataform::v1::Workspace>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 Status DataformConnection::DeleteWorkspace(
     google::cloud::dataform::v1::DeleteWorkspaceRequest const&) {
   return Status(StatusCode::kUnimplemented, "not implemented");
@@ -461,6 +484,30 @@ StatusOr<google::cloud::dataform::v1::CompilationResult>
 DataformConnection::CreateCompilationResult(
     google::cloud::dataform::v1::CreateCompilationResultRequest const&) {
   return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+future<StatusOr<google::cloud::dataform::v1::CompilationResult>>
+DataformConnection::CreateCompilationResultLongRunning(
+    google::cloud::dataform::v1::CreateCompilationResultRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::dataform::v1::CompilationResult>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+DataformConnection::CreateCompilationResultLongRunning(
+    NoAwaitTag,
+    google::cloud::dataform::v1::CreateCompilationResultRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::dataform::v1::CompilationResult>>
+DataformConnection::CreateCompilationResultLongRunning(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::dataform::v1::CompilationResult>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
 StreamRange<google::cloud::dataform::v1::CompilationResultAction>

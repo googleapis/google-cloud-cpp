@@ -39,9 +39,9 @@
 #include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
-#include "absl/strings/string_view.h"
 #include <memory>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -66,9 +66,6 @@ Options ApplyPolicies(Options opts, P&& head, Policies&&... tail) {
   return ApplyPolicies(std::move(opts), std::forward<Policies>(tail)...);
 }
 
-Options DefaultOptions(
-    std::shared_ptr<oauth2_internal::Credentials> const& credentials,
-    Options opts);
 Options DefaultOptions(Options opts = {});
 Options DefaultOptionsWithCredentials(Options opts);
 
@@ -949,7 +946,7 @@ class Client {
   template <typename... Options>
   StatusOr<ObjectMetadata> InsertObject(std::string const& bucket_name,
                                         std::string const& object_name,
-                                        absl::string_view contents,
+                                        std::string_view contents,
                                         Options&&... options) {
     google::cloud::internal::OptionsSpan const span(
         SpanOptions(std::forward<Options>(options)...));
@@ -959,24 +956,24 @@ class Client {
     return connection_->InsertObjectMedia(request);
   }
 
-  /// @overload InsertObject(std::string const& bucket_name, std::string const& object_name, absl::string_view contents, Options&&... options)
+  /// @overload InsertObject(std::string const& bucket_name, std::string const& object_name, std::string_view contents, Options&&... options)
   template <typename... Options>
   StatusOr<ObjectMetadata> InsertObject(std::string const& bucket_name,
                                         std::string const& object_name,
                                         std::string const& contents,
                                         Options&&... options) {
-    return InsertObject(bucket_name, object_name, absl::string_view(contents),
+    return InsertObject(bucket_name, object_name, std::string_view(contents),
                         std::forward<Options>(options)...);
   }
 
-  /// @overload InsertObject(std::string const& bucket_name, std::string const& object_name, absl::string_view contents, Options&&... options)
+  /// @overload InsertObject(std::string const& bucket_name, std::string const& object_name, std::string_view contents, Options&&... options)
   template <typename... Options>
   StatusOr<ObjectMetadata> InsertObject(std::string const& bucket_name,
                                         std::string const& object_name,
                                         char const* contents,
                                         Options&&... options) {
     auto c =
-        contents == nullptr ? absl::string_view{} : absl::string_view{contents};
+        contents == nullptr ? std::string_view{} : std::string_view{contents};
     return InsertObject(bucket_name, object_name, c,
                         std::forward<Options>(options)...);
   }
@@ -2975,6 +2972,11 @@ class Client {
   /**
    * Create a V2 signed URL for the given parameters.
    *
+   * @warning The legacy V2 signing process isn't considered secure and lacks
+   *     the security protections of V4 signing. For stronger security, use the
+   *     V4 signing process (`CreateV4SignedUrl()`) instead and migrate any
+   *     existing V2 signed URL workflows to V4.
+   *
    * @note By default URLs created with this function expire after 7 days.
    *
    * @note The application must ensure that any URL created with this function
@@ -3020,6 +3022,9 @@ class Client {
    *
    * @see https://cloud.google.com/storage/docs/access-control/signed-urls for
    *     a general description of signed URLs and how they can be used.
+   *
+   * @see https://cloud.google.com/storage/docs/access-control/signed-urls-v2
+   *     for details about the V2 signing process.
    *
    * @see https://cloud.google.com/storage/docs/xml-api/overview for a detailed
    *     description of the XML API.

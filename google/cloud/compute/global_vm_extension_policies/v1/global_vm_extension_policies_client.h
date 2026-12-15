@@ -40,7 +40,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Service for the globalVmExtensionPolicies resource.
 /// https://cloud.google.com/compute/docs/reference/rest/v1/globalVmExtensionPolicies
 ///
-/// This client uses GlobalVmExtensionPolicies version 2026-09-01.
+/// This client uses GlobalVmExtensionPolicies version 2026-11-01.
 ///
 /// @par Equality
 ///
@@ -219,7 +219,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.DeleteGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L231}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.DeleteGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L240}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>
@@ -286,7 +286,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.DeleteGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L231}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.DeleteGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L240}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>
@@ -347,7 +347,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.GetGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L268}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.GetGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L277}
   /// [google.cloud.cpp.compute.v1.GlobalVmExtensionPolicy]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_060.proto#L27}
   ///
   // clang-format on
@@ -380,7 +380,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.GetGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L268}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.GetGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L277}
   /// [google.cloud.cpp.compute.v1.GlobalVmExtensionPolicy]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_060.proto#L27}
   ///
   // clang-format on
@@ -417,7 +417,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.InsertGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L281}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.InsertGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L290}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>
@@ -476,7 +476,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.InsertGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L281}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.InsertGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L290}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>
@@ -545,7 +545,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.ListGlobalVmExtensionPoliciesRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L311}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.ListGlobalVmExtensionPoliciesRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L320}
   /// [google.cloud.cpp.compute.v1.GlobalVmExtensionPolicy]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_060.proto#L27}
   ///
   // clang-format on
@@ -585,7 +585,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.ListGlobalVmExtensionPoliciesRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L311}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.ListGlobalVmExtensionPoliciesRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L320}
   /// [google.cloud.cpp.compute.v1.GlobalVmExtensionPolicy]: @cloud_cpp_reference_link{google/cloud/compute/v1/internal/common_060.proto#L27}
   ///
   // clang-format on
@@ -623,7 +623,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.UpdateGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L405}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.UpdateGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L423}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>
@@ -683,7 +683,7 @@ class GlobalVmExtensionPoliciesClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.UpdateGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L405}
+  /// [google.cloud.cpp.compute.global_vm_extension_policies.v1.UpdateGlobalVmExtensionPolicyRequest]: @cloud_cpp_reference_link{google/cloud/compute/global_vm_extension_policies/v1/global_vm_extension_policies.proto#L423}
   ///
   // clang-format on
   future<StatusOr<google::cloud::cpp::compute::v1::Operation>>

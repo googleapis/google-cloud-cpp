@@ -131,6 +131,9 @@ class DataformConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency CreateWorkspace(
       google::cloud::dataform::v1::CreateWorkspaceRequest const& request);
 
+  virtual google::cloud::Idempotency CreateWorkspaceLongRunning(
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request);
+
   virtual google::cloud::Idempotency DeleteWorkspace(
       google::cloud::dataform::v1::DeleteWorkspaceRequest const& request);
 
@@ -208,6 +211,10 @@ class DataformConnectionIdempotencyPolicy {
       google::cloud::dataform::v1::GetCompilationResultRequest const& request);
 
   virtual google::cloud::Idempotency CreateCompilationResult(
+      google::cloud::dataform::v1::CreateCompilationResultRequest const&
+          request);
+
+  virtual google::cloud::Idempotency CreateCompilationResultLongRunning(
       google::cloud::dataform::v1::CreateCompilationResultRequest const&
           request);
 

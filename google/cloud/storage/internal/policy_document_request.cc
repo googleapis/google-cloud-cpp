@@ -14,6 +14,7 @@
 
 #include "google/cloud/storage/internal/policy_document_request.h"
 #include "google/cloud/storage/internal/base64.h"
+#include "google/cloud/storage/internal/signed_url_requests.h"
 #include "google/cloud/internal/format_time_point.h"
 #include "google/cloud/internal/make_status.h"
 #include "absl/functional/function_ref.h"
@@ -26,6 +27,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -86,7 +88,7 @@ inline bool IsEncoded(char c, std::int32_t mask) {
 // REQUIRES: n > 0
 // Note that all call sites are in this file, so it is trivial to verify the
 // requirements are satisfied.
-Status ValidateUTF8Encoding(absl::string_view s, std::size_t pos,
+Status ValidateUTF8Encoding(std::string_view s, std::size_t pos,
                             std::size_t n) {
   if (s.size() - pos < n) {
     return InvalidArgumentError(
@@ -119,7 +121,7 @@ inline std::uint32_t DecodeUTF8(std::uint32_t e3, std::uint32_t e2,
   return ((((e3 << 6 | e2) << 6) | e1) << 6) | e0;
 }
 
-StatusOr<std::string> Escape1(absl::string_view s, std::size_t pos) {
+StatusOr<std::string> Escape1(std::string_view s, std::size_t pos) {
   auto status = ValidateUTF8Encoding(s, pos, 1);
   if (!status.ok()) return status;
   // Some characters need to be escaped.
@@ -143,7 +145,7 @@ StatusOr<std::string> Escape1(absl::string_view s, std::size_t pos) {
   return std::string(s.substr(pos, 1));
 }
 
-StatusOr<std::string> Escape2(absl::string_view s, std::size_t pos) {
+StatusOr<std::string> Escape2(std::string_view s, std::size_t pos) {
   auto status = ValidateUTF8Encoding(s, pos, 2);
   if (!status.ok()) return status;
   auto const e = s.substr(pos, 2);
@@ -151,7 +153,7 @@ StatusOr<std::string> Escape2(absl::string_view s, std::size_t pos) {
                          DecodeUTF8(0, 0, Header2(e[0]), Trailer(e[1])));
 }
 
-StatusOr<std::string> Escape3(absl::string_view s, std::size_t pos) {
+StatusOr<std::string> Escape3(std::string_view s, std::size_t pos) {
   auto status = ValidateUTF8Encoding(s, pos, 3);
   if (!status.ok()) return status;
   auto const e = s.substr(pos, 3);
@@ -159,7 +161,7 @@ StatusOr<std::string> Escape3(absl::string_view s, std::size_t pos) {
       "\\u%04x", DecodeUTF8(0, Header3(e[0]), Trailer(e[1]), Trailer(e[2])));
 }
 
-StatusOr<std::string> Escape4(absl::string_view s, std::size_t pos) {
+StatusOr<std::string> Escape4(std::string_view s, std::size_t pos) {
   auto status = ValidateUTF8Encoding(s, pos, 4);
   if (!status.ok()) return status;
   auto const e = s.substr(pos, 4);
@@ -169,9 +171,9 @@ StatusOr<std::string> Escape4(absl::string_view s, std::size_t pos) {
   return absl::StrFormat("\\U%08x", codepoint);
 }
 
-StatusOr<std::string> EscapeUTF8(absl::string_view s) {
+StatusOr<std::string> EscapeUTF8(std::string_view s) {
   using Encoder =
-      absl::FunctionRef<StatusOr<std::string>(absl::string_view, std::size_t)>;
+      absl::FunctionRef<StatusOr<std::string>(std::string_view, std::size_t)>;
   struct {
     std::uint32_t mask;
     Encoder encode;
@@ -286,6 +288,12 @@ std::string PolicyDocumentV4Request::Url() const {
   }
   return scheme_ + "://" + endpoint_authority_ + "/" +
          policy_document().bucket + "/";
+}
+
+Status PolicyDocumentV4Request::Validate() const {
+  // V4 POST policies always include `{"bucket": document_.bucket}` in the
+  // signed conditions, even when `BucketBoundHostname` is set.
+  return ValidateSigningBucketName(document_.bucket);
 }
 
 std::string PolicyDocumentV4Request::Credentials() const {

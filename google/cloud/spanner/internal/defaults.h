@@ -54,6 +54,18 @@ Options DefaultOptions(Options opts = {});
  */
 Options DefaultAdminOptions(Options opts = {});
 
+/**
+ * Returns an `Options` with only the Spanner session-pool defaults and
+ * constraints applied, assuming the default number of channels.
+ */
+Options DefaultSessionPoolOptionsOnly(Options opts);
+
+/**
+ * Returns an `Options` with only the Spanner session-pool defaults and
+ * constraints applied for @p num_channels channels.
+ */
+Options DefaultSessionPoolOptionsOnly(Options opts, int num_channels);
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace spanner_internal
 }  // namespace cloud
