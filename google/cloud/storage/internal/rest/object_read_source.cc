@@ -83,9 +83,15 @@ ReadSourceResult MakeRestReadResult(std::size_t bytes_received,
 
 RestObjectReadSource::RestObjectReadSource(
     std::unique_ptr<google::cloud::rest_internal::RestResponse> response)
+    : RestObjectReadSource(std::move(response), {}) {}
+
+RestObjectReadSource::RestObjectReadSource(
+    std::unique_ptr<google::cloud::rest_internal::RestResponse> response,
+    std::function<void()> on_stall)
     : status_code_(response->StatusCode()),
       headers_(response->Headers()),
-      payload_(std::move(*response).ExtractPayload()) {}
+      payload_(std::move(*response).ExtractPayload()),
+      on_stall_(std::move(on_stall)) {}
 
 StatusOr<HttpResponse> RestObjectReadSource::Close() {
   if (!payload_) {
@@ -93,6 +99,7 @@ StatusOr<HttpResponse> RestObjectReadSource::Close() {
         "Connection not open.", GCP_ERROR_INFO());
   }
   payload_.reset();
+  on_stall_ = nullptr;
   return HttpResponse{status_code_, {}, {}};
 }
 
@@ -104,16 +111,25 @@ StatusOr<ReadSourceResult> RestObjectReadSource::Read(char* buf,
   }
 
   if (status_code_ >= google::cloud::rest_internal::kMinNotSuccess) {
+    on_stall_ = nullptr;
     return MakeRestReadResult(0, HttpResponse{status_code_, {}, headers_});
   }
 
   auto read = payload_->Read(absl::MakeSpan(buf, n));
-  if (!read.ok()) return read.status();
+  if (!read.ok()) {
+    std::function<void()> cb = std::move(on_stall_);
+    on_stall_ = nullptr;
+    if (read.status().code() == StatusCode::kDeadlineExceeded && cb) {
+      cb();
+    }
+    return read.status();
+  }
 
   HttpResponse h;
   if (payload_->HasUnreadData()) {
     h.status_code = HttpStatusCode::kContinue;
   } else {
+    on_stall_ = nullptr;
     h.status_code = status_code_;
   }
   h.headers = std::move(headers_);

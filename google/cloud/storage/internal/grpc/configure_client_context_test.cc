@@ -194,9 +194,10 @@ TEST_F(GrpcConfigureClientContext, ApplyQueryParametersUnaryDeadline) {
   std::chrono::system_clock::time_point const before =
       std::chrono::system_clock::now();
   grpc::ClientContext ctx;
-  ApplyQueryParameters(ctx, options,
-                       storage::internal::GetObjectMetadataRequest(
-                           "test-bucket", "test-object"));
+  EXPECT_EQ(ApplyQueryParameters(ctx, options,
+                                 storage::internal::GetObjectMetadataRequest(
+                                     "test-bucket", "test-object")),
+            timeout);
   std::chrono::system_clock::time_point const after =
       std::chrono::system_clock::now();
 
@@ -212,9 +213,10 @@ TEST_F(GrpcConfigureClientContext, ApplyQueryParametersSignBlobUnaryDeadline) {
   std::chrono::system_clock::time_point const before =
       std::chrono::system_clock::now();
   grpc::ClientContext ctx;
-  ApplyQueryParameters(
-      ctx, options,
-      storage::internal::SignBlobRequest("test-sa", "dGVzdA==", {}));
+  EXPECT_EQ(ApplyQueryParameters(
+                ctx, options,
+                storage::internal::SignBlobRequest("test-sa", "dGVzdA==", {})),
+            timeout);
   std::chrono::system_clock::time_point const after =
       std::chrono::system_clock::now();
 
@@ -227,9 +229,10 @@ TEST_F(GrpcConfigureClientContext, ApplyQueryParametersUnaryDeadlineZero) {
       std::chrono::seconds(0));
 
   grpc::ClientContext ctx;
-  ApplyQueryParameters(ctx, options,
-                       storage::internal::GetObjectMetadataRequest(
-                           "test-bucket", "test-object"));
+  EXPECT_EQ(ApplyQueryParameters(ctx, options,
+                                 storage::internal::GetObjectMetadataRequest(
+                                     "test-bucket", "test-object")),
+            std::chrono::seconds(0));
   EXPECT_EQ(ctx.deadline(), std::chrono::system_clock::time_point::max());
 }
 
@@ -238,9 +241,10 @@ TEST_F(GrpcConfigureClientContext, ApplyQueryParametersUnaryDeadlineNegative) {
       std::chrono::seconds(-1));
 
   grpc::ClientContext ctx;
-  ApplyQueryParameters(ctx, options,
-                       storage::internal::GetObjectMetadataRequest(
-                           "test-bucket", "test-object"));
+  EXPECT_EQ(ApplyQueryParameters(ctx, options,
+                                 storage::internal::GetObjectMetadataRequest(
+                                     "test-bucket", "test-object")),
+            std::chrono::seconds(0));
   EXPECT_EQ(ctx.deadline(), std::chrono::system_clock::time_point::max());
 }
 
@@ -253,9 +257,10 @@ TEST_F(GrpcConfigureClientContext,
 
   grpc::ClientContext ctx;
   ctx.set_deadline(existing_deadline);
-  ApplyQueryParameters(ctx, options,
-                       storage::internal::GetObjectMetadataRequest(
-                           "test-bucket", "test-object"));
+  EXPECT_EQ(ApplyQueryParameters(ctx, options,
+                                 storage::internal::GetObjectMetadataRequest(
+                                     "test-bucket", "test-object")),
+            std::chrono::seconds(0));
   // gRPC converts system_clock::time_point to gpr_timespec (nanosecond
   // resolution), allow 1ms tolerance for clock conversion.
   EXPECT_LE(std::chrono::abs(ctx.deadline() - existing_deadline),
@@ -275,9 +280,10 @@ TEST_F(GrpcConfigureClientContext,
               });
 
   grpc::ClientContext ctx;
-  ApplyQueryParameters(ctx, options,
-                       storage::internal::GetObjectMetadataRequest(
-                           "test-bucket", "test-object"));
+  EXPECT_EQ(ApplyQueryParameters(ctx, options,
+                                 storage::internal::GetObjectMetadataRequest(
+                                     "test-bucket", "test-object")),
+            std::chrono::seconds(0));
   EXPECT_LE(std::chrono::abs(ctx.deadline() - custom_deadline),
             std::chrono::milliseconds(1));
 }
@@ -289,24 +295,29 @@ TEST_F(GrpcConfigureClientContext,
 
   {
     grpc::ClientContext ctx;
-    ApplyQueryParameters(ctx, options,
-                         storage::internal::ReadObjectRangeRequest(
-                             "test-bucket", "test-object"));
+    EXPECT_EQ(ApplyQueryParameters(ctx, options,
+                                   storage::internal::ReadObjectRangeRequest(
+                                       "test-bucket", "test-object")),
+              std::chrono::seconds(0));
     EXPECT_EQ(ctx.deadline(), std::chrono::system_clock::time_point::max());
   }
   {
     grpc::ClientContext ctx;
-    ApplyQueryParameters(ctx, options,
-                         storage::internal::InsertObjectMediaRequest(
-                             "test-bucket", "test-object", "content"));
+    EXPECT_EQ(
+        ApplyQueryParameters(ctx, options,
+                             storage::internal::InsertObjectMediaRequest(
+                                 "test-bucket", "test-object", "content")),
+        std::chrono::seconds(0));
     EXPECT_EQ(ctx.deadline(), std::chrono::system_clock::time_point::max());
   }
   {
     grpc::ClientContext ctx;
-    ApplyQueryParameters(ctx, options,
-                         storage::internal::UploadChunkRequest(
-                             "projects/_/buckets/test-bucket/upload-id", 0, {},
-                             CreateNullHashFunction()));
+    EXPECT_EQ(
+        ApplyQueryParameters(ctx, options,
+                             storage::internal::UploadChunkRequest(
+                                 "projects/_/buckets/test-bucket/upload-id", 0,
+                                 {}, CreateNullHashFunction())),
+        std::chrono::seconds(0));
     EXPECT_EQ(ctx.deadline(), std::chrono::system_clock::time_point::max());
   }
 }
