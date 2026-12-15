@@ -19,6 +19,7 @@
 #include "google/cloud/internal/parse_rfc3339.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <ostream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -653,6 +654,129 @@ TEST(V4SignedUrlRequests, CustomEndpoint) {
                            custom_endpoint_authority);
   ASSERT_STATUS_OK(request.Validate());
   EXPECT_THAT(request.Hostname(), StartsWith(custom_endpoint_authority));
+}
+
+/// @test Verify `V4SignUrlRequest::Validate` allows an empty bucket only when
+/// a non-empty `BucketBoundHostname` is set, and rejects invalid bucket names
+/// and `.`/`..` object names.
+TEST(V4SignedUrlRequests, ValidateBucketAndObjectNames) {
+  V4SignUrlRequest empty_default("GET", "", "test-object");
+  EXPECT_THAT(empty_default.Validate(), StatusIs(StatusCode::kInvalidArgument));
+
+  V4SignUrlRequest empty_with_bound("GET", "", "test-object");
+  empty_with_bound.set_multiple_options(BucketBoundHostname("mydomain.tld"));
+  EXPECT_STATUS_OK(empty_with_bound.Validate());
+
+  // Resetting `BucketBoundHostname` restores the non-empty bucket requirement.
+  empty_with_bound.set_multiple_options(BucketBoundHostname{});
+  EXPECT_THAT(empty_with_bound.Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  V4SignUrlRequest empty_with_empty_bound("GET", "", "test-object");
+  empty_with_empty_bound.set_multiple_options(BucketBoundHostname(""));
+  EXPECT_THAT(empty_with_empty_bound.Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  V4SignUrlRequest invalid_with_bound("GET", "b/c", "test-object");
+  invalid_with_bound.set_multiple_options(BucketBoundHostname("mydomain.tld"));
+  EXPECT_THAT(invalid_with_bound.Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  V4SignUrlRequest single_dot_object("GET", "test-bucket", ".");
+  EXPECT_THAT(single_dot_object.Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  V4SignUrlRequest double_dot_object("GET", "test-bucket", "..");
+  EXPECT_THAT(double_dot_object.Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  V4SignUrlRequest empty_object("GET", "test-bucket", "");
+  EXPECT_STATUS_OK(empty_object.Validate());
+
+  V4SignUrlRequest nested_dots_object("GET", "test-bucket", "a/../b");
+  EXPECT_STATUS_OK(nested_dots_object.Validate());
+}
+
+struct BucketValidationCase {
+  std::string label;
+  std::string bucket;
+  bool allow_empty;
+  bool expect_ok;
+};
+
+void PrintTo(BucketValidationCase const& test_case, std::ostream* os) {
+  *os << test_case.label;
+}
+
+std::string BucketValidationCaseLabel(
+    ::testing::TestParamInfo<BucketValidationCase> const& info) {
+  return info.param.label;
+}
+
+class ValidateSigningBucketNameTest
+    : public ::testing::TestWithParam<BucketValidationCase> {};
+
+/// @test Verify `ValidateSigningBucketName` accepts `[A-Za-z0-9._-]` bucket
+/// names (and empty names only when `allow_empty` is true) and rejects dot
+/// segments and disallowed characters.
+TEST_P(ValidateSigningBucketNameTest, ValidatesBucketName) {
+  BucketValidationCase const& test_case = GetParam();
+  Status status =
+      ValidateSigningBucketName(test_case.bucket, test_case.allow_empty);
+  if (test_case.expect_ok) {
+    EXPECT_STATUS_OK(status);
+  } else {
+    EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    SigningBucketNames, ValidateSigningBucketNameTest,
+    ::testing::Values(
+        BucketValidationCase{"SimpleLowercase", "test-bucket", false, true},
+        BucketValidationCase{"DotsUnderscoresUppercase", "My.Bucket_123", false,
+                             true},
+        BucketValidationCase{"EmptyAllowed", "", true, true},
+        BucketValidationCase{"EmptyDisallowed", "", false, false},
+        BucketValidationCase{"SingleDot", ".", false, false},
+        BucketValidationCase{"DoubleDot", "..", false, false},
+        BucketValidationCase{"SingleDotWithAllowEmpty", ".", true, false},
+        BucketValidationCase{"DoubleDotWithAllowEmpty", "..", true, false},
+        BucketValidationCase{"Slash", "b/c", false, false},
+        BucketValidationCase{"QuestionMark", "b?c", false, false},
+        BucketValidationCase{"HashSign", "b#c", false, false},
+        BucketValidationCase{"AtSign", "b@c", false, false},
+        BucketValidationCase{"Colon", "b:c", false, false},
+        BucketValidationCase{"Backslash", "b\\c", false, false},
+        BucketValidationCase{"Space", "b c", false, false},
+        BucketValidationCase{"CrLf", "b\r\n", false, false},
+        BucketValidationCase{"NonAscii", "b\x80", false, false},
+        BucketValidationCase{"EmbeddedNul", std::string("b\0c", 3), false,
+                             false}),
+    BucketValidationCaseLabel);
+
+/// @test Verify `V2SignUrlRequest::Validate` rejects invalid bucket names and
+/// exact `.`/`..` object names while allowing empty and multi-segment object
+/// names.
+TEST(V2SignedUrlRequests, ValidateBucketAndObjectNames) {
+  EXPECT_STATUS_OK(
+      V2SignUrlRequest("GET", "my.bucket_123", "dir/file.txt").Validate());
+  EXPECT_STATUS_OK(V2SignUrlRequest("GET", "test-bucket", "").Validate());
+  EXPECT_STATUS_OK(V2SignUrlRequest("GET", "test-bucket", "a/../b").Validate());
+  EXPECT_STATUS_OK(V2SignUrlRequest("GET", "test-bucket", "..foo").Validate());
+
+  EXPECT_THAT(V2SignUrlRequest("GET", "", "test-object").Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(V2SignUrlRequest("GET", ".", "test-object").Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(V2SignUrlRequest("GET", "..", "test-object").Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(V2SignUrlRequest("GET", "b/c", "test-object").Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(V2SignUrlRequest("GET", "test-bucket", ".").Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(V2SignUrlRequest("GET", "test-bucket", "..").Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
 }
 
 TEST(DefaultCtorsWork, Trivial) {

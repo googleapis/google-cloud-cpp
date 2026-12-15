@@ -17,6 +17,7 @@
 #include "google/cloud/internal/format_time_point.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/sha256_hash.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -34,6 +36,27 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 
 using ::google::cloud::rest_internal::CurlHandle;
+
+Status ValidateSigningBucketName(std::string_view bucket_name,
+                                 bool allow_empty) {
+  if (bucket_name.empty()) {
+    if (allow_empty) return Status{};
+    return google::cloud::internal::InvalidArgumentError(
+        "bucket name cannot be empty", GCP_ERROR_INFO());
+  }
+  if (bucket_name == "." || bucket_name == "..") {
+    return google::cloud::internal::InvalidArgumentError(
+        "bucket name cannot be '.' or '..'", GCP_ERROR_INFO());
+  }
+  auto const is_valid_char = [](unsigned char c) {
+    return absl::ascii_isalnum(c) || c == '-' || c == '_' || c == '.';
+  };
+  if (!std::all_of(bucket_name.begin(), bucket_name.end(), is_valid_char)) {
+    return google::cloud::internal::InvalidArgumentError(
+        "bucket name contains invalid characters", GCP_ERROR_INFO());
+  }
+  return Status{};
+}
 
 void SignUrlRequestCommon::SetOption(AddExtensionHeaderOption const& o) {
   if (!o.has_value()) {
@@ -53,6 +76,17 @@ void SignUrlRequestCommon::SetOption(AddExtensionHeaderOption const& o) {
 
 std::vector<std::string> SignUrlRequestCommon::ObjectNameParts() const {
   return absl::StrSplit(object_name(), '/');
+}
+
+Status SignUrlRequestCommon::Validate(bool allow_empty_bucket) const {
+  Status bucket_status =
+      ValidateSigningBucketName(bucket_name_, allow_empty_bucket);
+  if (!bucket_status.ok()) return bucket_status;
+  if (object_name_ == "." || object_name_ == "..") {
+    return google::cloud::internal::InvalidArgumentError(
+        "object name cannot be '.' or '..'", GCP_ERROR_INFO());
+  }
+  return Status{};
 }
 
 std::vector<std::string> V4SignUrlRequest::ObjectNameParts() const {
@@ -101,6 +135,10 @@ std::string V2SignUrlRequest::StringToSign() const {
   }
 
   return std::move(os).str();
+}
+
+Status V2SignUrlRequest::Validate() const {
+  return common_request_.Validate(/*allow_empty_bucket=*/false);
 }
 
 std::ostream& operator<<(std::ostream& os, V2SignUrlRequest const& r) {
@@ -216,6 +254,12 @@ Status V4SignUrlRequest::Validate() {
         "simultaneously",
         GCP_ERROR_INFO());
   }
+  // BucketBoundHostname omits the bucket from both host and path, so an empty
+  // bucket name is allowed only when a non-empty hostname is configured.
+  bool const allow_empty_bucket =
+      domain_named_bucket_.has_value() && !domain_named_bucket_->empty();
+  Status common_status = common_request_.Validate(allow_empty_bucket);
+  if (!common_status.ok()) return common_status;
   auto const& headers = common_request_.extension_headers();
   auto host_it = headers.find("host");
   if (host_it == headers.end()) {
