@@ -59,6 +59,14 @@ inline constexpr std::string_view kStallDurationMetric =
     "gcp.storage.client.stall.duration";
 inline constexpr std::string_view kAuthCredentialRefreshDurationMetric =
     "gcp.storage.client.auth.credential_refresh.duration";
+inline constexpr std::string_view kNetworkDnsLookupDurationMetric =
+    "gcp.storage.client.network.dns.lookup.duration";
+inline constexpr std::string_view kNetworkTcpConnectDurationMetric =
+    "gcp.storage.client.network.tcp.connect.duration";
+inline constexpr std::string_view kNetworkTlsHandshakeDurationMetric =
+    "gcp.storage.client.network.tls.handshake.duration";
+inline constexpr std::string_view kNetworkIoMetric =
+    "gcp.storage.client.network.io";
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
