@@ -164,6 +164,17 @@ Status AddHeaders(Options const& options, RestRequestBuilder& builder) {
   return {};
 }
 
+Status ValidateContentType(std::string_view content_type) {
+  for (char ch : content_type) {
+    auto const byte = static_cast<unsigned char>(ch);
+    if ((byte < 0x20 && byte != '\t') || byte == 0x7F) {
+      return google::cloud::internal::InvalidArgumentError(
+          "Content-Type must not contain control characters", GCP_ERROR_INFO());
+    }
+  }
+  return {};
+}
+
 std::optional<std::string> GetEmulator() {
   auto emulator = GetEnv("CLOUD_STORAGE_EMULATOR_ENDPOINT");
   if (emulator) return emulator;
@@ -407,21 +418,21 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
 
-  std::string const content_type = [&]() -> std::string {
-    if (request.HasOption<ContentType>()) {
-      return request.GetOption<ContentType>().value();
-    }
-    if (request.HasOption<WithObjectMetadata>()) {
-      std::string const& metadata_content_type =
-          request.GetOption<WithObjectMetadata>().value().content_type();
-      if (!metadata_content_type.empty()) return metadata_content_type;
-    }
-    return "application/octet-stream";
-  }();
-  if (content_type.find_first_of("\r\n") != std::string::npos) {
-    return google::cloud::internal::InvalidArgumentError(
-        "Content-Type must not contain CR or LF characters", GCP_ERROR_INFO());
+  nlohmann::json metadata = nlohmann::json::object();
+  if (request.HasOption<WithObjectMetadata>()) {
+    metadata = ObjectMetadataJsonForInsert(
+        request.GetOption<WithObjectMetadata>().value());
   }
+
+  std::string content_type = "application/octet-stream";
+  if (request.HasOption<ContentType>()) {
+    content_type = request.GetOption<ContentType>().value();
+  } else if (auto it = metadata.find("contentType");
+             it != metadata.end() && it->is_string()) {
+    content_type = it->get<std::string>();
+  }
+  Status status = ValidateContentType(content_type);
+  if (!status.ok()) return status;
 
   AddOptionsWithSkip<RestRequestBuilder, ContentType> no_content_type{builder};
   request.ForEachOption(no_content_type);
@@ -440,12 +451,6 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
   // 3. Use a std::ostringstream to compute the full payload because computing
   // the size upfront is more complicated than it is worth.
   std::ostringstream writer;
-
-  nlohmann::json metadata = nlohmann::json::object();
-  if (request.HasOption<WithObjectMetadata>()) {
-    metadata = ObjectMetadataJsonForInsert(
-        request.GetOption<WithObjectMetadata>().value());
-  }
 
   auto const settings =
       storage::internal::GetUploadChecksumSettings(request, options);
@@ -490,6 +495,11 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaSimple(
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
+  if (request.HasOption<ContentType>()) {
+    Status status =
+        ValidateContentType(request.GetOption<ContentType>().value());
+    if (!status.ok()) return status;
+  }
   request.AddOptionsToHttpRequest(builder);
   if (request.HasOption<UserIp>()) {
     builder.AddQueryParameter(UserIp::name(),

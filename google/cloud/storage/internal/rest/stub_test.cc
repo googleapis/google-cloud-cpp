@@ -22,9 +22,11 @@
 #include <nlohmann/json.hpp>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -390,50 +392,147 @@ TEST(RestStubTest, InsertObjectMedia) {
               StatusIs(PermanentError().code(), PermanentError().message()));
 }
 
-TEST(RestStubTest, InsertObjectMediaMultipartRejectsInvalidContentType) {
-  for (std::string_view content_type :
-       {"text/plain\r\nexample", "text/plain\rexample",
-        "text/plain\nexample"}) {
-    SCOPED_TRACE(content_type);
-    auto mock = std::make_shared<MockRestClient>();
-    EXPECT_CALL(*mock, Post(_, _, ExpectedPayload())).Times(0);
-    RestStub tested(Options{}, mock, mock);
-    RestContext context = TestContext();
-    // Default options keep checksum validation enabled, selecting multipart
-    // upload.
-    EXPECT_THAT(
-        tested.InsertObjectMedia(
-            context, TestOptions(),
-            InsertObjectMediaRequest("test-bucket", "test-object",
-                                     "test-payload")
-                .set_option(ContentType(std::string(content_type)))),
-        StatusIs(StatusCode::kInvalidArgument, HasSubstr("Content-Type")));
-  }
+struct ContentTypeSiteCase {
+  std::string name;
+  std::function<Status(RestStub&, RestContext&, std::string const&)> invoke;
+};
+
+void PrintTo(ContentTypeSiteCase const& site, std::ostream* os) {
+  *os << site.name;
 }
 
-TEST(RestStubTest,
-     InsertObjectMediaMultipartRejectsInvalidMetadataContentType) {
-  for (std::string_view content_type :
-       {"text/plain\r\nexample", "text/plain\rexample",
-        "text/plain\nexample"}) {
-    SCOPED_TRACE(content_type);
-    auto mock = std::make_shared<MockRestClient>();
-    EXPECT_CALL(*mock, Post(_, _, ExpectedPayload())).Times(0);
-    RestStub tested(Options{}, mock, mock);
-    RestContext context = TestContext();
-    EXPECT_THAT(
-        tested.InsertObjectMedia(
-            context, TestOptions(),
-            InsertObjectMediaRequest("test-bucket", "test-object",
-                                     "test-payload")
-                .set_option(
-                    WithObjectMetadata(ObjectMetadata().set_content_type(
-                        std::string(content_type))))),
-        StatusIs(StatusCode::kInvalidArgument, HasSubstr("Content-Type")));
-  }
+std::vector<ContentTypeSiteCase> AllContentTypeSites() {
+  return {
+      {"MultipartContentTypeOption",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         // Default options keep checksum validation enabled, selecting
+         // multipart upload.
+         return s
+             .InsertObjectMedia(
+                 c, TestOptions(),
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(ContentType(v)))
+             .status();
+       }},
+      {"MultipartMetadataContentType",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         return s
+             .InsertObjectMedia(
+                 c, TestOptions(),
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(WithObjectMetadata(
+                         ObjectMetadata().set_content_type(v))))
+             .status();
+       }},
+      {"SimpleContentTypeOption",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         // Disabling checksum validation with no metadata selects simple
+         // upload.
+         Options const simple_options =
+             TestOptions().set<UploadChecksumValidationOption>(
+                 ChecksumAlgorithm::kNone);
+         return s
+             .InsertObjectMedia(
+                 c, simple_options,
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(ContentType(v)))
+             .status();
+       }},
+  };
 }
 
-TEST(RestStubTest, InsertObjectMediaMultipartFormatsValidContentType) {
+struct ContentTypeValueCase {
+  std::string name;
+  std::string value;
+};
+
+void PrintTo(ContentTypeValueCase const& value_case, std::ostream* os) {
+  *os << value_case.name;
+}
+
+std::vector<ContentTypeValueCase> AllInvalidContentTypes() {
+  return {
+      {"CrLf", "text/plain\r\nexample"},
+      {"Cr", "text/plain\rexample"},
+      {"Lf", "text/plain\nexample"},
+      {"Nul", std::string("text/plain\0example", 18)},
+      {"Unit1f",
+       "text/plain\x1f"
+       "example"},
+      {"Del",
+       "text/plain\x7f"
+       "example"},
+  };
+}
+
+using ContentTypeRejectionParam =
+    std::tuple<ContentTypeSiteCase, ContentTypeValueCase>;
+
+std::string ContentTypeRejectionName(
+    ::testing::TestParamInfo<ContentTypeRejectionParam> const& info) {
+  return std::get<0>(info.param).name + "_" + std::get<1>(info.param).name;
+}
+
+class RestStubContentTypeTest
+    : public ::testing::TestWithParam<ContentTypeRejectionParam> {};
+
+/// @test Verify content-type values with ASCII control characters return
+/// `kInvalidArgument` without issuing an HTTP request.
+TEST_P(RestStubContentTypeTest, RejectsControlCharacters) {
+  auto const& [site, value_case] = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      site.invoke(stub, context, value_case.value),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("Content-Type")));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubContentTypeSites, RestStubContentTypeTest,
+    ::testing::Combine(::testing::ValuesIn(AllContentTypeSites()),
+                       ::testing::ValuesIn(AllInvalidContentTypes())),
+    ContentTypeRejectionName);
+
+struct ValidContentTypeCase {
+  std::string name;
+  std::optional<std::string> content_type;
+  std::optional<ObjectMetadata> metadata;
+  std::string expected_header;
+};
+
+void PrintTo(ValidContentTypeCase const& test_case, std::ostream* os) {
+  *os << test_case.name;
+}
+
+std::vector<ValidContentTypeCase> AllValidMultipartContentTypes() {
+  return {
+      {"ContentTypeOption", "text/plain", std::nullopt,
+       "\r\ncontent-type: text/plain\r\n\r\n"},
+      {"MetadataContentType", std::nullopt,
+       ObjectMetadata().set_content_type("application/json"),
+       "\r\ncontent-type: application/json\r\n\r\n"},
+      {"ContentTypeOverridesMetadata", "text/plain",
+       ObjectMetadata().set_content_type("application/json"),
+       "\r\ncontent-type: text/plain\r\n\r\n"},
+      {"EmptyMetadataFallback", std::nullopt, ObjectMetadata(),
+       "\r\ncontent-type: application/octet-stream\r\n\r\n"},
+      {"EmptyContentTypeOption", "", std::nullopt,
+       "\r\ncontent-type: \r\n\r\n"},
+      {"HorizontalTab", "text/plain;\tcharset=utf-8", std::nullopt,
+       "\r\ncontent-type: text/plain;\tcharset=utf-8\r\n\r\n"},
+      {"NonAscii", "text/plain; name=\x80\xff", std::nullopt,
+       "\r\ncontent-type: text/plain; name=\x80\xff\r\n\r\n"},
+  };
+}
+
+class RestStubValidContentTypeTest
+    : public ::testing::TestWithParam<ValidContentTypeCase> {};
+
+TEST_P(RestStubValidContentTypeTest, MultipartFormatsValidContentType) {
   auto payload_has_content_type = [](std::string_view expected_header)
       -> Matcher<std::vector<absl::Span<char const>> const&> {
     return ResultOf(
@@ -446,35 +545,104 @@ TEST(RestStubTest, InsertObjectMediaMultipartFormatsValidContentType) {
         HasSubstr(std::string(expected_header)));
   };
 
-  auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(
-      *mock,
-      Post(ExpectedContext(), ExpectedRequest(),
-           payload_has_content_type("\r\ncontent-type: text/plain\r\n\r\n")))
-      .WillOnce(Return(PermanentError()));
+  ValidContentTypeCase const& test_case = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
   EXPECT_CALL(*mock, Post(ExpectedContext(), ExpectedRequest(),
-                          payload_has_content_type(
-                              "\r\ncontent-type: application/json\r\n\r\n")))
+                          payload_has_content_type(test_case.expected_header)))
       .WillOnce(Return(PermanentError()));
 
   RestStub tested(Options{}, mock, mock);
   RestContext context = TestContext();
+  InsertObjectMediaRequest request("test-bucket", "test-object",
+                                   "test-payload");
+  if (test_case.content_type.has_value()) {
+    request.set_option(ContentType(*test_case.content_type));
+  }
+  if (test_case.metadata.has_value()) {
+    request.set_option(WithObjectMetadata(*test_case.metadata));
+  }
   // Default options keep checksum validation enabled, selecting multipart
   // upload.
-  EXPECT_THAT(
-      tested.InsertObjectMedia(
-          context, TestOptions(),
-          InsertObjectMediaRequest("test-bucket", "test-object", "test-payload")
-              .set_option(ContentType("text/plain"))),
-      StatusIs(PermanentError().code(), PermanentError().message()));
-  EXPECT_THAT(
-      tested.InsertObjectMedia(
-          context, TestOptions(),
-          InsertObjectMediaRequest("test-bucket", "test-object", "test-payload")
-              .set_option(WithObjectMetadata(
-                  ObjectMetadata().set_content_type("application/json")))),
-      StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(tested.InsertObjectMedia(context, TestOptions(), request),
+              StatusIs(PermanentError().code(), PermanentError().message()));
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubValidContentTypeCases, RestStubValidContentTypeTest,
+    ::testing::ValuesIn(AllValidMultipartContentTypes()),
+    [](::testing::TestParamInfo<ValidContentTypeCase> const& info) {
+      return info.param.name;
+    });
+
+struct ValidSimpleContentTypeCase {
+  std::string name;
+  std::optional<std::string> content_type;
+  std::string expected_header_value;
+};
+
+void PrintTo(ValidSimpleContentTypeCase const& test_case, std::ostream* os) {
+  *os << test_case.name;
+}
+
+std::vector<ValidSimpleContentTypeCase> AllValidSimpleContentTypes() {
+  return {
+      {"ContentTypeOption", "text/plain", "text/plain"},
+      {"DefaultFallback", std::nullopt, "application/octet-stream"},
+      {"EmptyContentTypeOption", "", ""},
+      {"HorizontalTab", "text/plain;\tcharset=utf-8",
+       "text/plain;\tcharset=utf-8"},
+      {"NonAscii", "text/plain; name=\x80\xff", "text/plain; name=\x80\xff"},
+  };
+}
+
+std::string ValidSimpleContentTypeName(
+    ::testing::TestParamInfo<ValidSimpleContentTypeCase> const& info) {
+  return info.param.name;
+}
+
+class RestStubValidSimpleContentTypeTest
+    : public ::testing::TestWithParam<ValidSimpleContentTypeCase> {};
+
+/// @test Verify valid content-type values are forwarded on simple uploads.
+TEST_P(RestStubValidSimpleContentTypeTest, SimpleFormatsValidContentType) {
+  ValidSimpleContentTypeCase const& test_case = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(
+      *mock,
+      Post(ExpectedContext(),
+           AllOf(ExpectedRequest(),
+                 ResultOf(
+                     "request parameters",
+                     [](RestRequest const& r) { return r.parameters(); },
+                     Contains(Pair("uploadType", "media"))),
+                 ResultOf(
+                     "request headers",
+                     [](RestRequest const& r) { return r.headers(); },
+                     Contains(
+                         Pair("content-type",
+                              ElementsAre(test_case.expected_header_value))))),
+           ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub tested(Options{}, mock, mock);
+  RestContext context = TestContext();
+  InsertObjectMediaRequest request("test-bucket", "test-object",
+                                   "test-payload");
+  if (test_case.content_type.has_value()) {
+    request.set_option(ContentType(*test_case.content_type));
+  }
+  // Disabling checksum validation with no metadata selects simple upload.
+  Options const simple_options =
+      TestOptions().set<UploadChecksumValidationOption>(
+          ChecksumAlgorithm::kNone);
+  EXPECT_THAT(tested.InsertObjectMedia(context, simple_options, request),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+INSTANTIATE_TEST_SUITE_P(RestStubValidSimpleContentTypeCases,
+                         RestStubValidSimpleContentTypeTest,
+                         ::testing::ValuesIn(AllValidSimpleContentTypes()),
+                         ValidSimpleContentTypeName);
 
 TEST(RestStubTest, GetObjectMetadata) {
   auto mock = std::make_shared<MockRestClient>();
