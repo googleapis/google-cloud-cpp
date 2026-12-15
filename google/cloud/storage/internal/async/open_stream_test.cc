@@ -658,6 +658,52 @@ TEST(OpenStream, ReadPinsSelfWhenInlineTimeoutDropsLastRef) {
   EXPECT_TRUE(weak.expired());
 }
 
+TEST(OpenStream, SetReadActivePinsSelfWhenInlineTimeoutDropsLastRef) {
+  promise<bool> pending_start;
+  promise<ReadType> pending_read;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Start).WillOnce([&pending_start] {
+    return pending_start.get_future();
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&pending_read] {
+    return pending_read.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&pending_start, &pending_read] {
+    pending_read.set_value(ReadType(std::nullopt));
+    pending_start.set_value(false);
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  std::shared_ptr<OpenStream> holder = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1));
+  std::weak_ptr<OpenStream> weak = holder;
+  future<void> done = holder->Start().then([&holder](future<bool> f) {
+    EXPECT_FALSE(f.get());
+    holder.reset();
+  });
+
+  OpenStream* raw = holder.get();
+  // An idle `Read()` does not arm the timer.
+  raw->SetReadActive(false, 1);
+  future<ReadType> read = raw->Read();
+  EXPECT_FALSE(read.is_ready());
+  // Activating the parked `Read()` arms the timer, which expires inline. The
+  // timeout cancels the stream, which completes `Read()` and `Start()` and
+  // drops the last references held outside `ArmReadTimer()`.
+  raw->SetReadActive(true, 2);
+  EXPECT_FALSE(read.get().has_value());
+  done.get();
+  EXPECT_EQ(holder, nullptr);
+  EXPECT_TRUE(weak.expired());
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

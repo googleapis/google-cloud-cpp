@@ -5558,6 +5558,42 @@ TEST(ObjectDescriptorImpl, RangeDoneDuringFlushLeavesStreamIdle) {
   EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
 }
 
+/// @test When `Flush()` drops the last active range because it was cancelled
+/// before it was sent, the parked `Read()` is idle again.
+TEST(ObjectDescriptorImpl, CancelledQueuedRangeLeavesStreamIdle) {
+  FakeTimers timers;
+  ParkedReads reads;
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+  std::unique_ptr<storage::AsyncReaderConnection> queued;
+  bool first_write = true;
+  // While the first write is pending, queue a second range, complete the first
+  // range, and cancel the second range before it is sent. The parked `Read()`
+  // is active for the queued range when the write completes.
+  auto on_write = [&] {
+    if (!first_write) return;
+    first_write = false;
+    queued = tested->Read({4, 4});
+    reads.Complete(RangeData(1));
+    EXPECT_EQ(timers.pending(), std::size_t{1});
+    queued->Cancel();
+  };
+  tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads, on_write),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_FALSE(first_write);
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+  EXPECT_THAT(queued->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
 /// @test Verify that an unbounded initial read range receives all chunks
 /// without logging an overrun warning.
 TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedReceivesAllChunks) {

@@ -578,7 +578,17 @@ void ObjectDescriptorImpl::Flush(
     }
     *request.add_read_ranges() = std::move(range);
   }
-  if (request.read_ranges().empty()) return;
+  if (request.read_ranges().empty()) {
+    if (!it->active_ranges.empty()) return;
+    // Every queued range was cancelled before it was sent, and no other range
+    // is in flight. No write or `Read()` completion follows, so mark the
+    // pending `Read()` idle here.
+    std::uint64_t const sequence = ++read_stream->read_active_sequence;
+    std::shared_ptr<OpenStream> current_stream = read_stream->stream;
+    lk.unlock();
+    current_stream->SetReadActive(false, sequence);
+    return;
+  }
 
   read_stream->write_pending = true;
 
