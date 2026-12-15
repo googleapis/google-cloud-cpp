@@ -5566,11 +5566,12 @@ TEST(ObjectDescriptorImpl, CancelledQueuedRangeLeavesStreamIdle) {
   std::shared_ptr<ObjectDescriptorImpl> tested;
   std::unique_ptr<storage::AsyncReaderConnection> queued;
   bool first_write = true;
-  // While the first write is pending, queue a second range, complete the first
-  // range, and cancel the second range before it is sent. The parked `Read()`
-  // is active for the queued range when the write completes.
+  // While the first write from the descriptor is pending, queue a second range,
+  // complete the first range, and cancel the second range before it is sent.
+  // The parked `Read()` is active for the queued range when the write
+  // completes. The handshake write runs before `tested` is set, so skip it.
   auto on_write = [&] {
-    if (!first_write) return;
+    if (!tested || !first_write) return;
     first_write = false;
     queued = tested->Read({4, 4});
     reads.Complete(RangeData(1));
