@@ -17,6 +17,7 @@
 #include "google/cloud/credentials.h"
 #include "google/cloud/internal/base64_transforms.h"
 #include "google/cloud/internal/credentials_impl.h"
+#include "google/cloud/internal/curl_handle_factory.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
 #include "google/cloud/internal/parse_service_account_p12_file.h"
@@ -26,18 +27,30 @@
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
+#include "absl/strings/match.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace google {
 namespace cloud {
@@ -50,6 +63,7 @@ using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::AllOf;
 using ::testing::HasSubstr;
+using ::testing::Not;
 
 constexpr char kP12KeyFileBase64[] =
     "MIIJaQIBAzCCCScGCSqGSIb3DQEHAaCCCRgEggkUMIIJEDCCA8cGCSqGSIb3DQEH"
@@ -453,6 +467,317 @@ TEST(CurlRestClientTest, EmptyUniverseDomainOptionFailsClosed) {
       MakeServiceAccountCredentials(MakeServiceAccountJson(std::nullopt)));
   expect_rejected(MakeAccessTokenCredentials("tok", exp));
 }
+
+TEST(CurlRestClientTest, RejectsInvalidHeadersAcrossAllHttpMethods) {
+  auto pool = std::make_shared<PooledCurlHandleFactory>(2);
+  CurlRestClient client("https://storage.googleapis.com", pool, Options{});
+  std::string const payload = "{}";
+
+  auto make_bad_request = [] {
+    RestRequest request("/storage/v1/b/my-bucket");
+    request.AddHeader("If-None-Match",
+                      "\"etag\"\r\nx-goog-user-project: probe");
+    return request;
+  };
+
+  {
+    RestContext context;
+    EXPECT_THAT(
+        client.Get(context, make_bad_request()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'if-none-match'")));
+  }
+  {
+    RestContext context;
+    EXPECT_THAT(
+        client.Delete(context, make_bad_request()),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'if-none-match'")));
+  }
+  {
+    RestContext context;
+    EXPECT_THAT(
+        client.Put(context, make_bad_request(), {absl::MakeConstSpan(payload)}),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'if-none-match'")));
+  }
+  {
+    RestContext context;
+    EXPECT_THAT(
+        client.Patch(context, make_bad_request(),
+                     {absl::MakeConstSpan(payload)}),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'if-none-match'")));
+  }
+  {
+    RestContext context;
+    EXPECT_THAT(
+        client.Post(context, make_bad_request(),
+                    {absl::MakeConstSpan(payload)}),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'if-none-match'")));
+  }
+  {
+    RestContext context;
+    EXPECT_THAT(
+        client.Post(context, make_bad_request(),
+                    std::vector<std::pair<std::string, std::string>>{
+                        {"grant_type", "refresh_token"}}),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'if-none-match'")));
+  }
+  // Validation happens before borrowing a CURL handle from the pool.
+  EXPECT_EQ(pool->CurrentHandleCount(), 0);
+}
+
+TEST(CurlRestClientTest, RejectsInvalidContextRequestHostUserAgentAndAuth) {
+  auto pool = std::make_shared<PooledCurlHandleFactory>(2);
+  CurlRestClient client("https://storage.googleapis.com", pool, Options{});
+
+  // Invalid RestContext header value (e.g., UserProjectOption / SetMetadata).
+  {
+    RestContext context;
+    context.AddHeader("x-goog-user-project", "proj\nx-injected: 1");
+    RestRequest request("/storage/v1/b/my-bucket");
+    EXPECT_THAT(
+        client.Get(context, request),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr(
+                      "Invalid HTTP header value for 'x-goog-user-project'"),
+                  Not(HasSubstr("x-injected")))));
+  }
+
+  // Embedded NUL in RestRequest header value (e.g., simple upload ContentType).
+  {
+    RestContext context;
+    RestRequest request("/upload/storage/v1/b/my-bucket/o");
+    request.AddHeader("Content-Type",
+                      std::string("text/plain\0x-probe: 1", 21));
+    EXPECT_THAT(
+        client.Post(context, request, std::vector<absl::Span<char const>>{}),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'content-type'")));
+  }
+
+  // Invalid header names (empty, colon, semicolon, whitespace, CRLF).
+  for (std::string const& bad_name :
+       {std::string(""), std::string("x-bad: name"), std::string("x-bad;"),
+        std::string("x bad"), std::string("x-bad\r\nx-injected")}) {
+    RestContext context;
+    RestRequest request("/storage/v1/b/my-bucket");
+    request.AddHeader(bad_name, "value");
+    EXPECT_THAT(client.Get(context, request),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Invalid HTTP header name")));
+  }
+
+  // Invalid AuthorityOption (Host header).
+  {
+    RestContext context(Options{}.set<AuthorityOption>(
+        "storage.googleapis.com\r\nx-injected: 1"));
+    RestRequest request("/storage/v1/b/my-bucket");
+    EXPECT_THAT(client.Get(context, request),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Invalid HTTP header value for 'host'")));
+  }
+
+  // Invalid UserAgentProductsOption (CURLOPT_USERAGENT).
+  {
+    RestContext context(Options{}.set<UserAgentProductsOption>(
+        {"my-app/1.0\r\nx-injected: 1"}));
+    RestRequest request("/storage/v1/b/my-bucket");
+    EXPECT_THAT(
+        client.Get(context, request),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'user-agent'")));
+  }
+  EXPECT_EQ(pool->CurrentHandleCount(), 0);
+
+  // Invalid credential header values (caught before hitting the wire without
+  // leaking the secret or discarding the pooled handle).
+  std::chrono::system_clock::time_point const exp =
+      std::chrono::system_clock::now() + std::chrono::hours(1);
+  {
+    CurlRestClient auth_client(
+        "https://storage.googleapis.com", pool,
+        Options{}.set<UnifiedCredentialsOption>(
+            MakeAccessTokenCredentials("secret-tok\r\nx-injected: 1", exp)));
+    RestContext context;
+    RestRequest request("/storage/v1/b/my-bucket");
+    EXPECT_THAT(
+        auth_client.Get(context, request),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr("Invalid HTTP header value for 'authorization'"),
+                  Not(HasSubstr("secret-tok")))));
+    EXPECT_EQ(pool->CurrentHandleCount(), 1);
+  }
+  {
+    CurlRestClient api_key_client(
+        "https://storage.googleapis.com", pool,
+        Options{}.set<UnifiedCredentialsOption>(
+            MakeApiKeyCredentials("secret-key\nx-injected: 1")));
+    RestContext context;
+    RestRequest request("/storage/v1/b/my-bucket");
+    EXPECT_THAT(
+        api_key_client.Get(context, request),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr("Invalid HTTP header value for 'x-goog-api-key'"),
+                  Not(HasSubstr("secret-key")))));
+    EXPECT_EQ(pool->CurrentHandleCount(), 1);
+  }
+}
+
+#ifndef _WIN32
+class LoopbackHttpServer {
+ public:
+  LoopbackHttpServer() {
+    listen_fd_ = socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd_ < 0) return;
+    int const opt = 1;
+    setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(listen_fd_, reinterpret_cast<struct sockaddr*>(&addr),
+             sizeof(addr)) != 0 ||
+        listen(listen_fd_, 8) != 0) {
+      close(listen_fd_);
+      listen_fd_ = -1;
+      return;
+    }
+    socklen_t len = sizeof(addr);
+    if (getsockname(listen_fd_, reinterpret_cast<struct sockaddr*>(&addr),
+                    &len) != 0) {
+      close(listen_fd_);
+      listen_fd_ = -1;
+      return;
+    }
+    port_ = ntohs(addr.sin_port);
+    server_thread_ = std::thread([this] { Serve(); });
+  }
+
+  ~LoopbackHttpServer() {
+    stop_.store(true);
+    if (port_ != 0) {
+      int const wake_fd = socket(AF_INET, SOCK_STREAM, 0);
+      if (wake_fd >= 0) {
+        struct sockaddr_in addr;
+        std::memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port_);
+        (void)connect(wake_fd, reinterpret_cast<struct sockaddr*>(&addr),
+                      sizeof(addr));
+        close(wake_fd);
+      }
+    }
+    if (server_thread_.joinable()) server_thread_.join();
+    if (listen_fd_ >= 0) close(listen_fd_);
+  }
+
+  bool is_valid() const { return listen_fd_ >= 0 && port_ != 0; }
+  std::string endpoint() const {
+    return "http://127.0.0.1:" + std::to_string(port_);
+  }
+  int connection_count() const { return connection_count_.load(); }
+  std::string last_request() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return last_request_;
+  }
+
+ private:
+  void Serve() {
+    for (;;) {
+      int const client_fd = accept(listen_fd_, nullptr, nullptr);
+      if (client_fd < 0) break;
+      if (stop_.load()) {
+        close(client_fd);
+        break;
+      }
+      connection_count_.fetch_add(1);
+      std::string req;
+      char buf[4096];
+      while (!absl::StrContains(req, "\r\n\r\n")) {
+        ssize_t const n = read(client_fd, buf, sizeof(buf));
+        if (n <= 0) break;
+        req.append(buf, static_cast<std::size_t>(n));
+      }
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        last_request_ = std::move(req);
+      }
+      std::string_view constexpr kResponse =
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
+          "ok";
+      (void)write(client_fd, kResponse.data(), kResponse.size());
+      close(client_fd);
+    }
+  }
+
+  int listen_fd_ = -1;
+  std::uint16_t port_ = 0;
+  std::atomic<bool> stop_{false};
+  std::atomic<int> connection_count_{0};
+  mutable std::mutex mu_;
+  std::string last_request_;
+  std::thread server_thread_;
+};
+
+TEST(CurlRestClientTest, WireLevelBlocksHeaderInjectionAndAllowsValidHeaders) {
+  LoopbackHttpServer server;
+  ASSERT_TRUE(server.is_valid());
+
+  std::unique_ptr<RestClient> client =
+      MakeDefaultRestClient(server.endpoint(), Options{});
+
+  // CRLF, bare LF, and embedded NUL injections must never touch the wire.
+  for (std::string const& bad_value :
+       {std::string("\"etag\"\r\nx-goog-user-project: probe"),
+        std::string("\"etag\"\nx-goog-user-project: probe"),
+        std::string("text/plain\0x-probe: 1", 21)}) {
+    RestContext context;
+    RestRequest request("/test");
+    request.AddHeader("If-None-Match", bad_value);
+    EXPECT_THAT(
+        client->Get(context, request),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'if-none-match'")));
+  }
+  {
+    RestContext context(
+        Options{}.set<UserAgentProductsOption>({"app/1.0\r\nx-injected: 1"}));
+    RestRequest request("/test");
+    EXPECT_THAT(
+        client->Get(context, request),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'user-agent'")));
+  }
+  EXPECT_EQ(server.connection_count(), 0);
+
+  // Valid headers (including HTAB, obs-text, and empty Transfer-Encoding)
+  // proceed cleanly over the wire.
+  RestContext context;
+  RestRequest valid_request("/test");
+  valid_request.AddHeader("If-None-Match", "\"etag\"");
+  valid_request.AddHeader("X-Tab", "a\tb");
+  valid_request.AddHeader("X-Obs-Text", "obs-\xc3\xa9");
+  valid_request.AddHeader("Transfer-Encoding", "");
+  StatusOr<std::unique_ptr<RestResponse>> response =
+      client->Get(context, valid_request);
+  ASSERT_THAT(response, IsOk());
+  EXPECT_EQ((*response)->StatusCode(), HttpStatusCode::kOk);
+  EXPECT_EQ(server.connection_count(), 1);
+  EXPECT_THAT(server.last_request(),
+              AllOf(HasSubstr("if-none-match: \"etag\"\r\n"),
+                    HasSubstr("x-tab: a\tb\r\n"),
+                    HasSubstr("x-obs-text: obs-\xc3\xa9\r\n")));
+}
+#endif
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
