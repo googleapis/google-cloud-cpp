@@ -19,6 +19,7 @@
 #include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/nostd/string_view.h>
 #include <array>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,6 +34,15 @@ using MetricAttribute = std::pair<opentelemetry::nostd::string_view,
 
 inline opentelemetry::nostd::string_view ToNostd(std::string_view sv) {
   return opentelemetry::nostd::string_view(sv.data(), sv.size());
+}
+
+/// Converts @p elapsed to non-negative seconds for OpenTelemetry duration
+/// histograms, clamping negative clock deltas to `0.0`.
+inline double DurationToNonNegativeSeconds(
+    std::chrono::steady_clock::duration elapsed) {
+  return elapsed < std::chrono::steady_clock::duration::zero()
+             ? 0.0
+             : std::chrono::duration<double>(elapsed).count();
 }
 
 /// Returns the bare `major.minor.patch` SDK version for `gcp.client.version`.
