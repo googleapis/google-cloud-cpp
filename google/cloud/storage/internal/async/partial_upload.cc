@@ -18,11 +18,37 @@
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include <type_traits>
+#include <utility>
 
 namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+
+PartialUpload::PartialUpload(
+    std::shared_ptr<StreamingWriteRpc> rpc,
+    std::shared_ptr<storage::internal::HashFunction> hash_function,
+    google::storage::v2::BidiWriteObjectRequest request, absl::Cord data,
+    LastMessageAction action,
+    std::optional<google::storage::v2::ObjectChecksums> object_checksums)
+    : rpc_(std::move(rpc)),
+      hash_function_(std::move(hash_function)),
+      request_(std::move(request)),
+      data_(std::move(data)),
+      action_(action),
+      object_checksums_(std::move(object_checksums)) {
+  // Finalize/flush flags and whole-object checksums apply only to the final
+  // chunk of an upload. Preserve pre-populated checksums for `kFinalize` so
+  // they are attached only on the last message.
+  if (!object_checksums_.has_value() && request_.has_object_checksums() &&
+      action_ == LastMessageAction::kFinalize) {
+    object_checksums_ = std::move(*request_.mutable_object_checksums());
+  }
+  request_.clear_finish_write();
+  request_.clear_object_checksums();
+  request_.clear_flush();
+  request_.clear_state_lookup();
+}
 
 future<StatusOr<bool>> PartialUpload::Start() {
   auto future = result_.get_future();
@@ -52,10 +78,14 @@ void PartialUpload::Write() {
   auto const last_message = data_.empty();
   if (last_message) {
     if (action_ == LastMessageAction::kFinalizeWithChecksum) {
-      auto status = Finalize(request_, wopt, *hash_function_);
+      Status status = Finalize(request_, wopt, *hash_function_);
       if (!status.ok()) return WriteError(std::move(status));
     } else if (action_ == LastMessageAction::kFinalize) {
       request_.set_finish_write(true);
+      if (object_checksums_.has_value()) {
+        *request_.mutable_object_checksums() = std::move(*object_checksums_);
+        object_checksums_.reset();
+      }
       wopt.set_last_message();
     } else if (action_ == LastMessageAction::kFlush) {
       request_.set_flush(true);
@@ -67,8 +97,10 @@ void PartialUpload::Write() {
     }
   }
   (void)rpc_->Write(request_, std::move(wopt))
-      .then([n, w = WeakFromThis()](auto f) {
-        if (auto self = w.lock()) self->OnWrite(n, f.get());
+      .then([n, w = WeakFromThis()](future<bool> f) {
+        if (std::shared_ptr<PartialUpload> self = w.lock()) {
+          self->OnWrite(n, f.get());
+        }
       });
 }
 
@@ -77,7 +109,9 @@ void PartialUpload::OnWrite(std::size_t n, bool ok) {
   // Prepare for the next Write() request.
   request_.clear_first_message();
   request_.clear_flush();
+  request_.clear_state_lookup();
   request_.clear_finish_write();
+  request_.clear_object_checksums();
   // The `write_object_spec`, `append_object_spec` and `upload_id` fields must
   // only be set on the first message of a Write() request. They are cleared by
   // `PartialUpload` after the first message is sent.
