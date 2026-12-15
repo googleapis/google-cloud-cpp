@@ -28,16 +28,6 @@ namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
-namespace {
-
-double DurationToNonNegativeSeconds(
-    std::chrono::steady_clock::duration elapsed) {
-  return elapsed < std::chrono::steady_clock::duration::zero()
-             ? 0.0
-             : std::chrono::duration<double>(elapsed).count();
-}
-
-}  // namespace
 
 AttemptTimingMetrics::AttemptTimingMetrics(
     opentelemetry::nostd::shared_ptr<

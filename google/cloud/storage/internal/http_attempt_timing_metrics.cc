@@ -33,13 +33,6 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
-double DurationToNonNegativeSeconds(
-    std::chrono::steady_clock::duration elapsed) {
-  return elapsed < std::chrono::steady_clock::duration::zero()
-             ? 0.0
-             : std::chrono::duration<double>(elapsed).count();
-}
-
 bool IsJsonApiPath(std::string_view trimmed_path) {
   return absl::StartsWith(trimmed_path, "storage/v1/") ||
          absl::StartsWith(trimmed_path, "upload/storage/v1/") ||

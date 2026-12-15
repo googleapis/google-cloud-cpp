@@ -52,12 +52,12 @@ inline constexpr std::array<std::string_view, 10>
         kHttpRequestDurationMetric,
         kTtfbMetric,
         kRpcCallDurationMetric,
-        "gcp.storage.client.stall.duration",
+        kStallDurationMetric,
         "gcp.storage.client.server.duration",
         "gcp.storage.client.network.tls.handshake.duration",
         "gcp.storage.client.network.dns.lookup.duration",
         "gcp.storage.client.network.tcp.connect.duration",
-        "gcp.storage.client.auth.credential_refresh.duration",
+        kAuthCredentialRefreshDurationMetric,
     }};
 
 /// Storage SDK payload size histogram instruments registered with explicit
