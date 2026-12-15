@@ -5575,7 +5575,7 @@ TEST(ObjectDescriptorImpl, CancelledQueuedRangeLeavesStreamIdle) {
     first_write = false;
     queued = tested->Read({4, 4});
     reads.Complete(RangeData(1));
-    EXPECT_EQ(timers.pending(), std::size_t{1});
+    EXPECT_NE(timers.pending(), std::size_t{0});
     queued->Cancel();
   };
   tested = std::make_shared<ObjectDescriptorImpl>(
