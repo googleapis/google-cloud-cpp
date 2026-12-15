@@ -1021,6 +1021,67 @@ TEST(ReadRange, EnableFullObjectValidationNoOpAfterFinish) {
               VariantWith<Status>(StatusIs(PermanentError().code())));
 }
 
+TEST(ReadRange, OnReadAfterFinishReturnsFalse) {
+  ReadRange actual(10000, 40);
+  actual.OnFinish(PermanentError());
+
+  google::storage::v2::ObjectRangeData data;
+  auto constexpr kData = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 10000 read_length: 10 read_id: 7 }
+    range_end: false
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kData, &data));
+  // Callers rely on `false` here to refund bytes they charged for the chunk.
+  EXPECT_FALSE(actual.OnRead(std::move(data)));
+
+  // The late chunk is dropped, so `Read()` returns the original error.
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<Status>(StatusIs(PermanentError().code())));
+}
+
+TEST(ReadRange, EnableFullObjectValidationObjectSizeDetectsMismatch) {
+  ReadRange actual(
+      0, std::nullopt,
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+
+  auto hash_function =
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          std::make_unique<storage::internal::Crc32cHashFunction>());
+  auto hash_validator =
+      std::make_unique<storage::internal::Crc32cHashValidator>();
+  storage::internal::HashValues expected;
+  expected.crc32c = "AAAAAAAA";
+  hash_validator->ProcessHashValues(expected);
+  actual.EnableFullObjectValidation(std::move(hash_function),
+                                    std::move(hash_validator),
+                                    /*is_transcoded=*/true,
+                                    /*object_size=*/15);
+
+  // `OnRead()` has no object size, but the 15 bytes received match the size
+  // from `EnableFullObjectValidation()`, so the object was not decompressed
+  // and the checksum mismatch must be reported.
+  google::storage::v2::ObjectRangeData data;
+  auto constexpr kChunk = R"pb(
+    checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    read_range { read_offset: 0 read_length: 0 read_id: 1 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(kChunk, &data));
+  EXPECT_TRUE(actual.OnRead(std::move(data), /*is_transcoded=*/false,
+                            /*object_size=*/std::nullopt));
+
+  EXPECT_TRUE(actual.IsDone());
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("Pre-warmed data"))));
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
