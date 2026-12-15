@@ -27,27 +27,29 @@
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
-#include "absl/strings/match.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
-#include <atomic>
 #include <chrono>
-#include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 #ifndef _WIN32
+#include "google/cloud/internal/http_payload.h"
+#include "absl/strings/match.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <atomic>
+#include <cerrno>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <thread>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -631,6 +633,8 @@ TEST(CurlRestClientTest, RejectsInvalidContextRequestHostUserAgentAndAuth) {
 }
 
 #ifndef _WIN32
+using ::google::cloud::testing_util::IsOkAndHolds;
+
 class LoopbackHttpServer {
  public:
   LoopbackHttpServer() {
@@ -694,7 +698,10 @@ class LoopbackHttpServer {
   void Serve() {
     for (;;) {
       int const client_fd = accept(listen_fd_, nullptr, nullptr);
-      if (client_fd < 0) break;
+      if (client_fd < 0) {
+        if (errno == EINTR) continue;
+        break;
+      }
       if (stop_.load()) {
         close(client_fd);
         break;
@@ -704,7 +711,11 @@ class LoopbackHttpServer {
       char buf[4096];
       while (!absl::StrContains(req, "\r\n\r\n")) {
         ssize_t const n = read(client_fd, buf, sizeof(buf));
-        if (n <= 0) break;
+        if (n < 0) {
+          if (errno == EINTR) continue;
+          break;
+        }
+        if (n == 0) break;
         req.append(buf, static_cast<std::size_t>(n));
       }
       {
@@ -714,7 +725,17 @@ class LoopbackHttpServer {
       std::string_view constexpr kResponse =
           "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
           "ok";
-      (void)write(client_fd, kResponse.data(), kResponse.size());
+      std::size_t written = 0;
+      while (written < kResponse.size()) {
+        ssize_t const n = write(client_fd, kResponse.data() + written,
+                                kResponse.size() - written);
+        if (n < 0) {
+          if (errno == EINTR) continue;
+          break;
+        }
+        if (n == 0) break;
+        written += static_cast<std::size_t>(n);
+      }
       close(client_fd);
     }
   }
@@ -729,6 +750,11 @@ class LoopbackHttpServer {
 };
 
 TEST(CurlRestClientTest, WireLevelBlocksHeaderInjectionAndAllowsValidHeaders) {
+  ScopedEnvironment const http_proxy("http_proxy", std::nullopt);
+  ScopedEnvironment const http_proxy_upper("HTTP_PROXY", std::nullopt);
+  ScopedEnvironment const all_proxy("all_proxy", std::nullopt);
+  ScopedEnvironment const all_proxy_upper("ALL_PROXY", std::nullopt);
+
   LoopbackHttpServer server;
   ASSERT_TRUE(server.is_valid());
 
@@ -771,11 +797,15 @@ TEST(CurlRestClientTest, WireLevelBlocksHeaderInjectionAndAllowsValidHeaders) {
       client->Get(context, valid_request);
   ASSERT_THAT(response, IsOk());
   EXPECT_EQ((*response)->StatusCode(), HttpStatusCode::kOk);
+  EXPECT_THAT(ReadAll(std::move(**response).ExtractPayload()),
+              IsOkAndHolds("ok"));
   EXPECT_EQ(server.connection_count(), 1);
   EXPECT_THAT(server.last_request(),
               AllOf(HasSubstr("if-none-match: \"etag\"\r\n"),
                     HasSubstr("x-tab: a\tb\r\n"),
-                    HasSubstr("x-obs-text: obs-\xc3\xa9\r\n")));
+                    HasSubstr("x-obs-text: obs-\xc3\xa9\r\n"),
+                    Not(HasSubstr("transfer-encoding")),
+                    Not(HasSubstr("Transfer-Encoding"))));
 }
 #endif
 

@@ -28,13 +28,14 @@ namespace {
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::AllOf;
-using ::testing::Eq;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
 // TODO(#16171): MSVC is a lot pickier about the conversion operators.
 //   Skip for now.
 #ifndef _WIN32
+
+using ::testing::Eq;
 
 TEST(HttpHeaderName, ConstructorsAndConversions) {
   auto constexpr kHeaderName = "header-name";
