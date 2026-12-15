@@ -32,12 +32,14 @@
 #include "google/cloud/internal/curl_wrappers.h"
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/rest_encode_path.h"
 #include "google/cloud/internal/rest_options.h"
-#include "google/cloud/internal/url_encode.h"
 #include "absl/strings/match.h"
-#include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
 #include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -47,9 +49,50 @@ namespace internal {
 
 namespace rest = google::cloud::rest_internal;
 using ::google::cloud::internal::GetEnv;
-using ::google::cloud::internal::UrlEncode;
 
 namespace {
+
+template <typename... Pieces>
+StatusOr<std::string> EncodeStoragePath(Pieces const&... pieces) {
+  StatusOr<std::string> encoded = rest::EncodePath(pieces...);
+  if (!encoded.ok()) return encoded;
+  // `RestStub` uses relative paths without a leading '/' (recorded verbatim as
+  // OpenTelemetry `url.full`).
+  if (!encoded->empty() && encoded->front() == '/') encoded->erase(0, 1);
+  return encoded;
+}
+
+template <typename... Pieces>
+StatusOr<std::string> BucketPath(Options const& options,
+                                 std::string_view bucket,
+                                 Pieces const&... pieces) {
+  return EncodeStoragePath("storage", options.get<TargetApiVersionOption>(),
+                           "b", bucket, pieces...);
+}
+
+template <typename... Pieces>
+StatusOr<std::string> ObjectPath(Options const& options,
+                                 std::string_view bucket,
+                                 std::string_view object,
+                                 Pieces const&... pieces) {
+  return BucketPath(options, bucket, "o",
+                    rest::PathPiece::EncodeSlashes(object), pieces...);
+}
+
+StatusOr<std::string> UploadPath(Options const& options,
+                                 std::string_view bucket) {
+  return EncodeStoragePath("upload", "storage",
+                           options.get<TargetApiVersionOption>(), "b", bucket,
+                           "o");
+}
+
+template <typename... Pieces>
+StatusOr<std::string> ProjectPath(Options const& options,
+                                  std::string_view project_id,
+                                  Pieces const&... pieces) {
+  return EncodeStoragePath("storage", options.get<TargetApiVersionOption>(),
+                           "projects", project_id, pieces...);
+}
 
 bool IsHttpError(rest::HttpStatusCode code) {
   return code >= rest::kMinNotSuccess;
@@ -182,8 +225,10 @@ Options RestStub::options() const { return options_; }
 StatusOr<ListBucketsResponse> RestStub::ListBuckets(
     rest_internal::RestContext& context, Options const& options,
     ListBucketsRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b"));
+  StatusOr<std::string> path =
+      EncodeStoragePath("storage", options.get<TargetApiVersionOption>(), "b");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -201,8 +246,10 @@ StatusOr<ListBucketsResponse> RestStub::ListBuckets(
 StatusOr<BucketMetadata> RestStub::CreateBucket(
     rest_internal::RestContext& context, Options const& options,
     CreateBucketRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b"));
+  StatusOr<std::string> path =
+      EncodeStoragePath("storage", options.get<TargetApiVersionOption>(), "b");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -226,9 +273,9 @@ StatusOr<BucketMetadata> RestStub::CreateBucket(
 StatusOr<BucketMetadata> RestStub::GetBucketMetadata(
     rest_internal::RestContext& context, Options const& options,
     GetBucketMetadataRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat("storage/",
-                                          options.get<TargetApiVersionOption>(),
-                                          "/b/", request.bucket_name()));
+  StatusOr<std::string> path = BucketPath(options, request.bucket_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -239,9 +286,9 @@ StatusOr<BucketMetadata> RestStub::GetBucketMetadata(
 StatusOr<EmptyResponse> RestStub::DeleteBucket(
     rest_internal::RestContext& context, Options const& options,
     DeleteBucketRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat("storage/",
-                                          options.get<TargetApiVersionOption>(),
-                                          "/b/", request.bucket_name()));
+  StatusOr<std::string> path = BucketPath(options, request.bucket_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -252,9 +299,9 @@ StatusOr<EmptyResponse> RestStub::DeleteBucket(
 StatusOr<BucketMetadata> RestStub::UpdateBucket(
     rest_internal::RestContext& context, Options const& options,
     UpdateBucketRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat("storage/",
-                                          options.get<TargetApiVersionOption>(),
-                                          "/b/", request.metadata().name()));
+  StatusOr<std::string> path = BucketPath(options, request.metadata().name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -268,9 +315,9 @@ StatusOr<BucketMetadata> RestStub::UpdateBucket(
 StatusOr<BucketMetadata> RestStub::PatchBucket(
     rest_internal::RestContext& context, Options const& options,
     PatchBucketRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat("storage/",
-                                          options.get<TargetApiVersionOption>(),
-                                          "/b/", request.bucket()));
+  StatusOr<std::string> path = BucketPath(options, request.bucket());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -284,9 +331,10 @@ StatusOr<BucketMetadata> RestStub::PatchBucket(
 StatusOr<NativeIamPolicy> RestStub::GetNativeBucketIamPolicy(
     rest_internal::RestContext& context, Options const& options,
     GetBucketIamPolicyRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/iam"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "iam");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -297,9 +345,10 @@ StatusOr<NativeIamPolicy> RestStub::GetNativeBucketIamPolicy(
 StatusOr<NativeIamPolicy> RestStub::SetNativeBucketIamPolicy(
     rest_internal::RestContext& context, Options const& options,
     SetNativeBucketIamPolicyRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/iam"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "iam");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -313,9 +362,10 @@ StatusOr<NativeIamPolicy> RestStub::SetNativeBucketIamPolicy(
 StatusOr<TestBucketIamPermissionsResponse> RestStub::TestBucketIamPermissions(
     rest_internal::RestContext& context, Options const& options,
     TestBucketIamPermissionsRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/iam/testPermissions"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "iam", "testPermissions");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   for (auto const& p : request.permissions()) {
@@ -329,9 +379,10 @@ StatusOr<TestBucketIamPermissionsResponse> RestStub::TestBucketIamPermissions(
 StatusOr<BucketMetadata> RestStub::LockBucketRetentionPolicy(
     rest_internal::RestContext& context, Options const& options,
     LockBucketRetentionPolicyRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/lockRetentionPolicy"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "lockRetentionPolicy");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -350,9 +401,9 @@ std::string RestStub::MakeBoundary() {
 StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
     rest_internal::RestContext& context, Options const& options,
     InsertObjectMediaRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat("upload/storage/",
-                                          options.get<TargetApiVersionOption>(),
-                                          "/b/", request.bucket_name(), "/o"));
+  StatusOr<std::string> path = UploadPath(options, request.bucket_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
 
@@ -426,9 +477,9 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
 StatusOr<ObjectMetadata> RestStub::InsertObjectMediaSimple(
     rest_internal::RestContext& context, Options const& options,
     InsertObjectMediaRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat("upload/storage/",
-                                          options.get<TargetApiVersionOption>(),
-                                          "/b/", request.bucket_name(), "/o"));
+  StatusOr<std::string> path = UploadPath(options, request.bucket_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -475,11 +526,12 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMedia(
 StatusOr<ObjectMetadata> RestStub::CopyObject(
     rest_internal::RestContext& context, Options const& options,
     CopyObjectRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.source_bucket(), "/o/", UrlEncode(request.source_object()),
-      "/copyTo/b/", request.destination_bucket(), "/o/",
-      UrlEncode(request.destination_object())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.source_bucket(), request.source_object(),
+                 "copyTo", "b", request.destination_bucket(), "o",
+                 rest::PathPiece::EncodeSlashes(request.destination_object()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -499,9 +551,10 @@ StatusOr<ObjectMetadata> RestStub::CopyObject(
 StatusOr<ObjectMetadata> RestStub::GetObjectMetadata(
     rest_internal::RestContext& context, Options const& options,
     GetObjectMetadataRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -512,9 +565,10 @@ StatusOr<ObjectMetadata> RestStub::GetObjectMetadata(
 StatusOr<std::unique_ptr<ObjectReadSource>> RestStub::ReadObject(
     rest_internal::RestContext& context, Options const& options,
     ReadObjectRangeRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -552,9 +606,9 @@ StatusOr<std::unique_ptr<ObjectReadSource>> RestStub::ReadObject(
 StatusOr<ListObjectsResponse> RestStub::ListObjects(
     rest_internal::RestContext& context, Options const& options,
     ListObjectsRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat("storage/",
-                                          options.get<TargetApiVersionOption>(),
-                                          "/b/", request.bucket_name(), "/o"));
+  StatusOr<std::string> path = BucketPath(options, request.bucket_name(), "o");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -566,9 +620,10 @@ StatusOr<ListObjectsResponse> RestStub::ListObjects(
 StatusOr<EmptyResponse> RestStub::DeleteObject(
     rest_internal::RestContext& context, Options const& options,
     DeleteObjectRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -579,9 +634,10 @@ StatusOr<EmptyResponse> RestStub::DeleteObject(
 StatusOr<ObjectMetadata> RestStub::UpdateObject(
     rest_internal::RestContext& context, Options const& options,
     UpdateObjectRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -595,10 +651,11 @@ StatusOr<ObjectMetadata> RestStub::UpdateObject(
 StatusOr<ObjectMetadata> RestStub::MoveObject(
     rest_internal::RestContext& context, Options const& options,
     MoveObjectRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.source_object_name()),
-      "/moveTo/o/", UrlEncode(request.destination_object_name())));
+  StatusOr<std::string> path = ObjectPath(
+      options, request.bucket_name(), request.source_object_name(), "moveTo",
+      "o", rest::PathPiece::EncodeSlashes(request.destination_object_name()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -613,9 +670,10 @@ StatusOr<ObjectMetadata> RestStub::MoveObject(
 StatusOr<ObjectMetadata> RestStub::PatchObject(
     rest_internal::RestContext& context, Options const& options,
     PatchObjectRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -629,10 +687,10 @@ StatusOr<ObjectMetadata> RestStub::PatchObject(
 StatusOr<ObjectMetadata> RestStub::ComposeObject(
     rest_internal::RestContext& context, Options const& options,
     ComposeObjectRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/o/",
-                   UrlEncode(request.object_name()), "/compose"));
+  StatusOr<std::string> path = ObjectPath(options, request.bucket_name(),
+                                          request.object_name(), "compose");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -646,11 +704,12 @@ StatusOr<ObjectMetadata> RestStub::ComposeObject(
 StatusOr<RewriteObjectResponse> RestStub::RewriteObject(
     rest_internal::RestContext& context, Options const& options,
     RewriteObjectRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.source_bucket(), "/o/", UrlEncode(request.source_object()),
-      "/rewriteTo/b/", request.destination_bucket(), "/o/",
-      UrlEncode(request.destination_object())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.source_bucket(), request.source_object(),
+                 "rewriteTo", "b", request.destination_bucket(), "o",
+                 rest::PathPiece::EncodeSlashes(request.destination_object()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -673,12 +732,13 @@ StatusOr<RewriteObjectResponse> RestStub::RewriteObject(
 StatusOr<ObjectMetadata> RestStub::RestoreObject(
     rest_internal::RestContext& context, Options const& options,
     RestoreObjectRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name()),
-      "/restore?generation=", request.generation()));
+  StatusOr<std::string> path = ObjectPath(options, request.bucket_name(),
+                                          request.object_name(), "restore");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
+  builder.AddQueryParameter("generation", std::to_string(request.generation()));
   request.AddOptionsToHttpRequest(builder);
   builder.AddHeader("Content-Type", "application/json");
   std::string json_payload("{}");
@@ -691,9 +751,9 @@ StatusOr<ObjectMetadata> RestStub::RestoreObject(
 StatusOr<CreateResumableUploadResponse> RestStub::CreateResumableUpload(
     rest_internal::RestContext& context, Options const& options,
     ResumableUploadRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat("upload/storage/",
-                                          options.get<TargetApiVersionOption>(),
-                                          "/b/", request.bucket_name(), "/o"));
+  StatusOr<std::string> path = UploadPath(options, request.bucket_name());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
 
@@ -827,9 +887,10 @@ StatusOr<QueryResumableUploadResponse> RestStub::UploadChunk(
 StatusOr<ListBucketAclResponse> RestStub::ListBucketAcl(
     rest_internal::RestContext& context, Options const& options,
     ListBucketAclRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/acl"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "acl");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -840,9 +901,11 @@ StatusOr<ListBucketAclResponse> RestStub::ListBucketAcl(
 StatusOr<BucketAccessControl> RestStub::GetBucketAcl(
     rest_internal::RestContext& context, Options const& options,
     GetBucketAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/acl/", UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "acl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -853,9 +916,10 @@ StatusOr<BucketAccessControl> RestStub::GetBucketAcl(
 StatusOr<BucketAccessControl> RestStub::CreateBucketAcl(
     rest_internal::RestContext& context, Options const& options,
     CreateBucketAclRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/acl"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "acl");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -872,9 +936,11 @@ StatusOr<BucketAccessControl> RestStub::CreateBucketAcl(
 StatusOr<EmptyResponse> RestStub::DeleteBucketAcl(
     rest_internal::RestContext& context, Options const& options,
     DeleteBucketAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/acl/", UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "acl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -885,9 +951,11 @@ StatusOr<EmptyResponse> RestStub::DeleteBucketAcl(
 StatusOr<BucketAccessControl> RestStub::UpdateBucketAcl(
     rest_internal::RestContext& context, Options const& options,
     UpdateBucketAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/acl/", UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "acl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -904,9 +972,11 @@ StatusOr<BucketAccessControl> RestStub::UpdateBucketAcl(
 StatusOr<BucketAccessControl> RestStub::PatchBucketAcl(
     rest_internal::RestContext& context, Options const& options,
     PatchBucketAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/acl/", UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "acl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -920,9 +990,10 @@ StatusOr<BucketAccessControl> RestStub::PatchBucketAcl(
 StatusOr<ListObjectAclResponse> RestStub::ListObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     ListObjectAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name()), "/acl"));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name(), "acl");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -933,9 +1004,10 @@ StatusOr<ListObjectAclResponse> RestStub::ListObjectAcl(
 StatusOr<ObjectAccessControl> RestStub::CreateObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     CreateObjectAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name()), "/acl"));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name(), "acl");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -952,10 +1024,11 @@ StatusOr<ObjectAccessControl> RestStub::CreateObjectAcl(
 StatusOr<EmptyResponse> RestStub::DeleteObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     DeleteObjectAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name()), "/acl/",
-      UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name(), "acl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -966,10 +1039,11 @@ StatusOr<EmptyResponse> RestStub::DeleteObjectAcl(
 StatusOr<ObjectAccessControl> RestStub::GetObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     GetObjectAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name()), "/acl/",
-      UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name(), "acl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -980,10 +1054,11 @@ StatusOr<ObjectAccessControl> RestStub::GetObjectAcl(
 StatusOr<ObjectAccessControl> RestStub::UpdateObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     UpdateObjectAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name()), "/acl/",
-      UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name(), "acl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1000,10 +1075,11 @@ StatusOr<ObjectAccessControl> RestStub::UpdateObjectAcl(
 StatusOr<ObjectAccessControl> RestStub::PatchObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     PatchObjectAclRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/b/",
-      request.bucket_name(), "/o/", UrlEncode(request.object_name()), "/acl/",
-      UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      ObjectPath(options, request.bucket_name(), request.object_name(), "acl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1017,9 +1093,10 @@ StatusOr<ObjectAccessControl> RestStub::PatchObjectAcl(
 StatusOr<ListDefaultObjectAclResponse> RestStub::ListDefaultObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     ListDefaultObjectAclRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/defaultObjectAcl"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "defaultObjectAcl");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1030,9 +1107,10 @@ StatusOr<ListDefaultObjectAclResponse> RestStub::ListDefaultObjectAcl(
 StatusOr<ObjectAccessControl> RestStub::CreateDefaultObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     CreateDefaultObjectAclRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/defaultObjectAcl"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "defaultObjectAcl");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1049,10 +1127,11 @@ StatusOr<ObjectAccessControl> RestStub::CreateDefaultObjectAcl(
 StatusOr<EmptyResponse> RestStub::DeleteDefaultObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     DeleteDefaultObjectAclRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/defaultObjectAcl/",
-                   UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "defaultObjectAcl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1063,10 +1142,11 @@ StatusOr<EmptyResponse> RestStub::DeleteDefaultObjectAcl(
 StatusOr<ObjectAccessControl> RestStub::GetDefaultObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     GetDefaultObjectAclRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/defaultObjectAcl/",
-                   UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "defaultObjectAcl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1077,10 +1157,11 @@ StatusOr<ObjectAccessControl> RestStub::GetDefaultObjectAcl(
 StatusOr<ObjectAccessControl> RestStub::UpdateDefaultObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     UpdateDefaultObjectAclRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/defaultObjectAcl/",
-                   UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "defaultObjectAcl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1097,10 +1178,11 @@ StatusOr<ObjectAccessControl> RestStub::UpdateDefaultObjectAcl(
 StatusOr<ObjectAccessControl> RestStub::PatchDefaultObjectAcl(
     rest_internal::RestContext& context, Options const& options,
     PatchDefaultObjectAclRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/defaultObjectAcl/",
-                   UrlEncode(request.entity())));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "defaultObjectAcl",
+                 rest::PathPiece::EncodeSlashes(request.entity()));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1114,9 +1196,10 @@ StatusOr<ObjectAccessControl> RestStub::PatchDefaultObjectAcl(
 StatusOr<ServiceAccount> RestStub::GetServiceAccount(
     rest_internal::RestContext& context, Options const& options,
     GetProjectServiceAccountRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(),
-                   "/projects/", request.project_id(), "/serviceAccount"));
+  StatusOr<std::string> path =
+      ProjectPath(options, request.project_id(), "serviceAccount");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1127,9 +1210,10 @@ StatusOr<ServiceAccount> RestStub::GetServiceAccount(
 StatusOr<ListHmacKeysResponse> RestStub::ListHmacKeys(
     rest_internal::RestContext& context, Options const& options,
     ListHmacKeysRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(),
-                   "/projects/", request.project_id(), "/hmacKeys"));
+  StatusOr<std::string> path =
+      ProjectPath(options, request.project_id(), "hmacKeys");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1140,9 +1224,10 @@ StatusOr<ListHmacKeysResponse> RestStub::ListHmacKeys(
 StatusOr<CreateHmacKeyResponse> RestStub::CreateHmacKey(
     rest_internal::RestContext& context, Options const& options,
     CreateHmacKeyRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(),
-                   "/projects/", request.project_id(), "/hmacKeys"));
+  StatusOr<std::string> path =
+      ProjectPath(options, request.project_id(), "hmacKeys");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1156,9 +1241,10 @@ StatusOr<CreateHmacKeyResponse> RestStub::CreateHmacKey(
 StatusOr<EmptyResponse> RestStub::DeleteHmacKey(
     rest_internal::RestContext& context, Options const& options,
     DeleteHmacKeyRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/projects/",
-      request.project_id(), "/hmacKeys/", request.access_id()));
+  StatusOr<std::string> path = ProjectPath(options, request.project_id(),
+                                           "hmacKeys", request.access_id());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1169,9 +1255,10 @@ StatusOr<EmptyResponse> RestStub::DeleteHmacKey(
 StatusOr<HmacKeyMetadata> RestStub::GetHmacKey(
     rest_internal::RestContext& context, Options const& options,
     GetHmacKeyRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/projects/",
-      request.project_id(), "/hmacKeys/", request.access_id()));
+  StatusOr<std::string> path = ProjectPath(options, request.project_id(),
+                                           "hmacKeys", request.access_id());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1182,9 +1269,10 @@ StatusOr<HmacKeyMetadata> RestStub::GetHmacKey(
 StatusOr<HmacKeyMetadata> RestStub::UpdateHmacKey(
     rest_internal::RestContext& context, Options const& options,
     UpdateHmacKeyRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "storage/", options.get<TargetApiVersionOption>(), "/projects/",
-      request.project_id(), "/hmacKeys/", request.access_id()));
+  StatusOr<std::string> path = ProjectPath(options, request.project_id(),
+                                           "hmacKeys", request.access_id());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1205,8 +1293,11 @@ StatusOr<HmacKeyMetadata> RestStub::UpdateHmacKey(
 StatusOr<SignBlobResponse> RestStub::SignBlob(
     rest_internal::RestContext& context, Options const& options,
     SignBlobRequest const& request) {
-  RestRequestBuilder builder(absl::StrCat(
-      "projects/-/serviceAccounts/", request.service_account(), ":signBlob"));
+  StatusOr<std::string> path = EncodeStoragePath(
+      "projects", "-", "serviceAccounts", request.service_account(),
+      rest::PathPiece::Verb("signBlob"));
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   nlohmann::json json_payload;
@@ -1224,9 +1315,10 @@ StatusOr<SignBlobResponse> RestStub::SignBlob(
 StatusOr<ListNotificationsResponse> RestStub::ListNotifications(
     rest_internal::RestContext& context, Options const& options,
     ListNotificationsRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/notificationConfigs"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "notificationConfigs");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1237,9 +1329,10 @@ StatusOr<ListNotificationsResponse> RestStub::ListNotifications(
 StatusOr<NotificationMetadata> RestStub::CreateNotification(
     rest_internal::RestContext& context, Options const& options,
     CreateNotificationRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/notificationConfigs"));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "notificationConfigs");
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1253,10 +1346,11 @@ StatusOr<NotificationMetadata> RestStub::CreateNotification(
 StatusOr<NotificationMetadata> RestStub::GetNotification(
     rest_internal::RestContext& context, Options const& options,
     GetNotificationRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/notificationConfigs/",
-                   request.notification_id()));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "notificationConfigs",
+                 request.notification_id());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1267,10 +1361,11 @@ StatusOr<NotificationMetadata> RestStub::GetNotification(
 StatusOr<EmptyResponse> RestStub::DeleteNotification(
     rest_internal::RestContext& context, Options const& options,
     DeleteNotificationRequest const& request) {
-  RestRequestBuilder builder(
-      absl::StrCat("storage/", options.get<TargetApiVersionOption>(), "/b/",
-                   request.bucket_name(), "/notificationConfigs/",
-                   request.notification_id()));
+  StatusOr<std::string> path =
+      BucketPath(options, request.bucket_name(), "notificationConfigs",
+                 request.notification_id());
+  if (!path.ok()) return std::move(path).status();
+  RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
   request.AddOptionsToHttpRequest(builder);
@@ -1289,4 +1384,3 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace google
 
 #include "google/cloud/internal/diagnostics_pop.inc"
-#include <string_view>
