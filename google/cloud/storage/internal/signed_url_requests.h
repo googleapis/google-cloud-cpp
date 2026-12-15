@@ -41,7 +41,8 @@ namespace internal {
  * Validates @p bucket_name for signed URL and V4 POST policy requests.
  *
  * Accepts names consisting of `[A-Za-z0-9._-]` other than `.` and `..`, and
- * accepts an empty name only when @p allow_empty is true.
+ * accepts an empty name only when @p allow_empty is true. This helper checks
+ * the character set only; full bucket naming rules are enforced by the service.
  */
 Status ValidateSigningBucketName(std::string_view bucket_name,
                                  bool allow_empty);

@@ -183,7 +183,7 @@ TEST(PolicyDocumentV4Request, UrlWithVirtualHostName) {
 struct PolicyV4BucketCase {
   std::string label;
   std::string bucket;
-  bool expect_ok;
+  StatusCode expected;
 };
 
 void PrintTo(PolicyV4BucketCase const& test_case, std::ostream* os) {
@@ -211,37 +211,31 @@ TEST_P(PolicyDocumentV4ValidateTest, ValidatesBucketName) {
   PolicyDocumentV4Request bucket_bound(doc);
   bucket_bound.SetOption(BucketBoundHostname("mydomain.tld"));
 
-  if (test_case.expect_ok) {
-    EXPECT_STATUS_OK(path_style.Validate());
-    EXPECT_STATUS_OK(virtual_host.Validate());
-    EXPECT_STATUS_OK(bucket_bound.Validate());
-  } else {
-    EXPECT_THAT(path_style.Validate(), StatusIs(StatusCode::kInvalidArgument));
-    EXPECT_THAT(virtual_host.Validate(),
-                StatusIs(StatusCode::kInvalidArgument));
-    EXPECT_THAT(bucket_bound.Validate(),
-                StatusIs(StatusCode::kInvalidArgument));
-  }
+  EXPECT_THAT(path_style.Validate(), StatusIs(test_case.expected));
+  EXPECT_THAT(virtual_host.Validate(), StatusIs(test_case.expected));
+  EXPECT_THAT(bucket_bound.Validate(), StatusIs(test_case.expected));
 }
 
 INSTANTIATE_TEST_SUITE_P(
     PolicyV4Buckets, PolicyDocumentV4ValidateTest,
     ::testing::Values(
-        PolicyV4BucketCase{"Simple", "test-bucket", true},
-        PolicyV4BucketCase{"DotsAndUnderscores", "my.bucket_123", true},
-        PolicyV4BucketCase{"Empty", "", false},
-        PolicyV4BucketCase{"SingleDot", ".", false},
-        PolicyV4BucketCase{"DoubleDot", "..", false},
-        PolicyV4BucketCase{"Slash", "b/c", false},
-        PolicyV4BucketCase{"QuestionMark", "b?c", false},
-        PolicyV4BucketCase{"HashSign", "b#c", false},
-        PolicyV4BucketCase{"AtSign", "b@c", false},
-        PolicyV4BucketCase{"Colon", "b:c", false},
-        PolicyV4BucketCase{"Backslash", "b\\c", false},
-        PolicyV4BucketCase{"Space", "b c", false},
-        PolicyV4BucketCase{"CrLf", "b\r\n", false},
-        PolicyV4BucketCase{"NonAscii", "b\x80", false},
-        PolicyV4BucketCase{"EmbeddedNul", std::string("b\0c", 3), false}),
+        PolicyV4BucketCase{"Simple", "test-bucket", StatusCode::kOk},
+        PolicyV4BucketCase{"DotsAndUnderscores", "my.bucket_123",
+                           StatusCode::kOk},
+        PolicyV4BucketCase{"Empty", "", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"SingleDot", ".", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"DoubleDot", "..", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"Slash", "b/c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"QuestionMark", "b?c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"HashSign", "b#c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"AtSign", "b@c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"Colon", "b:c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"Backslash", "b\\c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"Space", "b c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"CrLf", "b\r\n", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"NonAscii", "b\x80", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"EmbeddedNul", std::string("b\0c", 3),
+                           StatusCode::kInvalidArgument}),
     PolicyV4BucketCaseLabel);
 
 }  // namespace
