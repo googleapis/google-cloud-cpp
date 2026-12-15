@@ -352,8 +352,7 @@ void ObjectDescriptorImpl::TrackPendingOpen(
 ObjectDescriptorImpl::StreamIterator ObjectDescriptorImpl::SelectStreamForRead(
     std::unique_lock<std::mutex> const&) {
   // Prefer an already-open idle stream (zero open RTT and zero contention).
-  StreamIterator it =
-      stream_manager_->GetLeastBusyStream(IsIdleEstablishedStream);
+  auto it = stream_manager_->GetLeastBusyStream(IsIdleEstablishedStream);
   if (it != stream_manager_->End()) return it;
   // Next prefer an unclaimed opening placeholder or the least-busy established
   // non-resuming stream. Once a placeholder claims its triggering range,
@@ -374,7 +373,7 @@ ObjectDescriptorImpl::SelectStreamForFailover(
     std::unique_lock<std::mutex> const&) {
   // Prefer an established non-resuming stream so ranges from a failed open do
   // not hop onto another opening placeholder and pay a second open budget.
-  StreamIterator it =
+  auto it =
       stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
         ReadStream const* rs = s.stream.get();
         return rs != nullptr && !rs->opening && !rs->resuming;
@@ -449,7 +448,7 @@ void ObjectDescriptorImpl::OnSubsequentStreamFailure(
     return;
   }
 
-  StreamIterator target = SelectStreamForFailover(lk);
+  auto target = SelectStreamForFailover(lk);
   std::shared_ptr<ReadStream> target_stream = target->stream;
   for (auto& [id, range] : pending) {
     target->active_ranges.emplace(id, std::move(range));
@@ -466,7 +465,7 @@ void ObjectDescriptorImpl::OnSubsequentStream(
     std::shared_ptr<ReadStream> const& placeholder,
     StatusOr<OpenStreamResult> stream_result) {
   std::unique_lock<std::mutex> lk(mu_);
-  StreamIterator it = stream_manager_->Find(placeholder);
+  auto it = stream_manager_->Find(placeholder);
   if (cancelled_ || it == stream_manager_->End()) {
     lk.unlock();
     CloseUnusedStream(stream_result);
@@ -551,7 +550,7 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
                                              CacheStatusToString(cache_status));
   }
 
-  StreamIterator it = SelectStreamForRead(lk);
+  auto it = SelectStreamForRead(lk);
   std::shared_ptr<ReadStream> read_stream = it->stream;
   std::int64_t const id = ++read_id_generator_;
   it->active_ranges.emplace(id, range);
