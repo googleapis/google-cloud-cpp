@@ -40,12 +40,11 @@ namespace internal {
 /**
  * Validates @p bucket_name for signed URL and V4 POST policy requests.
  *
- * Accepts names consisting of `[A-Za-z0-9._-]` other than `.` and `..`, and
- * accepts an empty name only when @p allow_empty is true. This helper checks
- * the character set only; full bucket naming rules are enforced by the service.
+ * Accepts non-empty names consisting of `[A-Za-z0-9._-]` other than `.` and
+ * `..`. This helper checks the character set only; full bucket naming rules are
+ * enforced by the service.
  */
-Status ValidateSigningBucketName(std::string_view bucket_name,
-                                 bool allow_empty);
+Status ValidateSigningBucketName(std::string_view bucket_name);
 
 /// The common data for SignUrlRequests.
 class SignUrlRequestCommon {
@@ -106,9 +105,9 @@ class SignUrlRequestCommon {
    */
   std::vector<std::string> ObjectNameParts() const;
 
-  /// Validates bucket and object names; empty bucket names require
-  /// @p allow_empty_bucket.
-  Status Validate(bool allow_empty_bucket) const;
+  /// Validates object name, and validates bucket name when @p validate_bucket
+  /// is true.
+  Status Validate(bool validate_bucket) const;
 
  private:
   std::string verb_;

@@ -37,10 +37,8 @@ namespace internal {
 
 using ::google::cloud::rest_internal::CurlHandle;
 
-Status ValidateSigningBucketName(std::string_view bucket_name,
-                                 bool allow_empty) {
+Status ValidateSigningBucketName(std::string_view bucket_name) {
   if (bucket_name.empty()) {
-    if (allow_empty) return Status{};
     return google::cloud::internal::InvalidArgumentError(
         "bucket name cannot be empty", GCP_ERROR_INFO());
   }
@@ -78,10 +76,11 @@ std::vector<std::string> SignUrlRequestCommon::ObjectNameParts() const {
   return absl::StrSplit(object_name(), '/');
 }
 
-Status SignUrlRequestCommon::Validate(bool allow_empty_bucket) const {
-  Status bucket_status =
-      ValidateSigningBucketName(bucket_name_, allow_empty_bucket);
-  if (!bucket_status.ok()) return bucket_status;
+Status SignUrlRequestCommon::Validate(bool validate_bucket) const {
+  if (validate_bucket) {
+    Status bucket_status = ValidateSigningBucketName(bucket_name_);
+    if (!bucket_status.ok()) return bucket_status;
+  }
   if (object_name_ == "." || object_name_ == "..") {
     return google::cloud::internal::InvalidArgumentError(
         "object name cannot be '.' or '..'", GCP_ERROR_INFO());
@@ -138,7 +137,7 @@ std::string V2SignUrlRequest::StringToSign() const {
 }
 
 Status V2SignUrlRequest::Validate() const {
-  return common_request_.Validate(/*allow_empty_bucket=*/false);
+  return common_request_.Validate(/*validate_bucket=*/true);
 }
 
 std::ostream& operator<<(std::ostream& os, V2SignUrlRequest const& r) {
@@ -254,11 +253,11 @@ Status V4SignUrlRequest::Validate() {
         "simultaneously",
         GCP_ERROR_INFO());
   }
-  // BucketBoundHostname omits the bucket from both host and path, so an empty
-  // bucket name is allowed only when a non-empty hostname is configured.
-  bool const allow_empty_bucket =
-      domain_named_bucket_.has_value() && !domain_named_bucket_->empty();
-  Status common_status = common_request_.Validate(allow_empty_bucket);
+  // BucketBoundHostname omits the bucket from both host and path, so bucket
+  // validation is skipped when a non-empty hostname is configured.
+  bool const validate_bucket =
+      !domain_named_bucket_.has_value() || domain_named_bucket_->empty();
+  Status common_status = common_request_.Validate(validate_bucket);
   if (!common_status.ok()) return common_status;
   auto const& headers = common_request_.extension_headers();
   auto host_it = headers.find("host");

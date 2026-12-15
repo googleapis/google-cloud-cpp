@@ -656,9 +656,9 @@ TEST(V4SignedUrlRequests, CustomEndpoint) {
   EXPECT_THAT(request.Hostname(), StartsWith(custom_endpoint_authority));
 }
 
-/// @test Verify `V4SignUrlRequest::Validate` allows an empty bucket only when
-/// a non-empty `BucketBoundHostname` is set, and rejects invalid bucket names
-/// and `.`/`..` object names.
+/// @test Verify `V4SignUrlRequest::Validate` skips bucket validation when a
+/// non-empty `BucketBoundHostname` is set, and rejects invalid bucket names
+/// otherwise as well as `.`/`..` object names in all modes.
 TEST(V4SignedUrlRequests, ValidateBucketAndObjectNames) {
   V4SignUrlRequest empty_default("GET", "", "test-object");
   EXPECT_THAT(empty_default.Validate(), StatusIs(StatusCode::kInvalidArgument));
@@ -667,7 +667,7 @@ TEST(V4SignedUrlRequests, ValidateBucketAndObjectNames) {
   empty_with_bound.set_multiple_options(BucketBoundHostname("mydomain.tld"));
   EXPECT_STATUS_OK(empty_with_bound.Validate());
 
-  // Resetting `BucketBoundHostname` restores the non-empty bucket requirement.
+  // Resetting `BucketBoundHostname` restores bucket validation.
   empty_with_bound.set_multiple_options(BucketBoundHostname{});
   EXPECT_THAT(empty_with_bound.Validate(),
               StatusIs(StatusCode::kInvalidArgument));
@@ -677,9 +677,20 @@ TEST(V4SignedUrlRequests, ValidateBucketAndObjectNames) {
   EXPECT_THAT(empty_with_empty_bound.Validate(),
               StatusIs(StatusCode::kInvalidArgument));
 
-  V4SignUrlRequest invalid_with_bound("GET", "b/c", "test-object");
-  invalid_with_bound.set_multiple_options(BucketBoundHostname("mydomain.tld"));
-  EXPECT_THAT(invalid_with_bound.Validate(),
+  V4SignUrlRequest invalid_with_empty_bound("GET", "b/c", "test-object");
+  invalid_with_empty_bound.set_multiple_options(BucketBoundHostname(""));
+  EXPECT_THAT(invalid_with_empty_bound.Validate(),
+              StatusIs(StatusCode::kInvalidArgument));
+
+  V4SignUrlRequest ignored_bucket_with_bound("GET", "b/c", "test-object");
+  ignored_bucket_with_bound.set_multiple_options(
+      BucketBoundHostname("mydomain.tld"));
+  EXPECT_STATUS_OK(ignored_bucket_with_bound.Validate());
+
+  V4SignUrlRequest dot_object_with_bound("GET", "", "..");
+  dot_object_with_bound.set_multiple_options(
+      BucketBoundHostname("mydomain.tld"));
+  EXPECT_THAT(dot_object_with_bound.Validate(),
               StatusIs(StatusCode::kInvalidArgument));
 
   V4SignUrlRequest single_dot_object("GET", "test-bucket", ".");
@@ -700,7 +711,6 @@ TEST(V4SignedUrlRequests, ValidateBucketAndObjectNames) {
 struct BucketValidationCase {
   std::string label;
   std::string bucket;
-  bool allow_empty;
   StatusCode expected;
 };
 
@@ -716,53 +726,37 @@ std::string BucketValidationCaseLabel(
 class ValidateSigningBucketNameTest
     : public ::testing::TestWithParam<BucketValidationCase> {};
 
-/// @test Verify `ValidateSigningBucketName` accepts `[A-Za-z0-9._-]` bucket
-/// names (and empty names only when `allow_empty` is true) and rejects dot
-/// segments and disallowed characters.
+/// @test Verify `ValidateSigningBucketName` accepts non-empty `[A-Za-z0-9._-]`
+/// bucket names and rejects empty names, dot segments, and disallowed
+/// characters.
 TEST_P(ValidateSigningBucketNameTest, ValidatesBucketName) {
   BucketValidationCase const& test_case = GetParam();
-  EXPECT_THAT(
-      ValidateSigningBucketName(test_case.bucket, test_case.allow_empty),
-      StatusIs(test_case.expected));
+  EXPECT_THAT(ValidateSigningBucketName(test_case.bucket),
+              StatusIs(test_case.expected));
 }
 
 INSTANTIATE_TEST_SUITE_P(
     SigningBucketNames, ValidateSigningBucketNameTest,
     ::testing::Values(
-        BucketValidationCase{"SimpleLowercase", "test-bucket", false,
+        BucketValidationCase{"SimpleLowercase", "test-bucket", StatusCode::kOk},
+        BucketValidationCase{"DotsUnderscoresUppercase", "My.Bucket_123",
                              StatusCode::kOk},
-        BucketValidationCase{"DotsUnderscoresUppercase", "My.Bucket_123", false,
-                             StatusCode::kOk},
-        BucketValidationCase{"EmptyAllowed", "", true, StatusCode::kOk},
-        BucketValidationCase{"EmptyDisallowed", "", false,
+        BucketValidationCase{"LeadingDot", ".bucket", StatusCode::kOk},
+        BucketValidationCase{"LeadingDoubleDot", "..foo", StatusCode::kOk},
+        BucketValidationCase{"Empty", "", StatusCode::kInvalidArgument},
+        BucketValidationCase{"SingleDot", ".", StatusCode::kInvalidArgument},
+        BucketValidationCase{"DoubleDot", "..", StatusCode::kInvalidArgument},
+        BucketValidationCase{"Slash", "b/c", StatusCode::kInvalidArgument},
+        BucketValidationCase{"QuestionMark", "b?c",
                              StatusCode::kInvalidArgument},
-        BucketValidationCase{"SingleDot", ".", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"DoubleDot", "..", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"SingleDotWithAllowEmpty", ".", true,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"DoubleDotWithAllowEmpty", "..", true,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"Slash", "b/c", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"QuestionMark", "b?c", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"HashSign", "b#c", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"AtSign", "b@c", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"Colon", "b:c", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"Backslash", "b\\c", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"Space", "b c", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"CrLf", "b\r\n", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"NonAscii", "b\x80", false,
-                             StatusCode::kInvalidArgument},
-        BucketValidationCase{"EmbeddedNul", std::string("b\0c", 3), false,
+        BucketValidationCase{"HashSign", "b#c", StatusCode::kInvalidArgument},
+        BucketValidationCase{"AtSign", "b@c", StatusCode::kInvalidArgument},
+        BucketValidationCase{"Colon", "b:c", StatusCode::kInvalidArgument},
+        BucketValidationCase{"Backslash", "b\\c", StatusCode::kInvalidArgument},
+        BucketValidationCase{"Space", "b c", StatusCode::kInvalidArgument},
+        BucketValidationCase{"CrLf", "b\r\n", StatusCode::kInvalidArgument},
+        BucketValidationCase{"NonAscii", "b\x80", StatusCode::kInvalidArgument},
+        BucketValidationCase{"EmbeddedNul", std::string("b\0c", 3),
                              StatusCode::kInvalidArgument}),
     BucketValidationCaseLabel);
 

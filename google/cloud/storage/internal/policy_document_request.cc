@@ -293,7 +293,7 @@ std::string PolicyDocumentV4Request::Url() const {
 Status PolicyDocumentV4Request::Validate() const {
   // V4 POST policies always include `{"bucket": document_.bucket}` in the
   // signed conditions, even when `BucketBoundHostname` is set.
-  return ValidateSigningBucketName(document_.bucket, /*allow_empty=*/false);
+  return ValidateSigningBucketName(document_.bucket);
 }
 
 std::string PolicyDocumentV4Request::Credentials() const {

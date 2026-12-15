@@ -453,8 +453,8 @@ TEST_P(CreateSignedUrlInvalidBucketTest,
   EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument));
 }
 
-/// @test Verify `CreateV4SignedUrl` rejects invalid bucket names in path-style,
-/// virtual-hosted, and bucket-bound modes before calling `SignBlob`.
+/// @test Verify `CreateV4SignedUrl` rejects invalid bucket names in path-style
+/// and virtual-hosted modes before calling `SignBlob`.
 TEST_P(CreateSignedUrlInvalidBucketTest,
        CreateV4SignedUrlRejectsInvalidBucket) {
   EXPECT_CALL(*mock_, SignBlob).Times(0);
@@ -470,14 +470,6 @@ TEST_P(CreateSignedUrlInvalidBucketTest,
       "GET", bucket, "test-object", VirtualHostname(true),
       SigningAccount("test-only-invalid@example.com"));
   EXPECT_THAT(virtual_host, StatusIs(StatusCode::kInvalidArgument));
-
-  // Empty bucket names are valid with a non-empty BucketBoundHostname.
-  if (!bucket.empty()) {
-    StatusOr<std::string> bucket_bound = client.CreateV4SignedUrl(
-        "GET", bucket, "test-object", BucketBoundHostname("mydomain.tld"),
-        SigningAccount("test-only-invalid@example.com"));
-    EXPECT_THAT(bucket_bound, StatusIs(StatusCode::kInvalidArgument));
-  }
 }
 
 INSTANTIATE_TEST_SUITE_P(InvalidBuckets, CreateSignedUrlInvalidBucketTest,
@@ -489,7 +481,8 @@ class CreateSignedUrlDotObjectTest
       public ::testing::WithParamInterface<SignedUrlNameCase> {};
 
 /// @test Verify `CreateV2SignedUrl` and `CreateV4SignedUrl` reject `.` and `..`
-/// object names before calling `SignBlob`.
+/// object names before calling `SignBlob`, including with
+/// `BucketBoundHostname`.
 TEST_P(CreateSignedUrlDotObjectTest, CreateSignedUrlsRejectDotObjectNames) {
   EXPECT_CALL(*mock_, SignBlob).Times(0);
   Client client = ClientForMock();
@@ -504,6 +497,11 @@ TEST_P(CreateSignedUrlDotObjectTest, CreateSignedUrlsRejectDotObjectNames) {
       client.CreateV4SignedUrl("GET", "test-bucket", object,
                                SigningAccount("test-only-invalid@example.com"));
   EXPECT_THAT(v4, StatusIs(StatusCode::kInvalidArgument));
+
+  StatusOr<std::string> v4_bucket_bound = client.CreateV4SignedUrl(
+      "GET", "", object, BucketBoundHostname("mydomain.tld"),
+      SigningAccount("test-only-invalid@example.com"));
+  EXPECT_THAT(v4_bucket_bound, StatusIs(StatusCode::kInvalidArgument));
 }
 
 INSTANTIATE_TEST_SUITE_P(DotObjectNames, CreateSignedUrlDotObjectTest,
@@ -512,16 +510,21 @@ INSTANTIATE_TEST_SUITE_P(DotObjectNames, CreateSignedUrlDotObjectTest,
                                                              ".."}),
                          SignedUrlNameCaseLabel);
 
-/// @test Verify `CreateV4SignedUrl` allows an empty bucket name when a
-/// non-empty `BucketBoundHostname` is set and rejects an empty bucket name
-/// when `BucketBoundHostname` is empty.
-TEST_F(CreateSignedUrlTest, V4SignEmptyBucketWithBucketBoundHostname) {
+/// @test Verify `CreateV4SignedUrl` skips bucket validation when a non-empty
+/// `BucketBoundHostname` is set, and enforces it when `BucketBoundHostname` is
+/// empty.
+TEST_F(CreateSignedUrlTest, V4SignWithBucketBoundHostnameIgnoresBucketName) {
   Client client(Options{}.set<UnifiedCredentialsOption>(
       MakeServiceAccountCredentials(kJsonKeyfileContentsForV4)));
 
-  StatusOr<std::string> with_host = client.CreateV4SignedUrl(
+  StatusOr<std::string> empty_bucket = client.CreateV4SignedUrl(
       "GET", "", "test-object", BucketBoundHostname("mydomain.tld"));
-  EXPECT_THAT(with_host,
+  EXPECT_THAT(empty_bucket,
+              IsOkAndHolds(StartsWith("https://mydomain.tld/test-object?")));
+
+  StatusOr<std::string> ignored_bucket = client.CreateV4SignedUrl(
+      "GET", "b/c", "test-object", BucketBoundHostname("mydomain.tld"));
+  EXPECT_THAT(ignored_bucket,
               IsOkAndHolds(StartsWith("https://mydomain.tld/test-object?")));
 
   StatusOr<std::string> with_empty_host = client.CreateV4SignedUrl(
