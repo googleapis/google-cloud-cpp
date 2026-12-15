@@ -436,6 +436,8 @@ INSTANTIATE_TEST_SUITE_P(
                             "iamcredentials.googleapis.com"},
         IamEndpointTestCase{"https://private.googleapis.com./v1",
                             "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com.:443/v1",
+                            "iamcredentials.googleapis.com"},
         IamEndpointTestCase{"https://googleapis.com/v1",
                             "iamcredentials.googleapis.com"},
         IamEndpointTestCase{"GOOGLEAPIS.COM", "iamcredentials.googleapis.com"},
@@ -447,7 +449,8 @@ INSTANTIATE_TEST_SUITE_P(
                             "iamcredentials.googleapis.com"},
         IamEndpointTestCase{"private.googleapis.com:443",
                             "iamcredentials.googleapis.com"},
-        // Only a whole domain suffix of the host counts.
+        // Only a whole domain suffix of `googleapis.com` counts; other Google
+        // domains such as `accounts.google.com` are left unchanged.
         IamEndpointTestCase{
             "https://iamcredentials.googleapis.com.example.com/v1",
             "iamcredentials.googleapis.com.example.com"},
@@ -455,9 +458,16 @@ INSTANTIATE_TEST_SUITE_P(
                             "notgoogleapis.com"},
         IamEndpointTestCase{"https://googleapis.com.example.com/v1",
                             "googleapis.com.example.com"},
-        // The `googleapis.com` rule does not apply to a gRPC URI, a value with
-        // a non-numeric port, a schemeless value with a path, query, or
-        // fragment, or a URL with user info.
+        IamEndpointTestCase{"https://accounts.google.com/o/oauth2/token",
+                            "accounts.google.com"},
+        IamEndpointTestCase{"https://sub.accounts.google.com/v1",
+                            "sub.accounts.google.com"},
+        IamEndpointTestCase{"accounts.google.com:443",
+                            "accounts.google.com:443"},
+        // The `googleapis.com` rule does not apply to a gRPC URI, an empty or
+        // non-numeric port, an invalid DNS hostname, a schemeless value with a
+        // path, query, or fragment, or an authority with user info, `%`, `\`,
+        // whitespace, or control characters.
         IamEndpointTestCase{"dns:///private.googleapis.com",
                             "dns:///private.googleapis.com"},
         IamEndpointTestCase{"dns:///private.googleapis.com:443",
@@ -466,6 +476,25 @@ INSTANTIATE_TEST_SUITE_P(
                             "dns:private.googleapis.com:443"},
         IamEndpointTestCase{"private.googleapis.com:notaport",
                             "private.googleapis.com:notaport"},
+        IamEndpointTestCase{"private.googleapis.com:",
+                            "private.googleapis.com:"},
+        IamEndpointTestCase{"https://private.googleapis.com:/v1",
+                            "private.googleapis.com:"},
+        IamEndpointTestCase{"https://private.googleapis.com../v1",
+                            "private.googleapis.com.."},
+        IamEndpointTestCase{"https://.googleapis.com/v1", ".googleapis.com"},
+        IamEndpointTestCase{"https://-bad.googleapis.com/v1",
+                            "-bad.googleapis.com"},
+        IamEndpointTestCase{"https://foo..googleapis.com/v1",
+                            "foo..googleapis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com\\evil/v1",
+                            "private.googleapis.com\\evil"},
+        IamEndpointTestCase{"https://private.google%61pis.com/v1",
+                            "private.google%61pis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com /v1",
+                            "private.googleapis.com "},
+        IamEndpointTestCase{" private.googleapis.com",
+                            " private.googleapis.com"},
         IamEndpointTestCase{"private.googleapis.com/v1",
                             "private.googleapis.com/v1"},
         IamEndpointTestCase{"private.googleapis.com:443/v1",

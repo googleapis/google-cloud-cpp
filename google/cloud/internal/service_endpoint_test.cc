@@ -19,6 +19,7 @@
 #include <gmock/gmock.h>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace google {
@@ -43,6 +44,86 @@ TEST(GoogleDefaultUniverseDomain, MatchesDefaultCaseInsensitively) {
   EXPECT_TRUE(IsGoogleDefaultUniverseDomain("GoogleApis.Com"));
   EXPECT_FALSE(IsGoogleDefaultUniverseDomain("my-tpc-universe.com"));
   EXPECT_FALSE(IsGoogleDefaultUniverseDomain(""));
+}
+
+TEST(IsGoogleapisHost, MatchesGoogleapisAndSubdomainsOnly) {
+  EXPECT_TRUE(IsGoogleapisHost("googleapis.com"));
+  EXPECT_TRUE(IsGoogleapisHost("GOOGLEAPIS.COM"));
+  EXPECT_TRUE(IsGoogleapisHost("storage.googleapis.com"));
+  EXPECT_TRUE(IsGoogleapisHost("PRIVATE.GOOGLEAPIS.COM"));
+  EXPECT_TRUE(IsGoogleapisHost("iamcredentials-test.p.googleapis.com"));
+
+  EXPECT_FALSE(IsGoogleapisHost(""));
+  EXPECT_FALSE(IsGoogleapisHost(".googleapis.com"));
+  EXPECT_FALSE(IsGoogleapisHost("notgoogleapis.com"));
+  EXPECT_FALSE(IsGoogleapisHost("googleapis.com.example.com"));
+  EXPECT_FALSE(IsGoogleapisHost("storage.googleapis.com."));
+  EXPECT_FALSE(IsGoogleapisHost("accounts.google.com"));
+  EXPECT_FALSE(IsGoogleapisHost("sub.accounts.google.com"));
+}
+
+TEST(ExtractValidatedAuthorityHost, ValidAuthorities) {
+  EXPECT_THAT(ExtractValidatedAuthorityHost("googleapis.com"),
+              Optional(Eq("googleapis.com")));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("PRIVATE.GOOGLEAPIS.COM:443"),
+              Optional(Eq("PRIVATE.GOOGLEAPIS.COM")));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com."),
+              Optional(Eq("private.googleapis.com")));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com.:443"),
+              Optional(Eq("private.googleapis.com")));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("127.0.0.1:8080"),
+              Optional(Eq("127.0.0.1")));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[::1]"), Optional(Eq("[::1]")));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[::1]:8443"),
+              Optional(Eq("[::1]")));
+}
+
+TEST(ExtractValidatedAuthorityHost, RejectsInvalidAuthorities) {
+  EXPECT_THAT(ExtractValidatedAuthorityHost(""), Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost(" private.googleapis.com"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com "),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com\t"),
+              Eq(std::nullopt));
+  EXPECT_THAT(
+      ExtractValidatedAuthorityHost(std::string_view("a.googleapis.com\x7f")),
+      Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("user@private.googleapis.com"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.google%61pis.com"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com/v1"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com?a=b"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com#f"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com\\evil"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com:"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com:notaport"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com:443:443"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost(":443"), Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost(".googleapis.com"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("private.googleapis.com.."),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("foo..googleapis.com"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("-bad.googleapis.com"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("bad-.googleapis.com"),
+              Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[]"), Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[::1"), Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[::1]:"), Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[::1]:bad"), Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[::1]extra"), Eq(std::nullopt));
+  EXPECT_THAT(ExtractValidatedAuthorityHost("[invalid]"), Eq(std::nullopt));
 }
 
 TEST(GetExplicitUniverseDomainOption, UnsetEmptyAndNonEmpty) {

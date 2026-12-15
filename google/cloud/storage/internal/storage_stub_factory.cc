@@ -27,6 +27,7 @@
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/completion_queue_impl.h"
 #include "google/cloud/internal/opentelemetry.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/log.h"
 #include "absl/strings/match.h"
@@ -34,6 +35,7 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -71,8 +73,6 @@ std::shared_ptr<grpc::Channel> CreateGrpcChannel(
 
 constexpr std::string_view kHttpsScheme = "https://";
 constexpr std::string_view kHttpScheme = "http://";
-constexpr std::string_view kGoogleapisDomain = "googleapis.com";
-constexpr std::string_view kGoogleapisSuffix = ".googleapis.com";
 constexpr std::string_view kIamCredentialsHost =
     "iamcredentials.googleapis.com";
 
@@ -85,27 +85,6 @@ std::string_view UrlAuthority(std::string_view endpoint) {
     return endpoint.substr(0, endpoint.find_first_of("/?#"));
   }
   return endpoint;
-}
-
-// Returns true if `target` (up to the first `:`, which if present must be
-// followed only by ASCII digits) is `googleapis.com` or ends with
-// `.googleapis.com`, case-insensitively, ignoring a single trailing `.`.
-// Excludes gRPC URIs such as "dns:///host" (whose scheme precedes `:`) and
-// values with user info, a path, a query, or a fragment. Does not validate DNS
-// labels or reject an empty port after `:`.
-bool IsGoogleapisHost(std::string_view target) {
-  if (target.find_first_of("@/?#") != std::string_view::npos) return false;
-  std::string_view::size_type const colon = target.find(':');
-  if (colon != std::string_view::npos) {
-    std::string_view const port = target.substr(colon + 1);
-    if (port.find_first_not_of("0123456789") != std::string_view::npos) {
-      return false;
-    }
-  }
-  std::string_view host = target.substr(0, colon);
-  if (absl::EndsWith(host, ".")) host.remove_suffix(1);
-  return absl::EqualsIgnoreCase(host, kGoogleapisDomain) ||
-         absl::EndsWithIgnoreCase(host, kGoogleapisSuffix);
 }
 
 // `IamEndpointOption` defaults to a REST URL, such as
@@ -121,7 +100,11 @@ bool IsGoogleapisHost(std::string_view target) {
 // so it connects to that name.
 std::string NormalizeIamGrpcEndpoint(std::string_view iam_endpoint) {
   std::string_view const target = UrlAuthority(iam_endpoint);
-  if (IsGoogleapisHost(target)) return std::string(kIamCredentialsHost);
+  std::optional<std::string_view> const host =
+      google::cloud::internal::ExtractValidatedAuthorityHost(target);
+  if (host.has_value() && google::cloud::internal::IsGoogleapisHost(*host)) {
+    return std::string(kIamCredentialsHost);
+  }
   return std::string(target);
 }
 
