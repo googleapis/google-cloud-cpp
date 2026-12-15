@@ -134,52 +134,57 @@ class AsyncWriterConnectionImpl::State
     ++in_flight_;
     lk.unlock();
 
-    write.set_finish_write(true);
-
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
     bool const is_append = request_.has_append_object_spec() ||
                            request_.write_object_spec().appendable();
     Options const& current_options = google::cloud::internal::CurrentOptions();
-    Options merged = google::cloud::internal::MergeOptions(
-        current_options, options_ ? *options_ : google::cloud::Options{});
 
     // Default to letting the internal hash function compute and send the
-    // checksum.
+    // checksum on the final chunk.
     PartialUpload::LastMessageAction action =
         PartialUpload::kFinalizeWithChecksum;
+    std::optional<google::storage::v2::ObjectChecksums> object_checksums;
 
     if (is_append) {
       // For appendable uploads, the internal hash function only sees the chunks
       // uploaded in this stream, not the full object. We use `kFinalize` to
       // avoid sending this partial hash, which would otherwise fail validation.
+      Options merged = google::cloud::internal::MergeOptions(
+          current_options, options_ ? *options_ : google::cloud::Options{});
       if (merged.has<google::cloud::storage::UseCrc32cValueOption>()) {
-        write.mutable_object_checksums()->set_crc32c(
+        object_checksums.emplace().set_crc32c(
             merged.get<google::cloud::storage::UseCrc32cValueOption>());
       }
       action = PartialUpload::kFinalize;
-    } else if (current_options
-                   .has<google::cloud::storage::UseCrc32cValueOption>() ||
-               current_options
-                   .has<google::cloud::storage::UseMD5ValueOption>()) {
-      // If the user specified a manual expected checksum dynamically at
-      // Finalize() via current_options, we manually inject it and use
-      // `kFinalize` so the internal hash function doesn't overwrite it with its
-      // own computed hash.
-      if (current_options.has<google::cloud::storage::UseCrc32cValueOption>()) {
-        write.mutable_object_checksums()->set_crc32c(
-            current_options
-                .get<google::cloud::storage::UseCrc32cValueOption>());
+    } else {
+      bool const has_crc32c =
+          current_options.has<google::cloud::storage::UseCrc32cValueOption>();
+      bool const has_md5 =
+          current_options.has<google::cloud::storage::UseMD5ValueOption>();
+      if (has_crc32c || has_md5) {
+        // If the user specified a manual expected checksum dynamically at
+        // Finalize() via current_options, pass it to `PartialUpload` and use
+        // `kFinalize` so the internal hash function doesn't overwrite it with
+        // its own computed hash, and so it is sent only on the final chunk.
+        google::storage::v2::ObjectChecksums& checksums =
+            object_checksums.emplace();
+        if (has_crc32c) {
+          checksums.set_crc32c(
+              current_options
+                  .get<google::cloud::storage::UseCrc32cValueOption>());
+        }
+        if (has_md5) {
+          checksums.set_md5_hash(
+              current_options.get<google::cloud::storage::UseMD5ValueOption>());
+        }
+        action = PartialUpload::kFinalize;
       }
-      if (current_options.has<google::cloud::storage::UseMD5ValueOption>()) {
-        write.mutable_object_checksums()->set_md5_hash(
-            current_options.get<google::cloud::storage::UseMD5ValueOption>());
-      }
-      action = PartialUpload::kFinalize;
     }
 
-    std::shared_ptr<PartialUpload> coro = PartialUpload::Call(
-        impl_, hash_function_, std::move(write), std::move(p), action);
+    std::shared_ptr<PartialUpload> coro =
+        PartialUpload::Call(impl_, hash_function_, std::move(write),
+                            std::move(p), action, std::move(object_checksums));
     return coro->Start().then([coro, size, self = shared_from_this()](
                                   future<StatusOr<bool>> f) mutable {
       coro.reset();  // breaks the cycle between the completion queue and coro

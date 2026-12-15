@@ -131,6 +131,8 @@ add_library(
     internal/hmac_key_metadata_parser.h
     internal/hmac_key_requests.cc
     internal/hmac_key_requests.h
+    internal/http_attempt_timing_metrics.cc
+    internal/http_attempt_timing_metrics.h
     internal/http_response.cc
     internal/http_response.h
     internal/lifecycle_rule_parser.cc
@@ -145,6 +147,8 @@ add_library(
     internal/metadata_parser.h
     internal/metrics_attributes.cc
     internal/metrics_attributes.h
+    internal/metrics_connection.cc
+    internal/metrics_connection.h
     internal/metrics_constants.h
     internal/metrics_error_type.cc
     internal/metrics_error_type.h
@@ -479,12 +483,14 @@ if (BUILD_TESTING)
         internal/hedged_read_metrics_test.cc
         internal/hedging_thread_pool_test.cc
         internal/hmac_key_requests_test.cc
+        internal/http_attempt_timing_metrics_test.cc
         internal/http_response_test.cc
         internal/logging_stub_test.cc
         internal/make_jwt_assertion_test.cc
         internal/md5hash_test.cc
         internal/metadata_parser_test.cc
         internal/metrics_attributes_test.cc
+        internal/metrics_connection_test.cc
         internal/metrics_error_type_test.cc
         internal/notification_requests_test.cc
         internal/object_acl_requests_test.cc
