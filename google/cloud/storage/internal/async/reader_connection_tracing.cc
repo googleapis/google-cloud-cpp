@@ -47,9 +47,10 @@ class AsyncReaderConnectionTracing : public storage::AsyncReaderConnection {
 
   future<ReadResponse> Read() override {
     internal::OTelScope scope(span_);
+    std::int64_t const count =
+        count_.fetch_add(1, std::memory_order_relaxed) + 1;
     return impl_->Read()
-        .then([count = count_.fetch_add(1, std::memory_order_relaxed) + 1,
-               span = span_](auto f) -> ReadResponse {
+        .then([count, span = span_](auto f) -> ReadResponse {
           auto r = f.get();
           if (std::holds_alternative<Status>(r)) {
             span->AddEvent(
@@ -87,6 +88,8 @@ class AsyncReaderConnectionTracing : public storage::AsyncReaderConnection {
  private:
   opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span_;
   std::unique_ptr<storage::AsyncReaderConnection> impl_;
+  // Defensive atomic: AsyncReaderConnection::Read() forbids concurrent calls,
+  // so this keeps tracing safe even if callers overlap.
   std::atomic<std::int64_t> count_{0};
 };
 

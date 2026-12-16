@@ -21,6 +21,8 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <opentelemetry/semconv/incubating/thread_attributes.h>
+#include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -42,6 +44,7 @@ using ::google::cloud::storage::testing::canonical_errors::PermanentError;
 using ::google::cloud::storage_mocks::MockAsyncWriterConnection;
 using ::google::cloud::testing_util::EventNamed;
 using ::google::cloud::testing_util::InstallSpanCatcher;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::OTelAttribute;
 using ::google::cloud::testing_util::SpanEventAttributesAre;
 using ::google::cloud::testing_util::SpanHasEvents;
@@ -490,10 +493,15 @@ TEST(WriterConnectionTracing, ConcurrentQuery) {
   };
 
   auto mock = std::make_unique<MockAsyncWriterConnection>();
-  EXPECT_CALL(*mock, Query).Times(2).WillRepeatedly([&] {
-    rendezvous();
-    return make_ready_future(StatusOr<std::int64_t>(1024));
-  });
+  EXPECT_CALL(*mock, Query)
+      .WillOnce([&] {
+        rendezvous();
+        return make_ready_future(StatusOr<std::int64_t>(1024));
+      })
+      .WillOnce([&] {
+        rendezvous();
+        return make_ready_future(StatusOr<std::int64_t>(2048));
+      });
   EXPECT_CALL(*mock, Finalize).WillOnce([](WritePayload const&) {
     return make_ready_future(make_status_or(google::storage::v2::Object{}));
   });
@@ -502,10 +510,14 @@ TEST(WriterConnectionTracing, ConcurrentQuery) {
       MakeTracingWriterConnection(internal::MakeSpan("test-span-name"),
                                   std::move(mock));
 
-  std::thread t1([&] { EXPECT_STATUS_OK(actual->Query().get()); });
-  std::thread t2([&] { EXPECT_STATUS_OK(actual->Query().get()); });
+  StatusOr<std::int64_t> r1;
+  StatusOr<std::int64_t> r2;
+  std::thread t1([&] { r1 = actual->Query().get(); });
+  std::thread t2([&] { r2 = actual->Query().get(); });
   t1.join();
   t2.join();
+  EXPECT_THAT((std::vector<StatusOr<std::int64_t>>{r1, r2}),
+              UnorderedElementsAre(IsOkAndHolds(1024), IsOkAndHolds(2048)));
 
   StatusOr<google::storage::v2::Object> response = actual->Finalize({}).get();
   EXPECT_STATUS_OK(response);
@@ -517,6 +529,134 @@ TEST(WriterConnectionTracing, ConcurrentQuery) {
                          SpanHasInstrumentationScope(), SpanKindIsClient(),
                          SpanHasEvents(ExpectQuery(1), ExpectQuery(2),
                                        ExpectFinalize(1, 0)))));
+}
+
+TEST(WriterConnectionTracing, RepeatedConcurrentWriteAndFlush) {
+  auto span_catcher = InstallSpanCatcher();
+  constexpr int kRounds = 2000;
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Write).WillRepeatedly([](WritePayload const&) {
+    return make_ready_future(Status{});
+  });
+  EXPECT_CALL(*mock, Flush).WillRepeatedly([](WritePayload const&) {
+    return make_ready_future(Status{});
+  });
+  EXPECT_CALL(*mock, Finalize).WillOnce([](WritePayload const&) {
+    return make_ready_future(make_status_or(google::storage::v2::Object{}));
+  });
+
+  std::unique_ptr<storage::AsyncWriterConnection> actual =
+      MakeTracingWriterConnection(internal::MakeSpan("test-span-name"),
+                                  std::move(mock));
+
+  std::atomic<int> barrier{0};
+  auto sync_round = [&barrier](int target) {
+    barrier.fetch_add(1, std::memory_order_acq_rel);
+    while (barrier.load(std::memory_order_acquire) < target) {
+    }
+  };
+
+  std::thread t1([&] {
+    for (int i = 0; i < kRounds; ++i) {
+      sync_round(2 * (i + 1));
+      Status status =
+          (i % 2 == 0)
+              ? actual->Write(WritePayload{std::string(1024, 'A')}).get()
+              : actual->Flush(WritePayload{std::string(1024, 'A')}).get();
+      EXPECT_STATUS_OK(status);
+    }
+  });
+  std::thread t2([&] {
+    for (int i = 0; i < kRounds; ++i) {
+      sync_round(2 * (i + 1));
+      Status status =
+          (i % 2 == 0)
+              ? actual->Flush(WritePayload{std::string(1024, 'B')}).get()
+              : actual->Write(WritePayload{std::string(1024, 'B')}).get();
+      EXPECT_STATUS_OK(status);
+    }
+  });
+  t1.join();
+  t2.join();
+
+  StatusOr<google::storage::v2::Object> response = actual->Finalize({}).get();
+  EXPECT_STATUS_OK(response);
+
+  std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
+  ASSERT_THAT(spans, ElementsAre(AllOf(
+                         SpanNamed("test-span-name"),
+                         SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
+                         SpanHasInstrumentationScope(), SpanKindIsClient(),
+                         SpanHasEvents(ExpectFinalize(2 * kRounds + 1, 0)))));
+  EXPECT_EQ(spans[0]->GetEvents().size(),
+            static_cast<std::size_t>(2 * kRounds + 1));
+}
+
+TEST(WriterConnectionTracing, WriteErrorWhileFlushInFlight) {
+  auto span_catcher = InstallSpanCatcher();
+  promise<Status> flush_promise;
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Write).WillOnce([](WritePayload const&) {
+    return make_ready_future(PermanentError());
+  });
+  EXPECT_CALL(*mock, Flush).WillOnce([&](WritePayload const&) {
+    return flush_promise.get_future();
+  });
+
+  std::unique_ptr<storage::AsyncWriterConnection> actual =
+      MakeTracingWriterConnection(internal::MakeSpan("test-span-name"),
+                                  std::move(mock));
+
+  future<Status> flush_future =
+      actual->Flush(WritePayload{std::string(2048, 'B')});
+  Status write_status =
+      actual->Write(WritePayload{std::string(1024, 'A')}).get();
+  EXPECT_THAT(write_status, StatusIs(PermanentError().code()));
+  EXPECT_THAT(span_catcher->GetSpans(), testing::IsEmpty());
+
+  flush_promise.set_value(Status{});
+  EXPECT_STATUS_OK(flush_future.get());
+
+  std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
+  EXPECT_THAT(spans,
+              ElementsAre(AllOf(
+                  SpanNamed("test-span-name"),
+                  SpanWithStatus(opentelemetry::trace::StatusCode::kError,
+                                 PermanentError().message()),
+                  SpanHasInstrumentationScope(), SpanKindIsClient(),
+                  SpanHasEvents(ExpectFlush(1, 2048), ExpectWrite(2, 1024)))));
+}
+
+TEST(WriterConnectionTracing, ReentrantFinalizeInWrite) {
+  auto span_catcher = InstallSpanCatcher();
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  std::unique_ptr<storage::AsyncWriterConnection> actual;
+  EXPECT_CALL(*mock, Write).WillOnce([&](WritePayload const&) {
+    StatusOr<google::storage::v2::Object> fin = actual->Finalize({}).get();
+    EXPECT_STATUS_OK(fin);
+    return make_ready_future(Status{});
+  });
+  EXPECT_CALL(*mock, Finalize).WillOnce([](WritePayload const&) {
+    return make_ready_future(make_status_or(google::storage::v2::Object{}));
+  });
+
+  actual = MakeTracingWriterConnection(internal::MakeSpan("test-span-name"),
+                                       std::move(mock));
+
+  Status write_status =
+      actual->Write(WritePayload{std::string(1024, 'A')}).get();
+  EXPECT_STATUS_OK(write_status);
+
+  std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
+  EXPECT_THAT(spans,
+              ElementsAre(AllOf(
+                  SpanNamed("test-span-name"),
+                  SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
+                  SpanHasInstrumentationScope(), SpanKindIsClient(),
+                  SpanHasEvents(ExpectWrite(1, 1024), ExpectFinalize(2, 0)))));
 }
 
 }  // namespace

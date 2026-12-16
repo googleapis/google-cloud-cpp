@@ -79,20 +79,28 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * `AsyncWriter` wrapper, and do not recommend its use outside mocks.
  *
  * If using this class directly keep in mind the following restrictions for
- * unbuffered connections (buffered and resumed connections synchronize entry
- * points and allow overlapping `Write()`, `Flush()`, `Finalize()`, and
- * `Close()` calls, while `AsyncWriter` enforces the `AsyncToken` sequencing
- * for `Write()` and `Finalize()`):
+ * connections returned by `StartUnbufferedUpload()` or
+ * `ResumeUnbufferedUpload()` (connections returned by
+ * `StartBufferedUpload()`, `ResumeBufferedUpload()`,
+ * `StartAppendableObjectUpload()`, and `ResumeAppendableObjectUpload()`
+ * synchronize entry points, allow overlapping `Write()`, `Flush()`, and
+ * `Query()` calls, and allow calling `Finalize()` or `Close()` while earlier
+ * `Write()`, `Flush()`, or `Query()` calls are pending; however, no
+ * `Write()` or `Flush()` may be issued after `Finalize()` or `Close()`
+ * starts, and `Finalize()` and `Close()` remain single-use and mutually
+ * exclusive):
  *
  * - Never destroy an `AsyncWriterConnection` object while any
- *   calls to `Write()`, `Flush()`, `Query()`, or `Finalize()` are pending.
- * - For unbuffered connections, have at most one call to `Write()` or
- *   `Flush()` pending.
+ *   calls to `Write()`, `Flush()`, `Query()`, `Finalize()`, or `Close()` are
+ *   pending.
+ * - For unbuffered connections, have at most one call to `Write()`, `Flush()`,
+ *   or `Close()` pending.
  * - For unbuffered connections, do not issue a `Write()` call while a
- *   `Flush()` call is pending or vice-versa.
- * - Do not issue any `Finalize()` calls while a `Write()`, `Flush()`, or
- *   `Query()` call is pending on an unbuffered connection.
- * - Only issue one `Finalize()` call.
+ *   `Flush()` or `Close()` call is pending or vice-versa.
+ * - Do not issue any `Finalize()` or `Close()` calls while a `Write()`,
+ *   `Flush()`, or `Query()` call is pending on an unbuffered connection.
+ * - Only issue one terminal call (`Finalize()` or `Close()`), and do not
+ *   issue `Write()` or `Flush()` after it starts.
  * - For unbuffered connections, issue exactly one `Query()` call after a
  *   `Flush()` call completes.
  * @endparblock
