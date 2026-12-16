@@ -224,15 +224,19 @@ knows about one such subdirectory. You may need to manually update the
 
 The generated quickstart will need some editing. Use a simple operation, maybe
 an admin operation listing top-level resources, to demonstrate how to use the
-API. Test your changes with:
+API. Optionally verify your changes manually against a test project where the
+API is accessible (enabling the API in `cloud-cpp-testing-resources` is not
+required for CI):
 
 ```sh
 gcloud services enable --project=cloud-cpp-testing-resources "${library}.googleapis.com"
 bazelisk run -- //google/cloud/${library}/quickstart:quickstart $params
 ```
 
-Edit the tests so this new quickstart receives the right command-line arguments
-in the CI builds.
+Edit the quickstart test registration so `ctest -R ${library}_quickstart` passes
+the right command-line arguments when run locally (CI compiles all quickstarts,
+but `quickstart-production` only executes a curated allowlist defined in
+`ci/cloudbuild/builds/quickstart-production.sh`):
 
 - `google/cloud/${library}/CMakeLists.txt`
 

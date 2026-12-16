@@ -418,6 +418,8 @@ StatusOr<Client::SignBlobResponseRaw> Client::SignBlobImpl(
 
 StatusOr<std::string> Client::SignUrlV2(
     internal::V2SignUrlRequest const& request) {
+  Status valid = request.Validate();
+  if (!valid.ok()) return valid;
   SigningAccount const& signing_account = request.signing_account();
   auto signed_blob = SignBlobImpl(signing_account, request.StringToSign());
   if (!signed_blob) return std::move(signed_blob).status();
@@ -486,6 +488,8 @@ StatusOr<PolicyDocumentResult> Client::SignPolicyDocument(
 
 StatusOr<PolicyDocumentV4Result> Client::SignPolicyDocumentV4(
     internal::PolicyDocumentV4Request request) {
+  Status valid = request.Validate();
+  if (!valid.ok()) return valid;
   SigningAccount const& signing_account = request.signing_account();
   auto signing_email = SigningEmail(signing_account);
   request.SetSigningEmail(signing_email);

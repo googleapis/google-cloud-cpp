@@ -154,6 +154,8 @@ add_library(
     internal/metrics_constants.h
     internal/metrics_error_type.cc
     internal/metrics_error_type.h
+    internal/network_metrics.cc
+    internal/network_metrics.h
     internal/notification_metadata_parser.cc
     internal/notification_metadata_parser.h
     internal/notification_requests.cc
@@ -497,6 +499,7 @@ if (BUILD_TESTING)
         internal/metrics_attributes_test.cc
         internal/metrics_connection_test.cc
         internal/metrics_error_type_test.cc
+        internal/network_metrics_test.cc
         internal/notification_requests_test.cc
         internal/object_acl_requests_test.cc
         internal/object_read_streambuf_test.cc

@@ -54,9 +54,9 @@ inline constexpr std::array<std::string_view, 10>
         kRpcCallDurationMetric,
         kStallDurationMetric,
         "gcp.storage.client.server.duration",
-        "gcp.storage.client.network.tls.handshake.duration",
-        "gcp.storage.client.network.dns.lookup.duration",
-        "gcp.storage.client.network.tcp.connect.duration",
+        kNetworkTlsHandshakeDurationMetric,
+        kNetworkDnsLookupDurationMetric,
+        kNetworkTcpConnectDurationMetric,
         kAuthCredentialRefreshDurationMetric,
     }};
 

@@ -245,33 +245,19 @@ to pick a simple top-level `List*` RPC and check its `parent` resource pattern:
   1. **`google/cloud/<library>/quickstart/README.md`**: Replace placeholder
      `[...]` with `[project-id] [location-id]`.
 
-Enable the service API in the CI test project (`cloud-cpp-testing-resources`) so
-the `quickstart-production-pr` CI check can call the endpoint:
-
-```bash
-gcloud services enable --project=cloud-cpp-testing-resources "<library>.googleapis.com"
-```
-
-(Or enable it in the Cloud Console at
-`https://console.developers.google.com/apis/api/<library>.googleapis.com/overview?project=cloud-cpp-testing-resources`.
-If the API is restricted/private and cannot be enabled in
-`cloud-cpp-testing-resources`, add `DISABLED "True"` to `set_tests_properties`
-for `<library>_quickstart` in `google/cloud/<library>/CMakeLists.txt`).
-
-If `quickstart-production-pr` still fails after enabling the API with a
-service-side `PERMISSION_DENIED` or `INVALID_ARGUMENT` permanent error (for
-example, when a regional CCFE service's global gRPC endpoint routes to
-`prod-global` without `grpc_multi_api_scope`, returning `Read/Write` access
-denied on `cloud-cpp-testing-resources`, or when extra project setup is
-required), configure `PASS_REGULAR_EXPRESSION` on `<library>_quickstart` in
-`google/cloud/<library>/CMakeLists.txt`:
-
-```cmake
-    set_tests_properties(
-        <library>_quickstart
-        PROPERTIES LABELS "integration-test;quickstart" PASS_REGULAR_EXPRESSION
-                   "Permanent error.*gcloud-cpp.retry.function=<ListMethod>")
-```
+> **Note:** CI compiles all quickstart programs, but live execution in
+> `quickstart-production` is restricted to a curated allowlist in
+> [ci/cloudbuild/builds/quickstart-production.sh](../../../ci/cloudbuild/builds/quickstart-production.sh).
+> New GAPIC quickstarts are not executed by `quickstart-production-pr`, so you
+> do not need to enable the service API in `cloud-cpp-testing-resources` or
+> configure `DISABLED "True"` / `PASS_REGULAR_EXPRESSION` for CI. You can still
+> verify the quickstart manually against a test project where the API is
+> accessible:
+>
+> ```bash
+> gcloud services enable --project=cloud-cpp-testing-resources "<library>.googleapis.com"
+> bazelisk run -- //google/cloud/<library>/quickstart:quickstart <args...>
+> ```
 
 ### Step 3.8: Update Documentation & Changelog
 
