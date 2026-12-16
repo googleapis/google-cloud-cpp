@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace google {
@@ -304,8 +305,7 @@ TEST(GrpcBucketMetadataParser, BucketAutoclassRoundtrip) {
 struct BucketAutoclassTerminalStorageClassTestCase {
   std::string name;
   storage::BucketAutoclass input;
-  bool expected_has_terminal_storage_class;
-  std::string expected_terminal_storage_class;
+  std::optional<std::string> expected_terminal_storage_class;
 };
 
 class BucketAutoclassTerminalStorageClassTest
@@ -317,10 +317,10 @@ TEST_P(BucketAutoclassTerminalStorageClassTest, ToProto) {
   google::storage::v2::Bucket::Autoclass const actual = ToProto(tc.input);
   EXPECT_THAT(actual.enabled(), Eq(tc.input.enabled));
   EXPECT_THAT(actual.has_terminal_storage_class(),
-              Eq(tc.expected_has_terminal_storage_class));
-  if (tc.expected_has_terminal_storage_class) {
+              Eq(tc.expected_terminal_storage_class.has_value()));
+  if (tc.expected_terminal_storage_class.has_value()) {
     EXPECT_THAT(actual.terminal_storage_class(),
-                Eq(tc.expected_terminal_storage_class));
+                Eq(*tc.expected_terminal_storage_class));
   }
 }
 
@@ -328,19 +328,21 @@ INSTANTIATE_TEST_SUITE_P(
     GrpcBucketMetadataParser, BucketAutoclassTerminalStorageClassTest,
     ::testing::Values(
         BucketAutoclassTerminalStorageClassTestCase{
-            "EnabledDefault", storage::BucketAutoclass{true}, false, ""},
+            "EnabledDefault", storage::BucketAutoclass{true}, std::nullopt},
         BucketAutoclassTerminalStorageClassTestCase{
-            "DisabledDefault", storage::BucketAutoclass{false}, false, ""},
+            "DisabledDefault", storage::BucketAutoclass{false}, std::nullopt},
         BucketAutoclassTerminalStorageClassTestCase{
-            "ExplicitEmpty", storage::BucketAutoclass{true, ""}, false, ""},
+            "ExplicitEmpty", storage::BucketAutoclass{true, ""}, std::nullopt},
         BucketAutoclassTerminalStorageClassTestCase{
             "ToggleTimeOnly",
             storage::BucketAutoclass{true,
                                      std::chrono::system_clock::time_point{
                                          std::chrono::seconds{1665108184}}},
-            false, ""},
+            std::nullopt},
         BucketAutoclassTerminalStorageClassTestCase{
-            "ExplicitArchive", storage::BucketAutoclass{true, "ARCHIVE"}, true,
+            "SingleChar", storage::BucketAutoclass{true, "A"}, "A"},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "ExplicitArchive", storage::BucketAutoclass{true, "ARCHIVE"},
             "ARCHIVE"}),
     [](::testing::TestParamInfo<
         BucketAutoclassTerminalStorageClassTestCase> const& info) {
