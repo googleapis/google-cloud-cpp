@@ -21,7 +21,6 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <opentelemetry/semconv/incubating/thread_attributes.h>
-#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
