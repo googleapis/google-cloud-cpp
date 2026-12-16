@@ -215,8 +215,8 @@ class ObjectDescriptorImpl
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
-  void RecordAndCleanupDoneRanges(StreamIterator it,
-                                  std::vector<std::int64_t> const& ended_ids);
+  static void RecordAndCleanupDoneRanges(
+      StreamIterator it, std::vector<std::int64_t> const& ended_ids);
   void OnRangeCancelled(std::int64_t id);
   // Cancels `it->stream->stream` (releasing `lk`) if no active or queued ranges
   // remain and at least one sent/evicted range is still draining on the wire.
