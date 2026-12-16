@@ -188,6 +188,24 @@ void SetStorageClass(google::storage::v2::Object& resource,
   resource.set_storage_class(metadata.storage_class());
 }
 
+template <typename StorageRequest>
+Status SetRewriteDestination(google::storage::v2::RewriteObjectRequest& result,
+                             StorageRequest const& request) {
+  if (request.template HasOption<storage::DestinationKmsKeyName>()) {
+    result.set_destination_kms_key(
+        request.template GetOption<storage::DestinationKmsKeyName>().value());
+  }
+  // Only populate `destination` when the caller provided metadata; setting an
+  // empty `destination` causes GCS to overwrite source metadata with defaults.
+  if (request.template HasOption<storage::WithObjectMetadata>()) {
+    google::storage::v2::Object& destination = *result.mutable_destination();
+    Status status = SetObjectMetadata(destination, request);
+    if (!status.ok()) return status;
+    SetStorageClass(destination, request);
+  }
+  return Status{};
+}
+
 Status PatchAcl(Object& o, nlohmann::json const& p) {
   if (p.is_null()) {
     o.clear_acl();
@@ -719,15 +737,8 @@ StatusOr<google::storage::v2::RewriteObjectRequest> ToProto(
   result.set_destination_bucket(
       GrpcBucketIdToName(request.destination_bucket()));
 
-  if (request.HasOption<storage::WithObjectMetadata>() ||
-      request.HasOption<storage::DestinationKmsKeyName>()) {
-    auto& destination = *result.mutable_destination();
-    destination.set_kms_key(
-        request.GetOption<storage::DestinationKmsKeyName>().value_or(""));
-    status = SetObjectMetadata(destination, request);
-    if (!status.ok()) return status;
-    SetStorageClass(destination, request);
-  }
+  status = SetRewriteDestination(result, request);
+  if (!status.ok()) return status;
   result.set_source_bucket(GrpcBucketIdToName(request.source_bucket()));
   result.set_source_object(request.source_object());
   result.set_source_generation(
@@ -843,15 +854,8 @@ StatusOr<google::storage::v2::RewriteObjectRequest> ToProto(
   result.set_destination_bucket(
       GrpcBucketIdToName(request.destination_bucket()));
 
-  if (request.HasOption<storage::WithObjectMetadata>() ||
-      request.HasOption<storage::DestinationKmsKeyName>()) {
-    auto& destination = *result.mutable_destination();
-    destination.set_kms_key(
-        request.GetOption<storage::DestinationKmsKeyName>().value_or(""));
-    status = SetObjectMetadata(destination, request);
-    if (!status.ok()) return status;
-    SetStorageClass(destination, request);
-  }
+  status = SetRewriteDestination(result, request);
+  if (!status.ok()) return status;
   result.set_source_bucket(GrpcBucketIdToName(request.source_bucket()));
   result.set_source_object(request.source_object());
   result.set_source_generation(
