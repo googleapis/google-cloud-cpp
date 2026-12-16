@@ -154,6 +154,8 @@ add_library(
     internal/metrics_constants.h
     internal/metrics_error_type.cc
     internal/metrics_error_type.h
+    internal/network_metrics.cc
+    internal/network_metrics.h
     internal/notification_metadata_parser.cc
     internal/notification_metadata_parser.h
     internal/notification_requests.cc
@@ -180,6 +182,8 @@ add_library(
     internal/patch_builder_details.h
     internal/payload_metrics.cc
     internal/payload_metrics.h
+    internal/payload_object_read_source.cc
+    internal/payload_object_read_source.h
     internal/policy_document_request.cc
     internal/policy_document_request.h
     internal/request_project_id.cc
@@ -495,6 +499,7 @@ if (BUILD_TESTING)
         internal/metrics_attributes_test.cc
         internal/metrics_connection_test.cc
         internal/metrics_error_type_test.cc
+        internal/network_metrics_test.cc
         internal/notification_requests_test.cc
         internal/object_acl_requests_test.cc
         internal/object_read_streambuf_test.cc
@@ -503,6 +508,7 @@ if (BUILD_TESTING)
         internal/operation_metrics_test.cc
         internal/patch_builder_test.cc
         internal/payload_metrics_test.cc
+        internal/payload_object_read_source_test.cc
         internal/policy_document_request_test.cc
         internal/request_project_id_test.cc
         internal/rest/object_read_source_test.cc
