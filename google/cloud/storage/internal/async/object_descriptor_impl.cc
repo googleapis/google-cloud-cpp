@@ -421,17 +421,8 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     }
     std::int64_t const read_id = prewarmed.read_id;
     lk.unlock();
-    std::function<void()> on_cancel = [w = WeakFromThis(), read_id]() {
-      if (auto self = w.lock()) self->OnRangeCancelled(read_id);
-    };
-    if (!internal::TracingEnabled(options_)) {
-      return std::unique_ptr<storage::AsyncReaderConnection>(
-          std::make_unique<ObjectDescriptorReader>(std::move(prewarmed.range),
-                                                   std::move(on_cancel)));
-    }
-    return MakeTracingObjectDescriptorReader(std::move(prewarmed.range),
-                                             CacheStatusToString(cache_status),
-                                             std::move(on_cancel));
+    return MakeReader(std::move(prewarmed.range),
+                      CacheStatusToString(cache_status), read_id);
   }
 
   // If not hit, check if it was evicted earlier due to pacing.
@@ -455,12 +446,8 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     lk.unlock();
     range->OnFinish(Status(StatusCode::kFailedPrecondition,
                            "Cannot read object, all streams failed"));
-    if (!internal::TracingEnabled(options_)) {
-      return std::unique_ptr<storage::AsyncReaderConnection>(
-          std::make_unique<ObjectDescriptorReader>(std::move(range)));
-    }
-    return MakeTracingObjectDescriptorReader(std::move(range),
-                                             CacheStatusToString(cache_status));
+    return MakeReader(std::move(range), CacheStatusToString(cache_status),
+                      std::nullopt);
   }
 
   // Prioritize selecting a healthy stream that is neither undergoing
@@ -496,17 +483,28 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
   // Any pending `Read()` on this stream now waits for data.
   current_stream->SetReadActive(true, sequence);
 
-  std::function<void()> on_cancel = [w = WeakFromThis(), id]() {
-    if (auto self = w.lock()) self->OnRangeCancelled(id);
-  };
+  return MakeReader(std::move(range), CacheStatusToString(cache_status), id);
+}
+
+std::unique_ptr<storage::AsyncReaderConnection>
+ObjectDescriptorImpl::MakeReader(std::shared_ptr<ReadRange> range,
+                                 std::string_view cache_status,
+                                 std::optional<std::int64_t> cancel_read_id) {
+  std::function<void()> on_cancel;
+  if (cancel_read_id.has_value()) {
+    std::int64_t const id = *cancel_read_id;
+    on_cancel = [w = WeakFromThis(), id]() {
+      if (auto self = w.lock()) self->OnRangeCancelled(id);
+    };
+  }
   if (!internal::TracingEnabled(options_)) {
     return std::unique_ptr<storage::AsyncReaderConnection>(
         std::make_unique<ObjectDescriptorReader>(std::move(range),
                                                  std::move(on_cancel)));
   }
-  return MakeTracingObjectDescriptorReader(std::move(range),
-                                           CacheStatusToString(cache_status),
-                                           std::move(on_cancel));
+  return MakeTracingObjectDescriptorReader(
+      std::move(range), cache_status, std::move(on_cancel),
+      opentelemetry::trace::Tracer::GetCurrentSpan());
 }
 
 std::shared_ptr<storage::internal::HashFunction>
@@ -837,16 +835,31 @@ void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
   if (cancelled_) return;
   auto it = stream_manager_->FindByRangeId(id);
   if (it == stream_manager_->End() || !it->stream) return;
+  auto range_it = it->active_ranges.find(id);
+  if (range_it == it->active_ranges.end() || !range_it->second->IsCancelled()) {
+    // Do not treat ranges completed with OK or a non-cancelled error (e.g. a
+    // `Read()` continuation dropping a `range_end=true` reader before
+    // `OnRead()` re-locks `mu_`) as cancelled wire transfers.
+    return;
+  }
   ReadStream& rs = *it->stream;
-  if (rs.resuming) return;
+  if (rs.resuming) {
+    // The stream is already reconnecting or self-cancelling; `Resume()` skips
+    // done ranges and `OnResume()` installs a fresh `ReadStream`.
+    return;
+  }
   auto const& queued = rs.next_request.read_ranges();
   bool const is_queued =
       std::any_of(queued.begin(), queued.end(),
                   [id](google::storage::v2::ReadRange const& r) {
                     return r.read_id() == id;
                   });
-  if (is_queued) return;
-  it->active_ranges.erase(id);
+  if (is_queued) {
+    // Queued ranges have not been written on the wire yet; `Flush()` drops
+    // them cleanly without recording `cancelled_read_ids`.
+    return;
+  }
+  it->active_ranges.erase(range_it);
   rs.cancelled_read_ids.insert(id);
   MaybeCancelDrainingStream(lk, it);
 }
@@ -855,11 +868,16 @@ bool ObjectDescriptorImpl::MaybeCancelDrainingStream(
     std::unique_lock<std::mutex>& lk, StreamIterator it) {
   if (cancelled_ || it == stream_manager_->End() || !it->stream) return false;
   ReadStream& rs = *it->stream;
-  if (rs.resuming || rs.self_cancelled || !rs.stream) return false;
+  if (rs.resuming || rs.self_cancelled || rs.finish_pending || !rs.stream) {
+    return false;
+  }
   if (!it->active_ranges.empty()) return false;
   if (!rs.next_request.read_ranges().empty()) return false;
   if (rs.cancelled_read_ids.empty()) return false;
   rs.self_cancelled = true;
+  // Block `Flush()` from writing new ranges onto the dying stream and signal
+  // `Read()` / `MakeSubsequentStream()` to prefer other streams while
+  // cancellation completes.
   rs.resuming = true;
   // Pin `this` before unlocking: `OpenStream::Cancel()` may complete a parked
   // `Read()` inline and drop the caller's last external reference.
@@ -914,6 +932,7 @@ void ObjectDescriptorImpl::DoFinish(
     return;
   }
   it->stream->read_pending = false;
+  it->stream->finish_pending = true;
   // Assign CurrentStream to a temporary variable to prevent
   // lifetime extension which can cause the lock to be held until the
   // end of the block.
@@ -942,11 +961,12 @@ void ObjectDescriptorImpl::OnFinish(
     }
     if (it->stream->self_cancelled) {
       it->stream->self_cancelled = false;
-      // If another stream exists and no new ranges queued onto this stream
-      // while cancellation was in flight, drop it instead of re-opening.
-      if (stream_manager_->Size() > 1 &&
-          it->stream->next_request.read_ranges().empty() &&
-          it->active_ranges.empty()) {
+      stream_manager_->CleanupDoneRanges(it);
+      // If another stream exists and no live ranges remain on this stream
+      // (including any range queued while self-cancelling and then cancelled),
+      // drop it instead of re-opening.
+      if (stream_manager_->Size() > 1 && it->active_ranges.empty()) {
+        it->stream->next_request.Clear();
         stream_manager_->RemoveStreamAndExtractRanges(it);
         AssurePendingStreamQueued(lk);
         return;
@@ -994,6 +1014,7 @@ void ObjectDescriptorImpl::Resume(
   // to the dying stream while we establish a new one.
   it->stream->resuming = true;
   it->stream->next_request.Clear();
+  stream_manager_->CleanupDoneRanges(it);
   auto current_stream = it->stream->stream;
   // This call needs to happen inside the lock, as it may modify
   // `read_object_spec_`.
@@ -1033,10 +1054,10 @@ void ObjectDescriptorImpl::Resume(
   // this reconnection has been attempted. A successful re-open installs a new
   // `ReadStream` and the next failure starts again at one.
   int const attempt = report ? ++it->stream->resume_count : 0;
-  // Only the re-open that follows a clean close is silent, and only when the
-  // descriptor was given a separate factory for it; see the constructor.
-  // Everything else -- this failure, a per-range error, a subsequent stream --
-  // reports the retries it makes while reconnecting.
+  // Re-opens that follow a clean close or a self-cancelled draining stream are
+  // silent when the descriptor was given a separate factory for them; see the
+  // constructor. Everything else -- this failure, a per-range error, a
+  // subsequent stream -- reports the retries it makes while reconnecting.
   OpenStreamFactory const* factory = &make_stream_;
   if ((status.ok() || kind == ResumeKind::kSelfCancelled) &&
       make_clean_resume_stream_) {
@@ -1084,6 +1105,7 @@ void ObjectDescriptorImpl::OnResume(
   new_read_stream->resume_policy->OnStartSuccess();
   new_read_stream->write_pending = false;
   new_read_stream->read_pending = false;
+  new_read_stream->finish_pending = false;
   new_read_stream->resuming = false;
   new_read_stream->next_request = std::move(queued_request);
 

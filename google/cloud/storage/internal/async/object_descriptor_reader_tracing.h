@@ -33,9 +33,10 @@ MakeTracingObjectDescriptorReader(
         opentelemetry::trace::Tracer::GetCurrentSpan());
 
 std::unique_ptr<storage::AsyncReaderConnection>
-MakeTracingObjectDescriptorReader(std::shared_ptr<ReadRange> impl,
-                                  std::string_view cache_status,
-                                  std::function<void()> on_cancel);
+MakeTracingObjectDescriptorReader(
+    std::shared_ptr<ReadRange> impl, std::string_view cache_status,
+    std::function<void()> on_cancel,
+    opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> parent_span);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

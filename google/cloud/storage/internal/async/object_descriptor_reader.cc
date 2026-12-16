@@ -29,13 +29,14 @@ ObjectDescriptorReader::ObjectDescriptorReader(std::shared_ptr<ReadRange> impl,
     : impl_(std::move(impl)), on_cancel_(std::move(on_cancel)) {}
 
 void ObjectDescriptorReader::Cancel() {
+  // Extract `on_cancel_` before `OnFinish()`: `OnFinish()` can complete a
+  // pending `Read()` inline whose continuation destroys `this`.
+  std::function<void()> on_cancel = std::exchange(on_cancel_, nullptr);
   // BidiReadObject has no per-range wire cancel; terminate locally so pending
   // reads complete, subsequent chunks are dropped, and resumes skip this range.
   impl_->OnFinish(google::cloud::internal::CancelledError(
       "range read cancelled", GCP_ERROR_INFO()));
-  if (auto on_cancel = std::exchange(on_cancel_, nullptr)) {
-    on_cancel();
-  }
+  if (on_cancel) on_cancel();
 }
 
 future<ObjectDescriptorReader::ReadResponse> ObjectDescriptorReader::Read() {

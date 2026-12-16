@@ -57,6 +57,7 @@ struct ReadStream : public storage_internal::StreamBase {
   google::storage::v2::BidiReadObjectRequest next_request;
   bool write_pending = false;
   bool read_pending = false;
+  bool finish_pending = false;
   bool resuming = false;
   // True when `ObjectDescriptorImpl` cancelled `stream` itself to stop
   // draining cancelled or evicted ranges once no healthy active ranges remain.
@@ -92,14 +93,17 @@ class ObjectDescriptorImpl
                        std::function<bool()> transport_ok = {});
 
   /**
-   * As above, but re-opens that follow a clean close use a separate factory.
+   * As above, but re-opens that follow a clean close or self-cancellation of
+   * a draining stream use a separate factory.
    *
    * `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, so a
    * stream that ends cleanly is re-opened too. That re-open routinely races
    * with descriptor teardown and fails with an internal "stream closed
-   * successfully" error, which the retry policy counts as transient. Handing
-   * those re-opens a factory that does not report its retries keeps a download
-   * that in fact succeeded from emitting warnings.
+   * successfully" error, which the retry policy counts as transient. Similarly,
+   * replacing a stream self-cancelled to stop draining abandoned ranges is not
+   * a transport failure. Handing those re-opens a factory that does not report
+   * its retries keeps a download that succeeded or cleanly cancelled from
+   * emitting warnings.
    *
    * Every other re-open -- a resume after a stream failure, a resume after a
    * per-range error, and the streams `MakeSubsequentStream()` opens -- uses
@@ -222,6 +226,10 @@ class ObjectDescriptorImpl
                                  StreamIterator it);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
+  std::unique_ptr<storage::AsyncReaderConnection> MakeReader(
+      std::shared_ptr<ReadRange> range, std::string_view cache_status,
+      std::optional<std::int64_t> cancel_read_id);
+
   // Must be invoked while holding `mu_`.
   void EnablePendingFullObjectValidation(
       std::unique_lock<std::mutex> const& lk, bool is_transcoded,
@@ -242,8 +250,9 @@ class ObjectDescriptorImpl
 
   std::unique_ptr<storage::ResumePolicy> resume_policy_prototype_;
   OpenStreamFactory make_stream_;
-  // Used only to re-open a stream that ended cleanly. See the constructor.
-  // May be empty, in which case `make_stream_` is used for those re-opens too.
+  // Used only to re-open a stream that ended cleanly or was self-cancelled to
+  // stop draining abandoned ranges. See the constructor. May be empty, in which
+  // case `make_stream_` is used for those re-opens too.
   OpenStreamFactory make_clean_resume_stream_;
 
   mutable std::mutex mu_;

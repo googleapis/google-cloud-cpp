@@ -162,13 +162,15 @@ enum class OpenLogging { kEnabled, kDisabled };
  * `ObjectDescriptorImpl::MakeSubsequentStream()` opens. A silent retry in any
  * of those is exactly the stall worth reporting.
  *
- * The `OpenLogging::kDisabled` factory is used for one case:
- * `ObjectDescriptorImpl` re-opening a stream that ended *cleanly*. It does that
- * because `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, and
- * that re-open routinely races with descriptor teardown and fails with an
- * internal "stream closed successfully" error, which this policy counts as
- * transient. Reporting it would put a warning on a download that in fact
- * succeeded, and there is no failure behind it to report.
+ * The `OpenLogging::kDisabled` factory is used when `ObjectDescriptorImpl`
+ * re-opens a stream that ended *cleanly* or was self-cancelled to stop
+ * draining abandoned ranges. A clean close re-opens because
+ * `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, and that
+ * re-open routinely races with descriptor teardown and fails with an internal
+ * "stream closed successfully" error, which this policy counts as transient.
+ * Reporting it would put a warning on a download that in fact succeeded, and
+ * there is no failure behind it (or behind a self-cancelled draining stream)
+ * to report.
  */
 OpenStreamFactory MakeOpenStreamFactory(
     std::shared_ptr<StorageStub> stub, CompletionQueue cq,
@@ -336,8 +338,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
   // are the descriptor's, with one exception below.
   auto factory = MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
                                        function_name, OpenLogging::kEnabled);
-  // Used only when the descriptor re-opens a stream that ended cleanly: see
-  // `MakeOpenStreamFactory()` and `ObjectDescriptorImpl`.
+  // Used only when the descriptor re-opens a stream that ended cleanly or was
+  // self-cancelled: see `MakeOpenStreamFactory()` and `ObjectDescriptorImpl`.
   auto clean_resume_factory = MakeOpenStreamFactory(
       stub_, cq_, std::move(retry), std::move(backoff), std::move(current),
       function_name, OpenLogging::kDisabled);
@@ -526,7 +528,7 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
   return pending.then(
       [current, request = std::move(p.request), hash = std::move(hash_function),
        fa = std::move(factory)](auto f) mutable
-      -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+          -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
         auto rpc = f.get();
         if (!rpc) return std::move(rpc).status();
         std::unique_ptr<AsyncWriterConnectionImpl> impl;
@@ -581,7 +583,7 @@ AsyncConnectionImpl::StartBufferedUpload(UploadParams p) {
   return StartUnbufferedUpload(std::move(p))
       .then([current = std::move(current),
              async_write_object = std::move(async_write_object)](auto f) mutable
-            -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+                -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
         auto w = f.get();
         if (!w) return std::move(w).status();
         auto factory = [upload_id = (*w)->UploadId(),
@@ -615,14 +617,15 @@ AsyncConnectionImpl::ResumeBufferedUpload(ResumeUploadParams p) {
   };
 
   auto f = make_unbuffered();
-  return f.then([current = std::move(current),
-                 make_unbuffered = std::move(make_unbuffered)](auto f) mutable
-                -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-    auto w = f.get();
-    if (!w) return std::move(w).status();
-    return MakeWriterConnectionBuffered(std::move(make_unbuffered),
-                                        *std::move(w), *current);
-  });
+  return f.then(
+      [current = std::move(current),
+       make_unbuffered = std::move(make_unbuffered)](auto f) mutable
+          -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+        auto w = f.get();
+        if (!w) return std::move(w).status();
+        return MakeWriterConnectionBuffered(std::move(make_unbuffered),
+                                            *std::move(w), *current);
+      });
 }
 
 future<StatusOr<google::storage::v2::Object>>
