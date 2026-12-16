@@ -43,22 +43,41 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Already-finalized resumed writers (whose `PersistedState()` holds an
 /// `Object`) record `OK` immediately and are returned unwrapped.
 ///
-/// Streaming handle wrappers (`Open`, `ReadObject`, appendable uploads, and
-/// `RewriteObject`) are forwarded unchanged here and will be instrumented in
-/// follow-up changes.
+/// Streaming handle wrappers (appendable uploads and `RewriteObject`) are
+/// forwarded unchanged here and will be instrumented in follow-up changes.
+///
+/// `ReadObject` wraps the returned `AsyncReaderConnection` and records
+/// operation metrics on EOF, error, or abandonment (`CANCELLED`), also
+/// recording `CANCELLED` if a cancelled read drops unread non-empty buffered
+/// chunks before receiving `OK`. `Open` wraps the returned
+/// `ObjectDescriptorConnection` and its `Read()` range readers, recording
+/// operation metrics once when the descriptor and all its range readers are
+/// destroyed (`OK` if every opened range reached EOF cleanly, otherwise the
+/// first observed error, or `CANCELLED` if a range reader was abandoned or
+/// dropped unread buffered chunks after `Cancel()`).
 ///
 /// Returns @p impl unchanged if @p metrics is null.
 std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
     std::shared_ptr<storage::AsyncConnection> impl,
     std::shared_ptr<OperationMetrics> metrics);
 
-/// Wraps an `AsyncConnection` to record operation-level metrics via @p metrics
-/// and `gcp.storage.client.request.body.size` via @p payload_metrics once per
-/// logical upload lifecycle for `InsertObject` and resumable upload writers,
-/// using the `opentelemetry::context::Context` active at invocation time.
+/// Wraps an `AsyncConnection` to record operation-level metrics via @p metrics,
+/// `gcp.storage.client.request.body.size` for `InsertObject` and resumable
+/// upload writers, and `gcp.storage.client.response.body.size` for
+/// `ReadObjectRange`, `ReadObject`, and `Open` via @p payload_metrics, using
+/// the `opentelemetry::context::Context` active at invocation time.
 ///
-/// For `InsertObject`, records the payload size on successful completion
-/// (including `0`-byte objects) and omits the metric on error.
+/// For `InsertObject` and `ReadObjectRange`, records the payload size on
+/// successful completion (including `0`-byte objects) and omits the metric on
+/// error.
+///
+/// For `ReadObject`, records `response.body.size` on EOF, error, or abandonment
+/// (`CANCELLED`). For `Open`, records aggregated delivered bytes once when the
+/// descriptor and all its range readers are destroyed. Both record `0` for
+/// valid empty completions and omit the metric when an error or abandonment
+/// occurs with `0` bytes delivered, while still recording delivered bytes on
+/// partial transfers. Chunks drained by `Read()` calls started after `Cancel()`
+/// are excluded from `response.body.size`.
 ///
 /// For resumable upload writers, records the cumulative bytes passed to
 /// successful `Write()`, `Flush()`, `Close()`, and `Finalize()` calls on

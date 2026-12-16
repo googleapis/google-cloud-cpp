@@ -77,9 +77,13 @@ using ::google::cloud::testing_util::MockMeter;
 using ::google::cloud::testing_util::MockMeterProvider;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
+using ::testing::AllOf;
 using ::testing::ByMove;
+using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::Field;
 using ::testing::Ge;
+using ::testing::Pair;
 using ::testing::Return;
 
 using CounterPtr = opentelemetry::nostd::unique_ptr<
@@ -113,6 +117,7 @@ struct MetricsHarness {
   std::shared_ptr<PayloadMetrics> payload_metrics;
   std::vector<RecordedOp> ops;
   std::vector<RecordedPayload> req_payloads;
+  std::vector<RecordedPayload> response_payloads;
 };
 
 std::unique_ptr<MetricsHarness> MakeHarness() {
@@ -148,6 +153,13 @@ std::unique_ptr<MetricsHarness> MakeHarness() {
       });
 
   auto resp_body_hist = std::make_unique<MockHistogram<std::uint64_t>>();
+  EXPECT_CALL(*resp_body_hist, Record(_, _, _))
+      .WillRepeatedly([h](std::uint64_t bytes,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        h->response_payloads.push_back(
+            {bytes, ExtractStringMetricAttrs(kv), ExtractMarker(ctx)});
+      });
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
       std::make_shared<MockMeter>();
@@ -274,14 +286,6 @@ TEST(AsyncMetricsConnectionTest, RecordsUnaryAsyncOperationsAndContext) {
 TEST(AsyncMetricsConnectionTest, ForwardsRemainingStreamingMethodsUnchanged) {
   std::unique_ptr<MetricsHarness> harness = MakeHarness();
   auto mock = std::make_shared<MockAsyncConnection>();
-  EXPECT_CALL(*mock, Open)
-      .WillOnce(Return(ByMove(make_ready_future(
-          make_status_or(std::shared_ptr<storage::ObjectDescriptorConnection>(
-              std::make_shared<MockAsyncObjectDescriptorConnection>()))))));
-  EXPECT_CALL(*mock, ReadObject)
-      .WillOnce(Return(ByMove(make_ready_future(
-          make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
-              std::make_unique<MockAsyncReaderConnection>()))))));
   EXPECT_CALL(*mock, StartAppendableObjectUpload)
       .WillOnce(Return(ByMove(make_ready_future(
           make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
@@ -295,13 +299,12 @@ TEST(AsyncMetricsConnectionTest, ForwardsRemainingStreamingMethodsUnchanged) {
 
   std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
       mock, harness->metrics, harness->payload_metrics);
-  ASSERT_STATUS_OK(conn->Open({}).get());
-  ASSERT_STATUS_OK(conn->ReadObject({}).get());
   ASSERT_STATUS_OK(conn->StartAppendableObjectUpload({}).get());
   ASSERT_STATUS_OK(conn->ResumeAppendableObjectUpload({}).get());
   EXPECT_NE(conn->RewriteObject({}), nullptr);
   EXPECT_TRUE(harness->ops.empty());
   EXPECT_TRUE(harness->req_payloads.empty());
+  EXPECT_TRUE(harness->response_payloads.empty());
 }
 
 TEST(AsyncMetricsConnectionTest, NullMetricsReturnsImplUnchanged) {
@@ -1492,6 +1495,800 @@ TEST(AsyncMetricsConnectionTest, InsertObjectSurvivesConnectionDestruction) {
   EXPECT_EQ(harness->req_payloads[0].bytes, 5U);
 }
 
+std::unique_ptr<storage::AsyncReaderConnection> MakeReaderMock(
+    std::vector<storage::AsyncReaderConnection::ReadResponse> responses) {
+  auto reader = std::make_unique<MockAsyncReaderConnection>();
+  if (responses.empty()) return reader;
+  auto& exp = EXPECT_CALL(*reader, Read);
+  for (auto& r : responses) {
+    exp.WillOnce(Return(ByMove(make_ready_future(std::move(r)))));
+  }
+  return reader;
+}
+
+TEST(AsyncMetricsConnectionTest, PayloadMetricsOnlyStillRecordsResponseBytes) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          MakeReaderMock({storage::ReadPayload("hello"), Status{}}))))));
+
+  auto desc_mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  EXPECT_CALL(*desc_mock, Read)
+      .WillOnce(Return(
+          ByMove(MakeReaderMock({storage::ReadPayload("abc"), Status{}}))));
+  EXPECT_CALL(*mock, GetBucket)
+      .WillOnce(Return(ByMove(
+          make_ready_future(make_status_or(google::storage::v2::Bucket{})))));
+  EXPECT_CALL(*mock, ReadObjectRange)
+      .WillOnce(Return(ByMove(
+          make_ready_future(make_status_or(storage::ReadPayload("xy"))))));
+  EXPECT_CALL(*mock, Open)
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(desc_mock))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeMetricsAsyncConnection(mock, nullptr, harness->payload_metrics);
+  ASSERT_STATUS_OK(conn->GetBucket({}).get());
+  StatusOr<storage::ReadPayload> range_resp = conn->ReadObjectRange({}).get();
+  ASSERT_STATUS_OK(range_resp);
+  EXPECT_THAT(range_resp->contents(), ElementsAre("xy"));
+  StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+      conn->ReadObject({}).get();
+  ASSERT_STATUS_OK(reader);
+  EXPECT_THAT(
+      std::get<storage::ReadPayload>((*reader)->Read().get()).contents(),
+      ElementsAre("hello"));
+  EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
+
+  {
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> desc =
+        conn->Open({}).get();
+    ASSERT_STATUS_OK(desc);
+    std::unique_ptr<storage::AsyncReaderConnection> range =
+        (*desc)->Read({0, 3});
+    EXPECT_THAT(std::get<storage::ReadPayload>(range->Read().get()).contents(),
+                ElementsAre("abc"));
+    EXPECT_STATUS_OK(std::get<Status>(range->Read().get()));
+  }
+
+  EXPECT_TRUE(harness->ops.empty());
+  ASSERT_EQ(harness->response_payloads.size(), 3U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 2U);
+  EXPECT_EQ(harness->response_payloads[0].attrs["gcp.client.method"],
+            "AsyncClient::ReadObjectRange");
+  EXPECT_EQ(harness->response_payloads[1].bytes, 5U);
+  EXPECT_EQ(harness->response_payloads[1].attrs["gcp.client.method"],
+            "AsyncClient::ReadObject");
+  EXPECT_EQ(harness->response_payloads[2].bytes, 3U);
+  EXPECT_EQ(harness->response_payloads[2].attrs["gcp.client.method"],
+            "AsyncClient::Open");
+}
+
+TEST(AsyncMetricsConnectionTest,
+     NullPayloadMetricsStillRecordsReadObjectAndOpenOperations) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+
+  EXPECT_CALL(*mock, ReadObjectRange)
+      .WillOnce(Return(ByMove(
+          make_ready_future(make_status_or(storage::ReadPayload("xy"))))));
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          MakeReaderMock({storage::ReadPayload("hello"), Status{}}))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(MakeReaderMock({storage::ReadPayload("part")}))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::unique_ptr<storage::AsyncReaderConnection>(nullptr))))));
+
+  auto desc_mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  EXPECT_CALL(*desc_mock, Read)
+      .WillOnce(Return(
+          ByMove(MakeReaderMock({storage::ReadPayload("abc"), Status{}}))));
+  EXPECT_CALL(*mock, Open)
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(desc_mock))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(nullptr))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeMetricsAsyncConnection(mock, harness->metrics);
+  ASSERT_STATUS_OK(conn->ReadObjectRange({}).get());
+  {
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+        conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(reader);
+    (void)(*reader)->Read().get();
+    EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
+  }
+  // Partial ReadObject teardown with null payload_metrics preserves attrs/ctx.
+  {
+    future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>> pending;
+    {
+      opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+          token = opentelemetry::context::RuntimeContext::Attach(
+              opentelemetry::context::Context("trace_marker",
+                                              std::int64_t{88}));
+      pending = conn->ReadObject({});
+    }
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+        pending.get();
+    ASSERT_STATUS_OK(reader);
+    (void)(*reader)->Read().get();
+  }
+  {
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> desc =
+        conn->Open({}).get();
+    ASSERT_STATUS_OK(desc);
+    std::unique_ptr<storage::AsyncReaderConnection> range =
+        (*desc)->Read({0, 3});
+    (void)range->Read().get();
+    EXPECT_STATUS_OK(std::get<Status>(range->Read().get()));
+  }
+  // OK nullptr results with null payload_metrics record OK and skip payloads.
+  {
+    auto r = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(*r, nullptr);
+  }
+  {
+    auto d = conn->Open({}).get();
+    ASSERT_STATUS_OK(d);
+    EXPECT_EQ(*d, nullptr);
+  }
+
+  ASSERT_EQ(harness->ops.size(), 6U);
+  EXPECT_EQ(harness->ops[0].op_attrs["gcp.client.method"],
+            "AsyncClient::ReadObjectRange");
+  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[2].op_attrs["gcp.storage.operation"], "ReadObject");
+  EXPECT_EQ(harness->ops[2].op_attrs["gcp.client.method"],
+            "AsyncClient::ReadObject");
+  EXPECT_EQ(harness->ops[2].op_attrs["error.type"], "CANCELLED");
+  EXPECT_EQ(harness->ops[2].op_ctx_marker, 88);
+  EXPECT_EQ(harness->ops[3].op_attrs["gcp.client.method"], "AsyncClient::Open");
+  EXPECT_EQ(harness->ops[3].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[4].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[5].op_attrs["error.type"], "OK");
+  EXPECT_TRUE(harness->response_payloads.empty());
+}
+
+TEST(AsyncMetricsConnectionTest,
+     ReadObjectRangeRecordsResponseBodySizeOnSuccessOnly) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  promise<StatusOr<storage::ReadPayload>> range_promise;
+  EXPECT_CALL(*mock, ReadObjectRange)
+      .WillOnce(Return(ByMove(range_promise.get_future())))
+      .WillOnce(Return(
+          ByMove(make_ready_future(make_status_or(storage::ReadPayload{})))))
+      .WillOnce(Return(ByMove(make_ready_future(StatusOr<storage::ReadPayload>(
+          Status(StatusCode::kNotFound, "missing"))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+
+  future<StatusOr<storage::ReadPayload>> range_future;
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+        token = opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{55}));
+    range_future = conn->ReadObjectRange({});
+  }
+  range_promise.set_value(storage::ReadPayload("range-data"));
+  StatusOr<storage::ReadPayload> first = range_future.get();
+  ASSERT_STATUS_OK(first);
+  EXPECT_THAT(first->contents(), ElementsAre("range-data"));
+  StatusOr<storage::ReadPayload> empty = conn->ReadObjectRange({}).get();
+  ASSERT_STATUS_OK(empty);
+  EXPECT_EQ(empty->size(), 0U);
+  EXPECT_THAT(conn->ReadObjectRange({}).get(), StatusIs(StatusCode::kNotFound));
+
+  ASSERT_EQ(harness->ops.size(), 3U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[0].op_ctx_marker, 55);
+  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[2].op_attrs["error.type"], "NOT_FOUND");
+
+  ASSERT_EQ(harness->response_payloads.size(), 2U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 10U);
+  EXPECT_EQ(harness->response_payloads[0].attrs["gcp.client.method"],
+            "AsyncClient::ReadObjectRange");
+  EXPECT_EQ(harness->response_payloads[0].ctx_marker, 55);
+  EXPECT_EQ(harness->response_payloads[1].bytes, 0U);
+}
+
+TEST(AsyncMetricsConnectionTest, ReadObjectRecordsSuccessBytesAndContext) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  auto reader_mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*reader_mock, GetRequestMetadata)
+      .WillOnce(Return(RpcMetadata{{{"k", "v"}}, {}}));
+  EXPECT_CALL(*reader_mock, Read)
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload("hello"))))))
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload(" world"))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          storage::AsyncReaderConnection::ReadResponse(Status{})))));
+  promise<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>
+      open_promise;
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(open_promise.get_future())));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+
+  future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>
+      reader_future;
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+        token = opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{77}));
+    reader_future = conn->ReadObject({});
+  }
+  open_promise.set_value(
+      std::unique_ptr<storage::AsyncReaderConnection>(std::move(reader_mock)));
+  StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+      reader_future.get();
+  ASSERT_STATUS_OK(reader);
+  EXPECT_THAT((*reader)->GetRequestMetadata().headers,
+              ElementsAre(Pair("k", "v")));
+  EXPECT_THAT(
+      std::get<storage::ReadPayload>((*reader)->Read().get()).contents(),
+      ElementsAre("hello"));
+  EXPECT_THAT(
+      std::get<storage::ReadPayload>((*reader)->Read().get()).contents(),
+      ElementsAre(" world"));
+  EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
+  ASSERT_EQ(harness->ops.size(), 1U);
+  reader->reset();
+
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["gcp.storage.operation"], "ReadObject");
+  EXPECT_EQ(harness->ops[0].op_attrs["gcp.client.method"],
+            "AsyncClient::ReadObject");
+  EXPECT_EQ(harness->ops[0].dur_attrs["rpc.method"],
+            "google.storage.v2.Storage/ReadObject");
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[0].op_ctx_marker, 77);
+  ASSERT_EQ(harness->response_payloads.size(), 1U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 11U);
+  EXPECT_EQ(harness->response_payloads[0].ctx_marker, 77);
+}
+
+TEST(AsyncMetricsConnectionTest,
+     ReadObjectEmptyOpenFailureNullptrAndStreamErrors) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(
+          make_ready_future(make_status_or(MakeReaderMock({Status{}}))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>(
+              Status(StatusCode::kNotFound, "missing"))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::unique_ptr<storage::AsyncReaderConnection>(nullptr))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          MakeReaderMock({storage::ReadPayload("abc"),
+                          Status(StatusCode::kUnavailable, "reset")}))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          MakeReaderMock({Status(StatusCode::kPermissionDenied, "denied")}))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(MakeReaderMock({storage::ReadPayload("abcd")}))))))
+      .WillOnce(Return(
+          ByMove(make_ready_future(make_status_or(MakeReaderMock({}))))));
+  EXPECT_CALL(*mock, Open)
+      .WillOnce(Return(ByMove(make_ready_future(
+          StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>>(
+              Status(StatusCode::kNotFound, "missing"))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(nullptr))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+
+  // Empty OK reader -> OK + 0 bytes.
+  {
+    auto r = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(r);
+    EXPECT_STATUS_OK(std::get<Status>((*r)->Read().get()));
+  }
+  // Open failure -> NOT_FOUND, no payload.
+  EXPECT_THAT(conn->ReadObject({}).get(), StatusIs(StatusCode::kNotFound));
+  // OK nullptr -> OK + 0 bytes (matches WrapWriter).
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+        token = opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{101}));
+    auto r = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(*r, nullptr);
+  }
+  // Partial read + error -> UNAVAILABLE + 3 bytes.
+  {
+    auto r = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(r);
+    (void)(*r)->Read().get();
+    EXPECT_THAT(std::get<Status>((*r)->Read().get()),
+                StatusIs(StatusCode::kUnavailable));
+  }
+  // Zero-byte error -> PERMISSION_DENIED, no payload.
+  {
+    auto r = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(r);
+    EXPECT_THAT(std::get<Status>((*r)->Read().get()),
+                StatusIs(StatusCode::kPermissionDenied));
+  }
+  // Abandoned with 4 bytes -> CANCELLED + 4 bytes.
+  {
+    auto r = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(r);
+    (void)(*r)->Read().get();
+  }
+  // Abandoned with 0 bytes -> CANCELLED, no payload.
+  {
+    auto r = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(r);
+  }
+  // Open failure & Open OK nullptr.
+  EXPECT_THAT(conn->Open({}).get(), StatusIs(StatusCode::kNotFound));
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+        token = opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{102}));
+    auto d = conn->Open({}).get();
+    ASSERT_STATUS_OK(d);
+    EXPECT_EQ(*d, nullptr);
+  }
+
+  ASSERT_EQ(harness->ops.size(), 9U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "NOT_FOUND");
+  EXPECT_EQ(harness->ops[2].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[3].op_attrs["error.type"], "UNAVAILABLE");
+  EXPECT_EQ(harness->ops[4].op_attrs["error.type"], "PERMISSION_DENIED");
+  EXPECT_EQ(harness->ops[5].op_attrs["error.type"], "CANCELLED");
+  EXPECT_EQ(harness->ops[6].op_attrs["error.type"], "CANCELLED");
+  EXPECT_EQ(harness->ops[7].op_attrs["error.type"], "NOT_FOUND");
+  EXPECT_EQ(harness->ops[8].op_attrs["error.type"], "OK");
+
+  ASSERT_EQ(harness->response_payloads.size(), 5U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 0U);
+  EXPECT_EQ(harness->response_payloads[1].bytes, 0U);
+  EXPECT_EQ(harness->response_payloads[1].attrs["gcp.storage.operation"],
+            "ReadObject");
+  EXPECT_EQ(harness->response_payloads[1].attrs["gcp.client.method"],
+            "AsyncClient::ReadObject");
+  EXPECT_EQ(harness->response_payloads[1].ctx_marker, 101);
+  EXPECT_EQ(harness->response_payloads[2].bytes, 3U);
+  EXPECT_EQ(harness->response_payloads[3].bytes, 4U);
+  EXPECT_EQ(harness->response_payloads[4].bytes, 0U);
+  EXPECT_EQ(harness->response_payloads[4].attrs["gcp.storage.operation"],
+            "ReadObject");
+  EXPECT_EQ(harness->response_payloads[4].attrs["gcp.client.method"],
+            "AsyncClient::Open");
+  EXPECT_EQ(harness->response_payloads[4].ctx_marker, 102);
+}
+
+TEST(AsyncMetricsConnectionTest,
+     OpenRecordsAggregatedBytesAndContextAcrossRangeReads) {
+  struct TestOption {
+    using Type = int;
+  };
+  using ReadParams = storage::ObjectDescriptorConnection::ReadParams;
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  auto desc_mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
+
+  EXPECT_CALL(*desc_mock, options)
+      .WillOnce(Return(Options{}.set<TestOption>(3)));
+  EXPECT_CALL(*desc_mock, metadata)
+      .WillOnce(Return(MakeNamedObject("test-object")));
+  EXPECT_CALL(*desc_mock, MakeSubsequentStream).Times(1);
+  EXPECT_CALL(*desc_mock, IsOpen).WillOnce(Return(true));
+
+  auto range1 = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*range1, GetRequestMetadata)
+      .WillOnce(Return(RpcMetadata{{{"h", "1"}}, {}}));
+  EXPECT_CALL(*range1, Read)
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload("12345"))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          storage::AsyncReaderConnection::ReadResponse(Status{})))));
+
+  EXPECT_CALL(*desc_mock, Read(AllOf(Field(&ReadParams::start, 0),
+                                     Field(&ReadParams::length, 5))))
+      .WillOnce(Return(ByMove(std::move(range1))));
+  EXPECT_CALL(*desc_mock, Read(AllOf(Field(&ReadParams::start, 5),
+                                     Field(&ReadParams::length, 5))))
+      .WillOnce(Return(
+          ByMove(MakeReaderMock({storage::ReadPayload("67"),
+                                 storage::ReadPayload("890"), Status{}}))));
+  EXPECT_CALL(*desc_mock, Read(AllOf(Field(&ReadParams::start, 10),
+                                     Field(&ReadParams::length, 5))))
+      .WillOnce(Return(
+          ByMove(std::unique_ptr<storage::AsyncReaderConnection>(nullptr))));
+
+  promise<StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>>>
+      open_promise;
+  EXPECT_CALL(*mock, Open).WillOnce(Return(ByMove(open_promise.get_future())));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+
+  future<StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>>>
+      open_future;
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+        token = opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{99}));
+    open_future = conn->Open({});
+  }
+  open_promise.set_value(
+      std::shared_ptr<storage::ObjectDescriptorConnection>(desc_mock));
+  auto desc = open_future.get();
+  ASSERT_STATUS_OK(desc);
+  EXPECT_EQ((*desc)->options().get<TestOption>(), 3);
+  EXPECT_EQ((*desc)->metadata()->name(), "test-object");
+  (*desc)->MakeSubsequentStream();
+  EXPECT_TRUE((*desc)->IsOpen());
+
+  auto r1 = (*desc)->Read({0, 5});
+  auto r2 = (*desc)->Read({5, 5});
+  EXPECT_EQ((*desc)->Read({10, 5}), nullptr);
+
+  EXPECT_THAT(r1->GetRequestMetadata().headers, ElementsAre(Pair("h", "1")));
+  EXPECT_THAT(std::get<storage::ReadPayload>(r1->Read().get()).contents(),
+              ElementsAre("12345"));
+  EXPECT_STATUS_OK(std::get<Status>(r1->Read().get()));
+  r1.reset();
+
+  // Drop descriptor before finishing r2: metrics wait until r2 completes.
+  desc->reset();
+  EXPECT_TRUE(harness->ops.empty());
+
+  EXPECT_THAT(std::get<storage::ReadPayload>(r2->Read().get()).contents(),
+              ElementsAre("67"));
+  EXPECT_THAT(std::get<storage::ReadPayload>(r2->Read().get()).contents(),
+              ElementsAre("890"));
+  EXPECT_STATUS_OK(std::get<Status>(r2->Read().get()));
+  r2.reset();
+
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["gcp.storage.operation"], "ReadObject");
+  EXPECT_EQ(harness->ops[0].op_attrs["gcp.client.method"], "AsyncClient::Open");
+  EXPECT_EQ(harness->ops[0].dur_attrs["rpc.method"],
+            "google.storage.v2.Storage/BidiReadObject");
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[0].op_ctx_marker, 99);
+  EXPECT_EQ(harness->ops[0].dur_ctx_marker, 99);
+  ASSERT_EQ(harness->response_payloads.size(), 1U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 10U);
+  EXPECT_EQ(harness->response_payloads[0].attrs["gcp.storage.operation"],
+            "ReadObject");
+  EXPECT_EQ(harness->response_payloads[0].ctx_marker, 99);
+}
+
+TEST(AsyncMetricsConnectionTest,
+     OpenHealthyEmptyAndRangeErrorsAndAbandonedRanges) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+
+  // 1. Healthy teardown with no reads -> OK + 0 bytes.
+  auto desc_empty = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  // 2. Empty range read -> OK + 0 bytes.
+  auto desc_zero = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  EXPECT_CALL(*desc_zero, Read)
+      .WillOnce(Return(ByMove(MakeReaderMock({Status{}}))));
+  // 3. Range errors -> UNAVAILABLE (first error), not emitted until teardown.
+  auto desc_err = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  EXPECT_CALL(*desc_err, Read)
+      .WillOnce(Return(
+          ByMove(MakeReaderMock({storage::ReadPayload("hello"), Status{}}))))
+      .WillOnce(Return(
+          ByMove(MakeReaderMock({Status(StatusCode::kUnavailable, "first")}))))
+      .WillOnce(Return(
+          ByMove(MakeReaderMock({Status(StatusCode::kInternal, "second")}))));
+  // 4. Single range fails with 0 bytes -> omits response.body.size.
+  auto desc_err0 = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  EXPECT_CALL(*desc_err0, Read)
+      .WillOnce(Return(ByMove(
+          MakeReaderMock({Status(StatusCode::kPermissionDenied, "denied")}))));
+  // 5. Abandoned range reader after partial read -> CANCELLED + 3 bytes.
+  auto desc_abandoned = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  EXPECT_CALL(*desc_abandoned, Read)
+      .WillOnce(Return(ByMove(MakeReaderMock({storage::ReadPayload("abc")}))));
+
+  EXPECT_CALL(*mock, Open)
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(desc_empty))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(desc_zero))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(desc_err))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(desc_err0))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(std::shared_ptr<storage::ObjectDescriptorConnection>(
+              desc_abandoned))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+
+  {
+    auto d = conn->Open({}).get();
+    ASSERT_STATUS_OK(d);
+  }
+  {
+    auto d = conn->Open({}).get();
+    ASSERT_STATUS_OK(d);
+    EXPECT_STATUS_OK(std::get<Status>((*d)->Read({0, 0})->Read().get()));
+  }
+  {
+    auto d = conn->Open({}).get();
+    ASSERT_STATUS_OK(d);
+    auto r1 = (*d)->Read({0, 5});
+    (void)r1->Read().get();
+    EXPECT_STATUS_OK(std::get<Status>(r1->Read().get()));
+    auto r2 = (*d)->Read({5, 5});
+    EXPECT_THAT(std::get<Status>(r2->Read().get()),
+                StatusIs(StatusCode::kUnavailable));
+    // Must not emit Open metrics before teardown.
+    EXPECT_EQ(harness->ops.size(), 2U);
+    auto r3 = (*d)->Read({10, 5});
+    EXPECT_THAT(std::get<Status>(r3->Read().get()),
+                StatusIs(StatusCode::kInternal));
+  }
+  {
+    auto d = conn->Open({}).get();
+    ASSERT_STATUS_OK(d);
+    EXPECT_THAT(std::get<Status>((*d)->Read({0, 5})->Read().get()),
+                StatusIs(StatusCode::kPermissionDenied));
+  }
+  {
+    auto d = conn->Open({}).get();
+    ASSERT_STATUS_OK(d);
+    auto r = (*d)->Read({0, 5});
+    (void)r->Read().get();
+    // Dropped without reading terminal Status -> CANCELLED on teardown.
+  }
+
+  ASSERT_EQ(harness->ops.size(), 5U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[2].op_attrs["error.type"], "UNAVAILABLE");
+  EXPECT_EQ(harness->ops[3].op_attrs["error.type"], "PERMISSION_DENIED");
+  EXPECT_EQ(harness->ops[4].op_attrs["error.type"], "CANCELLED");
+
+  ASSERT_EQ(harness->response_payloads.size(), 4U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 0U);
+  EXPECT_EQ(harness->response_payloads[1].bytes, 0U);
+  EXPECT_EQ(harness->response_payloads[2].bytes, 5U);
+  EXPECT_EQ(harness->response_payloads[3].bytes, 3U);
+}
+
+TEST(AsyncMetricsConnectionTest,
+     CancelDrainedChunksDoNotInflateResponseBodySize) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+
+  // ReadObject: pre-cancel in-flight read counts; post-cancel drain excluded;
+  // buffered Status{} after dropping non-empty chunk records CANCELLED.
+  promise<storage::AsyncReaderConnection::ReadResponse> in_flight_read;
+  auto reader_mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*reader_mock, Cancel).Times(1);
+  EXPECT_CALL(*reader_mock, Read)
+      .WillOnce(Return(ByMove(in_flight_read.get_future())))
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload("drained-after-cancel"))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          storage::AsyncReaderConnection::ReadResponse(Status{})))));
+  auto empty_cancel_mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*empty_cancel_mock, Cancel).Times(1);
+  EXPECT_CALL(*empty_cancel_mock, Read)
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload(""))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          storage::AsyncReaderConnection::ReadResponse(Status{})))));
+  auto err_cancel_mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*err_cancel_mock, Cancel).Times(1);
+  EXPECT_CALL(*err_cancel_mock, Read)
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload("hi"))))))
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload("drained"))))))
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              Status(StatusCode::kUnavailable, "reset"))))));
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
+              std::move(reader_mock)))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
+              std::move(empty_cancel_mock)))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
+              std::move(err_cancel_mock)))))));
+
+  // Open: one cancelled range + one uncancelled sibling range.
+  auto desc_mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  auto range_mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*range_mock, Cancel).Times(1);
+  EXPECT_CALL(*range_mock, Read)
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload("ab"))))))
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload("drained-range-chunk"))))))
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              Status(StatusCode::kCancelled, "cancelled"))))));
+  EXPECT_CALL(*desc_mock, Read)
+      .WillOnce(Return(ByMove(std::move(range_mock))))
+      .WillOnce(Return(
+          ByMove(MakeReaderMock({storage::ReadPayload("xyz"), Status{}}))));
+  EXPECT_CALL(*mock, Open)
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(desc_mock))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+
+  {
+    auto reader = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(reader);
+    auto pending = (*reader)->Read();
+    (*reader)->Cancel();
+    in_flight_read.set_value(storage::ReadPayload("1234"));
+    EXPECT_THAT(std::get<storage::ReadPayload>(pending.get()).contents(),
+                ElementsAre("1234"));
+    (void)(*reader)->Read().get();
+    // Underlying returns buffered OK, but metrics record CANCELLED.
+    EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
+  }
+  {
+    auto desc = conn->Open({}).get();
+    ASSERT_STATUS_OK(desc);
+    auto range = (*desc)->Read({0, 5});
+    auto sibling = (*desc)->Read({5, 3});
+    (void)range->Read().get();
+    range->Cancel();
+    (void)range->Read().get();
+    EXPECT_THAT(std::get<Status>(range->Read().get()),
+                StatusIs(StatusCode::kCancelled));
+    EXPECT_THAT(
+        std::get<storage::ReadPayload>(sibling->Read().get()).contents(),
+        ElementsAre("xyz"));
+    EXPECT_STATUS_OK(std::get<Status>(sibling->Read().get()));
+  }
+  // Cancel + empty drained chunk + Status{} stays OK.
+  {
+    auto reader = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(reader);
+    (*reader)->Cancel();
+    (void)(*reader)->Read().get();
+    EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
+  }
+  // Cancel + non-empty drained chunk + non-OK status preserves UNAVAILABLE.
+  {
+    auto reader = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(reader);
+    (void)(*reader)->Read().get();
+    (*reader)->Cancel();
+    (void)(*reader)->Read().get();
+    EXPECT_THAT(std::get<Status>((*reader)->Read().get()),
+                StatusIs(StatusCode::kUnavailable));
+  }
+
+  ASSERT_EQ(harness->ops.size(), 4U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "CANCELLED");
+  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "CANCELLED");
+  EXPECT_EQ(harness->ops[2].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[3].op_attrs["error.type"], "UNAVAILABLE");
+  ASSERT_EQ(harness->response_payloads.size(), 4U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 4U);
+  EXPECT_EQ(harness->response_payloads[1].bytes, 5U);
+  EXPECT_EQ(harness->response_payloads[2].bytes, 0U);
+  EXPECT_EQ(harness->response_payloads[3].bytes, 2U);
+}
+
+TEST(AsyncMetricsConnectionTest,
+     ReadObjectDestroyedWithPendingReadRecordsWhenReadCompletes) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  auto reader_mock = std::make_unique<MockAsyncReaderConnection>();
+  promise<storage::AsyncReaderConnection::ReadResponse> read_promise;
+  EXPECT_CALL(*reader_mock, Read)
+      .WillOnce(Return(ByMove(read_promise.get_future())));
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
+              std::move(reader_mock)))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+  auto reader = conn->ReadObject({}).get();
+  ASSERT_STATUS_OK(reader);
+  auto pending = (*reader)->Read();
+  reader->reset();
+  EXPECT_TRUE(harness->ops.empty());
+
+  read_promise.set_value(Status{});
+  EXPECT_STATUS_OK(std::get<Status>(pending.get()));
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+  ASSERT_EQ(harness->response_payloads.size(), 1U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 0U);
+}
+
+TEST(AsyncMetricsConnectionTest,
+     ReadObjectDuplicateTerminalStatusAndTeardownOrder) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  std::vector<std::string> events;
+  class OrderingReader : public MockAsyncReaderConnection {
+   public:
+    OrderingReader(std::vector<std::string>* events,
+                   MetricsHarness const* harness)
+        : events_(events), harness_(harness) {}
+    ~OrderingReader() override {
+      if (harness_->ops.empty() && harness_->response_payloads.empty()) {
+        events_->emplace_back("impl_destroyed_before_metrics");
+      }
+    }
+
+   private:
+    std::vector<std::string>* events_;
+    MetricsHarness const* harness_;
+  };
+  auto ordering_reader =
+      std::make_unique<OrderingReader>(&events, harness.get());
+  EXPECT_CALL(*ordering_reader, Read)
+      .WillOnce(Return(
+          ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
+              storage::ReadPayload("xy"))))));
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
+              std::move(ordering_reader)))))))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(MakeReaderMock(
+          {storage::ReadPayload("abc"), Status{}, Status{}}))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+  // 1. Destroying reader destroys impl_ before control_ records teardown.
+  {
+    auto reader = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(reader);
+    (void)(*reader)->Read().get();
+  }
+  EXPECT_THAT(events, ElementsAre("impl_destroyed_before_metrics"));
+  // 2. Calling Read() again after a terminal Status records payload only once.
+  {
+    auto reader = conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(reader);
+    (void)(*reader)->Read().get();
+    EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
+    EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
+  }
+  ASSERT_EQ(harness->ops.size(), 2U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "CANCELLED");
+  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "OK");
+  ASSERT_EQ(harness->response_payloads.size(), 2U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 2U);
+  EXPECT_EQ(harness->response_payloads[1].bytes, 3U);
+}
+
 #ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
 TEST(AsyncMetricsConnectionTest,
      BrokenTerminalOpPromiseWhileInFlightRecordsCancelled) {
@@ -1547,6 +2344,68 @@ TEST(AsyncMetricsConnectionTest,
   EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "CANCELLED");
   EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "CANCELLED");
   EXPECT_TRUE(harness->req_payloads.empty());
+}
+
+TEST(AsyncMetricsConnectionTest,
+     ReadObjectOpenAndRangeBrokenPromisesRecordCancelledBeforeDownstream) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  auto read_p = std::make_unique<
+      promise<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>>();
+  auto open_p = std::make_unique<promise<
+      StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>>>>();
+  auto range_p = std::make_unique<promise<StatusOr<storage::ReadPayload>>>();
+  auto desc_mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  auto range_read_p =
+      std::make_unique<promise<storage::AsyncReaderConnection::ReadResponse>>();
+  auto range_mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*range_mock, Read)
+      .WillOnce(Return(ByMove(range_read_p->get_future())));
+  EXPECT_CALL(*desc_mock, Read).WillOnce(Return(ByMove(std::move(range_mock))));
+
+  EXPECT_CALL(*mock, ReadObject).WillOnce(Return(ByMove(read_p->get_future())));
+  EXPECT_CALL(*mock, Open)
+      .WillOnce(Return(ByMove(open_p->get_future())))
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::shared_ptr<storage::ObjectDescriptorConnection>(desc_mock))))));
+  EXPECT_CALL(*mock, ReadObjectRange)
+      .WillOnce(Return(ByMove(range_p->get_future())));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+
+  auto read_fut = conn->ReadObject({});
+  auto open_fut = conn->Open({});
+  std::size_t range_ops_at_downstream = 0;
+  future<void> range_done = conn->ReadObjectRange({}).then(
+      [&](future<StatusOr<storage::ReadPayload>> f) {
+        range_ops_at_downstream = harness->ops.size();
+        EXPECT_THROW((void)f.get(), std::future_error);
+      });
+
+  read_p.reset();
+  open_p.reset();
+  EXPECT_THROW((void)read_fut.get(), std::future_error);
+  EXPECT_THROW((void)open_fut.get(), std::future_error);
+  range_p.reset();
+  range_done.get();
+  EXPECT_EQ(range_ops_at_downstream, 3U);
+
+  // Broken Read() promise on a descriptor range reader records CANCELLED.
+  {
+    auto desc = conn->Open({}).get();
+    ASSERT_STATUS_OK(desc);
+    auto r = (*desc)->Read({0, 5});
+    auto rf = r->Read();
+    range_read_p.reset();
+    EXPECT_THROW((void)rf.get(), std::future_error);
+  }
+
+  ASSERT_EQ(harness->ops.size(), 4U);
+  for (std::size_t i = 0; i < 4U; ++i) {
+    EXPECT_EQ(harness->ops[i].op_attrs["error.type"], "CANCELLED");
+  }
+  EXPECT_TRUE(harness->response_payloads.empty());
 }
 #endif  // GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
 

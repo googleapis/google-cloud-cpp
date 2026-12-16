@@ -28,6 +28,8 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "google/storage/v2/storage.pb.h"
+#include <opentelemetry/context/context.h>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -119,6 +121,178 @@ class AsyncWriterMetricsState {
   std::uint64_t bytes_written_ = 0;
   bool terminal_in_flight_ = false;
   bool finished_ = false;
+};
+
+class ReaderMetricsState {
+ public:
+  ReaderMetricsState(std::shared_ptr<AsyncOperationState> op_state,
+                     std::shared_ptr<PayloadMetrics> payload_metrics)
+      : op_state_(std::move(op_state)),
+        payload_metrics_(std::move(payload_metrics)) {}
+
+  void AddBytes(std::uint64_t n) {
+    if (!payload_metrics_) return;
+    bytes_.fetch_add(n, std::memory_order_relaxed);
+  }
+
+  void OnStatus(Status const& status) {
+    bool const first =
+        !payload_recorded_.exchange(true, std::memory_order_acq_rel);
+    std::uint64_t const total_bytes = bytes_.load(std::memory_order_acquire);
+    op_state_->RecordOnce(status);
+    if (first && payload_metrics_ && (status.ok() || total_bytes > 0)) {
+      payload_metrics_->RecordResponseBodySize(
+          {op_state_->operation(), op_state_->client_method()}, total_bytes,
+          op_state_->context());
+    }
+  }
+
+ private:
+  std::shared_ptr<AsyncOperationState> op_state_;
+  std::shared_ptr<PayloadMetrics> payload_metrics_;
+  std::atomic<std::uint64_t> bytes_{0};
+  std::atomic<bool> payload_recorded_{false};
+};
+
+class ObjectDescriptorMetricsState {
+ public:
+  ObjectDescriptorMetricsState(std::shared_ptr<AsyncOperationState> op_state,
+                               std::shared_ptr<PayloadMetrics> payload_metrics)
+      : op_state_(std::move(op_state)),
+        payload_metrics_(std::move(payload_metrics)) {}
+
+  ~ObjectDescriptorMetricsState() {
+    opentelemetry::context::Context const ctx = op_state_->context();
+    op_state_.reset();
+    std::uint64_t const total_bytes = bytes_.load(std::memory_order_acquire);
+    bool const failed = has_error_.load(std::memory_order_acquire);
+    if ((!failed || total_bytes > 0) && payload_metrics_) {
+      payload_metrics_->RecordResponseBodySize(
+          {"ReadObject", "AsyncClient::Open"}, total_bytes, ctx);
+    }
+  }
+
+  void AddBytes(std::uint64_t n) {
+    if (!payload_metrics_) return;
+    bytes_.fetch_add(n, std::memory_order_relaxed);
+  }
+
+  void OnStatus(Status const& status) {
+    if (status.ok()) return;
+    has_error_.store(true, std::memory_order_release);
+    op_state_->ObserveError(status);
+  }
+
+ private:
+  std::shared_ptr<AsyncOperationState> op_state_;
+  std::shared_ptr<PayloadMetrics> payload_metrics_;
+  std::atomic<std::uint64_t> bytes_{0};
+  std::atomic<bool> has_error_{false};
+};
+
+template <typename State>
+class MetricsReaderConnection : public storage::AsyncReaderConnection {
+ public:
+  MetricsReaderConnection(std::unique_ptr<storage::AsyncReaderConnection> impl,
+                          std::shared_ptr<State> state)
+      : control_(std::make_shared<ReaderControl>(std::move(state))),
+        impl_(std::move(impl)) {}
+
+  void Cancel() override {
+    control_->cancelled.store(true, std::memory_order_relaxed);
+    impl_->Cancel();
+  }
+
+  future<ReadResponse> Read() override {
+    std::shared_ptr<ReaderControl> ctrl = control_;
+    // Sample `cancelled` before starting `impl_->Read()` so chunks delivered by
+    // a `Read()` that was already in flight when `Cancel()` ran are still
+    // counted, while chunks drained by subsequent `Read()` calls are excluded.
+    bool const cancelled_before_read =
+        ctrl->cancelled.load(std::memory_order_relaxed);
+    return impl_->Read().then([ctrl = std::move(ctrl), cancelled_before_read](
+                                  future<ReadResponse> f) mutable {
+      std::shared_ptr<ReaderControl> local_ctrl = std::move(ctrl);
+      ReadResponse result = f.get();
+      if (auto const* payload = std::get_if<storage::ReadPayload>(&result)) {
+        if (cancelled_before_read) {
+          if (payload->size() > 0) {
+            local_ctrl->dropped_post_cancel_bytes.store(
+                true, std::memory_order_relaxed);
+          }
+        } else {
+          local_ctrl->state->AddBytes(
+              static_cast<std::uint64_t>(payload->size()));
+        }
+      } else if (auto const* status = std::get_if<Status>(&result)) {
+        local_ctrl->terminal_seen.store(true, std::memory_order_release);
+        Status const effective =
+            status->ok() && local_ctrl->dropped_post_cancel_bytes.load(
+                                std::memory_order_relaxed)
+                ? Status(StatusCode::kCancelled,
+                         "read cancelled with unread buffered data")
+                : *status;
+        local_ctrl->state->OnStatus(effective);
+      }
+      return result;
+    });
+  }
+
+  RpcMetadata GetRequestMetadata() override {
+    return impl_->GetRequestMetadata();
+  }
+
+ private:
+  struct ReaderControl {
+    explicit ReaderControl(std::shared_ptr<State> s) : state(std::move(s)) {}
+    ~ReaderControl() {
+      if (!terminal_seen.load(std::memory_order_acquire)) {
+        state->OnStatus(Status(StatusCode::kCancelled, "read abandoned"));
+      }
+    }
+    std::shared_ptr<State> state;
+    std::atomic<bool> cancelled{false};
+    std::atomic<bool> dropped_post_cancel_bytes{false};
+    std::atomic<bool> terminal_seen{false};
+  };
+
+  // Declare `control_` before `impl_` so `impl_` is destroyed before teardown
+  // metrics are recorded.
+  std::shared_ptr<ReaderControl> control_;
+  std::unique_ptr<storage::AsyncReaderConnection> impl_;
+};
+
+class MetricsObjectDescriptorConnection
+    : public storage::ObjectDescriptorConnection {
+ public:
+  MetricsObjectDescriptorConnection(
+      std::shared_ptr<storage::ObjectDescriptorConnection> impl,
+      std::shared_ptr<ObjectDescriptorMetricsState> state)
+      : state_(std::move(state)), impl_(std::move(impl)) {}
+
+  Options options() const override { return impl_->options(); }
+
+  std::optional<google::storage::v2::Object> metadata() const override {
+    return impl_->metadata();
+  }
+
+  std::unique_ptr<storage::AsyncReaderConnection> Read(ReadParams p) override {
+    std::unique_ptr<storage::AsyncReaderConnection> reader = impl_->Read(p);
+    if (!reader) return nullptr;
+    return std::make_unique<
+        MetricsReaderConnection<ObjectDescriptorMetricsState>>(
+        std::move(reader), state_);
+  }
+
+  void MakeSubsequentStream() override { impl_->MakeSubsequentStream(); }
+
+  bool IsOpen() const override { return impl_->IsOpen(); }
+
+ private:
+  // Declare `state_` before `impl_` so `impl_` is destroyed before teardown
+  // metrics are recorded.
+  std::shared_ptr<ObjectDescriptorMetricsState> state_;
+  std::shared_ptr<storage::ObjectDescriptorConnection> impl_;
 };
 
 class AsyncMetricsWriterConnection : public storage::AsyncWriterConnection {
@@ -284,25 +458,106 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
         });
   }
 
-  // Remaining streaming handle wrappers (`Open`, `ReadObject`, appendable
-  // uploads, and `RewriteObject`) are forwarded unchanged here.
   future<StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>>> Open(
       OpenParams p) override {
-    return impl_->Open(std::move(p));
+    std::shared_ptr<PayloadMetrics> payload_metrics = payload_metrics_;
+    auto state = std::make_shared<AsyncOperationState>(
+        metrics_, "ReadObject", "AsyncClient::Open",
+        "google.storage.v2.Storage/BidiReadObject");
+    return impl_->Open(std::move(p))
+        .then([state = std::move(state),
+               payload_metrics = std::move(payload_metrics)](
+                  future<StatusOr<
+                      std::shared_ptr<storage::ObjectDescriptorConnection>>>
+                      f) mutable {
+          std::shared_ptr<AsyncOperationState> local_state = std::move(state);
+          StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>>
+              result = f.get();
+          if (!result) {
+            local_state->RecordOnce(result.status());
+            return result;
+          }
+          if (!*result) {
+            local_state->RecordOnce(Status{});
+            if (payload_metrics) {
+              payload_metrics->RecordResponseBodySize(
+                  {local_state->operation(), local_state->client_method()}, 0,
+                  local_state->context());
+            }
+            return result;
+          }
+          local_state->SetTeardownOk();
+          auto descriptor_state =
+              std::make_shared<ObjectDescriptorMetricsState>(
+                  std::move(local_state), std::move(payload_metrics));
+          return make_status_or(
+              std::shared_ptr<storage::ObjectDescriptorConnection>(
+                  std::make_shared<MetricsObjectDescriptorConnection>(
+                      *std::move(result), std::move(descriptor_state))));
+        });
   }
 
   future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>> ReadObject(
       ReadObjectParams p) override {
-    return impl_->ReadObject(std::move(p));
+    std::shared_ptr<PayloadMetrics> payload_metrics = payload_metrics_;
+    auto state = std::make_shared<AsyncOperationState>(
+        metrics_, "ReadObject", "AsyncClient::ReadObject",
+        "google.storage.v2.Storage/ReadObject");
+    return impl_->ReadObject(std::move(p))
+        .then([state = std::move(state),
+               payload_metrics = std::move(payload_metrics)](
+                  future<
+                      StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>
+                      f) mutable {
+          std::shared_ptr<AsyncOperationState> local_state = std::move(state);
+          StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> result =
+              f.get();
+          if (!result) {
+            local_state->RecordOnce(result.status());
+            return result;
+          }
+          if (!*result) {
+            local_state->RecordOnce(Status{});
+            if (payload_metrics) {
+              payload_metrics->RecordResponseBodySize(
+                  {local_state->operation(), local_state->client_method()}, 0,
+                  local_state->context());
+            }
+            return result;
+          }
+          auto reader_state = std::make_shared<ReaderMetricsState>(
+              std::move(local_state), std::move(payload_metrics));
+          return make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
+              std::make_unique<MetricsReaderConnection<ReaderMetricsState>>(
+                  *std::move(result), std::move(reader_state))));
+        });
   }
 
   future<StatusOr<storage::ReadPayload>> ReadObjectRange(
       ReadObjectParams p) override {
-    return WrapUnary<StatusOr<storage::ReadPayload>>(
-        "ReadObject", "AsyncClient::ReadObjectRange",
-        "google.storage.v2.Storage/ReadObject",
-        [&] { return impl_->ReadObjectRange(std::move(p)); });
+    std::shared_ptr<PayloadMetrics> payload_metrics = payload_metrics_;
+    auto state = std::make_shared<AsyncOperationState>(
+        metrics_, "ReadObject", "AsyncClient::ReadObjectRange",
+        "google.storage.v2.Storage/ReadObject");
+    return impl_->ReadObjectRange(std::move(p))
+        .then([state = std::move(state),
+               payload_metrics = std::move(payload_metrics)](
+                  future<StatusOr<storage::ReadPayload>> f) mutable {
+          std::shared_ptr<AsyncOperationState> local_state = std::move(state);
+          StatusOr<storage::ReadPayload> result = f.get();
+          local_state->RecordOnce(result.status());
+          if (result.ok() && payload_metrics) {
+            payload_metrics->RecordResponseBodySize(
+                {local_state->operation(), local_state->client_method()},
+                static_cast<std::uint64_t>(result->size()),
+                local_state->context());
+          }
+          return result;
+        });
   }
+
+  // Remaining streaming handle wrappers (appendable uploads and
+  // `RewriteObject`) are forwarded unchanged here.
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   StartAppendableObjectUpload(AppendableUploadParams p) override {
