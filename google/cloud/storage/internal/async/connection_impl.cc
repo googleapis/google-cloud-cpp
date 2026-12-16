@@ -66,7 +66,6 @@
 #include "google/cloud/internal/make_status.h"
 #include <grpcpp/grpcpp.h>
 #include <opentelemetry/metrics/provider.h>
-#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <set>
@@ -195,10 +194,6 @@ class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
   int max_retries_;
   int failure_count_ = 0;
 };
-
-/// Whether the stream-open attempt is part of a hedged `Open()` race.
-enum class OpenHedging { kEnabled, kDisabled };
-
 /**
  * Creates the factory that opens a bidi read stream.
  *
@@ -226,12 +221,12 @@ OpenStreamFactory MakeOpenStreamFactory(
     std::shared_ptr<storage::AsyncRetryPolicy> retry,
     std::shared_ptr<storage::BackoffPolicy> backoff,
     google::cloud::internal::ImmutableOptions current,
-    char const* function_name, OpenLogging logging, OpenHedging hedging) {
+    char const* function_name, OpenLogging logging, std::uint32_t features) {
   return OpenStreamFactory(
       [stub = std::move(stub), cq = std::move(cq), retry = std::move(retry),
        backoff = std::move(backoff), current = std::move(current),
        function_name, logging,
-       hedging](google::storage::v2::BidiReadObjectRequest request) {
+       features](google::storage::v2::BidiReadObjectRequest request) {
         struct DummyRequest {};
 
         std::string resource =
@@ -239,7 +234,7 @@ OpenStreamFactory MakeOpenStreamFactory(
                 ? RetryLogResource(request.read_object_spec().bucket(),
                                    request.read_object_spec().object())
                 : std::string{};
-        auto call = [stub, request = std::move(request), hedging](
+        auto call = [stub, request = std::move(request), features](
                         CompletionQueue& cq,
                         std::shared_ptr<grpc::ClientContext> context,
                         google::cloud::internal::ImmutableOptions options,
@@ -247,16 +242,9 @@ OpenStreamFactory MakeOpenStreamFactory(
           // Every stream the descriptor opens (the first one, resumes, and
           // the extra streams of the multi-stream optimization) goes through
           // this factory, so this is where the service learns which client
-          // features are in play for the read. `kReadHedging` is set only on
-          // the initial hedged `Open()` attempts, not on unhedged descriptor
-          // secondary or resume streams.
-          std::uint32_t features = 0;
-          if (options->get<storage::EnableMultiStreamOptimizationOption>()) {
-            features |= FeatureBit(TrackedFeature::kMultistreamInMrd);
-          }
-          if (hedging == OpenHedging::kEnabled) {
-            features |= FeatureBit(TrackedFeature::kReadHedging);
-          }
+          // features are in play for the read. `features` is precomputed from
+          // the `Open()` call's options, with `kReadHedging` set only on the
+          // initial hedged `Open()` attempts.
           AddFeaturesHeader(*context, features);
           auto open = std::make_shared<OpenObject>(
               *stub, cq, std::move(context), std::move(options), request);
@@ -416,12 +404,19 @@ AsyncConnectionImpl::Open(OpenParams p) {
   std::shared_ptr<storage::AsyncRetryPolicy> retry = retry_policy(*current);
   std::shared_ptr<storage::BackoffPolicy> backoff = backoff_policy(*current);
   char const* function_name = __func__;
+  std::uint32_t const base_features =
+      current->get<storage::EnableMultiStreamOptimizationOption>()
+          ? FeatureBit(TrackedFeature::kMultistreamInMrd)
+          : 0;
+  auto make_factory = [&](OpenLogging logging, std::uint32_t features) {
+    return MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
+                                 function_name, logging, features);
+  };
   // The application is waiting on this open, so its retries are reported. This
   // unhedged factory is also passed to `ObjectDescriptorImpl` for error resumes
   // and multi-stream standby streams.
   OpenStreamFactory factory =
-      MakeOpenStreamFactory(stub_, cq_, retry, backoff, current, function_name,
-                            OpenLogging::kEnabled, OpenHedging::kDisabled);
+      make_factory(OpenLogging::kEnabled, base_features);
   // Subsequent multi-stream opens intersect the user's retry policy with a
   // small error-count cap so a range parked on an opening placeholder fails
   // over to an established stream promptly on transient open errors.
@@ -429,16 +424,16 @@ AsyncConnectionImpl::Open(OpenParams p) {
       retry->clone(), kMaxSubsequentOpenRetries);
   OpenStreamFactory subsequent_factory = MakeOpenStreamFactory(
       stub_, cq_, std::move(subsequent_retry), backoff, current, function_name,
-      OpenLogging::kEnabled, OpenHedging::kDisabled);
+      OpenLogging::kEnabled, base_features);
 
   int const max_hedges = MaxOpenHedges(*current, hedge_limiter_.get());
   future<StatusOr<OpenStreamResult>> pending;
   if (max_hedges > 0) {
     HedgedOpenParams const params{
         current->get<storage_experimental::ReadHedgeDelayOption>(), max_hedges};
-    OpenStreamFactory hedged_factory = MakeOpenStreamFactory(
-        stub_, cq_, retry, backoff, current, function_name,
-        OpenLogging::kEnabled, OpenHedging::kEnabled);
+    OpenStreamFactory hedged_factory =
+        make_factory(OpenLogging::kEnabled,
+                     base_features | FeatureBit(TrackedFeature::kReadHedging));
     pending = HedgedOpenStream(cq_, std::move(hedged_factory),
                                std::move(initial_request), retry, params,
                                hedge_limiter_, hedged_read_metrics_, current);
@@ -449,9 +444,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
   // Used only for idle re-opens (no live ranges) of a stream that ended
   // cleanly or was self-cancelled: see `MakeOpenStreamFactory()` and
   // `ObjectDescriptorImpl`.
-  OpenStreamFactory clean_resume_factory = MakeOpenStreamFactory(
-      stub_, cq_, std::move(retry), std::move(backoff), std::move(current),
-      function_name, OpenLogging::kDisabled, OpenHedging::kDisabled);
+  OpenStreamFactory clean_resume_factory =
+      make_factory(OpenLogging::kDisabled, base_features);
 
   OpenStreamFactories factories;
   factories.make_stream = std::move(factory);

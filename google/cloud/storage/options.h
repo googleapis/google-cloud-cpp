@@ -35,7 +35,13 @@ namespace storage_experimental {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 /**
- * Enable experimental request hedging for object downloads.
+ * Enable experimental request hedging for `storage::Client::ReadObject()` and
+ * `storage::AsyncClient::Open()`.
+ *
+ * This option and the connection-wide limit options
+ * (`ReadHedgeRateLimitOption`, `MaxConcurrentHedgesOption`, and
+ * `MaxTotalHedgesOption`) must be configured at client creation time; enabling
+ * hedging or setting connection-wide limits only per call has no effect.
  *
  * For `storage::Client::ReadObject()`, opening a download races the initial
  * request against one or more delayed, duplicate ("hedged") requests, and the
@@ -43,19 +49,21 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * longer than `ReadHedgeDelayOption`, is raced the same way against duplicate
  * requests resuming from the stream's current offset.
  *
- * For `storage::AsyncClient::Open()`, this option must be enabled at client
- * creation time (enabling it only per call has no effect). When enabled,
- * `Open()` races the initial `BidiReadObject` stream-open handshake against up
- * to `MaxReadHedgesOption` delayed attempts spaced by `ReadHedgeDelayOption`
- * (bounded by connection-wide `ReadHedgeRateLimitOption`,
- * `MaxConcurrentHedgesOption`, and `MaxTotalHedgesOption`, which are read at
- * client creation time only). Individual calls may opt out via
- * `EnableReadHedgingOption(false)` or `MaxReadHedgesOption(0)`, or override
- * `ReadHedgeDelayOption` and `MaxReadHedgesOption`. Any initial read ranges
- * passed to `AsyncClient::Open()` (`storage::AsyncClient::InitialReadRanges`)
- * are sent with each hedged open attempt; subsequent `ObjectDescriptor::Read()`
- * ranged reads and stream resumes are not hedged. This reduces tail latency at
- * the cost of additional requests.
+ * For `storage::AsyncClient::Open()`, `Open()` races the initial
+ * `BidiReadObject` stream-open handshake against up to `MaxReadHedgesOption`
+ * delayed attempts spaced by `ReadHedgeDelayOption`. Individual calls may opt
+ * out via `EnableReadHedgingOption(false)` or `MaxReadHedgesOption(0)`, or
+ * override `ReadHedgeDelayOption` and `MaxReadHedgesOption`. Any initial read
+ * ranges passed to `AsyncClient::Open()`
+ * (`storage::AsyncClient::InitialReadRanges`) are sent with each hedged open
+ * attempt; subsequent reads and stream resumes are not hedged.
+ *
+ * Hedging reduces tail latency at the cost of additional requests. For
+ * `storage::AsyncClient::Open()`, each hedged attempt retries independently
+ * under the configured retry policy, so consider setting
+ * `ReadHedgeRateLimitOption`, `MaxConcurrentHedgesOption`, and
+ * `MaxTotalHedgesOption` (all disabled by default) to bound load under
+ * transient errors.
  *
  * The client records two OpenTelemetry counters through the global meter
  * provider in effect when the client is created:
