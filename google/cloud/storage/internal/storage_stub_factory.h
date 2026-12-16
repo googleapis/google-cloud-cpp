@@ -49,14 +49,13 @@ CreateStorageStub(google::cloud::CompletionQueue cq, Options const& options);
  * Returns the options for the IAM Credentials channel that
  * `CreateStorageIamStub()` creates.
  *
- * If @p options has `storage::IamEndpointOption`, that value replaces
- * `EndpointOption`: an `http://` or `https://` URL is reduced to its
- * authority (typically `host[:port]`), and any other value is used as the
- * gRPC target unchanged. The scheme of a URL selects neither the port nor the
- * channel credentials. A host under `googleapis.com` becomes
- * `iamcredentials.googleapis.com`. Otherwise, returns
- * `google::cloud::internal::MakeMinimalIamCredentialsOptions()` applied to
- * @p options.
+ * Starts from `google::cloud::internal::MakeMinimalIamCredentialsOptions()`
+ * applied to @p options. If @p options has `storage::IamEndpointOption`, that
+ * value then replaces `EndpointOption`: an `http://` or `https://` URL is
+ * reduced to its authority (typically `host[:port]`), and any other value is
+ * used as the gRPC target unchanged. The scheme of a URL selects neither the
+ * port nor the channel credentials. A host under `googleapis.com` becomes
+ * `iamcredentials.googleapis.com`.
  */
 Options MakeStorageIamCredentialsOptions(Options options);
 
