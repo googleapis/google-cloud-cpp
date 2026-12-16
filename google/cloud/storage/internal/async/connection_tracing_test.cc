@@ -1234,10 +1234,11 @@ TEST(ConnectionTracing, AsyncWriterAppendableConcurrentWriteAndFlush) {
         EXPECT_CALL(mock, StartAppendableObjectUpload).WillOnce([&options] {
           auto persisted = std::make_shared<std::atomic<std::int64_t>>(0);
           auto inner = MakeConcurrentInnerMock(persisted);
-          auto factory = [](google::storage::v2::BidiWriteObjectRequest) {
-            return make_ready_future(
-                StatusOr<WriteObject::WriteResult>(PermanentError()));
-          };
+          auto factory =
+              [](google::storage::v2::BidiWriteObjectRequest const&) {
+                return make_ready_future(
+                    StatusOr<WriteObject::WriteResult>(PermanentError()));
+              };
           return make_ready_future(make_status_or(MakeWriterConnectionResumed(
               std::move(factory), std::move(inner),
               google::storage::v2::BidiWriteObjectRequest{},
