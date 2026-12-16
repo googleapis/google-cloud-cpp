@@ -458,7 +458,13 @@ void ObjectDescriptorImpl::OnSubsequentStreamFailure(
       *target_stream->next_request.add_read_ranges() = std::move(rr);
     }
   }
+  std::shared_ptr<OpenStream> current_stream = target_stream->stream;
+  std::uint64_t const sequence =
+      current_stream ? ++target_stream->read_active_sequence : 0;
   Flush(std::move(lk), target_stream);
+  // If `target_stream` is an established stream, its pending `Read()` now
+  // waits for data; if it is still opening, `DoRead()` arms it on open.
+  if (current_stream) current_stream->SetReadActive(true, sequence);
 }
 
 void ObjectDescriptorImpl::OnSubsequentStream(
@@ -559,10 +565,13 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
   read_range.set_read_offset(p.start);
   read_range.set_read_length(p.length);
   std::shared_ptr<OpenStream> current_stream = read_stream->stream;
-  std::uint64_t const sequence = ++read_stream->read_active_sequence;
+  std::uint64_t const sequence =
+      current_stream ? ++read_stream->read_active_sequence : 0;
   Flush(std::move(lk), read_stream);
-  // Any pending `Read()` on this stream now waits for data.
-  current_stream->SetReadActive(true, sequence);
+  // Any pending `Read()` on this stream now waits for data. When `read_stream`
+  // is still an opening placeholder (`current_stream == nullptr`), `DoRead()`
+  // will arm it once `OnSubsequentStream()` installs the stream.
+  if (current_stream) current_stream->SetReadActive(true, sequence);
 
   if (!internal::TracingEnabled(options_)) {
     return std::unique_ptr<storage::AsyncReaderConnection>(
