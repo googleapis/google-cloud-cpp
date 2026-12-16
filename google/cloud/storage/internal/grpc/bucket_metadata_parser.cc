@@ -223,7 +223,11 @@ google::storage::v2::Bucket::Autoclass ToProto(
   result.set_enabled(rhs.enabled);
   *result.mutable_toggle_time() =
       google::cloud::internal::ToProtoTimestamp(rhs.toggle_time);
-  result.set_terminal_storage_class(rhs.terminal_storage_class);
+  // Only set terminal_storage_class when non-empty; setting an empty string
+  // marks the optional proto field present, which GCS rejects.
+  if (!rhs.terminal_storage_class.empty()) {
+    result.set_terminal_storage_class(rhs.terminal_storage_class);
+  }
   *result.mutable_terminal_storage_class_update_time() =
       google::cloud::internal::ToProtoTimestamp(
           rhs.terminal_storage_class_update);

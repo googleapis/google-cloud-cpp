@@ -18,6 +18,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -298,6 +299,69 @@ TEST(GrpcBucketMetadataParser, BucketAutoclassRoundtrip) {
   EXPECT_EQ(middle, expected);
   auto const end = ToProto(middle);
   EXPECT_THAT(end, IsProtoEqual(start));
+}
+
+struct BucketAutoclassTerminalStorageClassTestCase {
+  std::string name;
+  storage::BucketAutoclass input;
+  bool expected_has_terminal_storage_class;
+  std::string expected_terminal_storage_class;
+};
+
+class BucketAutoclassTerminalStorageClassTest
+    : public ::testing::TestWithParam<
+          BucketAutoclassTerminalStorageClassTestCase> {};
+
+TEST_P(BucketAutoclassTerminalStorageClassTest, ToProto) {
+  BucketAutoclassTerminalStorageClassTestCase const& tc = GetParam();
+  google::storage::v2::Bucket::Autoclass const actual = ToProto(tc.input);
+  EXPECT_THAT(actual.enabled(), Eq(tc.input.enabled));
+  EXPECT_THAT(actual.has_terminal_storage_class(),
+              Eq(tc.expected_has_terminal_storage_class));
+  if (tc.expected_has_terminal_storage_class) {
+    EXPECT_THAT(actual.terminal_storage_class(),
+                Eq(tc.expected_terminal_storage_class));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    GrpcBucketMetadataParser, BucketAutoclassTerminalStorageClassTest,
+    ::testing::Values(
+        BucketAutoclassTerminalStorageClassTestCase{
+            "EnabledDefault", storage::BucketAutoclass{true}, false, ""},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "DisabledDefault", storage::BucketAutoclass{false}, false, ""},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "ExplicitEmpty", storage::BucketAutoclass{true, ""}, false, ""},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "ToggleTimeOnly",
+            storage::BucketAutoclass{true,
+                                     std::chrono::system_clock::time_point{
+                                         std::chrono::seconds{1665108184}}},
+            false, ""},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "ExplicitArchive", storage::BucketAutoclass{true, "ARCHIVE"}, true,
+            "ARCHIVE"}),
+    [](::testing::TestParamInfo<
+        BucketAutoclassTerminalStorageClassTestCase> const& info) {
+      return info.param.name;
+    });
+
+TEST(GrpcBucketMetadataParser,
+     BucketAutoclassUnsetTerminalStorageClassRoundtrip) {
+  google::storage::v2::Bucket::Autoclass unset_proto;
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        enabled: true
+        toggle_time { seconds: 1665108184 nanos: 123456000 }
+        terminal_storage_class_update_time {}
+      )pb",
+      &unset_proto));
+  storage::BucketAutoclass const middle = FromProto(unset_proto);
+  EXPECT_THAT(middle.terminal_storage_class, IsEmpty());
+  google::storage::v2::Bucket::Autoclass const roundtrip = ToProto(middle);
+  EXPECT_FALSE(roundtrip.has_terminal_storage_class());
+  EXPECT_THAT(roundtrip, IsProtoEqual(unset_proto));
 }
 
 TEST(GrpcBucketMetadataParser, BucketBillingRoundtrip) {
