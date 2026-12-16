@@ -380,6 +380,28 @@ TEST(SumPointData, Simple) {
               ElementsAre(AllOf(Int64TypedValue(42), Interval(start, end))));
 }
 
+TEST(SumPointData, NonMonotonicAsGauge) {
+  auto const start = std::chrono::system_clock::now();
+  auto const end = start + std::chrono::seconds(5);
+
+  opentelemetry::sdk::metrics::MetricData md;
+  md.instrument_descriptor.value_type_ =
+      opentelemetry::sdk::metrics::InstrumentValueType::kInt;
+  md.start_ts = start;
+  md.end_ts = end;
+
+  opentelemetry::sdk::metrics::SumPointData point;
+  point.value_ = std::int64_t{7};
+  point.is_monotonic_ = false;
+
+  auto ts = ToTimeSeries(md, point);
+  EXPECT_EQ(ts.metric_kind(), google::api::MetricDescriptor::GAUGE);
+  EXPECT_THAT(ts.points(), ElementsAre(Int64TypedValue(7)));
+  EXPECT_FALSE(ts.points(0).interval().has_start_time());
+  EXPECT_EQ(internal::ToChronoTimePoint(ts.points(0).interval().end_time()),
+            end);
+}
+
 TEST(SumPointData, IntValueTypes) {
   opentelemetry::sdk::metrics::SumPointData point;
   point.value_ = std::int64_t{42};
