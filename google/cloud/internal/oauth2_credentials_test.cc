@@ -34,6 +34,9 @@ class MockCredentials : public Credentials {
  public:
   MOCK_METHOD(StatusOr<AccessToken>, GetToken,
               (std::chrono::system_clock::time_point), (override));
+  MOCK_METHOD(StatusOr<std::string>, universe_domain, (), (const, override));
+  MOCK_METHOD(StatusOr<std::string>, universe_domain, (Options const&),
+              (const, override));
   MOCK_METHOD(StatusOr<rest_internal::HttpHeader>, AllowedLocations,
               (std::chrono::system_clock::time_point, std::string_view),
               (override));

@@ -42,10 +42,9 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * the `ObjectDescriptor` alive until every `AsyncReader` started from it
  * returns its final status.
  *
- * Cancelled reads complete on the client's completion queue, like any other
- * read. If that queue has already been shut down (for example, via
- * `CompletionQueue::Shutdown()`), they complete on the thread that destroys
- * the descriptor.
+ * The cancelled reads complete on the client's completion queue. If that queue
+ * has already been shut down (for example, via `CompletionQueue::Shutdown()`),
+ * they complete on the thread that destroys the descriptor.
  */
 class ObjectDescriptor {
  public:

@@ -26,12 +26,14 @@
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/opentelemetry_options.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include <grpcpp/grpcpp.h>
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -118,6 +120,56 @@ bool ShouldDefaultToDirectPath(
           gcp_detector->IsGoogleCloudServerless());
 }
 
+// Applies `storage::internal::DefaultOptions()`, which also sets
+// `IamEndpointOption` for REST: the default URL, or the address of the REST
+// emulator. The gRPC channel for IAM Credentials computes its own default
+// endpoint, and the address of the REST emulator is not a gRPC endpoint, so
+// the result has that option only if the application set it.
+Options DefaultOptionsWithApplicationIamEndpoint(Options options) {
+  std::optional<std::string> iam_endpoint;
+  if (options.has<storage::IamEndpointOption>()) {
+    iam_endpoint = options.get<storage::IamEndpointOption>();
+  }
+  options = storage::internal::DefaultOptions(std::move(options));
+  if (iam_endpoint.has_value()) {
+    options.set<storage::IamEndpointOption>(*std::move(iam_endpoint));
+  } else {
+    options.unset<storage::IamEndpointOption>();
+  }
+  return options;
+}
+
+bool IsGoogleDefaultUniverse(Options const& options) {
+  StatusOr<std::string> const configured_ud =
+      google::cloud::internal::ResolveConfiguredUniverseDomain(options);
+  return configured_ud.ok() &&
+         google::cloud::internal::IsGoogleDefaultUniverseDomain(*configured_ud);
+}
+
+// Unless the application configured an endpoint or a non-default universe
+// domain, default to direct connectivity: the Interconnect target when that
+// feature is enabled and supported (which uses TLS), otherwise the standard
+// target when running in GCP and the configured credentials may support ALTS.
+void ApplyDefaultDirectConnectivity(
+    Options& options,
+    std::shared_ptr<internal::GcpDetector> const& gcp_detector,
+    bool direct_path_interconnect) {
+  if (options.has<EndpointOption>() || !IsGoogleDefaultUniverse(options)) {
+    return;
+  }
+  if (direct_path_interconnect) {
+    options.set<EndpointOption>(absl::StrCat(
+        "google-c2p:///", kDirectPathInterconnectHost, "?force-xds"));
+    return;
+  }
+  if (ShouldDefaultToDirectPath(options, gcp_detector)) {
+    options.set<EndpointOption>("google-c2p:///storage.googleapis.com");
+    if (!options.has<AuthorityOption>()) {
+      options.set<AuthorityOption>("storage.googleapis.com");
+    }
+  }
+}
+
 }  // namespace
 
 Options DefaultOptionsGrpc(
@@ -145,7 +197,7 @@ Options DefaultOptionsGrpc(
   // `CLOUD_STORAGE_ENABLE_TRACING` components, and then propagate
   // `OpenTelemetryTracingOption` from `DefaultOptions()`.
   Options auth_options = google::cloud::internal::MakeAuthOptions(options);
-  options = storage::internal::DefaultOptions(std::move(options));
+  options = DefaultOptionsWithApplicationIamEndpoint(std::move(options));
   if (!options.has<UnifiedCredentialsOption>() &&
       !options.has<GrpcCredentialOption>()) {
     if (options.has<OpenTelemetryTracingOption>()) {
@@ -209,19 +261,8 @@ Options DefaultOptionsGrpc(
       grpc_supports_force_xds &&
       options.get<storage_experimental::DirectPathXdsOverInterconnectOption>();
 
-  // Unless the application configured an endpoint or universe domain, default
-  // to direct connectivity: the Interconnect target when that feature is
-  // enabled and supported (which uses TLS), otherwise the standard target when
-  // running in GCP and the configured credentials may support ALTS.
-  if (!options.has<EndpointOption>() &&
-      !options.has<internal::UniverseDomainOption>()) {
-    if (direct_path_interconnect) {
-      options.set<EndpointOption>(absl::StrCat(
-          "google-c2p:///", kDirectPathInterconnectHost, "?force-xds"));
-    } else if (ShouldDefaultToDirectPath(options, gcp_detector)) {
-      options.set<EndpointOption>("google-c2p:///storage.googleapis.com");
-    }
-  }
+  ApplyDefaultDirectConnectivity(options, gcp_detector,
+                                 direct_path_interconnect);
 
   // The service identifies DirectPath over Interconnect traffic by the
   // `:authority` of each RPC, which must be the Interconnect host itself,

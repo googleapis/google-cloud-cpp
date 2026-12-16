@@ -15,7 +15,6 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_MULTI_STREAM_MANAGER_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_MULTI_STREAM_MANAGER_H
 
-#include "google/cloud/status.h"
 #include "google/cloud/version.h"
 #include <cstdint>
 #include <functional>
@@ -133,20 +132,18 @@ class MultiStreamManager {
     }
   }
 
-  void RemoveStreamAndNotifyRanges(StreamIterator it, Status const& status) {
-    auto ranges = std::move(it->active_ranges);
+  std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
+  RemoveStreamAndExtractRanges(StreamIterator it) {
+    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> ranges =
+        std::move(it->active_ranges);
     streams_.erase(it);
-    for (auto const& kv : ranges) {
-      kv.second->OnFinish(status);
-    }
+    return ranges;
   }
 
-  // Detaches and returns all active ranges across all streams without
-  // notifying them.
+  // Detaches and returns the active ranges of every stream, so the caller can
+  // notify them after releasing its mutex.
   //
-  // Unlike `RemoveStreamAndNotifyRanges()`, this leaves the streams in place
-  // and defers range notifications so the caller can invoke them after
-  // releasing its mutex.
+  // Unlike `RemoveStreamAndExtractRanges()`, this leaves the streams in place.
   std::vector<std::shared_ptr<RangeT>> TakeActiveRanges() {
     std::vector<std::shared_ptr<RangeT>> ranges;
     for (Stream& stream : streams_) {

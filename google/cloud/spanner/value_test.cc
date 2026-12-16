@@ -310,6 +310,7 @@ TEST(Value, Equality) {
   std::vector<std::pair<Value, Value>> test_cases = {
       {Value(false), Value(true)},
       {Value(0), Value(1)},
+      {Value(3.14F), Value(42.0F)},
       {Value(3.14), Value(42.0)},
       {Value("foo"), Value("bar")},
       {Value(Bytes("foo")), Value(Bytes("bar"))},
@@ -319,6 +320,8 @@ TEST(Value, Equality) {
       {Value(MakePgNumeric(0).value()), Value(MakePgNumeric(1).value())},
       {Value(PgOid(200)), Value(PgOid(999))},
       {Value(absl::CivilDay(1970, 1, 1)), Value(absl::CivilDay(2020, 3, 15))},
+      {Value(Interval()), Value(MakeInterval("P1Y1M1D").value())},
+      {Value(Uuid(1, 2)), Value(Uuid(1, 3))},
       {Value(ProtoEnum<testing::Genre>(testing::Genre::POP)),
        Value(ProtoEnum<testing::Genre>(testing::Genre::JAZZ))},
       {Value(ProtoMessage<testing::SingerInfo>()),
@@ -330,7 +333,9 @@ TEST(Value, Equality) {
        Value(std::make_tuple(true, 456, "bar"))},
   };
 
+  EXPECT_EQ(Value{}, Value{});
   for (auto const& tc : test_cases) {
+    EXPECT_NE(Value{}, tc.first);
     EXPECT_EQ(tc.first, tc.first);
     EXPECT_EQ(tc.second, tc.second);
     EXPECT_NE(tc.first, tc.second);
@@ -453,6 +458,36 @@ TEST(Value, DoubleNaN) {
   // spanner::Value behaves the same way.
   EXPECT_NE(nan, nan);
   EXPECT_EQ(v, v);
+}
+
+TEST(Value, FloatNaN) {
+  float const nan = std::nanf("NaN");
+  Value const v{nan};
+  EXPECT_TRUE(std::isnan(*v.get<float>()));
+
+  // Unlike IEEE 754, which defines that NaN is not equal to itself,
+  // Spanner NaN values are considered equal (for easy sorting), so
+  // spanner::Value behaves the same way.
+  EXPECT_NE(nan, nan);
+  EXPECT_EQ(v, v);
+  EXPECT_NE(v, Value(1.5F));
+  EXPECT_NE(Value(std::numeric_limits<float>::infinity()),
+            Value(-std::numeric_limits<float>::infinity()));
+}
+
+TEST(Value, UnknownTypeCodeEquality) {
+  google::spanner::v1::Type type;
+  type.set_code(static_cast<google::spanner::v1::TypeCode>(999));
+  google::protobuf::Value pv1;
+  pv1.set_string_value("foo");
+  google::protobuf::Value pv2;
+  pv2.set_string_value("bar");
+  Value const v1 = spanner_internal::FromProto(type, pv1);
+  Value const v2 = spanner_internal::FromProto(type, pv2);
+  Value const v3 = spanner_internal::FromProto(type, pv1);
+  EXPECT_EQ(v1, v1);
+  EXPECT_EQ(v1, v3);
+  EXPECT_NE(v1, v2);
 }
 
 TEST(Value, BytesDecodingError) {

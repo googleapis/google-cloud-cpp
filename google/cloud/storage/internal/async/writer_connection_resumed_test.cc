@@ -2739,6 +2739,77 @@ TEST(WriteConnectionResumed, ResumeReplaysUnpersistedFlushedData) {
   EXPECT_STATUS_OK(f2.get());
 }
 
+class WriterConnectionResumedDestroyTest
+    : public ::testing::TestWithParam<bool> {};
+
+/// @test Verify that destroying an appendable (resumed) writer while an
+/// underlying `AsyncWriterConnectionImpl` write is still in flight does not
+/// cause a use-after-free when the in-flight write later completes (either
+/// succeeding or failing).
+TEST_P(WriterConnectionResumedDestroyTest, PendingWriteOutlivesConnection) {
+  bool const write_succeeds = GetParam();
+  AsyncSequencer<bool> sequencer;
+
+  auto mock_stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock_stream, Cancel).Times(::testing::AtLeast(1));
+  EXPECT_CALL(*mock_stream, Write)
+      .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
+                    grpc::WriteOptions) {
+        return sequencer.PushBack("StreamWrite");
+      });
+  EXPECT_CALL(*mock_stream, Finish).WillOnce([&]() {
+    return sequencer.PushBack("StreamFinish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+
+  auto hash = std::make_shared<storage::testing::MockHashFunction>();
+  EXPECT_CALL(*hash, Update(An<std::int64_t>(), An<absl::Cord const&>(),
+                            An<std::uint32_t>()))
+      .WillRepeatedly(Return(Status{}));
+
+  google::storage::v2::BidiWriteObjectRequest initial_request;
+  initial_request.mutable_write_object_spec()->set_appendable(true);
+  auto impl = std::make_unique<AsyncWriterConnectionImpl>(
+      google::cloud::internal::MakeImmutableOptions(WatermarkOptions()),
+      initial_request, std::move(mock_stream), hash, /*persisted_size=*/0);
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionResumed(
+          mock_factory.AsStdFunction(), std::move(impl), initial_request, hash,
+          google::storage::v2::BidiWriteObjectResponse{}, WatermarkOptions());
+
+  // Buffer is below the high-water mark, so `Write()` returns immediately while
+  // the underlying `AsyncWriterConnectionImpl::Write()` is still in flight.
+  future<Status> write = connection->Write(TestPayload(1024));
+  ASSERT_TRUE(write.is_ready());
+  EXPECT_STATUS_OK(write.get());
+
+  // Pop the pending stream write, then destroy the resumed writer before the
+  // stream write completes.
+  std::pair<promise<bool>, std::string> pending_write =
+      sequencer.PopFrontWithName();
+  ASSERT_EQ(pending_write.second, "StreamWrite");
+  connection.reset();
+
+  // Completing the pending write after destruction must not use-after-free.
+  pending_write.first.set_value(write_succeeds);
+
+  std::pair<promise<bool>, std::string> pending_finish =
+      sequencer.PopFrontWithName();
+  ASSERT_EQ(pending_finish.second, "StreamFinish");
+  pending_finish.first.set_value(write_succeeds);
+}
+
+INSTANTIATE_TEST_SUITE_P(WriteOutcome, WriterConnectionResumedDestroyTest,
+                         ::testing::Bool(),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "WriteSucceeds" : "WriteFails";
+                         });
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

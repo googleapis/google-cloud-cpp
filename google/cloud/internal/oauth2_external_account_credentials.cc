@@ -13,10 +13,12 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_external_account_credentials.h"
+#include "google/cloud/credentials.h"
 #include "google/cloud/internal/base64_transforms.h"
 #include "google/cloud/internal/external_account_token_source_aws.h"
 #include "google/cloud/internal/external_account_token_source_file.h"
 #include "google/cloud/internal/external_account_token_source_url.h"
+#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/json_parsing.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_credential_constants.h"
@@ -24,11 +26,18 @@
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/parse_rfc3339.h"
 #include "google/cloud/internal/rest_client.h"
+#include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/universe_domain_options.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
-#include "absl/strings/str_split.h"
+#include "absl/strings/strip.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cstddef>
 #include <mutex>
-#include <regex>
+#include <optional>
+#include <string_view>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -53,27 +62,114 @@ StatusOr<ExternalAccountTokenSource> MakeExternalAccountTokenSource(
       GCP_ERROR_INFO().WithContext(ec));
 }
 
+bool IsValidIdentityFederationSegment(std::string_view segment) {
+  if (segment.empty() || segment == "." || segment == "..") return false;
+  return std::none_of(segment.begin(), segment.end(), [](char c) {
+    auto const uc = static_cast<unsigned char>(c);
+    return uc <= 0x20 || uc == 0x7f || c == '?' || c == '#' || c == '\\' ||
+           c == '%';
+  });
+}
+
+std::optional<std::string_view> StripIamHostPrefix(std::string_view audience,
+                                                   std::string_view host) {
+  constexpr std::string_view kHttpsPrefix = "https://";
+  constexpr std::string_view kSchemeRelativePrefix = "//";
+  if (absl::StartsWithIgnoreCase(audience, kHttpsPrefix)) {
+    audience.remove_prefix(kHttpsPrefix.size());
+  } else if (absl::StartsWith(audience, kSchemeRelativePrefix)) {
+    audience.remove_prefix(kSchemeRelativePrefix.size());
+  }
+  std::string const prefix = absl::StrCat(host, "/");
+  if (!absl::StartsWithIgnoreCase(audience, prefix)) return std::nullopt;
+  audience.remove_prefix(prefix.size());
+  return audience;
+}
+
 std::variant<std::monostate, WorkforceIdentityFederationInfo,
              WorkloadIdentityFederationInfo>
-IdentityFederationFromAudience(std::string const& audience) {
-  auto constexpr kWorkloadPattern =
-      R"""(iam.googleapis.com/projects/([^/]+)/locations/global/workloadIdentityPools/([^/]+)/)""";
-  static auto* workload_re =
-      new std::regex{kWorkloadPattern, std::regex::optimize};
+IdentityFederationFromAudience(std::string_view audience,
+                               std::string_view universe_domain) {
+  auto try_host = [&](std::string_view host)
+      -> std::variant<std::monostate, WorkforceIdentityFederationInfo,
+                      WorkloadIdentityFederationInfo> {
+    std::optional<std::string_view> const rest =
+        StripIamHostPrefix(audience, host);
+    if (!rest.has_value()) return std::monostate{};
 
-  auto constexpr kWorkforcePattern =
-      R"""(iam.googleapis.com/locations/global/workforcePools/([^/]+)/)""";
-  static auto* workforce_re =
-      new std::regex{kWorkforcePattern, std::regex::optimize};
+    // Workload:
+    // projects/<project>/locations/global/workloadIdentityPools/<pool>/...
+    if (std::string_view p = *rest; absl::ConsumePrefix(&p, "projects/")) {
+      std::size_t const proj_end = p.find('/');
+      if (proj_end != std::string_view::npos && proj_end > 0) {
+        std::string_view const project_id = p.substr(0, proj_end);
+        std::string_view tail = p.substr(proj_end);
+        if (IsValidIdentityFederationSegment(project_id) &&
+            absl::ConsumePrefix(&tail,
+                                "/locations/global/workloadIdentityPools/")) {
+          std::size_t const pool_end = tail.find('/');
+          if (pool_end != std::string_view::npos && pool_end > 0) {
+            std::string_view const pool_id = tail.substr(0, pool_end);
+            if (IsValidIdentityFederationSegment(pool_id)) {
+              return WorkloadIdentityFederationInfo{std::string(project_id),
+                                                    std::string(pool_id)};
+            }
+          }
+        }
+      }
+    }
 
-  std::smatch match;
-  if (std::regex_search(audience, match, *workload_re)) {
-    return WorkloadIdentityFederationInfo{match[1], match[2]};
+    // Workforce: locations/global/workforcePools/<pool>/...
+    if (std::string_view p = *rest;
+        absl::ConsumePrefix(&p, "locations/global/workforcePools/")) {
+      std::size_t const pool_end = p.find('/');
+      if (pool_end != std::string_view::npos && pool_end > 0) {
+        std::string_view const pool_id = p.substr(0, pool_end);
+        if (IsValidIdentityFederationSegment(pool_id)) {
+          return WorkforceIdentityFederationInfo{std::string(pool_id)};
+        }
+      }
+    }
+    return std::monostate{};
+  };
+
+  if (!universe_domain.empty() &&
+      !internal::IsGoogleDefaultUniverseDomain(universe_domain)) {
+    std::variant<std::monostate, WorkforceIdentityFederationInfo,
+                 WorkloadIdentityFederationInfo>
+        info = try_host(absl::StrCat("iam.", universe_domain));
+    if (!std::holds_alternative<std::monostate>(info)) return info;
   }
-  if (std::regex_search(audience, match, *workforce_re)) {
-    return WorkforceIdentityFederationInfo{match[1]};
+  return try_host("iam.googleapis.com");
+}
+
+StatusOr<internal::ParsedIamImpersonationUrl>
+ValidateExternalAccountImpersonationUrl(std::string_view url,
+                                        std::string_view universe_domain,
+                                        std::string_view source,
+                                        std::string_view ud_desc,
+                                        internal::ErrorContext const& ec) {
+  StatusOr<internal::ParsedIamImpersonationUrl> parsed =
+      internal::ParseIamImpersonationUrl(url, source);
+  if (!parsed) {
+    return InvalidArgumentError(
+        absl::StrCat("invalid service_account_impersonation_url; must conform "
+                     "to AIP-4117: ",
+                     parsed.status().message()),
+        GCP_ERROR_INFO()
+            .WithMetadata("service_account_impersonation_url", std::string(url))
+            .WithContext(ec));
   }
-  return std::monostate{};
+  if (universe_domain.empty()) {
+    return InvalidArgumentError(
+        "universe_domain field in ExternalAccountCredentials cannot be empty",
+        GCP_ERROR_INFO().WithContext(ec));
+  }
+  Status match = internal::CheckUniverseDomainMatch(
+      parsed->universe_domain, "service_account_impersonation_url host",
+      universe_domain, ud_desc);
+  if (!match.ok()) return match;
+  return parsed;
 }
 
 }  // namespace
@@ -90,7 +186,8 @@ bool ExternalAccountInfo::IsWorkloadIdentityFederation() const {
 
 StatusOr<std::optional<ExternalAccountImpersonationConfig>>
 GetExternalAccountImpersonationConfiguration(
-    nlohmann::json const& configuration, internal::ErrorContext const& ec) {
+    nlohmann::json const& configuration, std::string_view universe_domain,
+    internal::ErrorContext const& ec) {
   auto constexpr kDefaultImpersonationTokenLifetime =
       std::chrono::seconds(3600);
   auto impersonation_config =
@@ -103,27 +200,18 @@ GetExternalAccountImpersonationConfiguration(
   }
 
   // AIP-4117 https://google.aip.dev/auth/4117 specifies the
-  // service_account_impersonation_url ends with "<email>:generateAccessToken".
+  // service_account_impersonation_url points to
+  // `https://iamcredentials.<universe_domain>/.../<email>:generateAccessToken`.
   std::string url = it->get<std::string>();
-  std::vector<std::string_view> pieces = absl::StrSplit(url, '/');
-  std::string email;
-  for (auto const& p : pieces) {
-    if (absl::StrContains(p, ":")) {
-      std::vector<std::string_view> t = absl::StrSplit(p, ':');
-      email = t.front();
-    }
-  }
-
-  if (email.empty()) {
-    return InvalidArgumentError(
-        "invalid service_account_impersonation_url; must conform to AIP-4117",
-        GCP_ERROR_INFO()
-            .WithMetadata("service_account_impersonation_url", url)
-            .WithContext(ec));
-  }
+  StatusOr<internal::ParsedIamImpersonationUrl> parsed =
+      ValidateExternalAccountImpersonationUrl(
+          url, universe_domain, "credentials-file",
+          "credentials universe_domain", ec);
+  if (!parsed) return std::move(parsed).status();
 
   impersonation_config = ExternalAccountImpersonationConfig{
-      std::move(url), std::move(email), kDefaultImpersonationTokenLifetime};
+      std::move(url), std::move(parsed->service_account),
+      kDefaultImpersonationTokenLifetime};
 
   it = configuration.find("service_account_impersonation");
   if (it == configuration.end()) return impersonation_config;
@@ -164,6 +252,10 @@ StatusOr<ExternalAccountInfo> ParseExternalAccountConfiguration(
   if (!token_url) return std::move(token_url).status();
   auto universe_domain = GetUniverseDomainFromCredentialsJson(json);
   if (!universe_domain) return std::move(universe_domain).status();
+  Status token_url_status = internal::ValidateTokenUriForUniverseDomain(
+      *token_url, *universe_domain, "ExternalAccountCredentials", "token_url",
+      "credentials-file");
+  if (!token_url_status.ok()) return token_url_status;
 
   if (*type == "external_account_authorized_user") {
     StatusOr<std::string> client_id =
@@ -180,7 +272,8 @@ StatusOr<ExternalAccountInfo> ParseExternalAccountConfiguration(
     if (!audience) return std::move(audience).status();
     std::variant<std::monostate, WorkforceIdentityFederationInfo,
                  WorkloadIdentityFederationInfo>
-        identity_federation = IdentityFederationFromAudience(*audience);
+        identity_federation =
+            IdentityFederationFromAudience(*audience, *universe_domain);
 
     return ExternalAccountInfo{
         *std::move(audience),
@@ -198,7 +291,8 @@ StatusOr<ExternalAccountInfo> ParseExternalAccountConfiguration(
 
   auto audience = ValidateStringField(json, "audience", "credentials-file", ec);
   if (!audience) return std::move(audience).status();
-  auto identity_federation = IdentityFederationFromAudience(*audience);
+  auto identity_federation =
+      IdentityFederationFromAudience(*audience, *universe_domain);
 
   auto subject_token_type =
       ValidateStringField(json, "subject_token_type", "credentials-file", ec);
@@ -236,8 +330,8 @@ StatusOr<ExternalAccountInfo> ParseExternalAccountConfiguration(
                                   std::move(workforce_pool_user_project),
                                   std::move(identity_federation)};
 
-  auto impersonate_config =
-      GetExternalAccountImpersonationConfiguration(json, ec);
+  auto impersonate_config = GetExternalAccountImpersonationConfiguration(
+      json, info.universe_domain, ec);
 
   if (!impersonate_config.ok()) return impersonate_config.status();
   info.impersonation_config = *std::move(impersonate_config);
@@ -248,10 +342,46 @@ ExternalAccountCredentials::ExternalAccountCredentials(
     ExternalAccountInfo info, HttpClientFactory client_factory, Options options)
     : info_(std::move(info)),
       client_factory_(std::move(client_factory)),
-      options_(std::move(options)) {}
+      options_(std::move(options)) {
+  options_.unset<UnifiedCredentialsOption>();
+  std::optional<std::string> env_ud =
+      internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) {
+    options_.set<internal::UniverseDomainOption>(*std::move(env_ud));
+  }
+}
 
 StatusOr<AccessToken> ExternalAccountCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, Options{});
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    if (info_.universe_domain.empty()) {
+      return InvalidArgumentError(
+          "universe_domain field in ExternalAccountCredentials cannot be empty",
+          GCP_ERROR_INFO());
+    }
+    Status match = internal::CheckUniverseDomainMatch(
+        info_.universe_domain, "ExternalAccountCredentials universe_domain",
+        **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
+  Status token_url_status = internal::ValidateTokenUriForUniverseDomain(
+      info_.token_url,
+      info_.universe_domain.empty() ? internal::GoogleDefaultUniverseDomain()
+                                    : info_.universe_domain,
+      "ExternalAccountCredentials", "token_url", "");
+  if (!token_url_status.ok()) return token_url_status;
+  if (info_.impersonation_config.has_value()) {
+    StatusOr<internal::ParsedIamImpersonationUrl> parsed =
+        ValidateExternalAccountImpersonationUrl(
+            info_.impersonation_config->url, info_.universe_domain,
+            "ExternalAccountCredentials",
+            "ExternalAccountCredentials universe_domain",
+            internal::ErrorContext{});
+    if (!parsed) return std::move(parsed).status();
+  }
   if (info_.authorized_user_info.has_value()) {
     return GetTokenAuthorizedUser(tp);
   }
@@ -331,6 +461,29 @@ StatusOr<AccessToken> ExternalAccountCredentials::GetToken(
   return AccessToken{*token, tp + std::chrono::seconds(*expires_in)};
 }
 
+StatusOr<std::string> ExternalAccountCredentials::universe_domain() const {
+  return universe_domain(Options{});
+}
+
+StatusOr<std::string> ExternalAccountCredentials::universe_domain(
+    Options const& options) const {
+  if (info_.universe_domain.empty()) {
+    return InvalidArgumentError(
+        "universe_domain field in ExternalAccountCredentials cannot be empty",
+        GCP_ERROR_INFO());
+  }
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    Status match = internal::CheckUniverseDomainMatch(
+        info_.universe_domain, "ExternalAccountCredentials universe_domain",
+        **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
+  return info_.universe_domain;
+}
+
 Credentials::AllowedLocationsRequestType
 ExternalAccountCredentials::AllowedLocationsRequest() const {
   Credentials::AllowedLocationsRequestType request = std::monostate{};
@@ -355,6 +508,8 @@ ExternalAccountCredentials::AllowedLocationsRequest() const {
 
 StatusOr<AccessToken> ExternalAccountCredentials::GetTokenImpersonation(
     std::string const& access_token, internal::ErrorContext const& ec) {
+  // `info_.impersonation_config->url` is immutable and already validated in
+  // `GetToken()` before exchanging the subject token.
   auto request = rest_internal::RestRequest(info_.impersonation_config->url);
   request.AddHeader("Authorization", absl::StrCat("Bearer ", access_token));
   request.AddHeader("Content-Type", "application/json");

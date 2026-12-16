@@ -136,10 +136,10 @@ def gl_cpp_workspace0(name = None):
         http_archive,
         name = "googleapis",
         urls = [
-            "https://github.com/googleapis/googleapis/archive/57aa4dbce5d23b2115b2732b10dcb7ddc8e8698d.tar.gz",
+            "https://github.com/googleapis/googleapis/archive/fc38bc195c0db21fbf363f2b6d824b191e7496d1.tar.gz",
         ],
-        sha256 = "8cbdbd7b67d3ed5e09b5e3e8c4c46c340263a3b1d47bbc5171ef07e215ee2c5c",
-        strip_prefix = "googleapis-57aa4dbce5d23b2115b2732b10dcb7ddc8e8698d",
+        sha256 = "9353af8ee98308f265fc6229770b0f9a54ef48e7a1923d6c8f1e13fa66b4c398",
+        strip_prefix = "googleapis-fc38bc195c0db21fbf363f2b6d824b191e7496d1",
         build_file = Label("//bazel:googleapis.BUILD"),
         # Scaffolding for patching googleapis after download. For example:
         patches = [

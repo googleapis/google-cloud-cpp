@@ -46,25 +46,26 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 std::string ChannelCreationLatencyInstrument();
 
 /// Storage SDK latency histogram instruments registered with explicit buckets.
-inline constexpr std::array<std::string_view, 9>
+inline constexpr std::array<std::string_view, 10>
     kStorageLatencyHistogramInstruments = {{
         kRequestDurationMetric,
-        "gcp.storage.client.ttfb",
-        "rpc.client.call.duration",
-        "gcp.storage.client.stall.duration",
+        kHttpRequestDurationMetric,
+        kTtfbMetric,
+        kRpcCallDurationMetric,
+        kStallDurationMetric,
         "gcp.storage.client.server.duration",
-        "gcp.storage.client.network.tls.handshake.duration",
-        "gcp.storage.client.network.dns.lookup.duration",
-        "gcp.storage.client.network.tcp.connect.duration",
-        "gcp.storage.client.auth.credential_refresh.duration",
+        kNetworkTlsHandshakeDurationMetric,
+        kNetworkDnsLookupDurationMetric,
+        kNetworkTcpConnectDurationMetric,
+        kAuthCredentialRefreshDurationMetric,
     }};
 
 /// Storage SDK payload size histogram instruments registered with explicit
 /// buckets.
 inline constexpr std::array<std::string_view, 2>
     kStorageSizeHistogramInstruments = {{
-        "gcp.storage.client.request.body.size",
-        "gcp.storage.client.response.body.size",
+        kRequestBodySizeMetric,
+        kResponseBodySizeMetric,
     }};
 
 /**

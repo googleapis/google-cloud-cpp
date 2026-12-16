@@ -35,7 +35,6 @@
 #include "absl/strings/match.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
-#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
@@ -68,6 +67,7 @@ using ::testing::Ge;
 using ::testing::HasSubstr;
 using ::testing::InvokeWithoutArgs;
 using ::testing::IsEmpty;
+using ::testing::IsNull;
 using ::testing::Key;
 using ::testing::NiceMock;
 using ::testing::Not;
@@ -872,6 +872,12 @@ TEST(AsyncConnectionImplTest, OpenWithReadRanges) {
             StatusOr<std::chrono::system_clock::time_point>(
                 std::chrono::system_clock::now()));
       });
+  // Destroying the descriptor cancels its two pre-warmed ranges, which no
+  // reader has claimed.
+  EXPECT_CALL(*mock_cq, RunAsyncOrInline)
+      .WillOnce([](std::unique_ptr<google::cloud::internal::RunAsyncBase> f) {
+        f->exec();
+      });
   auto connection = std::make_shared<AsyncConnectionImpl>(
       CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
       TestOptions());
@@ -947,12 +953,11 @@ TEST(AsyncConnectionImplTest, OpenPassesCompletionQueueToDescriptor) {
       });
 
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
-  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise;
-  bool timer_started = false;
-  EXPECT_CALL(*mock_cq, MakeRelativeTimer(std::chrono::nanoseconds(0)))
-      .WillOnce([&timer_started, &timer_promise] {
-        timer_started = true;
-        return timer_promise.get_future();
+  std::unique_ptr<google::cloud::internal::RunAsyncBase> scheduled;
+  EXPECT_CALL(*mock_cq, RunAsyncOrInline)
+      .WillOnce([&scheduled](
+                    std::unique_ptr<google::cloud::internal::RunAsyncBase> f) {
+        scheduled = std::move(f);
       });
 
   auto connection = std::make_shared<AsyncConnectionImpl>(
@@ -974,15 +979,15 @@ TEST(AsyncConnectionImplTest, OpenPassesCompletionQueueToDescriptor) {
   future<storage::AsyncReaderConnection::ReadResponse> pending_read =
       reader->Read();
   ASSERT_FALSE(pending_read.is_ready());
-  ASSERT_FALSE(timer_started);
+  ASSERT_THAT(scheduled, IsNull());
 
   descriptor.reset();
-  EXPECT_TRUE(timer_started);
-  // Cancellation waits for the connection's completion queue timer rather than
+  ASSERT_THAT(scheduled, NotNull());
+  // Cancellation waits for the connection's completion queue rather than
   // running inline on the destroying thread.
   EXPECT_FALSE(pending_read.is_ready());
 
-  timer_promise.set_value(std::chrono::system_clock::now());
+  scheduled->exec();
   ASSERT_TRUE(pending_read.is_ready());
   EXPECT_THAT(pending_read.get(),
               VariantWith<Status>(StatusIs(StatusCode::kCancelled)));

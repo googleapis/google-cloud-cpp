@@ -14,6 +14,7 @@
 
 #include "google/cloud/storage/internal/grpc/default_options.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/storage_stub_factory.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -54,6 +55,8 @@ class MockGcpDetector : public google::cloud::internal::GcpDetector {
 using ::google::cloud::internal::GrpcGoogleDefaultTlsOnlyOption;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::testing::ElementsAre;
+using ::testing::Eq;
+using ::testing::Ge;
 using ::testing::Return;
 using ::testing::UnorderedElementsAre;
 
@@ -170,6 +173,122 @@ TEST(DefaultOptionsGrpc, GrpcKeepsExplicitCredentialsWithRestEmulator) {
       MakeNotOnGcpDetector());
   EXPECT_EQ(CredentialsName(options), "AccessTokenConfig");
 }
+
+struct IamEndpointTestCase {
+  std::string test_name;
+  // Environment variable to set, or unset when `env_value` is `std::nullopt`.
+  std::string env_var;
+  std::optional<std::string> env_value;
+  std::function<Options()> make_options;
+  // The value of `IamEndpointOption` in the result, if it has one.
+  std::optional<std::string> expected_iam_endpoint_option;
+  // The endpoint of the IAM Credentials channel created from the result.
+  std::string expected_iam_credentials_endpoint;
+};
+
+class DefaultOptionsGrpcIamEndpointTest
+    : public ::testing::TestWithParam<IamEndpointTestCase> {};
+
+/// @test Verify `DefaultOptionsGrpc()` returns `IamEndpointOption` only when
+/// the application sets it, regardless of the universe domain, REST emulator,
+/// and gRPC testbench environment variables. `DefaultOptions()` sets the
+/// option for REST, and that value does not apply to a gRPC channel. Also
+/// verify the endpoint that the IAM Credentials channel takes from the result.
+TEST_P(DefaultOptionsGrpcIamEndpointTest, KeepsOnlyApplicationValue) {
+  IamEndpointTestCase const& test_case = GetParam();
+  ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT", {});
+  ScopedEnvironment old_emulator("CLOUD_STORAGE_TESTBENCH_ENDPOINT", {});
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", {});
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN", {});
+  ScopedEnvironment env(test_case.env_var, test_case.env_value);
+
+  Options const options =
+      DefaultOptionsGrpc(test_case.make_options(), MakeNotOnGcpDetector());
+  EXPECT_EQ(options.has<storage::IamEndpointOption>(),
+            test_case.expected_iam_endpoint_option.has_value());
+  EXPECT_EQ(options.get<storage::IamEndpointOption>(),
+            test_case.expected_iam_endpoint_option.value_or(""));
+  EXPECT_EQ(MakeStorageIamCredentialsOptions(options).get<EndpointOption>(),
+            test_case.expected_iam_credentials_endpoint);
+}
+
+Options WithIamEndpoint() {
+  return Options{}.set<storage::IamEndpointOption>(
+      "https://iam.example.com/v1");
+}
+
+Options WithGoogleapisIamEndpoint() {
+  return Options{}.set<storage::IamEndpointOption>(
+      "https://private.googleapis.com/v1");
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    DefaultOptionsGrpc, DefaultOptionsGrpcIamEndpointTest,
+    ::testing::Values(
+        IamEndpointTestCase{"Defaults", "GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                            std::nullopt, [] { return Options{}; },
+                            std::nullopt, "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{
+            "UniverseDomainOption", "GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+            std::nullopt,
+            [] {
+              return Options{}.set<internal::UniverseDomainOption>(
+                  "ud.test-only.invalid");
+            },
+            std::nullopt, "iamcredentials.ud.test-only.invalid"},
+        IamEndpointTestCase{
+            "UniverseDomainEnvVar", "GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+            "ud.test-only.invalid", [] { return Options{}; }, std::nullopt,
+            "iamcredentials.ud.test-only.invalid"},
+        IamEndpointTestCase{"RestEmulator", "CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                            "http://localhost:1234", [] { return Options{}; },
+                            std::nullopt, "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"LegacyRestEmulator",
+                            "CLOUD_STORAGE_TESTBENCH_ENDPOINT",
+                            "http://localhost:1234", [] { return Options{}; },
+                            std::nullopt, "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{
+            "GrpcTestbench",
+            "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT",
+            "localhost:1234", [] { return Options{}; }, std::nullopt,
+            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"ApplicationValue", "GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                            std::nullopt, WithIamEndpoint,
+                            "https://iam.example.com/v1", "iam.example.com"},
+        IamEndpointTestCase{"ApplicationValueAndUniverseDomainEnvVar",
+                            "GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                            "ud.test-only.invalid", WithIamEndpoint,
+                            "https://iam.example.com/v1", "iam.example.com"},
+        IamEndpointTestCase{"ApplicationValueAndRestEmulator",
+                            "CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                            "http://localhost:1234", WithIamEndpoint,
+                            "https://iam.example.com/v1", "iam.example.com"},
+        IamEndpointTestCase{"ApplicationValueAndLegacyRestEmulator",
+                            "CLOUD_STORAGE_TESTBENCH_ENDPOINT",
+                            "http://localhost:1234", WithIamEndpoint,
+                            "https://iam.example.com/v1", "iam.example.com"},
+        IamEndpointTestCase{
+            "ApplicationValueAndGrpcTestbench",
+            "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT",
+            "localhost:1234", WithIamEndpoint, "https://iam.example.com/v1",
+            "iam.example.com"},
+        // The option keeps a host under `googleapis.com` as the application
+        // wrote it. The IAM Credentials channel connects to the IAM
+        // Credentials host for such a value.
+        IamEndpointTestCase{"ApplicationGoogleapisHost",
+                            "GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt,
+                            WithGoogleapisIamEndpoint,
+                            "https://private.googleapis.com/v1",
+                            "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"ApplicationGoogleapisHostAndUniverseDomainEnvVar",
+                            "GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                            "ud.test-only.invalid", WithGoogleapisIamEndpoint,
+                            "https://private.googleapis.com/v1",
+                            "iamcredentials.googleapis.com"}),
+    [](::testing::TestParamInfo<IamEndpointTestCase> const& info) {
+      return info.param.test_name;
+    });
 
 /// @test Verify the default gRPC credentials preserve explicit auth options.
 TEST(DefaultOptionsGrpc, DefaultCredentialsKeepAuthOptions) {
@@ -1170,6 +1289,167 @@ TEST(DefaultOptionsGrpc, DirectPathOverInterconnectUniverseDomainEnvVar) {
   EXPECT_EQ(options.get<EndpointOption>(), "storage.my-ud.net");
   EXPECT_EQ(options.get<AuthorityOption>(), "storage.my-ud.net");
   EXPECT_FALSE(options.get<GrpcGoogleDefaultTlsOnlyOption>());
+}
+
+/// @test Verify explicit GDU `UniverseDomainOption` values (case-insensitive)
+/// preserve both DirectPath and DirectPath over Interconnect defaults.
+TEST(DefaultOptionsGrpc, DirectPathEnabledWithExplicitGduUniverseDomainOption) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment interconnect_env(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt);
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  for (std::string_view const gdu_variant :
+       {"googleapis.com", "GOOGLEAPIS.COM"}) {
+    SCOPED_TRACE("universe_domain=" + std::string(gdu_variant));
+    auto mock_detector = std::make_shared<MockGcpDetector>();
+    EXPECT_CALL(*mock_detector, IsGoogleCloudBios())
+        .WillRepeatedly(Return(true));
+    EXPECT_CALL(*mock_detector, IsGoogleCloudServerless())
+        .WillRepeatedly(Return(false));
+
+    Options const direct_path = DefaultOptionsGrpc(
+        Options{}.set<internal::UniverseDomainOption>(std::string(gdu_variant)),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(direct_path.get<EndpointOption>(),
+                Eq("google-c2p:///storage.googleapis.com"));
+    EXPECT_THAT(direct_path.get<AuthorityOption>(),
+                Eq("storage.googleapis.com"));
+    EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Eq(1));
+    EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+    Options const direct_path_custom_authority = DefaultOptionsGrpc(
+        Options{}
+            .set<internal::UniverseDomainOption>(std::string(gdu_variant))
+            .set<AuthorityOption>("custom.authority"),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(direct_path_custom_authority.get<EndpointOption>(),
+                Eq("google-c2p:///storage.googleapis.com"));
+    EXPECT_THAT(direct_path_custom_authority.get<AuthorityOption>(),
+                Eq("custom.authority"));
+
+    Options const interconnect = DefaultOptionsGrpc(
+        Options{}
+            .set<internal::UniverseDomainOption>(std::string(gdu_variant))
+            .set<storage_experimental::DirectPathXdsOverInterconnectOption>(
+                true),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(interconnect.get<EndpointOption>(),
+                Eq("google-c2p:///storage-direct.googleapis.com?force-xds"));
+    EXPECT_THAT(interconnect.get<AuthorityOption>(),
+                Eq("storage-direct.googleapis.com"));
+    EXPECT_THAT(interconnect.get<GrpcNumChannelsOption>(), Eq(1));
+    EXPECT_TRUE(interconnect.get<GrpcGoogleDefaultTlsOnlyOption>());
+  }
+}
+
+/// @test Verify explicit GDU `GOOGLE_CLOUD_UNIVERSE_DOMAIN` values
+/// (case-insensitive), including overriding a non-default option, preserve
+/// DirectPath and DirectPath over Interconnect defaults.
+TEST(DefaultOptionsGrpc, DirectPathEnabledWithExplicitGduUniverseDomainEnvVar) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment interconnect_env(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt);
+
+  for (std::string_view const gdu_variant :
+       {"googleapis.com", "GOOGLEAPIS.COM"}) {
+    SCOPED_TRACE("env_universe_domain=" + std::string(gdu_variant));
+    ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                             std::string(gdu_variant));
+    auto mock_detector = std::make_shared<MockGcpDetector>();
+    EXPECT_CALL(*mock_detector, IsGoogleCloudBios())
+        .WillRepeatedly(Return(true));
+    EXPECT_CALL(*mock_detector, IsGoogleCloudServerless())
+        .WillRepeatedly(Return(false));
+
+    Options const direct_path = DefaultOptionsGrpc(
+        Options{}.set<internal::UniverseDomainOption>("my-ud.net"),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(direct_path.get<EndpointOption>(),
+                Eq("google-c2p:///storage.googleapis.com"));
+    EXPECT_THAT(direct_path.get<AuthorityOption>(),
+                Eq("storage.googleapis.com"));
+    EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Eq(1));
+    EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+    Options const interconnect = DefaultOptionsGrpc(
+        Options{}
+            .set<internal::UniverseDomainOption>("my-ud.net")
+            .set<storage_experimental::DirectPathXdsOverInterconnectOption>(
+                true),
+        mock_detector, /*grpc_supports_force_xds=*/true);
+    EXPECT_THAT(interconnect.get<EndpointOption>(),
+                Eq("google-c2p:///storage-direct.googleapis.com?force-xds"));
+    EXPECT_THAT(interconnect.get<AuthorityOption>(),
+                Eq("storage-direct.googleapis.com"));
+    EXPECT_THAT(interconnect.get<GrpcNumChannelsOption>(), Eq(1));
+    EXPECT_TRUE(interconnect.get<GrpcGoogleDefaultTlsOnlyOption>());
+  }
+}
+
+/// @test Verify a non-default `GOOGLE_CLOUD_UNIVERSE_DOMAIN` overrides an
+/// explicit GDU `UniverseDomainOption` and disables DirectPath and
+/// Interconnect.
+TEST(DefaultOptionsGrpc, DirectPathDisabledWhenTpcEnvVarOverridesGduOption) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment interconnect_env(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt);
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-ud.net");
+
+  auto mock_detector = std::make_shared<MockGcpDetector>();
+  EXPECT_CALL(*mock_detector, IsGoogleCloudBios()).Times(0);
+  EXPECT_CALL(*mock_detector, IsGoogleCloudServerless()).Times(0);
+
+  Options const direct_path = DefaultOptionsGrpc(
+      Options{}.set<internal::UniverseDomainOption>("googleapis.com"),
+      mock_detector, /*grpc_supports_force_xds=*/true);
+  EXPECT_THAT(direct_path.get<EndpointOption>(), Eq("storage.my-ud.net"));
+  EXPECT_THAT(direct_path.get<AuthorityOption>(), Eq("storage.my-ud.net"));
+  EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Ge(4));
+  EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+  Options const interconnect = DefaultOptionsGrpc(
+      Options{}
+          .set<internal::UniverseDomainOption>("googleapis.com")
+          .set<storage_experimental::DirectPathXdsOverInterconnectOption>(true),
+      mock_detector, /*grpc_supports_force_xds=*/true);
+  EXPECT_THAT(interconnect.get<EndpointOption>(), Eq("storage.my-ud.net"));
+  EXPECT_THAT(interconnect.get<AuthorityOption>(), Eq("storage.my-ud.net"));
+  EXPECT_THAT(interconnect.get<GrpcNumChannelsOption>(), Ge(4));
+  EXPECT_FALSE(interconnect.get<GrpcGoogleDefaultTlsOnlyOption>());
+}
+
+/// @test Verify an empty `UniverseDomainOption` fails closed and disables both
+/// DirectPath and DirectPath over Interconnect.
+TEST(DefaultOptionsGrpc, DirectPathDisabledWithEmptyUniverseDomainOption) {
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment interconnect_env(
+      "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt);
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  auto mock_detector = std::make_shared<MockGcpDetector>();
+  EXPECT_CALL(*mock_detector, IsGoogleCloudBios()).Times(0);
+  EXPECT_CALL(*mock_detector, IsGoogleCloudServerless()).Times(0);
+
+  Options const direct_path = DefaultOptionsGrpc(
+      Options{}.set<internal::UniverseDomainOption>(""), mock_detector,
+      /*grpc_supports_force_xds=*/true);
+  EXPECT_THAT(direct_path.get<EndpointOption>(), Eq("storage."));
+  EXPECT_THAT(direct_path.get<GrpcNumChannelsOption>(), Ge(4));
+  EXPECT_FALSE(direct_path.get<GrpcGoogleDefaultTlsOnlyOption>());
+
+  Options const interconnect = DefaultOptionsGrpc(
+      Options{}
+          .set<internal::UniverseDomainOption>("")
+          .set<storage_experimental::DirectPathXdsOverInterconnectOption>(true),
+      mock_detector, /*grpc_supports_force_xds=*/true);
+  EXPECT_THAT(interconnect.get<EndpointOption>(), Eq("storage."));
+  EXPECT_THAT(interconnect.get<GrpcNumChannelsOption>(), Ge(4));
+  EXPECT_FALSE(interconnect.get<GrpcGoogleDefaultTlsOnlyOption>());
 }
 
 /// @test Verify the testbench endpoint wins over the Interconnect option and
