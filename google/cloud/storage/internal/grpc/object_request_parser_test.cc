@@ -205,6 +205,69 @@ TEST(GrpcObjectRequestParser, ComposeObjectRequestAllOptions) {
   EXPECT_THAT(*actual, IsProtoEqual(expected));
 }
 
+TEST(GrpcObjectRequestParser, ComposeObjectRequestDefaultEventBasedHold) {
+  struct TestCase {
+    std::string name;
+    std::optional<storage::ObjectMetadata> metadata;
+    std::string expected_proto;
+  } const cases[] = {
+      {
+          "without_metadata",
+          std::nullopt,
+          R"pb(
+            destination {
+              bucket: "projects/_/buckets/bucket-name"
+              name: "object-name"
+            }
+            source_objects { name: "source-object-1" }
+          )pb",
+      },
+      {
+          "empty_metadata",
+          storage::ObjectMetadata{},
+          R"pb(
+            destination {
+              bucket: "projects/_/buckets/bucket-name"
+              name: "object-name"
+            }
+            source_objects { name: "source-object-1" }
+          )pb",
+      },
+      {
+          "content_type_only",
+          storage::ObjectMetadata{}.set_content_type("text/plain"),
+          R"pb(
+            destination {
+              bucket: "projects/_/buckets/bucket-name"
+              name: "object-name"
+              content_type: "text/plain"
+            }
+            source_objects { name: "source-object-1" }
+          )pb",
+      },
+  };
+
+  for (TestCase const& test : cases) {
+    SCOPED_TRACE(test.name);
+    google::storage::v2::ComposeObjectRequest expected;
+    ASSERT_TRUE(TextFormat::ParseFromString(test.expected_proto, &expected));
+
+    storage::internal::ComposeObjectRequest req(
+        "bucket-name",
+        {storage::ComposeSourceObject{"source-object-1", std::nullopt,
+                                      std::nullopt}},
+        "object-name");
+    if (test.metadata.has_value()) {
+      req.set_multiple_options(storage::WithObjectMetadata(*test.metadata));
+    }
+
+    StatusOr<google::storage::v2::ComposeObjectRequest> actual = ToProto(req);
+    ASSERT_STATUS_OK(actual);
+    EXPECT_FALSE(actual->destination().has_event_based_hold());
+    EXPECT_THAT(*actual, IsProtoEqual(expected));
+  }
+}
+
 TEST(GrpcObjectRequestParser, DeleteObjectAllFields) {
   google::storage::v2::DeleteObjectRequest expected;
   EXPECT_TRUE(TextFormat::ParseFromString(
@@ -1555,6 +1618,53 @@ TEST(GrpcObjectRequestParser, ObjectRequestInvalidRetentionMode) {
       storage::ObjectMetadataPatchBuilder{}.SetRetention(
           invalid_metadata.retention()));
   EXPECT_THAT(ToProto(patch_req), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST(GrpcObjectRequestParser,
+     ObjectRequestWithObjectMetadataDefaultEventBasedHold) {
+  storage::ObjectMetadata const metadata =
+      storage::ObjectMetadata{}.set_content_type("text/plain");
+
+  storage::internal::InsertObjectMediaRequest insert_req("bucket-name",
+                                                         "object-name", kText);
+  insert_req.set_multiple_options(storage::WithObjectMetadata(metadata));
+  StatusOr<google::storage::v2::WriteObjectRequest> insert_actual =
+      ToProto(insert_req);
+  ASSERT_STATUS_OK(insert_actual);
+  EXPECT_FALSE(
+      insert_actual->write_object_spec().resource().has_event_based_hold());
+  EXPECT_EQ(insert_actual->write_object_spec().resource().content_type(),
+            "text/plain");
+
+  storage::internal::ResumableUploadRequest resumable_req("bucket-name",
+                                                          "object-name");
+  resumable_req.set_multiple_options(storage::WithObjectMetadata(metadata));
+  StatusOr<google::storage::v2::StartResumableWriteRequest> resumable_actual =
+      ToProto(resumable_req);
+  ASSERT_STATUS_OK(resumable_actual);
+  EXPECT_FALSE(
+      resumable_actual->write_object_spec().resource().has_event_based_hold());
+  EXPECT_EQ(resumable_actual->write_object_spec().resource().content_type(),
+            "text/plain");
+
+  storage::internal::CopyObjectRequest copy_req(
+      "source-bucket", "source-object", "bucket-name", "object-name");
+  copy_req.set_multiple_options(storage::WithObjectMetadata(metadata));
+  StatusOr<google::storage::v2::RewriteObjectRequest> copy_actual =
+      ToProto(copy_req);
+  ASSERT_STATUS_OK(copy_actual);
+  EXPECT_FALSE(copy_actual->destination().has_event_based_hold());
+  EXPECT_EQ(copy_actual->destination().content_type(), "text/plain");
+
+  storage::internal::RewriteObjectRequest rewrite_req(
+      "source-bucket", "source-object", "bucket-name", "object-name",
+      "test-rewrite-token");
+  rewrite_req.set_multiple_options(storage::WithObjectMetadata(metadata));
+  StatusOr<google::storage::v2::RewriteObjectRequest> rewrite_actual =
+      ToProto(rewrite_req);
+  ASSERT_STATUS_OK(rewrite_actual);
+  EXPECT_FALSE(rewrite_actual->destination().has_event_based_hold());
+  EXPECT_EQ(rewrite_actual->destination().content_type(), "text/plain");
 }
 
 }  // namespace
