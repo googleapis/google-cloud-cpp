@@ -7,7 +7,7 @@ breaking changes in the upcoming 4.x release. This release is scheduled for
 **NOTE**: Please refer to the [V3 Migration Guide](/doc/v3-migration-guide.md) 
 for details on updating existing applications using v1.x.y or v2.x.y.
 
-## v3.15.0 - TBD
+## v3.15.0 - 2026-12
 
 ### New Libraries
 
@@ -20,6 +20,93 @@ the APIs in these libraries are stable, and are ready for production use.
 ### Removed Libraries
 
 - The `beyondcorp` client library has been removed because the BeyondCorp AppConnections, AppConnectors, and AppGateways services have been turned down.
+
+### [BigQuery](/google/cloud/bigquery/README.md)
+
+- fix(bigquery): encode REST request path segments ([#16790](https://github.com/googleapis/google-cloud-cpp/pull/16790))
+
+### [Bigtable](/google/cloud/bigtable/README.md)
+
+- fix(bigtable): ensure metrics exporter honors ud ([#16752](https://github.com/googleapis/google-cloud-cpp/pull/16752))
+- fix(bigtable): preserve ReadRows boundary errors ([#16660](https://github.com/googleapis/google-cloud-cpp/pull/16660))
+- fix(bigtable): unlock batcher before set_value ([#16659](https://github.com/googleapis/google-cloud-cpp/pull/16659))
+- fix(bigtable): deduplicate nested SQL MAP keys ([#16655](https://github.com/googleapis/google-cloud-cpp/pull/16655))
+- fix(bigtable): honor cancel in AsyncBulkApply ([#16648](https://github.com/googleapis/google-cloud-cpp/pull/16648))
+- fix: preserve streaming RPC error status on retry timeout and incomplete rows ([#16616](https://github.com/googleapis/google-cloud-cpp/pull/16616))
+
+### [OpenTelemetry](/google/cloud/opentelemetry/README.md)
+
+- fix(opentelemetry): export non-monotonic SumPointData as GAUGE ([#16810](https://github.com/googleapis/google-cloud-cpp/pull/16810))
+
+### [Pub/Sub](/google/cloud/pubsub/README.md)
+
+- fix(pubsub): ensure universe domain is honored by all pubsub option resolution ([#16730](https://github.com/googleapis/google-cloud-cpp/pull/16730))
+
+### [Spanner](/google/cloud/spanner/README.md)
+
+- fix(spanner): ensure GrpcCredentialsOption is preserved when set ([#16731](https://github.com/googleapis/google-cloud-cpp/pull/16731))
+- fix(spanner): compare FLOAT32, INTERVAL, UUID ([#16728](https://github.com/googleapis/google-cloud-cpp/pull/16728))
+- fix(spanner): use txn ID on inline-begin restart ([#16677](https://github.com/googleapis/google-cloud-cpp/pull/16677))
+- fix(spanner): rerun after BeginTransaction abort ([#16673](https://github.com/googleapis/google-cloud-cpp/pull/16673))
+- fix: preserve streaming RPC error status on retry timeout and incomplete rows ([#16616](https://github.com/googleapis/google-cloud-cpp/pull/16616))
+
+### [Storage](/google/cloud/storage/README.md)
+
+- fix(storage): validate bucket and object names for signed URLs and V4 POST policies ([#16811](https://github.com/googleapis/google-cloud-cpp/pull/16811))
+- fix(storage): use IamEndpointOption for the gRPC IAM channel ([#16795](https://github.com/googleapis/google-cloud-cpp/pull/16795))
+- docs(storage): warn to use V4 instead of legacy V2 signed URLs ([#16794](https://github.com/googleapis/google-cloud-cpp/pull/16794))
+- docs(storage): warn to migrate from legacy V2 to V4 signed URLs ([#16793](https://github.com/googleapis/google-cloud-cpp/pull/16793))
+- fix(storage): only time out active bidi reads ([#16780](https://github.com/googleapis/google-cloud-cpp/pull/16780))
+- fix(storage): format log_bucket as resource name ([#16779](https://github.com/googleapis/google-cloud-cpp/pull/16779))
+- fix(storage): finalize only on last upload chunk ([#16778](https://github.com/googleapis/google-cloud-cpp/pull/16778))
+- fix(storage): parse gRPC project number as int64 ([#16777](https://github.com/googleapis/google-cloud-cpp/pull/16777))
+- fix(storage): validate prewarmed range hashes ([#16776](https://github.com/googleapis/google-cloud-cpp/pull/16776))
+- fix(storage): normalize initial read range limit ([#16775](https://github.com/googleapis/google-cloud-cpp/pull/16775))
+- fix(storage): handle pending Read in AsyncReader ([#16769](https://github.com/googleapis/google-cloud-cpp/pull/16769))
+- fix(storage): use EncodePath for REST request paths ([#16760](https://github.com/googleapis/google-cloud-cpp/pull/16760))
+- fix(storage): use ALTS for Compute Engine credentials on DirectPath endpoints ([#16759](https://github.com/googleapis/google-cloud-cpp/pull/16759))
+- fix(storage): cancel ReadRange in ObjectDescriptorReader::Cancel() ([#16758](https://github.com/googleapis/google-cloud-cpp/pull/16758))
+- fix(storage): release ObjectDescriptorImpl::mu_ before notifying ranges in OnFinish ([#16749](https://github.com/googleapis/google-cloud-cpp/pull/16749))
+- fix(storage): make resumable upload stream output consistent with CreateHmacKeyResponse ([#16745](https://github.com/googleapis/google-cloud-cpp/pull/16745))
+- fix(storage): close pending streams in ObjectDescriptorImpl ([#16736](https://github.com/googleapis/google-cloud-cpp/pull/16736))
+- fix(storage): avoid use-after-free in AsyncWriterConnectionImpl ([#16729](https://github.com/googleapis/google-cloud-cpp/pull/16729))
+- fix(storage): align gRPC parsers with REST object retention fields ([#16719](https://github.com/googleapis/google-cloud-cpp/pull/16719))
+- fix(storage): validate resumable upload session URL origin in REST stub ([#16718](https://github.com/googleapis/google-cloud-cpp/pull/16718))
+- feat(storage): add enterprise storage classes ([#16717](https://github.com/googleapis/google-cloud-cpp/pull/16717))
+- fix(storage): gate default DirectPath endpoint on ALTS-capable credentials ([#16711](https://github.com/googleapis/google-cloud-cpp/pull/16711))
+- fix(storage): propagate client options to the gRPC metrics exporter ([#16708](https://github.com/googleapis/google-cloud-cpp/pull/16708))
+- fix(storage): make EncryptionKey stream output consistent with CreateHmacKeyResponse ([#16707](https://github.com/googleapis/google-cloud-cpp/pull/16707))
+- fix(storage): honor GrpcCredentialOption ([#16694](https://github.com/googleapis/google-cloud-cpp/pull/16694))
+- fix(storage): restore emulator credentials ([#16687](https://github.com/googleapis/google-cloud-cpp/pull/16687))
+- feat(storage): add OTel metrics feature gate options and env vars ([#16637](https://github.com/googleapis/google-cloud-cpp/pull/16637))
+- fix(storage): make OpenStream and OpenObject cancellation-safe ([#16613](https://github.com/googleapis/google-cloud-cpp/pull/16613))
+
+### [Common Libraries](/google/cloud/README.md)
+
+- fix(rest): validate outbound HTTP headers ([#16820](https://github.com/googleapis/google-cloud-cpp/pull/16820))
+- fix: validate external account URLs and WIF hosts ([#16808](https://github.com/googleapis/google-cloud-cpp/pull/16808))
+- fix: align DirectPath GDU and OTel export checks ([#16800](https://github.com/googleapis/google-cloud-cpp/pull/16800))
+- fix(grpc): validate universe domain and null SA ([#16799](https://github.com/googleapis/google-cloud-cpp/pull/16799))
+- fix(rest): harden universe domain checks ([#16792](https://github.com/googleapis/google-cloud-cpp/pull/16792))
+- fix(common): avoid friend ADL on Options ([#16789](https://github.com/googleapis/google-cloud-cpp/pull/16789))
+- fix(oauth2): set GDU universe domain on P12 keys ([#16788](https://github.com/googleapis/google-cloud-cpp/pull/16788))
+- fix(oauth2): unify REST universe domain checks ([#16787](https://github.com/googleapis/google-cloud-cpp/pull/16787))
+- fix(oauth2): validate REST IAM universe domain ([#16783](https://github.com/googleapis/google-cloud-cpp/pull/16783))
+- fix(rest): default LRO endpoint to EndpointOption ([#16781](https://github.com/googleapis/google-cloud-cpp/pull/16781))
+- fix(auth): Removed support for the non-standard GOOGLE_GCLOUD_ADC_PATH_OVERRIDE environment variable ([#16774](https://github.com/googleapis/google-cloud-cpp/pull/16774))
+- fix(auth): reject non-GDU authorized_user on gRPC transport ([#16772](https://github.com/googleapis/google-cloud-cpp/pull/16772))
+- fix(auth): ensure gRPC transport auth impersonation honors universe domain ([#16766](https://github.com/googleapis/google-cloud-cpp/pull/16766))
+- fix(oauth2): reject P12 and OAuth in non-GDU ([#16761](https://github.com/googleapis/google-cloud-cpp/pull/16761))
+- fix(oauth2): fail closed on universe_domain ([#16757](https://github.com/googleapis/google-cloud-cpp/pull/16757))
+- fix(common): cancel active watchdog timers in AsyncStreamingReadWriteRpcTimeout ([#16748](https://github.com/googleapis/google-cloud-cpp/pull/16748))
+- fix(oauth2): ensure universe_domain field is correctly parsed and used with impersonated sa creds ([#16727](https://github.com/googleapis/google-cloud-cpp/pull/16727))
+- fix(common): make encryption key header output consistent with CreateHmacKeyResponse ([#16725](https://github.com/googleapis/google-cloud-cpp/pull/16725))
+- fix(oauth): ensure iam credentials endpoint is consistent with universe domain ([#16699](https://github.com/googleapis/google-cloud-cpp/pull/16699))
+- fix(rest): format longrunning endpoint honoring universe domain ([#16698](https://github.com/googleapis/google-cloud-cpp/pull/16698))
+
+### [Google APIs interface definitions](https://github.com/googleapis/googleapis)
+
+- This release is based on definitions as of [2026-11-26T21:25:35-08:00](https://github.com/googleapis/googleapis/tree/fc38bc195c0db21fbf363f2b6d824b191e7496d1)
 
 ## v3.14.2 - 2026-11
 
