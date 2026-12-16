@@ -15,12 +15,32 @@
 #include "google/cloud/internal/disable_deprecation_warnings.inc"
 #include "google/cloud/storage/internal/object_write_streambuf.h"
 #include "google/cloud/storage/internal/connection_impl.h"
+#include "google/cloud/storage/internal/operation_metrics.h"
+#include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/storage/object_metadata.h"
+#include "google/cloud/storage/object_write_stream.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_client.h"
 #include "google/cloud/storage/testing/mock_generic_stub.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/cloud/version.h"
 #include <gmock/gmock.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
+#include <opentelemetry/metrics/meter.h>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/metrics/sync_instruments.h>
+#include <opentelemetry/nostd/shared_ptr.h>
+#include <opentelemetry/nostd/unique_ptr.h>
+#include <opentelemetry/nostd/variant.h>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -31,9 +51,118 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 namespace {
 
+using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+using ::google::cloud::testing_util::MockCounter;
+using ::google::cloud::testing_util::MockHistogram;
+using ::google::cloud::testing_util::MockMeter;
+using ::google::cloud::testing_util::MockMeterProvider;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::_;
+using ::testing::ByMove;
 using ::testing::ElementsAre;
+using ::testing::Eq;
+using ::testing::Ge;
 using ::testing::InvokeWithoutArgs;
+using ::testing::Pair;
+using ::testing::Return;
+using ::testing::StrictMock;
+using ::testing::UnorderedElementsAre;
+
+using CounterPtr = opentelemetry::nostd::unique_ptr<
+    opentelemetry::metrics::Counter<std::uint64_t>>;
+using DoubleHistPtr =
+    opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>;
+using UInt64HistPtr = opentelemetry::nostd::unique_ptr<
+    opentelemetry::metrics::Histogram<std::uint64_t>>;
+
+struct RecordedUploadOperation {
+  std::map<std::string, std::string> op_attrs;
+  std::map<std::string, std::string> dur_attrs;
+  std::int64_t op_marker = 0;
+  std::int64_t dur_marker = 0;
+  double duration_seconds = -1.0;
+};
+
+struct RecordedUploadPayload {
+  std::uint64_t bytes = 0;
+  std::map<std::string, std::string> attrs;
+  std::int64_t marker = 0;
+};
+
+std::int64_t ExtractMarker(opentelemetry::context::Context const& ctx) {
+  opentelemetry::context::ContextValue const val = ctx.GetValue("trace_marker");
+  auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
+  return marker ? *marker : 0;
+}
+
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+MakeProviderForMeter(opentelemetry::nostd::shared_ptr<MockMeter> meter) {
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              std::move(meter))));
+  return opentelemetry::nostd::shared_ptr<
+      opentelemetry::metrics::MeterProvider>(std::move(provider));
+}
+
+std::shared_ptr<storage_internal::OperationMetrics> MakeOperationMetrics(
+    RecordedUploadOperation& recorded) {
+  auto op_counter = std::make_unique<StrictMock<MockCounter<std::uint64_t>>>();
+  EXPECT_CALL(*op_counter, Add(std::uint64_t{1}, _, _))
+      .WillOnce([&](std::uint64_t,
+                    opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        recorded.op_attrs = ExtractStringMetricAttrs(kv);
+        recorded.op_marker = ExtractMarker(ctx);
+      });
+  auto dur_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*dur_hist, Record(Ge(0.0), _, _))
+      .WillOnce([&](double value,
+                    opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        recorded.duration_seconds = value;
+        recorded.dur_attrs = ExtractStringMetricAttrs(kv);
+        recorded.dur_marker = ExtractMarker(ctx);
+      });
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.operations"), _, _))
+      .WillOnce(Return(ByMove(CounterPtr(op_counter.release()))));
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(Eq("gcp.client.request.duration"), _, _))
+      .WillOnce(Return(ByMove(DoubleHistPtr(dur_hist.release()))));
+  return std::make_shared<storage_internal::OperationMetrics>(
+      MakeProviderForMeter(std::move(meter)), "storage.googleapis.com", "http");
+}
+
+std::shared_ptr<storage_internal::PayloadMetrics> MakePayloadMetrics(
+    int expected_calls, RecordedUploadPayload& recorded) {
+  auto req_hist = std::make_unique<StrictMock<MockHistogram<std::uint64_t>>>();
+  if (expected_calls > 0) {
+    EXPECT_CALL(*req_hist, Record(_, _, _))
+        .Times(expected_calls)
+        .WillRepeatedly([&](std::uint64_t value,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const& ctx) {
+          recorded.bytes = value;
+          recorded.attrs = ExtractStringMetricAttrs(kv);
+          recorded.marker = ExtractMarker(ctx);
+        });
+  }
+  auto resp_hist = std::make_unique<StrictMock<MockHistogram<std::uint64_t>>>();
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter, CreateUInt64Histogram(
+                          Eq("gcp.storage.client.request.body.size"), _, _))
+      .WillOnce(Return(ByMove(UInt64HistPtr(req_hist.release()))));
+  EXPECT_CALL(*meter, CreateUInt64Histogram(
+                          Eq("gcp.storage.client.response.body.size"), _, _))
+      .WillOnce(Return(ByMove(UInt64HistPtr(resp_hist.release()))));
+  return std::make_shared<storage_internal::PayloadMetrics>(
+      MakeProviderForMeter(std::move(meter)), "storage.googleapis.com", "http");
+}
 
 /// @test Verify that uploading an empty stream creates a single chunk.
 TEST(ObjectWriteStreambufTest, EmptyStream) {
@@ -700,6 +829,435 @@ TEST(ObjectWriteStreambufTest, FlushFinalWithHashes) {
   streambuf.sputn(payload.data(), payload.size());
   auto response = streambuf.Close();
   EXPECT_STATUS_OK(response);
+}
+
+std::unique_ptr<ObjectWriteStreambuf> MakeMetricsStreambuf(
+    std::unique_ptr<StorageConnection> mock, UploadMetricsConfig config,
+    std::uint64_t committed_size, std::optional<ObjectMetadata> metadata,
+    AutoFinalizeConfig auto_finalize) {
+  return std::make_unique<ObjectWriteStreambuf>(
+      std::move(mock), ResumableUploadRequest(), "upload-id", committed_size,
+      std::move(metadata), UploadChunkRequest::kChunkSizeQuantum,
+      CreateNullHashFunction(), HashValues{}, CreateNullHashValidator(),
+      auto_finalize, std::move(config));
+}
+
+std::unique_ptr<ObjectWriteStreambuf> MakeMetricsStreambuf(
+    std::unique_ptr<StorageConnection> mock, UploadMetricsConfig config,
+    std::uint64_t committed_size) {
+  return MakeMetricsStreambuf(std::move(mock), std::move(config),
+                              committed_size, std::nullopt,
+                              AutoFinalizeConfig::kEnabled);
+}
+
+std::unique_ptr<ObjectWriteStreambuf> MakeMetricsStreambuf(
+    std::unique_ptr<StorageConnection> mock, UploadMetricsConfig config) {
+  return MakeMetricsStreambuf(std::move(mock), std::move(config),
+                              /*committed_size=*/0);
+}
+
+TEST(ObjectWriteStreambufTest, MetricsMultiChunkUploadRecordsTotalBytesAndCtx) {
+  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  std::uint64_t const initial_committed = 1024;
+  auto mock = std::make_unique<testing::MockClient>();
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce([&](UploadChunkRequest const& r) {
+        EXPECT_EQ(r.offset(), initial_committed);
+        EXPECT_EQ(r.payload_size(), quantum);
+        return QueryResumableUploadResponse{initial_committed + quantum,
+                                            std::nullopt};
+      })
+      .WillOnce([&](UploadChunkRequest const& r) {
+        EXPECT_EQ(r.offset(), initial_committed + quantum);
+        EXPECT_EQ(r.payload_size(), quantum);
+        return QueryResumableUploadResponse{initial_committed + 2 * quantum,
+                                            std::nullopt};
+      })
+      .WillOnce([&](UploadChunkRequest const& r) {
+        EXPECT_EQ(r.offset(), initial_committed + 2 * quantum);
+        EXPECT_EQ(r.payload_size(), 100);
+        EXPECT_TRUE(r.last_chunk());
+        // Finalization responses often omit committed_size; metrics must still
+        // record the exact delta bytes uploaded in this stream.
+        return QueryResumableUploadResponse{std::nullopt, ObjectMetadata()};
+      });
+
+  RecordedUploadOperation op;
+  RecordedUploadPayload payload;
+  UploadMetricsConfig config{
+      MakeOperationMetrics(op), MakePayloadMetrics(1, payload),
+      "Client::WriteObject",
+      std::chrono::steady_clock::now() - std::chrono::milliseconds(50)};
+
+  std::unique_ptr<ObjectWriteStreambuf> streambuf;
+  {
+    opentelemetry::context::Context const ctx =
+        opentelemetry::context::RuntimeContext::GetCurrent().SetValue(
+            "trace_marker", std::int64_t{77});
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+        token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    streambuf = MakeMetricsStreambuf(std::move(mock), std::move(config),
+                                     initial_committed);
+  }
+
+  std::string const chunk(quantum, 'a');
+  std::string const tail(100, 'a');
+  streambuf->sputn(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+  streambuf->sputn(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+  streambuf->sputn(tail.data(), static_cast<std::streamsize>(tail.size()));
+  EXPECT_STATUS_OK(streambuf->Close());
+  EXPECT_STATUS_OK(streambuf->Close());
+  streambuf.reset();
+
+  std::string const ver = std::to_string(google::cloud::version_major()) + "." +
+                          std::to_string(google::cloud::version_minor()) + "." +
+                          std::to_string(google::cloud::version_patch());
+  EXPECT_EQ(op.op_marker, 77);
+  EXPECT_EQ(op.dur_marker, 77);
+  EXPECT_GE(op.duration_seconds, 0.05);
+  EXPECT_THAT(op.op_attrs, UnorderedElementsAre(
+                               Pair("gcp.client.version", ver),
+                               Pair("gcp.client.artifact", "google-cloud-cpp"),
+                               Pair("gcp.client.service", "storage"),
+                               Pair("server.address", "storage.googleapis.com"),
+                               Pair("rpc.system.name", "http"),
+                               Pair("gcp.storage.operation", "WriteObject"),
+                               Pair("gcp.client.method", "Client::WriteObject"),
+                               Pair("error.type", "OK")));
+  EXPECT_THAT(op.dur_attrs,
+              UnorderedElementsAre(
+                  Pair("gcp.client.version", ver),
+                  Pair("gcp.client.artifact", "google-cloud-cpp"),
+                  Pair("gcp.client.service", "storage"),
+                  Pair("server.address", "storage.googleapis.com"),
+                  Pair("rpc.system.name", "http"),
+                  Pair("gcp.storage.operation", "WriteObject"),
+                  Pair("gcp.client.method", "Client::WriteObject"),
+                  Pair("rpc.method", "google.storage.v2.Storage/WriteObject"),
+                  Pair("error.type", "OK")));
+  EXPECT_EQ(payload.bytes, static_cast<std::uint64_t>(2 * quantum + 100));
+  EXPECT_EQ(payload.marker, 77);
+  EXPECT_THAT(
+      payload.attrs,
+      UnorderedElementsAre(Pair("gcp.client.version", ver),
+                           Pair("gcp.client.artifact", "google-cloud-cpp"),
+                           Pair("gcp.client.service", "storage"),
+                           Pair("server.address", "storage.googleapis.com"),
+                           Pair("rpc.system.name", "http"),
+                           Pair("gcp.storage.operation", "WriteObject"),
+                           Pair("gcp.client.method", "Client::WriteObject")));
+}
+
+TEST(ObjectWriteStreambufTest, MetricsEmptySuccessfulUploadRecordsZeroBytes) {
+  auto mock = std::make_unique<testing::MockClient>();
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(
+          Return(QueryResumableUploadResponse{std::nullopt, ObjectMetadata()}));
+
+  RecordedUploadOperation op;
+  RecordedUploadPayload payload;
+  auto const before = std::chrono::steady_clock::now();
+  auto streambuf = MakeMetricsStreambuf(
+      std::move(mock), UploadMetricsConfig{MakeOperationMetrics(op),
+                                           MakePayloadMetrics(1, payload),
+                                           "Client::UploadFile", std::nullopt});
+  EXPECT_STATUS_OK(streambuf->Close());
+  double const max_elapsed =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - before)
+          .count();
+  EXPECT_LE(op.duration_seconds, max_elapsed + 1e-6);
+  EXPECT_EQ(op.op_attrs["error.type"], "OK");
+  EXPECT_EQ(op.op_attrs["gcp.client.method"], "Client::UploadFile");
+  EXPECT_EQ(payload.attrs["gcp.client.method"], "Client::UploadFile");
+  EXPECT_EQ(payload.bytes, std::uint64_t{0});
+}
+
+TEST(ObjectWriteStreambufTest, MetricsFailedZeroByteUploadOmitsPayloadSize) {
+  auto mock = std::make_unique<testing::MockClient>();
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(
+          Return(Status(StatusCode::kUnavailable, "rate limited",
+                        ErrorInfo("rateLimitExceeded", "storage.googleapis.com",
+                                  {{"http_status_code", "429"}}))));
+
+  RecordedUploadOperation op;
+  RecordedUploadPayload payload;
+  auto streambuf = MakeMetricsStreambuf(
+      std::move(mock), UploadMetricsConfig{MakeOperationMetrics(op),
+                                           MakePayloadMetrics(0, payload),
+                                           "Client::WriteObject"});
+  EXPECT_THAT(streambuf->Close(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_EQ(op.op_attrs["error.type"], "RESOURCE_EXHAUSTED");
+}
+
+TEST(ObjectWriteStreambufTest, MetricsFailedAfterPartialChunkRecordsBytes) {
+  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  auto mock = std::make_unique<testing::MockClient>();
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(QueryResumableUploadResponse{quantum, std::nullopt}))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "reset")));
+
+  RecordedUploadOperation op;
+  RecordedUploadPayload payload;
+  auto streambuf = MakeMetricsStreambuf(
+      std::move(mock),
+      UploadMetricsConfig{MakeOperationMetrics(op),
+                          MakePayloadMetrics(1, payload), "Client::WriteObject",
+                          std::nullopt});
+  std::string const data(quantum + 16, 'b');
+  streambuf->sputn(data.data(), static_cast<std::streamsize>(data.size()));
+  EXPECT_THAT(streambuf->Close(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_EQ(op.op_attrs["error.type"], "UNAVAILABLE");
+  EXPECT_EQ(payload.bytes, static_cast<std::uint64_t>(quantum));
+}
+
+TEST(ObjectWriteStreambufTest, MetricsFlushRoundChunkErrorRecordsImmediately) {
+  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  auto mock = std::make_unique<testing::MockClient>();
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "chunk failed")));
+
+  RecordedUploadOperation op;
+  RecordedUploadPayload payload;
+  auto streambuf = MakeMetricsStreambuf(
+      std::move(mock),
+      UploadMetricsConfig{MakeOperationMetrics(op),
+                          MakePayloadMetrics(0, payload), "Client::WriteObject",
+                          std::nullopt});
+  std::string const data(quantum, 'f');
+  streambuf->sputn(data.data(), static_cast<std::streamsize>(data.size()));
+  // Recorded immediately during FlushRoundChunk, before Close() or destruction.
+  EXPECT_EQ(op.op_attrs["error.type"], "UNAVAILABLE");
+  EXPECT_THAT(streambuf->Close(), StatusIs(StatusCode::kUnavailable));
+}
+
+TEST(ObjectWriteStreambufTest, MetricsAbandonedStreamRecordsCancelled) {
+  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  {
+    auto mock = std::make_unique<testing::MockClient>();
+    EXPECT_CALL(*mock, UploadChunk)
+        .WillOnce(Return(QueryResumableUploadResponse{quantum, std::nullopt}));
+
+    RecordedUploadOperation op;
+    RecordedUploadPayload payload;
+    UploadMetricsConfig config{MakeOperationMetrics(op),
+                               MakePayloadMetrics(1, payload),
+                               "Client::WriteObject"};
+    std::unique_ptr<ObjectWriteStreambuf> streambuf;
+    {
+      opentelemetry::context::Context const ctx =
+          opentelemetry::context::RuntimeContext::GetCurrent().SetValue(
+              "trace_marker", std::int64_t{91});
+      opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+          token = opentelemetry::context::RuntimeContext::Attach(ctx);
+      streambuf = MakeMetricsStreambuf(std::move(mock), std::move(config),
+                                       /*committed_size=*/0, std::nullopt,
+                                       AutoFinalizeConfig::kDisabled);
+    }
+    std::string const data(quantum, 'c');
+    streambuf->sputn(data.data(), static_cast<std::streamsize>(data.size()));
+    streambuf.reset();
+
+    EXPECT_EQ(op.op_marker, 91);
+    EXPECT_EQ(op.op_attrs["error.type"], "CANCELLED");
+    EXPECT_EQ(payload.marker, 91);
+    EXPECT_EQ(payload.bytes, static_cast<std::uint64_t>(quantum));
+  }
+  {
+    auto mock = std::make_unique<testing::MockClient>();
+    RecordedUploadOperation op;
+    RecordedUploadPayload payload;
+    {
+      auto streambuf = MakeMetricsStreambuf(
+          std::move(mock),
+          UploadMetricsConfig{MakeOperationMetrics(op),
+                              MakePayloadMetrics(0, payload),
+                              "Client::WriteObject"},
+          /*committed_size=*/0, std::nullopt, AutoFinalizeConfig::kDisabled);
+    }
+    EXPECT_EQ(op.op_attrs["error.type"], "CANCELLED");
+  }
+}
+
+TEST(ObjectWriteStreambufTest, MetricsKnownSizeImplicitFinalization) {
+  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  auto mock = std::make_unique<testing::MockClient>();
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(QueryResumableUploadResponse{quantum, std::nullopt}))
+      .WillOnce(
+          Return(QueryResumableUploadResponse{std::nullopt, ObjectMetadata()}));
+
+  RecordedUploadOperation op;
+  RecordedUploadPayload payload;
+  auto streambuf = MakeMetricsStreambuf(
+      std::move(mock),
+      UploadMetricsConfig{MakeOperationMetrics(op),
+                          MakePayloadMetrics(1, payload), "Client::WriteObject",
+                          std::nullopt});
+  std::string const data(quantum, 'd');
+  streambuf->sputn(data.data(), static_cast<std::streamsize>(data.size()));
+  streambuf->sputn(data.data(), static_cast<std::streamsize>(data.size()));
+  EXPECT_EQ(op.op_attrs["error.type"], "OK");
+  EXPECT_EQ(payload.bytes, static_cast<std::uint64_t>(2 * quantum));
+  EXPECT_STATUS_OK(streambuf->Close());
+}
+
+TEST(ObjectWriteStreambufTest, MetricsCommittedSizeMismatchRecordsAborted) {
+  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  struct MismatchCase {
+    char const* name;
+    std::uint64_t initial_committed;
+    bool flush_prior_chunk;
+    std::uint64_t reported_committed;
+    int expected_payload_calls;
+    std::uint64_t expected_bytes;
+  };
+  MismatchCase const cases[] = {
+      // Partial advance after a prior chunk verifies delta accumulation.
+      {"partial_advance", 4096, true, 4096 + quantum + 1024, 1, quantum + 1024},
+      // Jumped ahead: delta is clamped to the chunk size and added to prior.
+      {"jumped_ahead", 0, true, quantum * 3, 1, quantum * 2},
+      // Decreased committed_size preserves prior-chunk bytes without underflow.
+      {"decreased_with_prior_chunk", 4096, true, 1024, 1, quantum},
+      // Decreased committed_size with 0 prior bytes omits payload.
+      {"decreased_zero_bytes", 4096, false, 1024, 0, 0},
+  };
+  for (MismatchCase const& tc : cases) {
+    SCOPED_TRACE(tc.name);
+    auto mock = std::make_unique<testing::MockClient>();
+    if (tc.flush_prior_chunk) {
+      EXPECT_CALL(*mock, UploadChunk)
+          .WillOnce(Return(QueryResumableUploadResponse{
+              tc.initial_committed + quantum, std::nullopt}))
+          .WillOnce(Return(QueryResumableUploadResponse{tc.reported_committed,
+                                                        std::nullopt}));
+    } else {
+      EXPECT_CALL(*mock, UploadChunk)
+          .WillOnce(Return(QueryResumableUploadResponse{tc.reported_committed,
+                                                        std::nullopt}));
+    }
+
+    RecordedUploadOperation op;
+    RecordedUploadPayload payload;
+    auto streambuf = MakeMetricsStreambuf(
+        std::move(mock),
+        UploadMetricsConfig{
+            MakeOperationMetrics(op),
+            MakePayloadMetrics(tc.expected_payload_calls, payload),
+            "Client::WriteObject", std::nullopt},
+        tc.initial_committed);
+    std::string const data(quantum, 'e');
+    if (tc.flush_prior_chunk) {
+      streambuf->sputn(data.data(), static_cast<std::streamsize>(data.size()));
+    }
+    streambuf->sputn(data.data(), static_cast<std::streamsize>(data.size()));
+    EXPECT_EQ(op.op_attrs["error.type"], "ABORTED");
+    if (tc.expected_payload_calls > 0) {
+      EXPECT_EQ(payload.bytes, tc.expected_bytes);
+    }
+  }
+}
+
+TEST(ObjectWriteStreambufTest, MetricsAlreadyFinalizedResumedUploadRecordsOk) {
+  // Closing an already-finalized stream records OK immediately.
+  {
+    auto mock = std::make_unique<testing::MockClient>();
+    RecordedUploadOperation op;
+    RecordedUploadPayload payload;
+    auto streambuf =
+        MakeMetricsStreambuf(std::move(mock),
+                             UploadMetricsConfig{MakeOperationMetrics(op),
+                                                 MakePayloadMetrics(1, payload),
+                                                 "Client::WriteObject"},
+                             /*committed_size=*/4096, ObjectMetadata{},
+                             AutoFinalizeConfig::kDisabled);
+    EXPECT_STATUS_OK(streambuf->Close());
+    EXPECT_EQ(op.op_attrs["error.type"], "OK");
+    EXPECT_EQ(payload.bytes, std::uint64_t{0});
+  }
+  // Destroying an already-finalized stream without Close() also records OK
+  // rather than CANCELLED.
+  {
+    auto mock = std::make_unique<testing::MockClient>();
+    RecordedUploadOperation op;
+    RecordedUploadPayload payload;
+    {
+      auto streambuf = MakeMetricsStreambuf(
+          std::move(mock),
+          UploadMetricsConfig{MakeOperationMetrics(op),
+                              MakePayloadMetrics(1, payload),
+                              "Client::WriteObject"},
+          /*committed_size=*/4096, ObjectMetadata{},
+          AutoFinalizeConfig::kDisabled);
+    }
+    EXPECT_EQ(op.op_attrs["error.type"], "OK");
+    EXPECT_EQ(payload.bytes, std::uint64_t{0});
+  }
+}
+
+TEST(ObjectWriteStreambufTest, MetricsHandlesPartialNullRecorders) {
+  {
+    auto mock = std::make_unique<testing::MockClient>();
+    EXPECT_CALL(*mock, UploadChunk)
+        .WillOnce(Return(
+            QueryResumableUploadResponse{std::nullopt, ObjectMetadata()}));
+    RecordedUploadOperation op;
+    auto streambuf = MakeMetricsStreambuf(
+        std::move(mock), UploadMetricsConfig{MakeOperationMetrics(op), nullptr,
+                                             "Client::WriteObject"});
+    EXPECT_STATUS_OK(streambuf->Close());
+    EXPECT_EQ(op.op_attrs["error.type"], "OK");
+  }
+  {
+    auto mock = std::make_unique<testing::MockClient>();
+    EXPECT_CALL(*mock, UploadChunk)
+        .WillOnce(Return(
+            QueryResumableUploadResponse{std::nullopt, ObjectMetadata()}));
+    RecordedUploadPayload payload;
+    auto streambuf = MakeMetricsStreambuf(
+        std::move(mock),
+        UploadMetricsConfig{nullptr, MakePayloadMetrics(1, payload),
+                            "Client::WriteObject"});
+    EXPECT_STATUS_OK(streambuf->Close());
+    EXPECT_EQ(payload.bytes, std::uint64_t{0});
+  }
+}
+
+TEST(ObjectWriteStreambufTest, MetricsObjectWriteStreamAutoFinalizeAndSuspend) {
+  // AutoFinalizeEnabled records OK on stream destruction via AutoFlushFinal.
+  {
+    auto mock = std::make_unique<testing::MockClient>();
+    EXPECT_CALL(*mock, UploadChunk)
+        .WillOnce(Return(
+            QueryResumableUploadResponse{std::nullopt, ObjectMetadata()}));
+    RecordedUploadOperation op;
+    RecordedUploadPayload payload;
+    {
+      ObjectWriteStream stream(MakeMetricsStreambuf(
+          std::move(mock),
+          UploadMetricsConfig{MakeOperationMetrics(op),
+                              MakePayloadMetrics(1, payload),
+                              "Client::WriteObject", std::nullopt}));
+      stream << "hello";
+    }
+    EXPECT_EQ(op.op_attrs["error.type"], "OK");
+    EXPECT_EQ(payload.bytes, std::uint64_t{5});
+  }
+  // Suspend() destroys the open stream without finalizing -> CANCELLED.
+  {
+    auto mock = std::make_unique<testing::MockClient>();
+    RecordedUploadOperation op;
+    RecordedUploadPayload payload;
+    {
+      ObjectWriteStream stream(MakeMetricsStreambuf(
+          std::move(mock),
+          UploadMetricsConfig{MakeOperationMetrics(op),
+                              MakePayloadMetrics(0, payload),
+                              "Client::WriteObject", std::nullopt}));
+      std::move(stream).Suspend();
+    }
+    EXPECT_EQ(op.op_attrs["error.type"], "CANCELLED");
+  }
 }
 
 }  // namespace
