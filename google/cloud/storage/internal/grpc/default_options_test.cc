@@ -1392,7 +1392,8 @@ TEST(DefaultOptionsGrpc, DirectPathEnabledWithExplicitGduUniverseDomainEnvVar) {
 /// @test Verify a non-default `GOOGLE_CLOUD_UNIVERSE_DOMAIN` overrides an
 /// explicit GDU `UniverseDomainOption` and disables DirectPath and
 /// Interconnect.
-TEST(DefaultOptionsGrpc, DirectPathDisabledWhenTpcEnvVarOverridesGduOption) {
+TEST(DefaultOptionsGrpc,
+     DirectPathDisabledWhenNonDefaultUniverseEnvVarOverridesGduOption) {
   ScopedEnvironment testbench(
       "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
   ScopedEnvironment interconnect_env(

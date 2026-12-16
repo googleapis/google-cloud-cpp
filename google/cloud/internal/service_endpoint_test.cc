@@ -41,7 +41,7 @@ TEST(GoogleDefaultUniverseDomain, MatchesDefaultCaseInsensitively) {
   EXPECT_TRUE(IsGoogleDefaultUniverseDomain("googleapis.com"));
   EXPECT_TRUE(IsGoogleDefaultUniverseDomain("GOOGLEAPIS.COM"));
   EXPECT_TRUE(IsGoogleDefaultUniverseDomain("GoogleApis.Com"));
-  EXPECT_FALSE(IsGoogleDefaultUniverseDomain("my-tpc-universe.com"));
+  EXPECT_FALSE(IsGoogleDefaultUniverseDomain("test-ud.net"));
   EXPECT_FALSE(IsGoogleDefaultUniverseDomain(""));
 }
 
@@ -63,12 +63,12 @@ TEST(CheckUniverseDomainMatch, MatchesCaseInsensitivelyAndRejectsMismatch) {
   EXPECT_THAT(CheckUniverseDomainMatch("my-ud.net", "lhs", "MY-UD.NET", "rhs"),
               IsOk());
   EXPECT_THAT(
-      CheckUniverseDomainMatch("tpc-a.com", "credentials universe_domain",
-                               "tpc-b.com", "configured universe_domain"),
+      CheckUniverseDomainMatch("test-ud-a.net", "credentials universe_domain",
+                               "test-ud-b.net", "configured universe_domain"),
       StatusIs(StatusCode::kInvalidArgument,
                AllOf(HasSubstr("Universe domain mismatch"),
-                     HasSubstr("credentials universe_domain (tpc-a.com)"),
-                     HasSubstr("configured universe_domain (tpc-b.com)"))));
+                     HasSubstr("credentials universe_domain (test-ud-a.net)"),
+                     HasSubstr("configured universe_domain (test-ud-b.net)"))));
 }
 
 TEST(ResolveExplicitConfiguredUniverseDomain, PrecedenceAndConflicts) {

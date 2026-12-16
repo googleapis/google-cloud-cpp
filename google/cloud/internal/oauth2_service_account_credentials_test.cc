@@ -1495,10 +1495,10 @@ TEST(ServiceAccountCredentialsTest,
 
 TEST(ServiceAccountCredentialsTest,
      UniverseDomainValidatesConfiguredOptionsAndEnv) {
-  nlohmann::json tpc_contents = TestContents();
-  tpc_contents["universe_domain"] = kUniverseDomain;
+  nlohmann::json non_default_contents = TestContents();
+  non_default_contents["universe_domain"] = kUniverseDomain;
   StatusOr<ServiceAccountCredentialsInfo> info =
-      ParseServiceAccountCredentials(tpc_contents.dump(), "test");
+      ParseServiceAccountCredentials(non_default_contents.dump(), "test");
   ASSERT_THAT(info, IsOk());
 
   MockHttpClientFactory mock_client_factory;
@@ -1554,7 +1554,8 @@ TEST(ServiceAccountCredentialsTest,
                          HasSubstr("universe_domain option cannot be empty")));
   }
 
-  // GOOGLE_CLOUD_UNIVERSE_DOMAIN mismatch fails closed even on TPC JWT keys.
+  // GOOGLE_CLOUD_UNIVERSE_DOMAIN mismatch fails closed even on non-default
+  // universe JWT keys.
   {
     ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                                 "googleapis.com");
