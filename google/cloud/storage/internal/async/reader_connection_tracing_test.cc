@@ -20,7 +20,13 @@
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include <gmock/gmock.h>
 #include <opentelemetry/semconv/incubating/thread_attributes.h>
+#include <condition_variable>
 #include <cstdint>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -195,6 +201,82 @@ TEST(ReaderConnectionTracing, WithSuccess) {
               UnorderedElementsAre(Pair("hk0", "v0"), Pair("hk1", "v1")));
   EXPECT_THAT(metadata.trailers,
               UnorderedElementsAre(Pair("tk0", "v0"), Pair("tk1", "v1")));
+}
+
+TEST(ReaderConnectionTracing, ConcurrentRead) {
+  namespace sc = ::opentelemetry::semconv;
+  auto span_catcher = InstallSpanCatcher();
+
+  std::mutex mu;
+  std::condition_variable cv;
+  int arrived = 0;
+  auto rendezvous = [&] {
+    std::unique_lock<std::mutex> lk(mu);
+    ++arrived;
+    cv.notify_all();
+    cv.wait(lk, [&] { return arrived == 2; });
+  };
+
+  auto mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([&] {
+        rendezvous();
+        return make_ready_future(ReadResponse(ReadPayload("m1")));
+      })
+      .WillOnce([&] {
+        rendezvous();
+        return make_ready_future(ReadResponse(ReadPayload("m2")));
+      })
+      .WillOnce([] { return make_ready_future(ReadResponse(Status{})); });
+
+  std::unique_ptr<storage::AsyncReaderConnection> actual =
+      MakeTracingReaderConnection(internal::MakeSpan("test-span-name"),
+                                  std::move(mock));
+
+  std::thread t1([&] {
+    ReadResponse r = actual->Read().get();
+    EXPECT_TRUE(std::holds_alternative<ReadPayload>(r));
+  });
+  std::thread t2([&] {
+    ReadResponse r = actual->Read().get();
+    EXPECT_TRUE(std::holds_alternative<ReadPayload>(r));
+  });
+  t1.join();
+  t2.join();
+
+  ReadResponse end = actual->Read().get();
+  ASSERT_TRUE(std::holds_alternative<Status>(end));
+  EXPECT_TRUE(std::get<Status>(end).ok());
+
+  auto expect_read = [](std::int64_t id) {
+    return AllOf(
+        EventNamed("gl-cpp.read"),
+        SpanEventAttributesAre(
+            OTelAttribute<std::int64_t>(/*sc::kRpcMessageId=*/"rpc.message.id",
+                                        id),
+            OTelAttribute<std::string>(
+                /*sc::kRpcMessageType=*/"rpc.message.type", "RECEIVED"),
+            OTelAttribute<std::int64_t>("message.starting_offset", 0),
+            OTelAttribute<std::string>(sc::thread::kThreadId, _)));
+  };
+
+  std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
+  EXPECT_THAT(
+      spans, ElementsAre(AllOf(
+                 SpanNamed("test-span-name"),
+                 SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
+                 SpanHasInstrumentationScope(), SpanKindIsClient(),
+                 SpanHasEvents(
+                     expect_read(1), expect_read(2),
+                     AllOf(EventNamed("gl-cpp.read"),
+                           SpanEventAttributesAre(
+                               OTelAttribute<std::int64_t>(
+                                   /*sc::kRpcMessageId=*/"rpc.message.id", 3),
+                               OTelAttribute<std::string>(
+                                   /*sc::kRpcMessageType=*/"rpc.message.type",
+                                   "RECEIVED"),
+                               OTelAttribute<std::string>(sc::thread::kThreadId,
+                                                          _)))))));
 }
 
 }  // namespace

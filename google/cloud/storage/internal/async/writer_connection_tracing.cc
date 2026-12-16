@@ -15,6 +15,7 @@
 #include "google/cloud/storage/internal/async/writer_connection_tracing.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include <opentelemetry/semconv/incubating/thread_attributes.h>
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -64,7 +65,8 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
     internal::OTelScope scope(span_);
     auto size = static_cast<std::uint64_t>(p.size());
     return impl_->Write(std::move(p))
-        .then([count = ++sent_count_, span = span_, size](auto f) {
+        .then([count = sent_count_.fetch_add(1, std::memory_order_relaxed) + 1,
+               span = span_, size](auto f) {
           span->AddEvent(
               "gl-cpp.write",
               {
@@ -84,7 +86,8 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
     internal::OTelScope scope(span_);
     auto size = static_cast<std::uint64_t>(p.size());
     return impl_->Finalize(std::move(p))
-        .then([count = ++sent_count_, span = span_, size](auto f) {
+        .then([count = sent_count_.fetch_add(1, std::memory_order_relaxed) + 1,
+               span = span_, size](auto f) {
           span->AddEvent(
               "gl-cpp.finalize",
               {
@@ -101,7 +104,8 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
     internal::OTelScope scope(span_);
     auto size = static_cast<std::uint64_t>(p.size());
     return impl_->Flush(std::move(p))
-        .then([count = ++sent_count_, span = span_, size](auto f) {
+        .then([count = sent_count_.fetch_add(1, std::memory_order_relaxed) + 1,
+               span = span_, size](auto f) {
           span->AddEvent(
               "gl-cpp.flush",
               {
@@ -120,7 +124,8 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
     internal::OTelScope scope(span_);
     auto size = static_cast<std::uint64_t>(p.size());
     return impl_->Close(std::move(p))
-        .then([count = ++sent_count_, span = span_, size](auto f) {
+        .then([count = sent_count_.fetch_add(1, std::memory_order_relaxed) + 1,
+               span = span_, size](auto f) {
           span->AddEvent(
               "gl-cpp.close",
               {
@@ -135,18 +140,20 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
 
   future<StatusOr<std::int64_t>> Query() override {
     internal::OTelScope scope(span_);
-    return impl_->Query().then([count = ++recv_count_, span = span_](auto f) {
-      span->AddEvent(
-          "gl-cpp.query",
-          {
-              {/*sc::kRpcMessageType=*/"rpc.message.type", "RECEIVE"},
-              {/*sc::kRpcMessageId=*/"rpc.message.id", count},
-              {sc::thread::kThreadId, internal::CurrentThreadId()},
-          });
-      auto response = f.get();
-      if (!response) return internal::EndSpan(*span, std::move(response));
-      return response;
-    });
+    return impl_->Query().then(
+        [count = recv_count_.fetch_add(1, std::memory_order_relaxed) + 1,
+         span = span_](auto f) {
+          span->AddEvent(
+              "gl-cpp.query",
+              {
+                  {/*sc::kRpcMessageType=*/"rpc.message.type", "RECEIVE"},
+                  {/*sc::kRpcMessageId=*/"rpc.message.id", count},
+                  {sc::thread::kThreadId, internal::CurrentThreadId()},
+              });
+          auto response = f.get();
+          if (!response) return internal::EndSpan(*span, std::move(response));
+          return response;
+        });
   }
 
   RpcMetadata GetRequestMetadata() override {
@@ -156,8 +163,10 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
  private:
   opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span_;
   std::unique_ptr<storage::AsyncWriterConnection> impl_;
-  std::int64_t sent_count_ = 0;
-  std::int64_t recv_count_ = 0;
+  // Buffered/resumed writers allow concurrent Write/Flush/Finalize/Close
+  // calls on the outer tracing wrapper.
+  std::atomic<std::int64_t> sent_count_{0};
+  std::atomic<std::int64_t> recv_count_{0};
 };
 
 }  // namespace

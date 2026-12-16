@@ -78,17 +78,23 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * We expect most applications will use this class in mocks or via the
  * `AsyncWriter` wrapper, and do not recommend its use outside mocks.
  *
- * If using this class directly keep in mind the following restrictions:
+ * If using this class directly keep in mind the following restrictions for
+ * unbuffered connections (buffered and resumed connections synchronize entry
+ * points and allow overlapping `Write()`, `Flush()`, `Finalize()`, and
+ * `Close()` calls, while `AsyncWriter` enforces the `AsyncToken` sequencing
+ * for `Write()` and `Finalize()`):
  *
  * - Never destroy an `AsyncWriterConnection` object while any
  *   calls to `Write()`, `Flush()`, `Query()`, or `Finalize()` are pending.
- * - Have at most one call to `Write()` or `Flush()` pending.
- * - Do not issue a `Write()` call while a `Flush()` call is pending or
- *   vice-versa.
+ * - For unbuffered connections, have at most one call to `Write()` or
+ *   `Flush()` pending.
+ * - For unbuffered connections, do not issue a `Write()` call while a
+ *   `Flush()` call is pending or vice-versa.
  * - Do not issue any `Finalize()` calls while a `Write()`, `Flush()`, or
- *   `Query()` call is pending.
+ *   `Query()` call is pending on an unbuffered connection.
  * - Only issue one `Finalize()` call.
- * - Issue exactly one `Query()` call after a `Flush()` call completes.
+ * - For unbuffered connections, issue exactly one `Query()` call after a
+ *   `Flush()` call completes.
  * @endparblock
  */
 class AsyncWriterConnection {
