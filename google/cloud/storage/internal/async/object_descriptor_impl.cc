@@ -147,6 +147,14 @@ bool MatchReadRangeErrors(
   return matched;
 }
 
+bool IsQueuedRange(ReadStream const& rs, std::int64_t id) {
+  auto const& queued = rs.next_request.read_ranges();
+  return std::any_of(queued.begin(), queued.end(),
+                     [id](google::storage::v2::ReadRange const& r) {
+                       return r.read_id() == id;
+                     });
+}
+
 }  // namespace
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
@@ -342,14 +350,14 @@ void ObjectDescriptorImpl::MakeSubsequentStream() {
 
   std::unique_lock<std::mutex> lk(mu_);
   // Reuse an idle stream if possible. A stream undergoing reconnection
-  // (resuming == true) must not be treated as idle, as it cannot accept new
-  // read ranges immediately.
+  // (`resuming == true`) or waiting on `Finish()` (`finish_pending == true`)
+  // must not be treated as idle, as it cannot accept new read ranges.
   if (stream_manager_->ReuseIdleStreamToFront(
           [](StreamManager::Stream const& s) {
             auto const* rs = s.stream.get();
             return rs != nullptr && s.active_ranges.empty() &&
                    rs->cancelled_read_ids.empty() && !rs->write_pending &&
-                   !rs->resuming;
+                   !rs->resuming && !rs->finish_pending;
           })) {
     return;
   }
@@ -458,13 +466,14 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
   auto it =
       stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
         auto const* rs = s.stream.get();
-        return rs != nullptr && !rs->resuming && rs->cancelled_read_ids.empty();
+        return rs != nullptr && !rs->resuming && !rs->finish_pending &&
+               rs->cancelled_read_ids.empty();
       });
   if (it == stream_manager_->End()) {
     it =
         stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
           auto const* rs = s.stream.get();
-          return rs != nullptr && !rs->resuming;
+          return rs != nullptr && !rs->resuming && !rs->finish_pending;
         });
   }
   if (it == stream_manager_->End()) {
@@ -733,6 +742,8 @@ void ObjectDescriptorImpl::OnRead(
   }
   RecordAndCleanupDoneRanges(it_final, ended_ids);
   if (it_final->stream->self_cancelled) {
+    // `self_cancelled` already cancelled `stream`, so finish instead of issuing
+    // a redundant `DoRead()`.
     return DoFinish(std::move(lk), read_stream, stream);
   }
   if (MaybeCancelDrainingStream(lk, it_final)) {
@@ -818,13 +829,19 @@ void ObjectDescriptorImpl::DeliverRangeData(
 
 void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
     StreamIterator it, std::vector<std::int64_t> const& ended_ids) {
-  for (auto const& [id, range] : it->active_ranges) {
-    if (!range->IsCancelled()) continue;
-    if (std::find(ended_ids.begin(), ended_ids.end(), id) == ended_ids.end()) {
-      it->stream->cancelled_read_ids.insert(id);
+  auto& active_ranges = it->active_ranges;
+  for (auto i = active_ranges.begin(); i != active_ranges.end();) {
+    if (!i->second->IsDone() || IsQueuedRange(*it->stream, i->first)) {
+      ++i;
+      continue;
     }
+    if (i->second->IsCancelled() &&
+        std::find(ended_ids.begin(), ended_ids.end(), i->first) ==
+            ended_ids.end()) {
+      it->stream->cancelled_read_ids.insert(i->first);
+    }
+    i = active_ranges.erase(i);
   }
-  stream_manager_->CleanupDoneRanges(it);
   for (std::int64_t id : ended_ids) {
     it->stream->cancelled_read_ids.erase(id);
   }
@@ -848,13 +865,7 @@ void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
     // done ranges and `OnResume()` installs a fresh `ReadStream`.
     return;
   }
-  auto const& queued = rs.next_request.read_ranges();
-  bool const is_queued =
-      std::any_of(queued.begin(), queued.end(),
-                  [id](google::storage::v2::ReadRange const& r) {
-                    return r.read_id() == id;
-                  });
-  if (is_queued) {
+  if (IsQueuedRange(rs, id)) {
     // Queued ranges have not been written on the wire yet; `Flush()` drops
     // them cleanly without recording `cancelled_read_ids`.
     return;
@@ -962,10 +973,16 @@ void ObjectDescriptorImpl::OnFinish(
     if (it->stream->self_cancelled) {
       it->stream->self_cancelled = false;
       stream_manager_->CleanupDoneRanges(it);
-      // If another stream exists and no live ranges remain on this stream
-      // (including any range queued while self-cancelling and then cancelled),
-      // drop it instead of re-opening.
-      if (stream_manager_->Size() > 1 && it->active_ranges.empty()) {
+      // Only drop an idle excess stream if another stream remains that is not
+      // in `DoFinish()` about to fail and leave the descriptor closed.
+      bool const has_other_live_stream =
+          stream_manager_->GetLeastBusyStream(
+              [&read_stream](StreamManager::Stream const& s) {
+                auto const* rs = s.stream.get();
+                return rs != nullptr && s.stream != read_stream &&
+                       (!rs->finish_pending || rs->resuming);
+              }) != stream_manager_->End();
+      if (has_other_live_stream && it->active_ranges.empty()) {
         it->stream->next_request.Clear();
         stream_manager_->RemoveStreamAndExtractRanges(it);
         AssurePendingStreamQueued(lk);
