@@ -1691,8 +1691,8 @@ TEST(ExternalAccount, UniverseDomainValidatesConfiguredOptionsAndEnv) {
       {"type", "external_account"},
       {"audience", "test-audience"},
       {"subject_token_type", "test-subject-token-type"},
-      {"token_url", "https://sts.tpc-b.net/v1/token"},
-      {"universe_domain", "tpc-b.net"},
+      {"token_url", "https://sts.test-ud-b.net/v1/token"},
+      {"universe_domain", "test-ud-b.net"},
       {"credential_source",
        nlohmann::json{{"url", "https://subject.example.com/"}}},
   };
@@ -1708,11 +1708,12 @@ TEST(ExternalAccount, UniverseDomainValidatesConfiguredOptionsAndEnv) {
     ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
     ExternalAccountCredentials credentials(
         *info, client_factory.AsStdFunction(),
-        Options{}.set<internal::UniverseDomainOption>("TPC-B.NET"));
-    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("tpc-b.net"));
-    EXPECT_THAT(credentials.universe_domain(
-                    Options{}.set<internal::UniverseDomainOption>("tpc-b.net")),
-                IsOkAndHolds("tpc-b.net"));
+        Options{}.set<internal::UniverseDomainOption>("TEST-UD-B.NET"));
+    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("test-ud-b.net"));
+    EXPECT_THAT(
+        credentials.universe_domain(
+            Options{}.set<internal::UniverseDomainOption>("test-ud-b.net")),
+        IsOkAndHolds("test-ud-b.net"));
   }
 
   // Mismatched credential option fails closed on both universe_domain() and
@@ -1721,17 +1722,17 @@ TEST(ExternalAccount, UniverseDomainValidatesConfiguredOptionsAndEnv) {
     ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
     ExternalAccountCredentials credentials(
         *info, client_factory.AsStdFunction(),
-        Options{}.set<internal::UniverseDomainOption>("tpc-a.net"));
-    EXPECT_THAT(
-        credentials.universe_domain(),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
-    EXPECT_THAT(
-        credentials.GetToken(std::chrono::system_clock::now()),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+        Options{}.set<internal::UniverseDomainOption>("test-ud-a.net"));
+    EXPECT_THAT(credentials.universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
   }
 
   // Mismatched call-time option and empty option fail closed.
@@ -1741,10 +1742,11 @@ TEST(ExternalAccount, UniverseDomainValidatesConfiguredOptionsAndEnv) {
         *info, client_factory.AsStdFunction(), Options{});
     EXPECT_THAT(
         credentials.universe_domain(
-            Options{}.set<internal::UniverseDomainOption>("tpc-a.net")),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+            Options{}.set<internal::UniverseDomainOption>("test-ud-a.net")),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr("Universe domain mismatch"),
+                  HasSubstr("test-ud-b.net"), HasSubstr("test-ud-a.net"))));
     EXPECT_THAT(credentials.universe_domain(
                     Options{}.set<internal::UniverseDomainOption>("")),
                 StatusIs(StatusCode::kInvalidArgument,
@@ -1754,19 +1756,20 @@ TEST(ExternalAccount, UniverseDomainValidatesConfiguredOptionsAndEnv) {
   // GOOGLE_CLOUD_UNIVERSE_DOMAIN mismatch fails closed on both
   // universe_domain() and GetToken().
   {
-    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-a.net");
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                "test-ud-a.net");
     ExternalAccountCredentials credentials(
         *info, client_factory.AsStdFunction(), Options{});
-    EXPECT_THAT(
-        credentials.universe_domain(),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
-    EXPECT_THAT(
-        credentials.GetToken(std::chrono::system_clock::now()),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(credentials.universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
   }
 
   // Empty info.universe_domain fails closed on universe_domain().

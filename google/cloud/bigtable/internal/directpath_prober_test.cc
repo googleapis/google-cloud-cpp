@@ -664,7 +664,8 @@ TEST(DirectPathProberTest, ProbeFailsClosedForCustomEndpointOption) {
   EXPECT_CALL(*mock_auth, CreateChannel).Times(0);
   EXPECT_CALL(*mock_auth, ConfigureContext).Times(0);
 
-  Options const options = Options{}.set<EndpointOption>("custom.tpc.invalid");
+  Options const options =
+      Options{}.set<EndpointOption>("custom.test-ud.invalid");
   StatusOr<DirectPathProbeResult> const result = DirectPathProber::Probe(
       mock_auth, bigtable::InstanceResource(Project("test-proj"), "test-inst"),
       options, CompletionQueue{});
@@ -681,7 +682,7 @@ TEST(DirectPathProberTest, ProbeFailsClosedForCustomDataEndpointOption) {
 
   Options const options =
       Options{}.set<::google::cloud::bigtable_internal::DataEndpointOption>(
-          "custom-data.tpc.invalid");
+          "custom-data.test-ud.invalid");
   StatusOr<DirectPathProbeResult> const result = DirectPathProber::Probe(
       mock_auth, bigtable::InstanceResource(Project("test-proj"), "test-inst"),
       options, CompletionQueue{});
