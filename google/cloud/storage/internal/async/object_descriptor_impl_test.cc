@@ -9344,9 +9344,9 @@ TEST_F(ObjectDescriptorImplCancelTest, IgnoresSecondCancelAndLateData) {
   EXPECT_EQ(stream_cancel_count_, 1);
   EXPECT_EQ(cq_->size(), 1U);
 
-  // Deliver data after `Cancel()` but before the completion queue runs.
-  // Because `TakeActiveRanges()` already detached the range, `OnRead()` skips
-  // the chunk and the reader only sees `kCancelled`.
+  // Deliver a late response after `Cancel()` and before the completion queue
+  // runs. `OpenStream::Read()` drops responses once cancelled, so `OnRead()`
+  // exits without delivering data and the reader only sees `kCancelled`.
   DeliverResponse(PopStreamRead("Read[1]"), std::string{kPartialRangeResponse});
   EXPECT_FALSE(pending_read.is_ready());
 
