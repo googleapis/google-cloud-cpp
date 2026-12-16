@@ -34,8 +34,9 @@ class ObjectDescriptorReaderTracing : public ObjectDescriptorReader {
  public:
   explicit ObjectDescriptorReaderTracing(
       std::shared_ptr<ReadRange> impl, std::string_view cache_status,
+      std::function<void()> on_cancel,
       opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> parent_span)
-      : ObjectDescriptorReader(std::move(impl)),
+      : ObjectDescriptorReader(std::move(impl), std::move(on_cancel)),
         cache_status_(cache_status),
         parent_span_(std::move(parent_span)) {}
 
@@ -92,7 +93,17 @@ MakeTracingObjectDescriptorReader(
     std::shared_ptr<ReadRange> impl, std::string_view cache_status,
     opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> parent_span) {
   return std::make_unique<ObjectDescriptorReaderTracing>(
-      std::move(impl), cache_status, std::move(parent_span));
+      std::move(impl), cache_status, std::function<void()>{},
+      std::move(parent_span));
+}
+
+std::unique_ptr<storage::AsyncReaderConnection>
+MakeTracingObjectDescriptorReader(std::shared_ptr<ReadRange> impl,
+                                  std::string_view cache_status,
+                                  std::function<void()> on_cancel) {
+  return std::make_unique<ObjectDescriptorReaderTracing>(
+      std::move(impl), cache_status, std::move(on_cancel),
+      opentelemetry::trace::Tracer::GetCurrentSpan());
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

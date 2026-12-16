@@ -58,6 +58,10 @@ struct ReadStream : public storage_internal::StreamBase {
   bool write_pending = false;
   bool read_pending = false;
   bool resuming = false;
+  // True when `ObjectDescriptorImpl` cancelled `stream` itself to stop
+  // draining cancelled or evicted ranges once no healthy active ranges remain.
+  // Guarded by the descriptor's `mu_`.
+  bool self_cancelled = false;
   // Orders the `OpenStream::SetReadActive()` calls, which are made without
   // holding the descriptor's `mu_`. Guarded by the descriptor's `mu_`.
   std::uint64_t read_active_sequence = 0;
@@ -192,6 +196,10 @@ class ObjectDescriptorImpl
     // the status is an error; a stream that ends cleanly lands here too,
     // because `ResumePolicy::OnFinish()` answers `kContinue` for an OK status.
     kStreamFailure,
+    // `ObjectDescriptorImpl` cancelled the stream itself to stop draining
+    // cancelled or evicted ranges with no healthy active ranges left. Re-open
+    // cleanly without charging the resume policy or logging a transient retry.
+    kSelfCancelled,
   };
 
   void Resume(std::shared_ptr<ReadStream> const& read_stream,
@@ -205,6 +213,13 @@ class ObjectDescriptorImpl
                             google::rpc::Status const& proto_status);
   void RecordAndCleanupDoneRanges(StreamIterator it,
                                   std::vector<std::int64_t> const& ended_ids);
+  void OnRangeCancelled(std::int64_t id);
+  // Cancels `it->stream->stream` (releasing `lk`) if no active or queued ranges
+  // remain and at least one sent/evicted range is still draining on the wire.
+  // Returns `true` (with `lk` unlocked) if it initiated cancellation, or
+  // `false` (with `lk` still locked) otherwise.
+  bool MaybeCancelDrainingStream(std::unique_lock<std::mutex>& lk,
+                                 StreamIterator it);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
   // Must be invoked while holding `mu_`.

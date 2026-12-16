@@ -81,6 +81,7 @@ class ReadRange {
                   std::move(hash_validator), {}, {}) {}
 
   bool IsDone() const;
+  bool IsCancelled() const;
 
   std::optional<google::storage::v2::ReadRange> RangeForResume(
       std::int64_t read_id) const;
