@@ -343,7 +343,10 @@ INSTANTIATE_TEST_SUITE_P(
             "SingleChar", storage::BucketAutoclass{true, "A"}, "A"},
         BucketAutoclassTerminalStorageClassTestCase{
             "ExplicitArchive", storage::BucketAutoclass{true, "ARCHIVE"},
-            "ARCHIVE"}),
+            "ARCHIVE"},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "DisabledExplicitArchive",
+            storage::BucketAutoclass{false, "ARCHIVE"}, "ARCHIVE"}),
     [](::testing::TestParamInfo<
         BucketAutoclassTerminalStorageClassTestCase> const& info) {
       return info.param.name;
