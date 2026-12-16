@@ -136,6 +136,16 @@ StatusOr<std::string> ResolveAuthorizedUserAdcUniverseDomain(
     Options const& cred_options, Options const& caller_options);
 
 /**
+ * Resolves and validates the `universe_domain` and endpoint URLs (`token_url`
+ * and `service_account_impersonation_url`) of an `external_account` JSON
+ * credential payload against any explicitly configured universe domain
+ * (`GOOGLE_CLOUD_UNIVERSE_DOMAIN`, @p cred_options, or @p caller_options).
+ */
+StatusOr<std::string> ResolveExternalAccountJsonUniverseDomain(
+    std::string const& contents, std::string_view source,
+    Options const& cred_options, Options const& caller_options);
+
+/**
  * Returns a diagnostic reason if @p options or the environment prevent Compute
  * Engine credentials from using `grpc::GoogleDefaultCredentials()`, or
  * `std::nullopt` if all guards pass.
