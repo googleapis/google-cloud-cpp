@@ -188,6 +188,8 @@ add_library(
     internal/policy_document_request.h
     internal/request_project_id.cc
     internal/request_project_id.h
+    internal/rest/metrics_rest_client.cc
+    internal/rest/metrics_rest_client.h
     internal/rest/object_read_source.cc
     internal/rest/object_read_source.h
     internal/rest/request_builder.cc
@@ -511,6 +513,7 @@ if (BUILD_TESTING)
         internal/payload_object_read_source_test.cc
         internal/policy_document_request_test.cc
         internal/request_project_id_test.cc
+        internal/rest/metrics_rest_client_test.cc
         internal/rest/object_read_source_test.cc
         internal/rest/request_builder_test.cc
         internal/rest/stub_test.cc
