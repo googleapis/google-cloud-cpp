@@ -3058,7 +3058,7 @@ TEST(ObjectDescriptorImpl, PrewarmedPacingEviction) {
     read_handle { handle: "handle-12345" }
   )pb";
 
-  auto constexpr kResponse1 = R"pb(
+  static constexpr char const* kResponse1 = R"pb(
     read_handle { handle: "handle-23456" }
     object_data_ranges {
       range_end: false
@@ -3067,7 +3067,7 @@ TEST(ObjectDescriptorImpl, PrewarmedPacingEviction) {
     }
   )pb";
 
-  auto constexpr kExpectedRequest = R"pb(
+  static constexpr char const* kExpectedRequest = R"pb(
     read_object_spec { read_handle { handle: "handle-23456" } }
     read_ranges { read_id: 2 read_offset: 0 read_length: 10 }
   )pb";
@@ -3327,7 +3327,7 @@ TEST(ObjectDescriptorImpl, PreWarmBufferLimitEvictionTombstone) {
     read_handle { handle: "handle-12345" }
   )pb";
 
-  auto constexpr kResponse1 = R"pb(
+  static constexpr char const* kResponse1 = R"pb(
     read_handle { handle: "handle-23456" }
     object_data_ranges {
       range_end: false
@@ -3336,7 +3336,7 @@ TEST(ObjectDescriptorImpl, PreWarmBufferLimitEvictionTombstone) {
     }
   )pb";
 
-  auto constexpr kExpectedRequest = R"pb(
+  static constexpr char const* kExpectedRequest = R"pb(
     read_object_spec { read_handle { handle: "handle-23456" } }
     read_ranges { read_id: 2 read_offset: 0 read_length: 10 }
   )pb";
@@ -7258,7 +7258,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeFullObjectPredicateBoundaries) {
 }
 
 TEST(ObjectDescriptorImpl, PrewarmedRangeEvictedBeforeMetadataDoesNotCrash) {
-  auto constexpr kResponse1 = R"pb(
+  static constexpr char const* kResponse1 = R"pb(
     object_data_ranges {
       range_end: false
       read_range { read_id: 1 read_offset: 0 }
@@ -7266,7 +7266,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeEvictedBeforeMetadataDoesNotCrash) {
     }
   )pb";
 
-  auto constexpr kResponse2 = R"pb(
+  static constexpr char const* kResponse2 = R"pb(
     metadata {
       bucket: "projects/_/buckets/test-bucket"
       name: "test-object"
@@ -7278,11 +7278,11 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeEvictedBeforeMetadataDoesNotCrash) {
     read_handle { handle: "handle-12345" }
   )pb";
 
-  auto constexpr kExpectedFallbackRequest = R"pb(
+  static constexpr char const* kExpectedFallbackRequest = R"pb(
     read_ranges { read_id: 2 read_offset: 0 read_length: 0 }
   )pb";
 
-  auto constexpr kResponse3 = R"pb(
+  static constexpr char const* kResponse3 = R"pb(
     object_data_ranges {
       range_end: true
       read_range { read_id: 2 read_offset: 0 }
