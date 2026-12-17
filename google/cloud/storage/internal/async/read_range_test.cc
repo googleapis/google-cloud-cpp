@@ -1116,6 +1116,69 @@ TEST(ReadRange, EnableFullObjectValidationObjectSizeDetectsMismatch) {
               VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
 }
 
+/// @test Verify `OnFinish()` unlocks `mu_` before running a pending `Read()`
+/// continuation so re-entering `ReadRange` does not deadlock.
+TEST(ReadRange, OnFinishUnlocksBeforeRunningContinuation) {
+  ReadRange actual = MakeNullHashReadRange(10000, 40, {}, {});
+  bool callback_ran = false;
+  bool saw_done = false;
+  bool saw_no_resume = false;
+  future<ReadRange::ReadResponse> pending =
+      actual.Read().then([&](future<ReadRange::ReadResponse> f) {
+        callback_ran = true;
+        saw_done = actual.IsDone();
+        saw_no_resume = !actual.RangeForResume(7).has_value();
+        return f.get();
+      });
+  EXPECT_FALSE(callback_ran);
+
+  actual.OnFinish(PermanentError());
+
+  EXPECT_TRUE(callback_ran);
+  EXPECT_TRUE(saw_done);
+  EXPECT_TRUE(saw_no_resume);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(PermanentError().code())));
+}
+
+/// @test Verify `OnRead()` unlocks `mu_` before running a pending `Read()`
+/// continuation on a chunk checksum mismatch so re-entering `ReadRange` does
+/// not deadlock.
+TEST(ReadRange, OnReadChecksumMismatchUnlocksBeforeRunningContinuation) {
+  ReadRange actual(
+      0, 15,
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+  bool callback_ran = false;
+  bool saw_done = false;
+  bool saw_no_resume = false;
+  future<ReadRange::ReadResponse> pending =
+      actual.Read().then([&](future<ReadRange::ReadResponse> f) {
+        callback_ran = true;
+        saw_done = actual.IsDone();
+        saw_no_resume = !actual.RangeForResume(1).has_value();
+        return f.get();
+      });
+  EXPECT_FALSE(callback_ran);
+
+  google::storage::v2::ObjectRangeData data;
+  std::string_view constexpr kChunk = R"pb(
+    checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    read_range { read_offset: 0 read_length: 15 read_id: 1 }
+    range_end: true
+  )pb";
+  EXPECT_TRUE(TextFormat::ParseFromString(std::string(kChunk), &data));
+  EXPECT_FALSE(actual.OnRead(std::move(data), /*is_transcoded=*/false,
+                             /*object_size=*/std::nullopt));
+
+  EXPECT_TRUE(callback_ran);
+  EXPECT_TRUE(saw_done);
+  EXPECT_TRUE(saw_no_resume);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
