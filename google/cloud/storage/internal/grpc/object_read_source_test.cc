@@ -497,6 +497,31 @@ TEST(GrpcObjectReadSource, ClearsOnStallCallbackOnEofErrorAndClose) {
     EXPECT_TRUE(sentinel.expired());
     EXPECT_EQ(calls, 1);
   }
+  // 6. Successful Read() preserves on_stall_ so a later stalled Read() fires.
+  {
+    auto mock = std::make_unique<MockObjectMediaStream>();
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Read)
+        .WillOnce([](storage_proto::ReadObjectResponse* r) {
+          SetContent(*r, "chunk");
+          return std::nullopt;
+        })
+        .WillOnce(Return(Status{}));
+    auto token = std::make_shared<int>(1);
+    std::weak_ptr<int> sentinel = token;
+    int read_num = 0;
+    GrpcObjectReadSource src(
+        [&read_num] { return make_ready_future(++read_num > 1); },
+        std::move(mock), storage::internal::CreateNullHashFunction(),
+        [token = std::move(token), &calls] { ++calls; });
+    ASSERT_STATUS_OK(src.Read(buffer.data(), 5));
+    EXPECT_FALSE(sentinel.expired());
+    EXPECT_EQ(calls, 1);
+    EXPECT_THAT(src.Read(buffer.data(), 5),
+                StatusIs(StatusCode::kDeadlineExceeded));
+    EXPECT_TRUE(sentinel.expired());
+    EXPECT_EQ(calls, 2);
+  }
 }
 
 }  // namespace

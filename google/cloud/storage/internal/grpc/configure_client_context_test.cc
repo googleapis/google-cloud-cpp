@@ -289,6 +289,21 @@ TEST_F(GrpcConfigureClientContext,
 }
 
 TEST_F(GrpcConfigureClientContext,
+       ApplyQueryParametersUnaryDeadlinePreservedWhenSetupAddsMetadataOnly) {
+  Options const options =
+      Options{}
+          .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(120))
+          .set<google::cloud::internal::GrpcSetupOption>(
+              [](grpc::ClientContext& c) { c.AddMetadata("x-test", "1"); });
+
+  grpc::ClientContext ctx;
+  EXPECT_EQ(ApplyQueryParameters(ctx, options,
+                                 storage::internal::GetObjectMetadataRequest(
+                                     "test-bucket", "test-object")),
+            std::chrono::seconds(120));
+}
+
+TEST_F(GrpcConfigureClientContext,
        ApplyQueryParametersStreamingRequestsExcludeWholeRpcDeadline) {
   Options const options = Options{}.set<storage::TransferStallTimeoutOption>(
       std::chrono::seconds(42));

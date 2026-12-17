@@ -159,6 +159,13 @@ void RecordGrpcWriteStall(
       stall_timeout, opentelemetry::context::RuntimeContext::GetCurrent());
 }
 
+// Note: gRPC returns `StatusCode::kDeadlineExceeded` without structured
+// metadata distinguishing an expired client stall deadline from a server-side
+// or pre-deadline timeout (such as a credential refresh timeout), and checking
+// `system_clock::now() >= ctx.deadline()` is sensitive to non-monotonic clock
+// skew and timer jitter. As in `MaybeRecordHttpStall()`, any
+// `kDeadlineExceeded` returned while a positive stall deadline was applied is
+// attributed to `stall_timeout`.
 void MaybeRecordUnaryGrpcStall(
     std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
     Status const& status, std::chrono::seconds stall_timeout,

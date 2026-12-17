@@ -307,9 +307,11 @@ TEST(GrpcClientReadObjectTest,
   EXPECT_THAT((*err_stream)->Read(unused.data(), unused.size()),
               StatusIs(StatusCode::kUnavailable));
 
-  auto non_watchdog_stream = client->ReadObject(
-      context, client->options(),
-      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object"));
+  StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>>
+      non_watchdog_stream = client->ReadObject(
+          context, client->options(),
+          storage::internal::ReadObjectRangeRequest("test-bucket",
+                                                    "test-object"));
   ASSERT_STATUS_OK(non_watchdog_stream);
   EXPECT_THAT((*non_watchdog_stream)->Read(unused.data(), unused.size()),
               StatusIs(StatusCode::kDeadlineExceeded));
@@ -317,18 +319,20 @@ TEST(GrpcClientReadObjectTest,
   Options const zero_opts =
       Options(client->options())
           .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(0));
-  auto zero_stream = client->ReadObject(
-      context, zero_opts,
-      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object"));
+  StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> zero_stream =
+      client->ReadObject(context, zero_opts,
+                         storage::internal::ReadObjectRangeRequest(
+                             "test-bucket", "test-object"));
   ASSERT_STATUS_OK(zero_stream);
   EXPECT_STATUS_OK((*zero_stream)->Read(unused.data(), unused.size()));
 
   Options const neg_opts =
       Options(client->options())
           .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(-1));
-  auto neg_stream = client->ReadObject(
-      context, neg_opts,
-      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object"));
+  StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> neg_stream =
+      client->ReadObject(context, neg_opts,
+                         storage::internal::ReadObjectRangeRequest(
+                             "test-bucket", "test-object"));
   ASSERT_STATUS_OK(neg_stream);
   EXPECT_THAT((*neg_stream)->Read(unused.data(), unused.size()),
               StatusIs(StatusCode::kDeadlineExceeded));

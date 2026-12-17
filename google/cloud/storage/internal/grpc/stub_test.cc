@@ -1315,9 +1315,10 @@ TEST(GrpcStubTest, LoopbackPeerRecordsCloudpathNetworkPath) {
                   context, opts,
                   storage::internal::QueryResumableUploadRequest("upload-id")),
               StatusIs(StatusCode::kDeadlineExceeded));
-  auto read_src = client.ReadObject(
-      context, opts,
-      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object"));
+  StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> read_src =
+      client.ReadObject(context, opts,
+                        storage::internal::ReadObjectRangeRequest(
+                            "test-bucket", "test-object"));
   ASSERT_STATUS_OK(read_src);
   std::vector<char> buf(64);
   EXPECT_THAT((*read_src)->Read(buf.data(), buf.size()),
