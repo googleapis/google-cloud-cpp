@@ -161,6 +161,14 @@ class MockSqlInstancesServiceConnection
       (google::cloud::sql::v1::SqlInstancesRestartRequest const& request),
       (override));
 
+  MOCK_METHOD(StatusOr<google::cloud::sql::v1::Operation>, Start,
+              (google::cloud::sql::v1::SqlInstancesStartRequest const& request),
+              (override));
+
+  MOCK_METHOD(StatusOr<google::cloud::sql::v1::Operation>, Stop,
+              (google::cloud::sql::v1::SqlInstancesStopRequest const& request),
+              (override));
+
   MOCK_METHOD(
       StatusOr<google::cloud::sql::v1::Operation>, RestoreBackup,
       (google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const& request),
@@ -257,6 +265,13 @@ class MockSqlInstancesServiceConnection
       (override));
 
   MOCK_METHOD(
+      StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>,
+      ExecuteSqlReadOnly,
+      (google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+           request),
+      (override));
+
+  MOCK_METHOD(
       StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>,
       ExecuteSql,
       (google::cloud::sql::v1::SqlInstancesExecuteSqlRequest const& request),
@@ -285,6 +300,12 @@ class MockSqlInstancesServiceConnection
   MOCK_METHOD(
       StatusOr<google::cloud::sql::v1::Operation>, PointInTimeRestore,
       (google::cloud::sql::v1::SqlInstancesPointInTimeRestoreRequest const&
+           request),
+      (override));
+
+  MOCK_METHOD(
+      StatusOr<google::cloud::sql::v1::Operation>, ReconcileNetworking,
+      (google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
            request),
       (override));
 };

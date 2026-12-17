@@ -22,12 +22,15 @@
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/internal/async/default_options.h"
+#include "google/cloud/storage/internal/async/open_object.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
+#include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/match.h"
@@ -36,6 +39,13 @@
 #include <google/protobuf/util/message_differencer.h>
 #include <gmock/gmock.h>
 #include <atomic>
+#include <chrono>
+#include <deque>
+#include <functional>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -52,6 +62,7 @@ using ::google::cloud::storage::testing::canonical_errors::TransientError;
 using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
+using ::google::cloud::testing_util::MockCompletionQueueImpl;
 using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
@@ -1297,9 +1308,12 @@ TEST(ObjectDescriptorImpl, PendingFinish) {
   auto write1 = sequencer.PopFrontWithName();
   EXPECT_EQ(write1.second, "Write[1]");
 
-  // Simulate a (nearly) simultaneous error in the `Write()` and `Read()` calls.
-  read1.first.set_value(false);
+  // Simulate a (nearly) simultaneous error where `Write()` fails while `Read()`
+  // is still parked: `OnWrite()` requests `Finish()`, which `OpenStream` defers
+  // until `Read()` drains.
   write1.first.set_value(false);
+  EXPECT_TRUE(sequencer.empty());
+  read1.first.set_value(false);
   auto next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
   next.first.set_value(true);
@@ -2257,9 +2271,8 @@ TEST(ObjectDescriptorImpl, FullReadChecksumValidationSuccess) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  // Without the multi-stream optimization the failed stream is not replaced.
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableCrc32cValidationOption>(true);
@@ -2365,9 +2378,8 @@ TEST(ObjectDescriptorImpl, FullReadChecksumValidationMismatchCrc32c) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  // Without the multi-stream optimization the failed stream is not replaced.
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableCrc32cValidationOption>(true);
@@ -2474,9 +2486,8 @@ TEST(ObjectDescriptorImpl, FullReadChecksumValidationMismatchMd5) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  // Without the multi-stream optimization the failed stream is not replaced.
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableCrc32cValidationOption>(true);
@@ -2582,9 +2593,8 @@ TEST(ObjectDescriptorImpl, PartialReadChecksumValidationBypassed) {
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  // Without the multi-stream optimization the failed stream is not replaced.
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableCrc32cValidationOption>(true);
@@ -2694,9 +2704,8 @@ TEST(ObjectDescriptorImpl,
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  // Without the multi-stream optimization the failed stream is not replaced.
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableCrc32cValidationOption>(true);
@@ -2805,9 +2814,8 @@ TEST(ObjectDescriptorImpl,
   EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
 
   MockFactory factory;
-  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
-    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
-  });
+  // Without the multi-stream optimization the failed stream is not replaced.
+  EXPECT_CALL(factory, Call).Times(0);
 
   Options options;
   options.set<storage::EnableCrc32cValidationOption>(true);
@@ -2834,11 +2842,7 @@ TEST(ObjectDescriptorImpl,
   read1.first.set_value(true);
 
   EXPECT_THAT(s1r1.get(),
-              VariantWith<storage::ReadPayload>(ResultOf(
-                  "contents are",
-                  [](storage::ReadPayload const& p) { return p.contents(); },
-                  ElementsAre(std::string_view{
-                      "The quick brown fox jumps over the lazy dog"}))));
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
 
   EXPECT_THAT(s1->Read().get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
@@ -3580,11 +3584,10 @@ TEST(ObjectDescriptorImpl, IgnoresCallbacksFromStaleStreams) {
           return f.get();
         });
       });
-  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
-    return sequencer.PushBack("Finish[1]").then([](auto f) {
-      if (f.get()) return TransientError();
-      return PermanentError();
-    });
+  int stream1_finish_calls = 0;
+  EXPECT_CALL(*stream1, Finish).WillOnce([&stream1_finish_calls]() {
+    ++stream1_finish_calls;
+    return make_ready_future(TransientError());
   });
 
   auto stream2 = std::make_unique<MockStream>();
@@ -3601,7 +3604,9 @@ TEST(ObjectDescriptorImpl, IgnoresCallbacksFromStaleStreams) {
           return f.get();
         });
       });
-  EXPECT_CALL(*stream2, Finish).WillRepeatedly([]() {
+  int stream2_finish_calls = 0;
+  EXPECT_CALL(*stream2, Finish).WillRepeatedly([&stream2_finish_calls]() {
+    ++stream2_finish_calls;
     return make_ready_future(Status{});
   });
 
@@ -3635,20 +3640,22 @@ TEST(ObjectDescriptorImpl, IgnoresCallbacksFromStaleStreams) {
   auto write1 = sequencer.PopFrontWithName();
   EXPECT_EQ(write1.second, "Write[1]");
 
-  // Stream 1 fails on read and resumes stream 2
+  // Stream 1 fails on read while Write[1] is still in flight. OpenStream defers
+  // Finish[1] until Write[1] drains.
   read1.first.set_value(false);
+  EXPECT_EQ(stream1_finish_calls, 0);
+  EXPECT_TRUE(sequencer.empty());
 
-  auto next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish[1]");
-  next.first.set_value(true);
+  // When Write[1] completes, OpenStream::EndOp() runs Finish[1] synchronously,
+  // resuming stream 2 before ObjectDescriptorImpl::OnWrite() runs with the
+  // stale stream 1 callback. It must NOT call Finish[2] on stream 2.
+  write1.first.set_value(false);
+  EXPECT_EQ(stream1_finish_calls, 1);
+  EXPECT_EQ(stream2_finish_calls, 0);
 
   // Stream 2 is now active
   auto read2 = sequencer.PopFrontWithName();
   EXPECT_EQ(read2.second, "Read[2]");
-
-  // A stale Write[1] callback from stream 1 arrives late with false (error).
-  // It should NOT call Finish[2] on stream 2!
-  write1.first.set_value(false);
 
   EXPECT_TRUE(sequencer.empty());
 
@@ -4437,6 +4444,4849 @@ TEST(ObjectDescriptorImpl, ConcurrentMultiStreamReadAndStreamSize) {
   tested.reset();
   for (auto& p : held_reads) p.set_value(false);
   while (!sequencer.empty()) sequencer.PopFront().set_value(false);
+}
+
+/// @test A background stream that opened before the descriptor is destroyed
+/// must be closed, not dropped.
+TEST(ObjectDescriptorImpl, DestructorClosesReadyPendingStream) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&stream2](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+  });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+/// @test A background stream that fails to open is discarded cleanly.
+TEST(ObjectDescriptorImpl, DestructorDiscardsFailedPendingStream) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+/// @test A background stream that is still opening when the descriptor is
+/// destroyed is cancelled, and closed if it opens anyway.
+TEST(ObjectDescriptorImpl, DestructorClosesPendingStreamThatOpensLater) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return sequencer.PushBack("Factory").then([&stream2](future<bool>) {
+      return make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  auto opening = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening.second, "Factory");
+
+  tested.reset();
+  EXPECT_EQ(sequencer.CancelCount("Factory"), 1);
+  // The open ignores the cancellation and succeeds.
+  opening.first.set_value(true);
+  read1.first.set_value(true);
+}
+
+/// @test A subsequent stream that opens after the descriptor is destroyed is
+/// closed, and the open is cancelled when the descriptor is destroyed.
+TEST(ObjectDescriptorImpl, SubsequentStreamOpenedAfterDestructionIsClosed) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return sequencer.PushBack("Factory").then([&stream2](future<bool>) {
+      return make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  auto opening = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening.second, "Factory");
+
+  // Make stream1 busy, so `MakeSubsequentStream()` claims the stream that is
+  // still opening.
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 100});
+  tested->MakeSubsequentStream();
+
+  tested.reset();
+  EXPECT_EQ(sequencer.CancelCount("Factory"), 1);
+  // The open ignores the cancellation and succeeds.
+  opening.first.set_value(true);
+  read1.first.set_value(true);
+}
+
+/// @test A subsequent stream that opens after `Cancel()` is closed, and
+/// `Cancel()` cancels the open.
+TEST(ObjectDescriptorImpl, SubsequentStreamOpenedAfterCancelIsClosed) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return sequencer.PushBack("Factory").then([&stream2](future<bool>) {
+      return make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  auto opening = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening.second, "Factory");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 100});
+  tested->MakeSubsequentStream();
+
+  // Unlike the destructor, an explicit `Cancel()` leaves the descriptor alive
+  // when the open completes.
+  tested->Cancel();
+  EXPECT_EQ(sequencer.CancelCount("Factory"), 1);
+  opening.first.set_value(true);
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+/// @test An open that completes from within its cancellation callback does not
+/// deadlock `Cancel()`, and the stream it opened is closed.
+TEST(ObjectDescriptorImpl, SubsequentStreamOpenedDuringCancelIsClosed) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  // The cancellation callback completes the open immediately, so the
+  // descriptor's continuation runs inside `Cancel()`.
+  std::optional<promise<StatusOr<OpenStreamResult>>> opening;
+  opening.emplace([&opening, &stream2] {
+    opening->set_value(make_status_or(OpenStreamResult{
+        std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+  });
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&opening](Request const&) {
+    return opening->get_future();
+  });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 100});
+  tested->MakeSubsequentStream();
+
+  tested->Cancel();
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+/// @test `Cancel()` cancels every open in flight, not just one, and closes each
+/// stream that opens anyway.
+TEST(ObjectDescriptorImpl, CancelCancelsAllPendingOpens) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto make_unused_stream = [] {
+    auto stream = std::make_unique<MockStream>();
+    EXPECT_CALL(*stream, Read).Times(0);
+    EXPECT_CALL(*stream, Write).Times(0);
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream, Cancel).Times(1);
+    EXPECT_CALL(*stream, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+    return stream;
+  };
+  auto stream2 = make_unused_stream();
+  auto stream3 = make_unused_stream();
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&](Request const&) {
+        return sequencer.PushBack("Factory[1]").then([&stream2](future<bool>) {
+          return make_status_or(OpenStreamResult{
+              std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+        });
+      })
+      .WillOnce([&](Request const&) {
+        return sequencer.PushBack("Factory[2]").then([&stream3](future<bool>) {
+          return make_status_or(OpenStreamResult{
+              std::make_shared<OpenStream>(std::move(stream3)), Response{}});
+        });
+      });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  auto opening1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening1.second, "Factory[1]");
+
+  // Keep stream1 busy, so each `MakeSubsequentStream()` claims a new open.
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 100});
+  tested->MakeSubsequentStream();
+  tested->MakeSubsequentStream();
+  auto opening2 = sequencer.PopFrontWithName();
+  EXPECT_EQ(opening2.second, "Factory[2]");
+
+  tested->Cancel();
+  EXPECT_EQ(sequencer.CancelCount("Factory[1]"), 1);
+  EXPECT_EQ(sequencer.CancelCount("Factory[2]"), 1);
+
+  // The opens ignore the cancellation and succeed, one at a time.
+  opening1.first.set_value(true);
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+  opening2.first.set_value(true);
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+/// @test An open that is already satisfied runs its continuation inline. If
+/// that continuation leads to `Cancel()`, the open is not left tracked and
+/// nothing deadlocks.
+TEST(ObjectDescriptorImpl, InlineSubsequentStreamCancelsDescriptor) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  // Set once `tested` exists. The first `Read()` on the subsequent stream
+  // cancels the descriptor from inside `MakeSubsequentStream()`.
+  ObjectDescriptorImpl* raw = nullptr;
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Write).Times(0);
+  EXPECT_CALL(*stream2, Read).WillOnce([&raw] {
+    raw->Cancel();
+    return make_ready_future(std::optional<Response>{});
+  });
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&stream2](Request const&) {
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+      })
+      // The replacement background stream, queued once stream2 is adopted.
+      .WillOnce([](Request const&) {
+        return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+      });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  raw = tested.get();
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 100});
+  tested->MakeSubsequentStream();
+  EXPECT_FALSE(tested->IsOpen());
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+/// @test A stream re-opened after a failure, which opens after the descriptor
+/// is destroyed, is closed, and the re-open is cancelled.
+TEST(ObjectDescriptorImpl, ResumeStreamOpenedAfterDestructionIsClosed) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer] {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return TransientError();
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return sequencer.PushBack("Resume").then([&stream2](future<bool>) {
+      return make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+  auto resume = sequencer.PopFrontWithName();
+  EXPECT_EQ(resume.second, "Resume");
+
+  tested.reset();
+  EXPECT_EQ(sequencer.CancelCount("Resume"), 1);
+  // The re-open ignores the cancellation and succeeds.
+  resume.first.set_value(true);
+}
+
+/// @test A stream re-opened after a clean close, which opens after the
+/// descriptor is destroyed, is closed, and the re-open is cancelled.
+TEST(ObjectDescriptorImpl, CleanResumeStreamOpenedAfterDestructionIsClosed) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer] {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return Status{};
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+  MockFactory clean_factory;
+  EXPECT_CALL(clean_factory, Call).WillOnce([&](Request const&) {
+    return sequencer.PushBack("CleanResume").then([&stream2](future<bool>) {
+      return make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      clean_factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options,
+      [] { return true; });
+  tested->Start(Response{});
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+  auto resume = sequencer.PopFrontWithName();
+  EXPECT_EQ(resume.second, "CleanResume");
+
+  tested.reset();
+  EXPECT_EQ(sequencer.CancelCount("CleanResume"), 1);
+  resume.first.set_value(true);
+}
+
+/// @test With the multi-stream optimization disabled, a stream that fails
+/// permanently is not replaced by a background stream nothing can use.
+TEST(ObjectDescriptorImpl, OnFinishDoesNotQueuePendingStreamWhenDisabled) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer] {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return PermanentError();
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+  EXPECT_EQ(tested->StreamSize(), std::size_t{0});
+
+  tested.reset();
+}
+
+/// @test A stream re-opened after a failure, which opens after `Cancel()`, is
+/// closed, and `Cancel()` cancels the re-open.
+TEST(ObjectDescriptorImpl, ResumeStreamOpenedAfterCancelIsClosed) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer] {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return TransientError();
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return sequencer.PushBack("Resume").then([&stream2](future<bool>) {
+      return make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+  auto resume = sequencer.PopFrontWithName();
+  EXPECT_EQ(resume.second, "Resume");
+
+  // Unlike the destructor, an explicit `Cancel()` leaves the descriptor alive
+  // when the re-open completes.
+  tested->Cancel();
+  EXPECT_EQ(sequencer.CancelCount("Resume"), 1);
+  // The re-open ignores the cancellation and succeeds.
+  resume.first.set_value(true);
+  EXPECT_FALSE(tested->IsOpen());
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  tested.reset();
+}
+
+/// @test A re-open that starts while `Cancel()` runs is cancelled, and the
+/// stream it opens is closed.
+TEST(ObjectDescriptorImpl, ResumeCancelledDuringFactoryCallIsClosed) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer] {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return TransientError();
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).Times(0);
+  EXPECT_CALL(*stream2, Write).Times(0);
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream2, Cancel).Times(1);
+    EXPECT_CALL(*stream2, Finish)
+        .WillOnce(Return(make_ready_future(
+            Status(StatusCode::kCancelled, "cancelled by test"))));
+  }
+
+  // The descriptor is cancelled after `Resume()` releases its lock, but before
+  // the re-open is tracked.
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    tested->Cancel();
+    return sequencer.PushBack("Resume").then([&stream2](future<bool>) {
+      return make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+    });
+  });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+  auto resume = sequencer.PopFrontWithName();
+  EXPECT_EQ(resume.second, "Resume");
+  EXPECT_EQ(sequencer.CancelCount("Resume"), 1);
+
+  // The re-open ignores the cancellation and succeeds.
+  resume.first.set_value(true);
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  tested.reset();
+}
+
+/// @test After `Cancel()`, `MakeSubsequentStream()` does not open new streams.
+TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  // Only the background stream queued by `Start()` is opened.
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  });
+
+  std::shared_ptr<ObjectDescriptorImpl> tested =
+      MakeTested(NoResume(), factory.AsStdFunction(),
+                 google::storage::v2::BidiReadObjectSpec{},
+                 std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  // Make stream1 busy, so `MakeSubsequentStream()` would need a new stream.
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 100});
+  tested->Cancel();
+  tested->MakeSubsequentStream();
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  tested.reset();
+  read1.first.set_value(true);
+}
+
+/**
+ * The timers of a mock `CompletionQueue`.
+ *
+ * As with a real `CompletionQueue`, cancelling a timer completes it with an
+ * error. The test expires the timers that are still pending.
+ */
+class FakeTimers {
+ public:
+  using TimerResult = StatusOr<std::chrono::system_clock::time_point>;
+
+  FakeTimers() = default;
+  FakeTimers(FakeTimers const&) = delete;
+  FakeTimers& operator=(FakeTimers const&) = delete;
+  ~FakeTimers() { CompleteAll(CancelledTimer()); }
+
+  CompletionQueue MakeQueue() {
+    auto mock = std::make_shared<MockCompletionQueueImpl>();
+    EXPECT_CALL(*mock, MakeRelativeTimer).WillRepeatedly([this] {
+      std::lock_guard<std::mutex> lk(mu_);
+      int const id = ++id_generator_;
+      auto [it, inserted] = pending_.emplace(
+          id, promise<TimerResult>([this, id] { Cancel(id); }));
+      return it->second.get_future();
+    });
+    return CompletionQueue(std::move(mock));
+  }
+
+  std::size_t pending() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return pending_.size();
+  }
+
+  void ExpireAll() { CompleteAll(std::chrono::system_clock::now()); }
+
+ private:
+  static TimerResult CancelledTimer() {
+    return internal::CancelledError("test-only", GCP_ERROR_INFO());
+  }
+
+  void Cancel(int id) {
+    promise<TimerResult> timer(null_promise_t{});
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = pending_.find(id);
+      if (it == pending_.end()) return;
+      timer = std::move(it->second);
+      pending_.erase(it);
+    }
+    timer.set_value(CancelledTimer());
+  }
+
+  // Completing a timer runs its callbacks, which may create new timers.
+  void CompleteAll(TimerResult const& result) {
+    std::map<int, promise<TimerResult>> timers;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      timers.swap(pending_);
+    }
+    for (auto& [id, timer] : timers) timer.set_value(result);
+  }
+
+  std::mutex mu_;
+  int id_generator_ = 0;
+  std::map<int, promise<TimerResult>> pending_;
+};
+
+/// `Read()` calls parked on mock streams. As with gRPC, cancelling a stream
+/// completes the parked calls without a response.
+class ParkedReads {
+ public:
+  using ReadType = std::optional<Response>;
+
+  ParkedReads() = default;
+  ParkedReads(ParkedReads const&) = delete;
+  ParkedReads& operator=(ParkedReads const&) = delete;
+  ~ParkedReads() { Cancel(); }
+
+  future<ReadType> Park() {
+    std::lock_guard<std::mutex> lk(mu_);
+    parked_.emplace_back();
+    return parked_.back().get_future();
+  }
+
+  std::size_t size() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return parked_.size();
+  }
+
+  void Complete(Response response) {
+    promise<ReadType> read(null_promise_t{});
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (parked_.empty()) return;
+      read = std::move(parked_.front());
+      parked_.pop_front();
+    }
+    read.set_value(std::move(response));
+  }
+
+  void Cancel() {
+    std::deque<promise<ReadType>> parked;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      parked.swap(parked_);
+    }
+    for (auto& read : parked) read.set_value(std::nullopt);
+  }
+
+ private:
+  std::mutex mu_;
+  std::deque<promise<ReadType>> parked_;
+};
+
+Options StallTimeoutOptions() {
+  return Options{}
+      .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(1))
+      .set<storage::EnableMultiStreamOptimizationOption>(false);
+}
+
+/// Returns the last chunk of the range with id @p read_id.
+Response RangeData(std::int64_t read_id) {
+  auto constexpr kText = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_offset: 0 }
+      checksummed_data { content: "data" }
+    }
+  )pb";
+  auto response = Response{};
+  EXPECT_TRUE(TextFormat::ParseFromString(kText, &response));
+  response.mutable_object_data_ranges(0)->mutable_read_range()->set_read_id(
+      read_id);
+  return response;
+}
+
+/**
+ * Opens a stream using `OpenObject`, which applies
+ * `DownloadStallTimeoutOption`.
+ *
+ * The handshake completes immediately. Any other `Read()` calls park in
+ * @p reads. Each `Write()` calls @p on_write before it completes.
+ */
+std::shared_ptr<OpenStream> OpenWithStallTimeout(
+    CompletionQueue cq, ParkedReads& reads, std::function<void()> on_write) {
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Start).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*stream, Write).WillRepeatedly([on_write = std::move(on_write)] {
+    on_write();
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream, Read)
+      .WillOnce(
+          [] { return make_ready_future(std::make_optional(Response{})); })
+      .WillRepeatedly([&reads] { return reads.Park(); });
+  EXPECT_CALL(*stream, Cancel).WillRepeatedly([&reads] { reads.Cancel(); });
+  EXPECT_CALL(*stream, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+  });
+  storage::testing::MockStorageStub stub;
+  EXPECT_CALL(stub, AsyncBidiReadObject).WillOnce([&stream] {
+    return std::unique_ptr<OpenStream::StreamingRpc>(std::move(stream));
+  });
+  auto open = std::make_shared<OpenObject>(
+      stub, cq, std::make_shared<grpc::ClientContext>(),
+      internal::MakeImmutableOptions(StallTimeoutOptions()), Request{});
+  StatusOr<OpenStreamResult> result = open->Call().get();
+  EXPECT_THAT(result, IsOk());
+  if (!result) return nullptr;
+  return std::move(result->stream);
+}
+
+std::shared_ptr<OpenStream> OpenWithStallTimeout(CompletionQueue cq,
+                                                 ParkedReads& reads) {
+  return OpenWithStallTimeout(std::move(cq), reads, [] {});
+}
+
+OpenStreamFactory NoReopen() {
+  return [](Request const&) {
+    ADD_FAILURE() << "unexpected re-open";
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  };
+}
+
+/// @test A stream without active ranges does not arm the stall timer.
+TEST(ObjectDescriptorImpl, IdleDescriptorDoesNotArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  // A new range makes the parked `Read()` wait for data.
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  // The range is done, so the next parked `Read()` is idle again.
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Idle periods do not count as failures against the resume policy.
+TEST(ObjectDescriptorImpl, IdleTimeoutsDoNotExhaustLimitedResumePolicy) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  int reopen_count = 0;
+  auto reopen = [&](Request const&) {
+    ++reopen_count;
+    return make_ready_future(make_status_or(
+        OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  };
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), reopen,
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  // Stay idle for longer than the resume policy tolerates stall timeouts.
+  timers.ExpireAll();
+  timers.ExpireAll();
+  EXPECT_EQ(reopen_count, 0);
+  EXPECT_TRUE(tested->IsOpen());
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  auto payload = reader->Read();
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(payload.get(), VariantWith<storage::ReadPayload>(_));
+}
+
+/// @test A stalled `Read()` with active ranges still cancels the stream.
+TEST(ObjectDescriptorImpl, StalledActiveRangeCancelsStream) {
+  FakeTimers timers;
+  ParkedReads reads;
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  auto payload = reader->Read();
+  timers.ExpireAll();
+  EXPECT_THAT(payload.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_FALSE(tested->IsOpen());
+}
+
+/// @test After a stall, the resumed stream applies the timeout to the ranges
+/// it carries over, including ranges requested while it reopens.
+TEST(ObjectDescriptorImpl, ResumedStreamArmsStallTimerForActiveRanges) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  promise<StatusOr<OpenStreamResult>> reopened;
+  int reopen_count = 0;
+  auto reopen = [&](Request const&) {
+    ++reopen_count;
+    return reopened.get_future();
+  };
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), reopen,
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 4});
+  auto payload1 = reader1->Read();
+  timers.ExpireAll();
+  EXPECT_EQ(reopen_count, 1);
+
+  // The stalled stream is gone, so this range waits for the new stream.
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({0, 4});
+  auto payload2 = reader2->Read();
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  reopened.set_value(make_status_or(
+      OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(payload1.get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(2));
+  EXPECT_THAT(payload2.get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Pre-warmed ranges are active until they complete.
+TEST(ObjectDescriptorImpl, PrewarmedRangesArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  Options options = StallTimeoutOptions();
+  options.set<ReadRangesOption>({{0, 4}});
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options);
+  tested->Start(Response{});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+
+  reads.Complete(RangeData(1));
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Streams from `MakeSubsequentStream()` do not arm the stall timer
+/// while idle.
+TEST(ObjectDescriptorImpl, IdleSubsequentStreamDoesNotArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  auto reopen = [&](Request const&) {
+    return make_ready_future(make_status_or(
+        OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  };
+  Options options = StallTimeoutOptions();
+  options.set<storage::EnableMultiStreamOptimizationOption>(true);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), reopen, google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), options);
+  tested->Start(Response{});
+
+  // Make the first stream busy, so `MakeSubsequentStream()` adds a stream.
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  tested->MakeSubsequentStream();
+  EXPECT_EQ(tested->StreamSize(), std::size_t{2});
+  EXPECT_EQ(reads.size(), std::size_t{2});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+}
+
+/// @test A range that completes before `Read()` marks the stream active does
+/// not leave the next, idle `Read()` with a stall timer.
+TEST(ObjectDescriptorImpl, RangeDoneDuringFlushLeavesStreamIdle) {
+  FakeTimers timers;
+  ParkedReads reads;
+  // The write completes the parked `Read()` with all the data for the range,
+  // so `DoRead()` marks the stream idle before `Read()` marks it active.
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads,
+                           [&reads] { reads.Complete(RangeData(1)); }),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+}
+
+/// @test When `Flush()` drops the last active range because it was cancelled
+/// before it was sent, the parked `Read()` is idle again.
+TEST(ObjectDescriptorImpl, CancelledQueuedRangeLeavesStreamIdle) {
+  FakeTimers timers;
+  ParkedReads reads;
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+  std::unique_ptr<storage::AsyncReaderConnection> queued;
+  bool first_write = true;
+  // While the first write from the descriptor is pending, queue a second range,
+  // complete the first range, and cancel the second range before it is sent.
+  // The parked `Read()` is active for the queued range when the write
+  // completes. The handshake write runs before `tested` is set, so skip it.
+  auto on_write = [&] {
+    if (!tested || !first_write) return;
+    first_write = false;
+    queued = tested->Read({4, 4});
+    reads.Complete(RangeData(1));
+    EXPECT_NE(timers.pending(), std::size_t{0});
+    queued->Cancel();
+  };
+  tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads, on_write),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_FALSE(first_write);
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+  EXPECT_THAT(queued->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
+/// @test When `Flush()` drops a cancelled queued range while another range is
+/// still active, the parked `Read()` keeps its stall timer armed.
+TEST(ObjectDescriptorImpl, CancelledQueuedRangeKeepsStallTimerArmed) {
+  FakeTimers timers;
+  ParkedReads reads;
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+  std::unique_ptr<storage::AsyncReaderConnection> queued;
+  bool first_write = true;
+  // While the first write from the descriptor is pending, queue a second range
+  // and cancel it before it is sent, leaving the first range active.
+  // The handshake write runs before `tested` is set, so skip it.
+  auto on_write = [&] {
+    if (!tested || !first_write) return;
+    first_write = false;
+    queued = tested->Read({4, 4});
+    EXPECT_NE(timers.pending(), std::size_t{0});
+    queued->Cancel();
+  };
+  tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), NoReopen(), google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads, on_write),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_FALSE(first_write);
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  future<storage::AsyncReaderConnection::ReadResponse> cancelled =
+      queued->Read();
+  ASSERT_TRUE(cancelled.is_ready());
+  EXPECT_THAT(cancelled.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+
+  reads.Complete(RangeData(1));
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  future<storage::AsyncReaderConnection::ReadResponse> payload = reader->Read();
+  ASSERT_TRUE(payload.is_ready());
+  EXPECT_THAT(payload.get(), VariantWith<storage::ReadPayload>(_));
+  future<storage::AsyncReaderConnection::ReadResponse> done = reader->Read();
+  ASSERT_TRUE(done.is_ready());
+  EXPECT_THAT(done.get(), VariantWith<Status>(IsOk()));
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32c) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 15
+      finalize_time { seconds: 1234567890 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    read_handle { handle: "handle-23456" }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 15}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::pair<promise<bool>, std::string> read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 15});
+  ASSERT_THAT(reader, NotNull());
+  future<storage::AsyncReaderConnection::ReadResponse> pending = reader->Read();
+  EXPECT_FALSE(pending.is_ready());
+
+  read1.first.set_value(true);
+
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32cBeforeRead) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 15
+      finalize_time { seconds: 1234567890 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    read_handle { handle: "handle-23456" }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 15}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  // Deliver the corrupt chunk before `Read()` claims the pre-warmed range.
+  std::pair<promise<bool>, std::string> read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  read1.first.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 15});
+  ASSERT_THAT(reader, NotNull());
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32cInFirstResponse) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 15
+      finalize_time { seconds: 1234567890 }
+    }
+    read_handle { handle: "handle-12345" }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 15}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 15});
+  ASSERT_THAT(reader, NotNull());
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectCrc32c) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 12345 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    read_handle { handle: "handle-23456" }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data {
+        content: "The quick brown fox jumps over the lazy dog"
+        crc32c: 576848900
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 43}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::pair<promise<bool>, std::string> read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  read1.first.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 43});
+  ASSERT_THAT(reader, NotNull());
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{
+                      "The quick brown fox jumps over the lazy dog"}))));
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl,
+     PrewarmedRangeValidatesFullObjectMultiChunkCrc32cMismatch) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 12345 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "The quick brown fox" crc32c: 1400790260 }
+    }
+  )pb";
+
+  auto constexpr kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 19 }
+      checksummed_data {
+        content: " jumps over the lazy dog"
+        crc32c: 3533375134
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[2]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"The quick brown fox"}))));
+
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+  EXPECT_THAT(r2.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{" jumps over the lazy dog"}))));
+
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl,
+     PrewarmedRangeValidatesFullObjectMultiChunkCrc32cSuccess) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 576848900 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "The quick brown fox" crc32c: 1400790260 }
+    }
+  )pb";
+
+  auto constexpr kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 19 }
+      checksummed_data {
+        content: " jumps over the lazy dog"
+        crc32c: 3533375134
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[2]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"The quick brown fox"}))));
+
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+  EXPECT_THAT(r2.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{" jumps over the lazy dog"}))));
+
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectMd5) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums {
+        crc32c: 576848900
+        md5_hash: "\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000"
+      }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "The quick brown fox" crc32c: 1400790260 }
+    }
+  )pb";
+
+  auto constexpr kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 19 }
+      checksummed_data {
+        content: " jumps over the lazy dog"
+        crc32c: 3533375134
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[2]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kMD5);
+  options.set<ReadRangesOption>({{0, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  EXPECT_THAT(r1.get(), VariantWith<storage::ReadPayload>(_));
+
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+  EXPECT_THAT(r2.get(), VariantWith<storage::ReadPayload>(_));
+
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectMd5Success) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums {
+        crc32c: 576848900
+        md5_hash: "\236\020\175\235\067\053\266\202\153\330\035\065\102\244\031\326"
+      }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data {
+        content: "The quick brown fox jumps over the lazy dog"
+        crc32c: 576848900
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kMD5);
+  options.set<ReadRangesOption>({{0, 43}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 43});
+  ASSERT_THAT(reader, NotNull());
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl,
+     PrewarmedRangeClaimedBeforeMetadataValidatesFullObject) {
+  auto constexpr kResponse1 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 12345 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data {
+        content: "The quick brown fox jumps over the lazy dog"
+        crc32c: 576848900
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 43}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  // Start with a response that has no metadata yet.
+  tested->Start(Response{});
+
+  // Claim the pre-warmed range before metadata arrives.
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 43});
+  ASSERT_THAT(reader, NotNull());
+  future<storage::AsyncReaderConnection::ReadResponse> pending = reader->Read();
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  EXPECT_THAT(pending.get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedPartialRangeValidatesChunkCrc32cOnly) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 100
+      finalize_time { seconds: 1234567890 }
+      checksums {
+        crc32c: 12345
+        md5_hash: "\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000"
+      }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 10 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 2 read_offset: 30 }
+      checksummed_data { content: "0123456789abcde" crc32c: 999999 }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::EnableCrc32cValidationOption>(true);
+  options.set<storage::EnableMD5ValidationOption>(true);
+  options.set<ReadRangesOption>({{10, 15}, {30, 15}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> good_reader =
+      tested->Read({10, 15});
+  ASSERT_THAT(good_reader, NotNull());
+  EXPECT_THAT(good_reader->Read().get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"Pre-warmed data"}))));
+  EXPECT_THAT(good_reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  std::unique_ptr<storage::AsyncReaderConnection> bad_reader =
+      tested->Read({30, 15});
+  ASSERT_THAT(bad_reader, NotNull());
+  EXPECT_THAT(bad_reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedUnfinalizedRangeValidatesChunkCrc32cOnly) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 15
+      checksums {
+        crc32c: 12345
+        md5_hash: "\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000"
+      }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 2 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::EnableCrc32cValidationOption>(true);
+  options.set<storage::EnableMD5ValidationOption>(true);
+  options.set<ReadRangesOption>({{0, 0}, {0, 15}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> good_reader =
+      tested->Read({0, 0});
+  ASSERT_THAT(good_reader, NotNull());
+  EXPECT_THAT(good_reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(good_reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  std::unique_ptr<storage::AsyncReaderConnection> bad_reader =
+      tested->Read({0, 15});
+  ASSERT_THAT(bad_reader, NotNull());
+  EXPECT_THAT(bad_reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedGzipRangeFullObjectValidation) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 15
+      content_encoding: "gzip"
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 12345 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  // Range 1 receives 15 bytes (matching compressed object size -> full-object
+  // validation runs and catches the metadata CRC32C mismatch).
+  // Range 2 receives 43 decompressed bytes (!= 15 -> full-object mismatch is
+  // bypassed while chunk CRC32C still passes).
+  // Range 3 receives a decompressed chunk with a bad chunk CRC32C -> fails
+  // with INVALID_ARGUMENT.
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 2 read_offset: 0 }
+      checksummed_data {
+        content: "The quick brown fox jumps over the lazy dog"
+        crc32c: 576848900
+      }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 3 read_offset: 0 }
+      checksummed_data {
+        content: "The quick brown fox jumps over the lazy dog"
+        crc32c: 999999
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 15}, {0, 0}, {0, 100}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> compressed_reader =
+      tested->Read({0, 15});
+  ASSERT_THAT(compressed_reader, NotNull());
+  EXPECT_THAT(compressed_reader->Read().get(),
+              VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(compressed_reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+
+  std::unique_ptr<storage::AsyncReaderConnection> decompressed_reader =
+      tested->Read({0, 0});
+  ASSERT_THAT(decompressed_reader, NotNull());
+  EXPECT_THAT(decompressed_reader->Read().get(),
+              VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(decompressed_reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  std::unique_ptr<storage::AsyncReaderConnection> corrupt_decompressed_reader =
+      tested->Read({0, 100});
+  ASSERT_THAT(corrupt_decompressed_reader, NotNull());
+  EXPECT_THAT(corrupt_decompressed_reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChecksumsAcrossResume) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums {
+        crc32c: 576848900
+        md5_hash: "\236\020\175\235\067\053\266\202\153\330\035\065\102\244\031\326"
+      }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kChunk1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "The quick brown fox" crc32c: 1400790260 }
+    }
+  )pb";
+
+  auto constexpr kExpectedResumeRequest = R"pb(
+    read_object_spec { read_handle { handle: "handle-12345" } }
+    read_ranges { read_id: 1 read_offset: 19 read_length: 0 }
+  )pb";
+
+  auto constexpr kResumedFirstResponse = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums {
+        crc32c: 576848900
+        md5_hash: "\236\020\175\235\067\053\266\202\153\330\035\065\102\244\031\326"
+      }
+    }
+    read_handle { handle: "handle-23456" }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 19 }
+      checksummed_data {
+        content: " jumps over the lazy dog"
+        crc32c: 3533375134
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Write).Times(0);
+  EXPECT_CALL(*stream1, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kChunk1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return TransientError();
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Write).Times(0);
+  EXPECT_CALL(*stream2, Read).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Read[3]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
+      return PermanentError();
+    });
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([=, &sequencer, &stream2](Request const& request) {
+        Request expected;
+        EXPECT_TRUE(
+            TextFormat::ParseFromString(kExpectedResumeRequest, &expected));
+        EXPECT_THAT(request, IsProtoEqual(expected));
+        return sequencer.PushBack("Resume").then([=, &stream2](future<bool>) {
+          Response resumed_response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResumedFirstResponse,
+                                                  &resumed_response));
+          return make_status_or(
+              OpenStreamResult{std::make_shared<OpenStream>(std::move(stream2)),
+                               std::move(resumed_response)});
+        });
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::EnableCrc32cValidationOption>(true);
+  options.set<storage::EnableMD5ValidationOption>(true);
+  options.set<ReadRangesOption>({{0, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"The quick brown fox"}))));
+
+  // Trigger stream disconnect and resume before chunk 2 arrives.
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Resume");
+  next.first.set_value(true);
+
+  EXPECT_THAT(r2.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{" jumps over the lazy dog"}))));
+  // Full-object CRC32C and MD5 computed across both chunks must match.
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[2]");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeDetectsMismatchAcrossResume) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 12345 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kChunk1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "The quick brown fox" crc32c: 1400790260 }
+    }
+  )pb";
+
+  auto constexpr kResumedFirstResponse = R"pb(
+    read_handle { handle: "handle-23456" }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 19 }
+      checksummed_data {
+        content: " jumps over the lazy dog"
+        crc32c: 3533375134
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Write).Times(0);
+  EXPECT_CALL(*stream1, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kChunk1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return TransientError();
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Write).Times(0);
+  EXPECT_CALL(*stream2, Read).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Read[3]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
+      return PermanentError();
+    });
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([=, &sequencer, &stream2](Request const&) {
+        return sequencer.PushBack("Resume").then([=, &stream2](future<bool>) {
+          Response resumed_response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResumedFirstResponse,
+                                                  &resumed_response));
+          return make_status_or(
+              OpenStreamResult{std::make_shared<OpenStream>(std::move(stream2)),
+                               std::move(resumed_response)});
+        });
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  EXPECT_THAT(r1.get(), VariantWith<storage::ReadPayload>(_));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Resume");
+  next.first.set_value(true);
+
+  EXPECT_THAT(r2.get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[2]");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedBatchCorruptChunkDoesNotEvictOrHideError) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 100
+      finalize_time { seconds: 1234567890 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  // Single response with:
+  // - chunk 1 for range 1 (15 bytes, corrupt CRC32C -> fails and refunds
+  // pacing)
+  // - chunk 2 for range 1 (25 bytes, must be skipped because range 1 is done;
+  //   it exceeds the 20-byte budget, so charging it would evict range 1)
+  // - chunk 1 for range 2 (15 bytes, valid CRC32C -> must fit in 20-byte budget
+  //   since range 1's discarded bytes were refunded)
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 15 }
+      checksummed_data {
+        content: "0123456789abcdefghijklmno"
+        crc32c: 2532168036
+      }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 2 read_offset: 40 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  // Neither range may be evicted into a dynamic fallback Write.
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 40}, {40, 15}});
+  options.set<PreWarmBufferLimitOption>(20);
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 40});
+  ASSERT_THAT(reader1, NotNull());
+  EXPECT_THAT(reader1->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({40, 15});
+  ASSERT_THAT(reader2, NotNull());
+  EXPECT_THAT(reader2->Read().get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"Pre-warmed data"}))));
+  EXPECT_THAT(reader2->Read().get(), VariantWith<Status>(IsOk()));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeFullObjectPredicateBoundaries) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 43
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 12345 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  // All three ranges receive valid chunk CRC32Cs on a finalized object with a
+  // mismatched full-object metadata CRC32C:
+  // - id 1 ({10, 0}): non-zero offset with length 0 -> partial -> OK
+  // - id 2 ({0, 10}): offset 0 with length < size -> partial -> OK
+  // - id 3 ({0, 100}): offset 0 with length > size -> full-object -> DATA_LOSS
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 10 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 2 read_offset: 0 }
+      checksummed_data { content: "0123456789" crc32c: 671876766 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 3 read_offset: 0 }
+      checksummed_data {
+        content: "The quick brown fox jumps over the lazy dog"
+        crc32c: 576848900
+      }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{10, 0}, {0, 10}, {0, 100}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> nonzero_offset_reader =
+      tested->Read({10, 0});
+  ASSERT_THAT(nonzero_offset_reader, NotNull());
+  EXPECT_THAT(nonzero_offset_reader->Read().get(),
+              VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(nonzero_offset_reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  std::unique_ptr<storage::AsyncReaderConnection> short_length_reader =
+      tested->Read({0, 10});
+  ASSERT_THAT(short_length_reader, NotNull());
+  EXPECT_THAT(short_length_reader->Read().get(),
+              VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(short_length_reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  std::unique_ptr<storage::AsyncReaderConnection> longer_length_reader =
+      tested->Read({0, 100});
+  ASSERT_THAT(longer_length_reader, NotNull());
+  EXPECT_THAT(longer_length_reader->Read().get(),
+              VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(longer_length_reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedRangeEvictedBeforeMetadataDoesNotCrash) {
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    }
+  )pb";
+
+  auto constexpr kResponse2 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 15
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 1170211193 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  auto constexpr kExpectedFallbackRequest = R"pb(
+    read_ranges { read_id: 2 read_offset: 0 read_length: 0 }
+  )pb";
+
+  auto constexpr kResponse3 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 2 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write)
+      .WillOnce([=, &sequencer](Request const& request, grpc::WriteOptions) {
+        Request expected;
+        EXPECT_TRUE(
+            TextFormat::ParseFromString(kExpectedFallbackRequest, &expected));
+        EXPECT_THAT(request, IsProtoEqual(expected));
+        return sequencer.PushBack("Write[1]").then([](future<bool> f) {
+          return f.get();
+        });
+      });
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[2]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[3]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse3, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[4]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{0, 0}});
+  options.set<PreWarmBufferLimitOption>(5);
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  // Start without metadata.
+  tested->Start(Response{});
+
+  // Read[1] exceeds the 5-byte pacing limit, evicting and destroying range 1
+  // while `pending_metadata_ranges_` still holds an expired weak_ptr to it.
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  // Read[2] delivers metadata; the expired weak_ptr entry must be skipped.
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  // Claiming `{0, 0}` now takes the dynamic fallback path cleanly.
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_THAT(reader, NotNull());
+  future<storage::AsyncReaderConnection::ReadResponse> pending = reader->Read();
+
+  std::pair<promise<bool>, std::string> read3 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read3.second, "Read[3]");
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Write[1]");
+  next.first.set_value(true);
+  read3.first.set_value(true);
+
+  EXPECT_THAT(pending.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"Pre-warmed data"}))));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[4]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, PrewarmedTailRangeAutoCompletesAndValidatesCrc32c) {
+  auto constexpr kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+      size: 100
+      finalize_time { seconds: 1234567890 }
+      checksums { crc32c: 12345 }
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  // Range 1 (`{-10, 0}`) receives 4 + 6 = 10 bytes with `range_end: false`
+  // across two responses and must auto-complete using
+  // `NormalizeReadLimit(-10, 0)` == 10. Range 2 (`{-15, 0}`) receives a corrupt
+  // chunk and fails with INVALID_ARGUMENT.
+  auto constexpr kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: -10 }
+      checksummed_data { content: "0123" crc32c: 104424121 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 2 read_offset: -15 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    }
+  )pb";
+
+  auto constexpr kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: -6 }
+      checksummed_data { content: "456789" crc32c: 1725988515 }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[1]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([=, &sequencer]() {
+        return sequencer.PushBack("Read[2]").then([=](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  options.set<ReadRangesOption>({{-10, 0}, {-15, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &response));
+  tested->Start(std::move(response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> tail_reader =
+      tested->Read({-10, 0});
+  ASSERT_THAT(tail_reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = tail_reader->Read();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"0123"}))));
+
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = tail_reader->Read();
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+  EXPECT_THAT(r2.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"456789"}))));
+
+  // Auto-completed at 10 bytes even though `range_end` was false.
+  future<storage::AsyncReaderConnection::ReadResponse> done =
+      tail_reader->Read();
+  ASSERT_TRUE(done.is_ready());
+  EXPECT_THAT(done.get(), VariantWith<Status>(IsOk()));
+
+  std::unique_ptr<storage::AsyncReaderConnection> bad_tail_reader =
+      tested->Read({-15, 0});
+  ASSERT_THAT(bad_tail_reader, NotNull());
+  EXPECT_THAT(bad_tail_reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
+TEST(ObjectDescriptorImpl, OnFinishReleasesMutexBeforeNotifyingRanges) {
+  bool got_metadata = false;
+  bool is_open = true;
+  bool reentrant_ready = false;
+  std::optional<storage::AsyncReaderConnection::ReadResponse> reentrant_read;
+  std::optional<storage::AsyncReaderConnection::ReadResponse> observed;
+
+  auto mock = std::make_unique<MockStream>();
+  promise<std::optional<Response>> read_promise;
+  promise<Status> finish_promise;
+  EXPECT_CALL(*mock, Write).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*mock, Read).WillOnce([&] { return read_promise.get_future(); });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return finish_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(mock)), options);
+
+  tested->Start(MakeMetadataUpdateResponse(0));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, 43});
+  future<void> read_done = reader->Read().then(
+      [&](future<storage::AsyncReaderConnection::ReadResponse> f) {
+        // Re-entering ObjectDescriptorImpl (acquiring `mu_`) inside the
+        // ReadRange completion callback hangs (self-deadlocks) if OnFinish()
+        // still holds `mu_`, and a re-entrant Read() would attach to the dead
+        // stream if it were not already detached from `stream_manager_`.
+        got_metadata = tested->metadata().has_value();
+        is_open = tested->IsOpen();
+        std::unique_ptr<storage::AsyncReaderConnection> reentrant_reader =
+            tested->Read({0, 43});
+        future<storage::AsyncReaderConnection::ReadResponse> reentrant_future =
+            reentrant_reader->Read();
+        reentrant_ready = reentrant_future.is_ready();
+        if (reentrant_ready) {
+          reentrant_read = reentrant_future.get();
+        }
+        observed = f.get();
+      });
+
+  read_promise.set_value(std::nullopt);
+  finish_promise.set_value(PermanentError());
+
+  read_done.get();
+  EXPECT_TRUE(got_metadata);
+  EXPECT_FALSE(is_open);
+  EXPECT_TRUE(reentrant_ready);
+  EXPECT_THAT(
+      reentrant_read,
+      Optional(VariantWith<Status>(StatusIs(StatusCode::kFailedPrecondition))));
+  EXPECT_THAT(observed,
+              Optional(VariantWith<Status>(StatusIs(PermanentError().code()))));
+}
+
+/// @test Verify that an unbounded initial read range receives all chunks
+/// without logging an overrun warning.
+TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedReceivesAllChunks) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "chunk1" }
+    }
+  )pb";
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 6 }
+      checksummed_data { content: "chunk2" }
+    }
+  )pb";
+
+  ScopedLog log;
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{0, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+  read1.first.set_value(true);
+  EXPECT_TRUE(r1.is_ready());
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"chunk1"}))));
+
+  auto read2 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read2.second, "Read[2]");
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  read2.first.set_value(true);
+  EXPECT_TRUE(r2.is_ready());
+  EXPECT_THAT(r2.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"chunk2"}))));
+
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+/// @test Verify that an unbounded initial read range from a non-zero offset
+/// receives all chunks without logging an overrun warning.
+TEST(ObjectDescriptorImpl, InitialReadRangesFromOffsetReceivesAllChunks) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 100 }
+      checksummed_data { content: "chunk1" }
+    }
+  )pb";
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 106 }
+      checksummed_data { content: "chunk2" }
+    }
+  )pb";
+
+  ScopedLog log;
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{100, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({100, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+  read1.first.set_value(true);
+  EXPECT_TRUE(r1.is_ready());
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"chunk1"}))));
+
+  auto read2 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read2.second, "Read[2]");
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  read2.first.set_value(true);
+  EXPECT_TRUE(r2.is_ready());
+  EXPECT_THAT(r2.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"chunk2"}))));
+
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+/// @test Verify that a tail initial read range receives multiple chunks up to
+/// its tail limit without logging an overrun warning.
+TEST(ObjectDescriptorImpl, InitialReadRangesTailReceivesAllChunks) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 90 }
+      checksummed_data { content: "chunk1" }
+    }
+  )pb";
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 96 }
+      checksummed_data { content: "tail" }
+    }
+  )pb";
+
+  ScopedLog log;
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{-10, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({-10, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+  read1.first.set_value(true);
+  EXPECT_TRUE(r1.is_ready());
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"chunk1"}))));
+
+  auto read2 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read2.second, "Read[2]");
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  read2.first.set_value(true);
+  EXPECT_TRUE(r2.is_ready());
+  EXPECT_THAT(r2.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"tail"}))));
+
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+/// @test Verify that a tail initial read range shorter than the requested tail
+/// limit completes cleanly without logging an overrun warning.
+TEST(ObjectDescriptorImpl, InitialReadRangesTailShorterThanLimit) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "short" }
+    }
+  )pb";
+
+  ScopedLog log;
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{-10, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({-10, 0});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+  read1.first.set_value(true);
+  EXPECT_TRUE(r1.is_ready());
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"short"}))));
+
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+// Opens a descriptor with the initial read range `{start, length}`, fails the
+// first stream before any data arrives, and verifies the resume request asks
+// for `expected_resume_length` bytes and the reader gets `expected_content`.
+void VerifyInitialRangeResumesWithLimit(std::int64_t start, std::int64_t length,
+                                        std::int64_t expected_resume_length,
+                                        char const* response2_text,
+                                        std::string_view expected_content) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+
+  ScopedLog log;
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Write).Times(0);
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return TransientError();
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  bool resumed_with_range = false;
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Write).Times(0);
+  EXPECT_CALL(*stream2, Read)
+      .WillOnce([&sequencer, &resumed_with_range, response2_text]() {
+        return sequencer.PushBack("Read[2]").then(
+            [&resumed_with_range, response2_text](future<bool>) {
+              Response response;
+              if (resumed_with_range) {
+                EXPECT_TRUE(
+                    TextFormat::ParseFromString(response2_text, &response));
+              }
+              return std::make_optional(std::move(response));
+            });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
+      return PermanentError();
+    });
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&stream2, &resumed_with_range, start,
+                 expected_resume_length](Request const& request) {
+        Request expected;
+        expected.mutable_read_object_spec()->mutable_read_handle()->set_handle(
+            "handle-12345");
+        google::storage::v2::ReadRange* expected_range =
+            expected.add_read_ranges();
+        expected_range->set_read_id(1);
+        expected_range->set_read_offset(start);
+        expected_range->set_read_length(expected_resume_length);
+        EXPECT_THAT(request, IsProtoEqual(expected));
+        resumed_with_range = !request.read_ranges().empty();
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{start, length}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({start, length});
+  ASSERT_THAT(reader, NotNull());
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  EXPECT_TRUE(r1.is_ready());
+  if (r1.is_ready()) {
+    EXPECT_THAT(r1.get(),
+                VariantWith<storage::ReadPayload>(ResultOf(
+                    "contents are",
+                    [](storage::ReadPayload const& p) { return p.contents(); },
+                    ElementsAre(expected_content))));
+    future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+    EXPECT_TRUE(r2.is_ready());
+    if (r2.is_ready()) {
+      EXPECT_THAT(r2.get(), VariantWith<Status>(IsOk()));
+    }
+  }
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[2]");
+  next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+/// @test Verify that an unbounded initial read range is re-requested when the
+/// stream resumes before the first chunk arrives.
+TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedResumesBeforeFirstChunk) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "full-data" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(0, 0, 0, kResponse2, "full-data");
+}
+
+/// @test Verify that an unbounded initial read range is re-requested when the
+/// stream closes cleanly before the first chunk arrives.
+TEST(ObjectDescriptorImpl,
+     InitialReadRangesUnboundedResumesOnCleanCloseBeforeFirstChunk) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kExpectedResumeRequest = R"pb(
+    read_object_spec { read_handle { handle: "handle-12345" } }
+    read_ranges { read_id: 1 read_offset: 0 read_length: 0 }
+  )pb";
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "full-data" }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Write).Times(0);
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return Status{};
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  bool resumed_with_range = false;
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Write).Times(0);
+  EXPECT_CALL(*stream2, Read)
+      .WillOnce([&sequencer, &resumed_with_range]() {
+        return sequencer.PushBack("Read[2]").then(
+            [&resumed_with_range](future<bool>) {
+              Response response;
+              if (resumed_with_range) {
+                EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+              }
+              return std::make_optional(std::move(response));
+            });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
+      return PermanentError();
+    });
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&stream2, &resumed_with_range](Request const& request) {
+        Request expected;
+        EXPECT_TRUE(
+            TextFormat::ParseFromString(kExpectedResumeRequest, &expected));
+        EXPECT_THAT(request, IsProtoEqual(expected));
+        resumed_with_range = !request.read_ranges().empty();
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{0, 0}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_THAT(reader, NotNull());
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  EXPECT_TRUE(r1.is_ready());
+  if (r1.is_ready()) {
+    EXPECT_THAT(r1.get(),
+                VariantWith<storage::ReadPayload>(ResultOf(
+                    "contents are",
+                    [](storage::ReadPayload const& p) { return p.contents(); },
+                    ElementsAre(std::string_view{"full-data"}))));
+    EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+  }
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[2]");
+  next.first.set_value(true);
+}
+
+/// @test Verify that an unbounded initial read range is re-requested when a
+/// sibling range fails with a per-range error before the first chunk arrives.
+TEST(ObjectDescriptorImpl,
+     InitialReadRangesUnboundedResumesOnSiblingRangeErrorBeforeFirstChunk) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kExpectedResumeRequest = R"pb(
+    read_object_spec { read_handle { handle: "handle-12345" } }
+    read_ranges { read_id: 1 read_offset: 0 read_length: 0 }
+  )pb";
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "full-data" }
+    }
+  )pb";
+
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Write).Times(0);
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return PartialFailure(2);
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  bool resumed_with_range = false;
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Write).Times(0);
+  EXPECT_CALL(*stream2, Read)
+      .WillOnce([&sequencer, &resumed_with_range]() {
+        return sequencer.PushBack("Read[2]").then(
+            [&resumed_with_range](future<bool>) {
+              Response response;
+              if (resumed_with_range) {
+                EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+              }
+              return std::make_optional(std::move(response));
+            });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
+      return PermanentError();
+    });
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&stream2, &resumed_with_range](Request const& request) {
+        Request expected;
+        EXPECT_TRUE(
+            TextFormat::ParseFromString(kExpectedResumeRequest, &expected));
+        EXPECT_THAT(request, IsProtoEqual(expected));
+        resumed_with_range = !request.read_ranges().empty();
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{0, 0}, {100, 10}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 0});
+  ASSERT_THAT(reader1, NotNull());
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({100, 10});
+  ASSERT_THAT(reader2, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader1->Read();
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader2->Read();
+  EXPECT_FALSE(r1.is_ready());
+  EXPECT_FALSE(r2.is_ready());
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[1]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+
+  EXPECT_TRUE(r2.is_ready());
+  EXPECT_THAT(r2.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  EXPECT_TRUE(r1.is_ready());
+  if (r1.is_ready()) {
+    EXPECT_THAT(r1.get(),
+                VariantWith<storage::ReadPayload>(ResultOf(
+                    "contents are",
+                    [](storage::ReadPayload const& p) { return p.contents(); },
+                    ElementsAre(std::string_view{"full-data"}))));
+    EXPECT_THAT(reader1->Read().get(), VariantWith<Status>(IsOk()));
+  }
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[2]");
+  next.first.set_value(true);
+}
+
+/// @test Verify that a tail initial read range is re-requested with the
+/// normalized tail length when the stream resumes before the first chunk.
+TEST(ObjectDescriptorImpl, InitialReadRangesTailResumesBeforeFirstChunk) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 90 }
+      checksummed_data { content: "0123456789" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(-10, 0, 10, kResponse2, "0123456789");
+}
+
+/// @test Verify that an initial read range with `INT64_MIN` offset clamps its
+/// normalized limit to `INT64_MAX` without signed overflow.
+TEST(ObjectDescriptorImpl, InitialReadRangesMinOffsetClampsLimit) {
+  static constexpr std::int64_t kMinOffset =
+      (std::numeric_limits<std::int64_t>::min)();
+  static constexpr std::int64_t kMaxLimit =
+      (std::numeric_limits<std::int64_t>::max)();
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "clamped-data" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(kMinOffset, 0, kMaxLimit, kResponse2,
+                                     "clamped-data");
+}
+
+/// @test Verify that an initial read range with a negative length does not
+/// auto-complete early or log an overrun warning if chunks arrive for it.
+TEST(ObjectDescriptorImpl, InitialReadRangesNegativeLengthReceivesAllChunks) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "chunk1" }
+    }
+  )pb";
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 6 }
+      checksummed_data { content: "chunk2" }
+    }
+  )pb";
+
+  ScopedLog log;
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{0, -5}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({0, -5});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+  read1.first.set_value(true);
+  EXPECT_TRUE(r1.is_ready());
+  EXPECT_THAT(r1.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"chunk1"}))));
+
+  auto read2 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read2.second, "Read[2]");
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  read2.first.set_value(true);
+  EXPECT_TRUE(r2.is_ready());
+  EXPECT_THAT(r2.get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents are",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre(std::string_view{"chunk2"}))));
+
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+void VerifyReadResumesWithLimit(std::int64_t start, std::int64_t length,
+                                std::int64_t expected_resume_length) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "data" }
+    }
+  )pb";
+
+  ScopedLog log;
+  AsyncSequencer<bool> sequencer;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Write)
+      .WillOnce([&sequencer, start, length](Request const& request,
+                                            grpc::WriteOptions) {
+        Request expected;
+        google::storage::v2::ReadRange* expected_range =
+            expected.add_read_ranges();
+        expected_range->set_read_id(1);
+        expected_range->set_read_offset(start);
+        expected_range->set_read_length(length);
+        EXPECT_THAT(request, IsProtoEqual(expected));
+        return sequencer.PushBack("Write[1]").then([](future<bool> f) {
+          return f.get();
+        });
+      });
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[1]").then([](future<bool>) {
+      return TransientError();
+    });
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  bool resumed_with_range = false;
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Write).Times(0);
+  EXPECT_CALL(*stream2, Read)
+      .WillOnce([&sequencer, &resumed_with_range]() {
+        return sequencer.PushBack("Read[2]").then(
+            [&resumed_with_range](future<bool>) {
+              Response response;
+              if (resumed_with_range) {
+                EXPECT_TRUE(TextFormat::ParseFromString(kResponse2, &response));
+              }
+              return std::make_optional(std::move(response));
+            });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[3]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream2, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish[2]").then([](future<bool>) {
+      return PermanentError();
+    });
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&stream2, &resumed_with_range, start,
+                 expected_resume_length](Request const& request) {
+        Request expected;
+        expected.mutable_read_object_spec()->mutable_read_handle()->set_handle(
+            "handle-12345");
+        google::storage::v2::ReadRange* expected_range =
+            expected.add_read_ranges();
+        expected_range->set_read_id(1);
+        expected_range->set_read_offset(start);
+        expected_range->set_read_length(expected_resume_length);
+        EXPECT_THAT(request, IsProtoEqual(expected));
+        resumed_with_range = !request.read_ranges().empty();
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({start, length});
+  ASSERT_THAT(reader, NotNull());
+
+  auto write1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(write1.second, "Write[1]");
+  write1.first.set_value(true);
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+
+  read1.first.set_value(true);
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[1]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  EXPECT_TRUE(r1.is_ready());
+  if (r1.is_ready()) {
+    EXPECT_THAT(r1.get(),
+                VariantWith<storage::ReadPayload>(ResultOf(
+                    "contents are",
+                    [](storage::ReadPayload const& p) { return p.contents(); },
+                    ElementsAre(std::string_view{"data"}))));
+    future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+    EXPECT_TRUE(r2.is_ready());
+    if (r2.is_ready()) {
+      EXPECT_THAT(r2.get(), VariantWith<Status>(IsOk()));
+    }
+  }
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[3]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish[2]");
+  next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+/// @test Verify that a tail initial read range with an explicit positive length
+/// preserves that length when resuming before the first chunk.
+TEST(ObjectDescriptorImpl,
+     InitialReadRangesTailWithBoundedLengthResumesWithLength) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 90 }
+      checksummed_data { content: "abcd" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(-10, 4, 4, kResponse2, "abcd");
+}
+
+/// @test Verify that a tail initial read range with an explicit positive length
+/// auto-completes once the requested bytes arrive even if `range_end` is false.
+TEST(ObjectDescriptorImpl,
+     InitialReadRangesTailWithBoundedLengthAutoCompletes) {
+  static constexpr char const* kResponse0 = R"pb(
+    metadata {
+      bucket: "projects/_/buckets/test-bucket"
+      name: "test-object"
+      generation: 42
+    }
+    read_handle { handle: "handle-12345" }
+  )pb";
+  static constexpr char const* kResponse1 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 90 }
+      checksummed_data { content: "abcd" }
+    }
+  )pb";
+
+  ScopedLog log;
+  AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).Times(0);
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[1]").then([](future<bool>) {
+          Response response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kResponse1, &response));
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&sequencer]() {
+        return sequencer.PushBack("Read[2]").then(
+            [](future<bool>) { return std::optional<Response>{}; });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return PermanentError(); });
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<ReadRangesOption>({{-10, 4}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream)), options);
+
+  Response first_response;
+  EXPECT_TRUE(TextFormat::ParseFromString(kResponse0, &first_response));
+  tested->Start(std::move(first_response));
+
+  auto read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested->Read({-10, 4});
+  ASSERT_THAT(reader, NotNull());
+
+  future<storage::AsyncReaderConnection::ReadResponse> r1 = reader->Read();
+  EXPECT_FALSE(r1.is_ready());
+  read1.first.set_value(true);
+  EXPECT_TRUE(r1.is_ready());
+  if (r1.is_ready()) {
+    EXPECT_THAT(r1.get(),
+                VariantWith<storage::ReadPayload>(ResultOf(
+                    "contents are",
+                    [](storage::ReadPayload const& p) { return p.contents(); },
+                    ElementsAre(std::string_view{"abcd"}))));
+  }
+
+  future<storage::AsyncReaderConnection::ReadResponse> r2 = reader->Read();
+  EXPECT_TRUE(r2.is_ready());
+  if (r2.is_ready()) {
+    EXPECT_THAT(r2.get(), VariantWith<Status>(IsOk()));
+  }
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read[2]");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("more bytes than requested"))));
+}
+
+/// @test Verify that a tail initial read range whose positive length exceeds
+/// `|offset|` caps its normalized limit at `|offset|`.
+TEST(ObjectDescriptorImpl, InitialReadRangesTailWithExcessLengthClampsToTail) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 90 }
+      checksummed_data { content: "0123456789" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(-10, 20, 10, kResponse2, "0123456789");
+}
+
+/// @test Verify that an initial read range with a negative length keeps it on
+/// pre-chunk resume, so the service rejects the resumed range like the first
+/// request.
+TEST(ObjectDescriptorImpl,
+     InitialReadRangesNegativeLengthResumesWithSameLength) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "full-data" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(0, -5, -5, kResponse2, "full-data");
+}
+
+/// @test Verify that a tail initial read range with a negative length keeps it
+/// on pre-chunk resume instead of turning it into a tail read.
+TEST(ObjectDescriptorImpl,
+     InitialReadRangesTailWithNegativeLengthResumesWithSameLength) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 90 }
+      checksummed_data { content: "0123456789" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(-10, -5, -5, kResponse2, "0123456789");
+}
+
+/// @test Verify that a bounded initial read range at offset 0 preserves its
+/// limit on pre-chunk resume and auto-completes once satisfied.
+TEST(ObjectDescriptorImpl,
+     InitialReadRangesBoundedAtZeroResumesBeforeFirstChunk) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "0123456789" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(0, 10, 10, kResponse2, "0123456789");
+}
+
+/// @test Verify that an unbounded initial read range from a positive offset
+/// resumes with `read_length: 0` before the first chunk arrives.
+TEST(ObjectDescriptorImpl, InitialReadRangesFromOffsetResumesBeforeFirstChunk) {
+  static constexpr char const* kResponse2 = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 100 }
+      checksummed_data { content: "offset-data" }
+    }
+  )pb";
+  VerifyInitialRangeResumesWithLimit(100, 0, 0, kResponse2, "offset-data");
+}
+
+/// @test Verify that `Read({0, 10})` preserves its bounded limit on pre-chunk
+/// resume.
+TEST(ObjectDescriptorImpl, ReadBoundedAtZeroResumesBeforeFirstChunk) {
+  VerifyReadResumesWithLimit(0, 10, 10);
+}
+
+/// @test Verify that `Read({-10, 0})` normalizes its tail limit on pre-chunk
+/// resume.
+TEST(ObjectDescriptorImpl, ReadTailResumesBeforeFirstChunk) {
+  VerifyReadResumesWithLimit(-10, 0, 10);
+}
+
+/// @test Verify that `Read({-10, 4})` preserves its explicit positive length
+/// on pre-chunk resume.
+TEST(ObjectDescriptorImpl, ReadTailWithBoundedLengthResumesBeforeFirstChunk) {
+  VerifyReadResumesWithLimit(-10, 4, 4);
+}
+
+/// @test Verify that `Read({-10, 20})` caps its normalized limit at `|offset|`
+/// on pre-chunk resume.
+TEST(ObjectDescriptorImpl, ReadTailWithExcessLengthClampsToTailOnResume) {
+  VerifyReadResumesWithLimit(-10, 20, 10);
+}
+
+/// @test Verify that `Read({INT64_MIN, 0})` clamps its normalized limit to
+/// `INT64_MAX` on pre-chunk resume without signed overflow.
+TEST(ObjectDescriptorImpl, ReadMinOffsetClampsLimitOnResume) {
+  static constexpr std::int64_t kMinOffset =
+      (std::numeric_limits<std::int64_t>::min)();
+  static constexpr std::int64_t kMaxLimit =
+      (std::numeric_limits<std::int64_t>::max)();
+  VerifyReadResumesWithLimit(kMinOffset, 0, kMaxLimit);
+}
+
+/// @test Verify that `Read({0, -5})` keeps its negative length on pre-chunk
+/// resume, so the service rejects the resumed range like the first request.
+TEST(ObjectDescriptorImpl, ReadNegativeLengthResumesWithSameLength) {
+  VerifyReadResumesWithLimit(0, -5, -5);
+}
+
+/// @test Verify that `Read({-10, -5})` keeps its negative length on pre-chunk
+/// resume instead of turning it into a tail read.
+TEST(ObjectDescriptorImpl, ReadTailWithNegativeLengthResumesWithSameLength) {
+  VerifyReadResumesWithLimit(-10, -5, -5);
+}
+
+TEST(ObjectDescriptorImpl, CancelledRangeDropsLateDataAndIsOmittedFromResume) {
+  auto stream1 = std::make_unique<MockStream>();
+  promise<std::optional<Response>> read1_p;
+  promise<std::optional<Response>> read2_p;
+  promise<Status> finish1_p;
+  EXPECT_CALL(*stream1, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Read)
+      .WillOnce([&read1_p] { return read1_p.get_future(); })
+      .WillOnce([&read2_p] { return read2_p.get_future(); });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&finish1_p] {
+    return finish1_p.get_future();
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  promise<std::optional<Response>> stream2_read_p;
+  EXPECT_CALL(*stream2, Read).WillOnce([&stream2_read_p] {
+    return stream2_read_p.get_future();
+  });
+  EXPECT_CALL(*stream2, Finish).WillOnce([] {
+    return make_ready_future(Status{});
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  Request resume_request;
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&resume_request, &stream2](Request const& request) {
+        resume_request = request;
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 20});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({20, 20});
+  std::unique_ptr<storage::AsyncReaderConnection> reader3 =
+      tested->Read({40, 20});
+
+  // Cancel reader1 before a late chunk arrives for it.
+  reader1->Cancel();
+
+  constexpr char const* kResponse = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 read_length: 10 }
+      checksummed_data { content: "0123456789" }
+    }
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 2 read_offset: 20 read_length: 10 }
+      checksummed_data { content: "abcdefghij" }
+    }
+  )pb";
+  Response response;
+  ASSERT_TRUE(TextFormat::ParseFromString(kResponse, &response));
+  read1_p.set_value(std::move(response));
+
+  // Late chunk for cancelled reader1 must be dropped; reader2 gets its chunk.
+  EXPECT_THAT(reader1->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_THAT(reader2->Read().get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("abcdefghij"))));
+
+  // Cancel reader3 *after* the OnRead() sweep above so it remains in
+  // active_ranges when Resume() runs and exercises RangeForResume() -> nullopt.
+  reader3->Cancel();
+
+  // Fail stream1 transiently to trigger Resume().
+  read2_p.set_value(std::nullopt);
+  finish1_p.set_value(TransientError());
+
+  // Resume must include only the still-active reader2 (with remaining offset
+  // and length), omitting both cancelled reader1 and reader3.
+  ASSERT_EQ(resume_request.read_ranges_size(), 1);
+  EXPECT_EQ(resume_request.read_ranges(0).read_id(), 2);
+  EXPECT_EQ(resume_request.read_ranges(0).read_offset(), 30);
+  EXPECT_EQ(resume_request.read_ranges(0).read_length(), 10);
+
+  EXPECT_THAT(reader3->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+
+  tested->Cancel();
+  stream2_read_p.set_value(std::nullopt);
+}
+
+TEST(ObjectDescriptorImpl,
+     BidiReadObjectErrorForSweptCancelledRangeResumesHealthySiblings) {
+  auto stream1 = std::make_unique<MockStream>();
+  promise<std::optional<Response>> read1_p;
+  promise<std::optional<Response>> read2_p;
+  promise<Status> finish1_p;
+  EXPECT_CALL(*stream1, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Read)
+      .WillOnce([&read1_p] { return read1_p.get_future(); })
+      .WillOnce([&read2_p] { return read2_p.get_future(); });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&finish1_p] {
+    return finish1_p.get_future();
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  promise<std::optional<Response>> stream2_read_p;
+  promise<Status> stream2_finish_p;
+  EXPECT_CALL(*stream2, Read).WillOnce([&stream2_read_p] {
+    return stream2_read_p.get_future();
+  });
+  EXPECT_CALL(*stream2, Finish).WillOnce([&stream2_finish_p] {
+    return stream2_finish_p.get_future();
+  });
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  Request resume_request;
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&resume_request, &stream2](Request const& request) {
+        resume_request = request;
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+      });
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  // `NoResume()` stops on any stream-level failure, so only `kRangeError`
+  // classification can resume healthy sibling reader2.
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 20});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({20, 20});
+
+  // Cancel reader1, then deliver a chunk for reader2 so OnRead() sweeps
+  // reader1 out of active_ranges into cancelled_read_ids.
+  reader1->Cancel();
+  constexpr char const* kResponse = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 2 read_offset: 20 read_length: 10 }
+      checksummed_data { content: "abcdefghij" }
+    }
+  )pb";
+  Response response;
+  ASSERT_TRUE(TextFormat::ParseFromString(kResponse, &response));
+  read1_p.set_value(std::move(response));
+  EXPECT_THAT(reader2->Read().get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("abcdefghij"))));
+
+  // Server ends stream1 with a BidiReadObjectError naming only the swept
+  // cancelled read_id=1. ClassifyFinish() must treat it as kRangeError and
+  // resume reader2 without charging NoResume().
+  read2_p.set_value(std::nullopt);
+  finish1_p.set_value(PartialFailure(1));
+
+  ASSERT_EQ(resume_request.read_ranges_size(), 1);
+  EXPECT_EQ(resume_request.read_ranges(0).read_id(), 2);
+  EXPECT_EQ(resume_request.read_ranges(0).read_offset(), 30);
+  EXPECT_EQ(resume_request.read_ranges(0).read_length(), 10);
+
+  // On the resumed stream2, cancelled_read_ids is empty, so a bogus repeated
+  // BidiReadObjectError for read_id=1 falls through to NoResume() instead of
+  // looping indefinitely.
+  stream2_read_p.set_value(std::nullopt);
+  stream2_finish_p.set_value(PartialFailure(1));
+  EXPECT_THAT(reader2->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_FALSE(tested->IsOpen());
+}
+
+TEST(ObjectDescriptorImpl, RangeEndClearsCancelledReadIdTracking) {
+  auto stream1 = std::make_unique<MockStream>();
+  promise<std::optional<Response>> read1_p;
+  promise<std::optional<Response>> read2_p;
+  promise<Status> finish1_p;
+  EXPECT_CALL(*stream1, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Read)
+      .WillOnce([&read1_p] { return read1_p.get_future(); })
+      .WillOnce([&read2_p] { return read2_p.get_future(); });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&finish1_p] {
+    return finish1_p.get_future();
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 10});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({20, 20});
+
+  // Cancel reader1, then receive range_end=true for reader1 in the same batch.
+  reader1->Cancel();
+  constexpr char const* kResponse = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 read_length: 10 }
+      checksummed_data { content: "0123456789" }
+    }
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 2 read_offset: 20 read_length: 10 }
+      checksummed_data { content: "abcdefghij" }
+    }
+  )pb";
+  Response response;
+  ASSERT_TRUE(TextFormat::ParseFromString(kResponse, &response));
+  read1_p.set_value(std::move(response));
+  EXPECT_THAT(reader2->Read().get(),
+              VariantWith<storage::ReadPayload>(ResultOf(
+                  "contents",
+                  [](storage::ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("abcdefghij"))));
+
+  // Since range_end=true already arrived for read_id=1, it was not kept in
+  // cancelled_read_ids, so a stray BidiReadObjectError(1) hits NoResume().
+  read2_p.set_value(std::nullopt);
+  finish1_p.set_value(PartialFailure(1));
+  EXPECT_THAT(reader2->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_FALSE(tested->IsOpen());
+}
+
+TEST(ObjectDescriptorImpl,
+     FlushFiltersCancelledRangesQueuedBehindPendingWrite) {
+  auto stream1 = std::make_unique<MockStream>();
+  promise<std::optional<Response>> read1_p;
+  promise<bool> write1_p;
+  promise<bool> write2_p;
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*stream1, Write)
+        .WillOnce([&write1_p](Request const& req, grpc::WriteOptions) {
+          EXPECT_EQ(req.read_ranges_size(), 1);
+          EXPECT_EQ(req.read_ranges(0).read_id(), 1);
+          return write1_p.get_future();
+        });
+    EXPECT_CALL(*stream1, Write)
+        .WillOnce([&write2_p](Request const& req, grpc::WriteOptions) {
+          // Only read_id=3 must be flushed; cancelled read_id=2 is filtered.
+          EXPECT_EQ(req.read_ranges_size(), 1);
+          EXPECT_EQ(req.read_ranges(0).read_id(), 3);
+          return write2_p.get_future();
+        });
+    EXPECT_CALL(*stream1, Write)
+        .WillOnce([](Request const& req, grpc::WriteOptions) {
+          // Cancelled read_id=4 produced no empty Write; read_id=5 flushes.
+          EXPECT_EQ(req.read_ranges_size(), 1);
+          EXPECT_EQ(req.read_ranges(0).read_id(), 5);
+          return make_ready_future(true);
+        });
+  }
+  EXPECT_CALL(*stream1, Read).WillOnce([&read1_p] {
+    return read1_p.get_future();
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([] {
+    return make_ready_future(Status{});
+  });
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(0);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options);
+  tested->Start(Response{});
+
+  // read_id=1 starts Write[1] and holds write_pending=true.
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 20});
+  // read_id=2 and read_id=3 queue in next_request behind Write[1].
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({20, 20});
+  std::unique_ptr<storage::AsyncReaderConnection> reader3 =
+      tested->Read({40, 20});
+  reader2->Cancel();
+
+  // Completing Write[1] flushes only read_id=3 (Write[2]).
+  write1_p.set_value(true);
+
+  // Queue read_id=4 behind Write[2] and cancel it; completing Write[2] must
+  // skip issuing an empty Write and leave write_pending=false so read_id=5
+  // flushes immediately.
+  std::unique_ptr<storage::AsyncReaderConnection> reader4 =
+      tested->Read({60, 20});
+  reader4->Cancel();
+  write2_p.set_value(true);
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader5 =
+      tested->Read({80, 20});
+
+  tested->Cancel();
+  read1_p.set_value(std::nullopt);
 }
 
 }  // namespace

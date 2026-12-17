@@ -103,12 +103,16 @@ add_library(
     internal/async/connection_fwd.h
     internal/async/connection_impl.cc
     internal/async/connection_impl.h
+    internal/async/connection_metrics.cc
+    internal/async/connection_metrics.h
     internal/async/connection_tracing.cc
     internal/async/connection_tracing.h
     internal/async/default_options.cc
     internal/async/default_options.h
     internal/async/handle_redirect_error.cc
     internal/async/handle_redirect_error.h
+    internal/async/hedged_open_stream.cc
+    internal/async/hedged_open_stream.h
     internal/async/insert_object.cc
     internal/async/insert_object.h
     internal/async/multi_stream_manager.cc
@@ -125,6 +129,7 @@ add_library(
     internal/async/open_object.h
     internal/async/open_stream.cc
     internal/async/open_stream.h
+    internal/async/operation_metrics_state.h
     internal/async/options.h
     internal/async/partial_upload.cc
     internal/async/partial_upload.h
@@ -193,6 +198,8 @@ add_library(
     internal/grpc/metrics_histograms.h
     internal/grpc/metrics_meter_provider.cc
     internal/grpc/metrics_meter_provider.h
+    internal/grpc/metrics_stub.cc
+    internal/grpc/metrics_stub.h
     internal/grpc/monitoring_project.cc
     internal/grpc/monitoring_project.h
     internal/grpc/object_access_control_parser.cc
@@ -423,9 +430,11 @@ set(storage_client_grpc_unit_tests
     internal/async/connection_impl_test.cc
     internal/async/connection_impl_upload_hash_test.cc
     internal/async/connection_impl_upload_test.cc
+    internal/async/connection_metrics_test.cc
     internal/async/connection_tracing_test.cc
     internal/async/default_options_test.cc
     internal/async/handle_redirect_error_test.cc
+    internal/async/hedged_open_stream_test.cc
     internal/async/insert_object_test.cc
     internal/async/multi_stream_manager_test.cc
     internal/async/object_descriptor_connection_tracing_test.cc
@@ -434,6 +443,7 @@ set(storage_client_grpc_unit_tests
     internal/async/object_descriptor_reader_tracing_test.cc
     internal/async/open_object_test.cc
     internal/async/open_stream_test.cc
+    internal/async/operation_metrics_state_test.cc
     internal/async/partial_upload_test.cc
     internal/async/read_payload_impl_test.cc
     internal/async/read_range_test.cc
@@ -464,6 +474,7 @@ set(storage_client_grpc_unit_tests
     internal/grpc/metrics_exporter_options_test.cc
     internal/grpc/metrics_histograms_test.cc
     internal/grpc/metrics_meter_provider_test.cc
+    internal/grpc/metrics_stub_test.cc
     internal/grpc/monitoring_project_test.cc
     internal/grpc/object_access_control_parser_test.cc
     internal/grpc/object_metadata_parser_test.cc

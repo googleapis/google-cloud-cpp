@@ -290,6 +290,312 @@ AgentRegistryMetadata::FetchAvailableBindings(
   return child_->FetchAvailableBindings(context, options, request);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryMetadata::AsyncCreateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->AsyncCreateSkill(cq, std::move(context), std::move(options),
+                                  request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryMetadata::CreateSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->CreateSkill(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill>
+AgentRegistryMetadata::GetSkill(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetSkill(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryMetadata::AsyncUpdateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  SetMetadata(
+      *context, *options,
+      absl::StrCat("skill.name=", internal::UrlEncode(request.skill().name())));
+  return child_->AsyncUpdateSkill(cq, std::move(context), std::move(options),
+                                  request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryMetadata::UpdateSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  SetMetadata(
+      context, options,
+      absl::StrCat("skill.name=", internal::UrlEncode(request.skill().name())));
+  return child_->UpdateSkill(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryMetadata::AsyncDeleteSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDeleteSkill(cq, std::move(context), std::move(options),
+                                  request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryMetadata::DeleteSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DeleteSkill(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillsResponse>
+AgentRegistryMetadata::ListSkills(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListSkillsRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListSkills(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SearchSkillsResponse>
+AgentRegistryMetadata::SearchSkills(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::SearchSkillsRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->SearchSkills(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryMetadata::AsyncCreateSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->AsyncCreateSkillRevision(cq, std::move(context),
+                                          std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryMetadata::CreateSkillRevision(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->CreateSkillRevision(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryMetadata::GetSkillRevision(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetSkillRevision(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryMetadata::AsyncDeleteSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->AsyncDeleteSkillRevision(cq, std::move(context),
+                                          std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryMetadata::DeleteSkillRevision(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->DeleteSkillRevision(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillRevisionsResponse>
+AgentRegistryMetadata::ListSkillRevisions(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListSkillRevisions(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryMetadata::GetPublisher(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetPublisherRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetPublisher(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListPublishersResponse>
+AgentRegistryMetadata::ListPublishers(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListPublishersRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListPublishers(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryMetadata::GetAiApplication(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetAiApplication(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationsResponse>
+AgentRegistryMetadata::ListAiApplications(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListAiApplications(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryMetadata::GetAiApplicationAgent(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetAiApplicationAgent(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationAgentsResponse>
+AgentRegistryMetadata::ListAiApplicationAgents(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListAiApplicationAgents(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryMetadata::GetAiApplicationMcpServer(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetAiApplicationMcpServer(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationMcpServersResponse>
+AgentRegistryMetadata::ListAiApplicationMcpServers(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListAiApplicationMcpServers(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryMetadata::GetFinding(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetFinding(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListFindingsResponse>
+AgentRegistryMetadata::ListFindings(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListFindingsRequest const& request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListFindings(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryMetadata::GetAiApplicationEndpoint(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetAiApplicationEndpoint(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationEndpointsResponse>
+AgentRegistryMetadata::ListAiApplicationEndpoints(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("parent=", internal::UrlEncode(request.parent())));
+  return child_->ListAiApplicationEndpoints(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryMetadata::GetSkillEncryptionSpec(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat("name=", internal::UrlEncode(request.name())));
+  return child_->GetSkillEncryptionSpec(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryMetadata::AsyncUpdateSkillEncryptionSpec(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  SetMetadata(*context, *options,
+              absl::StrCat(
+                  "skill_encryption_spec.name=",
+                  internal::UrlEncode(request.skill_encryption_spec().name())));
+  return child_->AsyncUpdateSkillEncryptionSpec(cq, std::move(context),
+                                                std::move(options), request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryMetadata::UpdateSkillEncryptionSpec(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  SetMetadata(context, options,
+              absl::StrCat(
+                  "skill_encryption_spec.name=",
+                  internal::UrlEncode(request.skill_encryption_spec().name())));
+  return child_->UpdateSkillEncryptionSpec(context, options, request);
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 AgentRegistryMetadata::ListLocations(
     grpc::ClientContext& context, Options const& options,

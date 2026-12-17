@@ -585,6 +585,56 @@ DataformClient::CreateWorkspace(
   return connection_->CreateWorkspace(request);
 }
 
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformClient::CreateWorkspaceLongRunning(
+    std::string const& parent,
+    google::cloud::dataform::v1::Workspace const& workspace,
+    std::string const& workspace_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::dataform::v1::CreateWorkspaceRequest request;
+  request.set_parent(parent);
+  *request.mutable_workspace() = workspace;
+  request.set_workspace_id(workspace_id);
+  return connection_->CreateWorkspaceLongRunning(request);
+}
+
+StatusOr<google::longrunning::Operation>
+DataformClient::CreateWorkspaceLongRunning(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::dataform::v1::Workspace const& workspace,
+    std::string const& workspace_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::dataform::v1::CreateWorkspaceRequest request;
+  request.set_parent(parent);
+  *request.mutable_workspace() = workspace;
+  request.set_workspace_id(workspace_id);
+  return connection_->CreateWorkspaceLongRunning(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformClient::CreateWorkspaceLongRunning(
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateWorkspaceLongRunning(request);
+}
+
+StatusOr<google::longrunning::Operation>
+DataformClient::CreateWorkspaceLongRunning(
+    NoAwaitTag,
+    google::cloud::dataform::v1::CreateWorkspaceRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateWorkspaceLongRunning(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformClient::CreateWorkspaceLongRunning(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateWorkspaceLongRunning(operation);
+}
+
 Status DataformClient::DeleteWorkspace(std::string const& name, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   google::cloud::dataform::v1::DeleteWorkspaceRequest request;

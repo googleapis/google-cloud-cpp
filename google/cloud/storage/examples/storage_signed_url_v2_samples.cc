@@ -30,6 +30,11 @@ void CreateGetSignedUrlV2(google::cloud::storage::Client client,
   using ::google::cloud::StatusOr;
   [](gcs::Client client, std::string const& bucket_name,
      std::string const& object_name, std::string const& signing_account) {
+    // Warning: The legacy V2 signing process isn't considered secure and lacks
+    // the security protections of V4 signing. For stronger security, use the V4
+    // signing process
+    // (https://cloud.google.com/storage/docs/access-control/signed-urls)
+    // instead and migrate any existing V2 signed URL workflows to V4.
     StatusOr<std::string> signed_url = client.CreateV2SignedUrl(
         "GET", bucket_name, object_name,
         gcs::ExpirationTime(std::chrono::system_clock::now() +
@@ -52,6 +57,11 @@ void CreatePutSignedUrlV2(google::cloud::storage::Client client,
   using ::google::cloud::StatusOr;
   [](gcs::Client client, std::string const& bucket_name,
      std::string const& object_name, std::string const& signing_account) {
+    // Warning: The legacy V2 signing process isn't considered secure and lacks
+    // the security protections of V4 signing. For stronger security, use the V4
+    // signing process
+    // (https://cloud.google.com/storage/docs/access-control/signed-urls)
+    // instead and migrate any existing V2 signed URL workflows to V4.
     StatusOr<std::string> signed_url = client.CreateV2SignedUrl(
         "PUT", bucket_name, object_name,
         gcs::ExpirationTime(std::chrono::system_clock::now() +

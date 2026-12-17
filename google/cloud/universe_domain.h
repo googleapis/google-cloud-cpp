@@ -44,7 +44,9 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * If everything succeeds, the `Options` returned contain both the
  * `UnifiedCredentialsOption` and the `UniverseDomainOption`.
  * If the `RetryPolicy` becomes exhausted or other errors are encountered, that
- * `Status` is returned.
+ * `Status` is returned. Credential types that do not support universe domains
+ * (such as API key or GDCH service account credentials) return a non-OK
+ * `Status` (`StatusCode::kUnimplemented`).
  */
 StatusOr<Options> AddUniverseDomainOption(Options options = {});
 
@@ -57,7 +59,9 @@ StatusOr<Options> AddUniverseDomainOption(Options options = {});
  * default policy is used for the corresponding policy option.
  *
  * If successful the universe_domain value is returned, otherwise a `Status`
- * indicating the error encountered is returned.
+ * indicating the error encountered is returned. Credential types that do not
+ * support universe domains (such as API key or GDCH service account
+ * credentials) return `StatusCode::kUnimplemented`.
  */
 StatusOr<std::string> GetUniverseDomain(Credentials const& credentials,
                                         Options const& options);

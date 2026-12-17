@@ -28,8 +28,9 @@ TableRestStub::~TableRestStub() = default;
 StatusOr<GetTableResponse> DefaultTableRestStub::GetTable(
     rest_internal::RestContext& rest_context, GetTableRequest const& request) {
   // Prepare the RestRequest from GetTableRequest.
-  auto rest_request =
+  StatusOr<rest_internal::RestRequest> rest_request =
       PrepareRestRequest<GetTableRequest>(rest_context, request);
+  if (!rest_request) return std::move(rest_request).status();
 
   // Call the rest stub and parse the RestResponse.
   return ParseFromRestResponse<GetTableResponse>(
@@ -40,8 +41,9 @@ StatusOr<ListTablesResponse> DefaultTableRestStub::ListTables(
     rest_internal::RestContext& rest_context,
     ListTablesRequest const& request) {
   // Prepare the RestRequest from ListTablesRequest.
-  auto rest_request =
+  StatusOr<rest_internal::RestRequest> rest_request =
       PrepareRestRequest<ListTablesRequest>(rest_context, request);
+  if (!rest_request) return std::move(rest_request).status();
 
   // Call the rest stub and parse the RestResponse.
   return ParseFromRestResponse<ListTablesResponse>(

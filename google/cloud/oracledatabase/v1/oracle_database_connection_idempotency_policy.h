@@ -51,6 +51,10 @@ class OracleDatabaseConnectionIdempotencyPolicy {
       google::cloud::oracledatabase::v1::
           CreateCloudExadataInfrastructureRequest const& request);
 
+  virtual google::cloud::Idempotency UpdateCloudExadataInfrastructure(
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request);
+
   virtual google::cloud::Idempotency DeleteCloudExadataInfrastructure(
       google::cloud::oracledatabase::v1::
           DeleteCloudExadataInfrastructureRequest const& request);
@@ -71,12 +75,35 @@ class OracleDatabaseConnectionIdempotencyPolicy {
       google::cloud::oracledatabase::v1::CreateCloudVmClusterRequest const&
           request);
 
+  virtual google::cloud::Idempotency UpdateCloudVmCluster(
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request);
+
   virtual google::cloud::Idempotency DeleteCloudVmCluster(
       google::cloud::oracledatabase::v1::DeleteCloudVmClusterRequest const&
           request);
 
+  virtual google::cloud::Idempotency EnableCloudVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request);
+
+  virtual google::cloud::Idempotency DisableCloudVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request);
+
+  virtual google::cloud::Idempotency EnableExadbVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request);
+
+  virtual google::cloud::Idempotency DisableExadbVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request);
+
   virtual google::cloud::Idempotency ListEntitlements(
       google::cloud::oracledatabase::v1::ListEntitlementsRequest request);
+
+  virtual google::cloud::Idempotency ListFlexComponents(
+      google::cloud::oracledatabase::v1::ListFlexComponentsRequest request);
 
   virtual google::cloud::Idempotency ListDbServers(
       google::cloud::oracledatabase::v1::ListDbServersRequest request);
@@ -171,6 +198,10 @@ class OracleDatabaseConnectionIdempotencyPolicy {
       google::cloud::oracledatabase::v1::CreateOdbNetworkRequest const&
           request);
 
+  virtual google::cloud::Idempotency UpdateOdbNetwork(
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&
+          request);
+
   virtual google::cloud::Idempotency DeleteOdbNetwork(
       google::cloud::oracledatabase::v1::DeleteOdbNetworkRequest const&
           request);
@@ -184,6 +215,9 @@ class OracleDatabaseConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency CreateOdbSubnet(
       google::cloud::oracledatabase::v1::CreateOdbSubnetRequest const& request);
 
+  virtual google::cloud::Idempotency UpdateOdbSubnet(
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request);
+
   virtual google::cloud::Idempotency DeleteOdbSubnet(
       google::cloud::oracledatabase::v1::DeleteOdbSubnetRequest const& request);
 
@@ -195,6 +229,10 @@ class OracleDatabaseConnectionIdempotencyPolicy {
 
   virtual google::cloud::Idempotency CreateOdbDnsZone(
       google::cloud::oracledatabase::v1::CreateOdbDnsZoneRequest const&
+          request);
+
+  virtual google::cloud::Idempotency UpdateOdbDnsZone(
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&
           request);
 
   virtual google::cloud::Idempotency DeleteOdbDnsZone(
@@ -236,12 +274,20 @@ class OracleDatabaseConnectionIdempotencyPolicy {
       google::cloud::oracledatabase::v1::
           CreateExascaleDbStorageVaultRequest const& request);
 
+  virtual google::cloud::Idempotency UpdateExascaleDbStorageVault(
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request);
+
   virtual google::cloud::Idempotency DeleteExascaleDbStorageVault(
       google::cloud::oracledatabase::v1::
           DeleteExascaleDbStorageVaultRequest const& request);
 
   virtual google::cloud::Idempotency ListDbSystemInitialStorageSizes(
       google::cloud::oracledatabase::v1::ListDbSystemInitialStorageSizesRequest
+          request);
+
+  virtual google::cloud::Idempotency ListDbSystemComputePerformances(
+      google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesRequest
           request);
 
   virtual google::cloud::Idempotency ListDatabases(
@@ -266,6 +312,9 @@ class OracleDatabaseConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency CreateDbSystem(
       google::cloud::oracledatabase::v1::CreateDbSystemRequest const& request);
 
+  virtual google::cloud::Idempotency UpdateDbSystem(
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request);
+
   virtual google::cloud::Idempotency DeleteDbSystem(
       google::cloud::oracledatabase::v1::DeleteDbSystemRequest const& request);
 
@@ -280,6 +329,10 @@ class OracleDatabaseConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency CreateGoldengateDeployment(
       google::cloud::oracledatabase::v1::
           CreateGoldengateDeploymentRequest const& request);
+
+  virtual google::cloud::Idempotency UpdateGoldengateDeployment(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request);
 
   virtual google::cloud::Idempotency DeleteGoldengateDeployment(
       google::cloud::oracledatabase::v1::
@@ -304,6 +357,10 @@ class OracleDatabaseConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency CreateGoldengateConnection(
       google::cloud::oracledatabase::v1::
           CreateGoldengateConnectionRequest const& request);
+
+  virtual google::cloud::Idempotency UpdateGoldengateConnection(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request);
 
   virtual google::cloud::Idempotency DeleteGoldengateConnection(
       google::cloud::oracledatabase::v1::
@@ -344,6 +401,10 @@ class OracleDatabaseConnectionIdempotencyPolicy {
       google::cloud::oracledatabase::v1::
           CreateGoldengateConnectionAssignmentRequest const& request);
 
+  virtual google::cloud::Idempotency UpdateGoldengateConnectionAssignment(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request);
+
   virtual google::cloud::Idempotency DeleteGoldengateConnectionAssignment(
       google::cloud::oracledatabase::v1::
           DeleteGoldengateConnectionAssignmentRequest const& request);
@@ -351,6 +412,33 @@ class OracleDatabaseConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency TestGoldengateConnectionAssignment(
       google::cloud::oracledatabase::v1::
           TestGoldengateConnectionAssignmentRequest const& request);
+
+  virtual google::cloud::Idempotency ListDatabaseConnections(
+      google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest
+          request);
+
+  virtual google::cloud::Idempotency GetDatabaseConnection(
+      google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+          request);
+
+  virtual google::cloud::Idempotency CreateDatabaseConnection(
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request);
+
+  virtual google::cloud::Idempotency UpdateDatabaseConnection(
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request);
+
+  virtual google::cloud::Idempotency DeleteDatabaseConnection(
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request);
+
+  virtual google::cloud::Idempotency TestDatabaseConnection(
+      google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ExecuteSql(
+      google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request);
 
   virtual google::cloud::Idempotency ListLocations(
       google::cloud::location::ListLocationsRequest request);

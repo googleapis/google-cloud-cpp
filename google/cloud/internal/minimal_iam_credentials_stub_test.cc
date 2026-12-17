@@ -18,8 +18,10 @@
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/testing_util/mock_minimal_iam_credentials_stub.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
@@ -27,6 +29,7 @@
 #include "google/cloud/universe_domain_options.h"
 #include "google/iam/credentials/v1/iamcredentials.grpc.pb.h"
 #include <gmock/gmock.h>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -43,6 +46,7 @@ using ::google::iam::credentials::v1::GenerateAccessTokenResponse;
 using ::google::iam::credentials::v1::SignBlobRequest;
 using ::google::iam::credentials::v1::SignBlobResponse;
 using ::testing::Contains;
+using ::testing::Eq;
 using ::testing::HasSubstr;
 using ::testing::Not;
 using ::testing::Return;
@@ -343,23 +347,53 @@ TEST_F(MinimalIamCredentialsStubTest, SignBlobTracing) {
 }
 
 TEST(MakeMinimalIamCredentialsOptions, Default) {
-  auto o = MakeMinimalIamCredentialsOptions(
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  Options const o = MakeMinimalIamCredentialsOptions(
       Options{}.set<EndpointOption>("storage.googleapis.com."));
-  EXPECT_EQ(o.get<EndpointOption>(), "iamcredentials.googleapis.com");
+  EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.googleapis.com"));
 }
 
 TEST(MakeMinimalIamCredentialsOptions, WithoutUniverseDomain) {
-  auto o = MakeMinimalIamCredentialsOptions(
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  Options const o = MakeMinimalIamCredentialsOptions(
       Options{}.set<EndpointOption>("storage.googleapis.com."));
-  EXPECT_EQ(o.get<EndpointOption>(), "iamcredentials.googleapis.com");
+  EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.googleapis.com"));
 }
 
 TEST(MakeMinimalIamCredentialsOptions, WithUniverseDomain) {
-  auto o = MakeMinimalIamCredentialsOptions(
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  Options const o = MakeMinimalIamCredentialsOptions(
       Options{}
           .set<EndpointOption>("storage.googleapis.com.")
           .set<internal::UniverseDomainOption>("my-ud.net"));
-  EXPECT_EQ(o.get<EndpointOption>(), "iamcredentials.my-ud.net");
+  EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.my-ud.net"));
+}
+
+TEST(MakeMinimalIamCredentialsOptions, WithUniverseDomainEnvVar) {
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     "env-ud.net");
+  Options const o = MakeMinimalIamCredentialsOptions(
+      Options{}.set<EndpointOption>("storage.googleapis.com."));
+  EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.env-ud.net"));
+}
+
+/// @test Verify the options for the IAM Credentials channel drop
+/// `GrpcComputeEngineUseGoogleDefaultOption`, which a service sets for its own
+/// endpoint, and keep the other credential settings of the service.
+TEST(MakeMinimalIamCredentialsOptions, UnsetsComputeEngineUseGoogleDefault) {
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  Options const o = MakeMinimalIamCredentialsOptions(
+      Options{}
+          .set<EndpointOption>("google-c2p:///storage.googleapis.com")
+          .set<GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<GrpcGoogleDefaultTlsOnlyOption>(true));
+  EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.googleapis.com"));
+  EXPECT_FALSE(o.has<GrpcComputeEngineUseGoogleDefaultOption>());
+  EXPECT_TRUE(o.get<GrpcGoogleDefaultTlsOnlyOption>());
 }
 
 }  // namespace

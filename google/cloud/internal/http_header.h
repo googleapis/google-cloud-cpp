@@ -15,6 +15,7 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_HTTP_HEADER_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_HTTP_HEADER_H
 
+#include "google/cloud/status.h"
 #include "google/cloud/version.h"
 #include "absl/strings/ascii.h"
 #include <cstdint>
@@ -24,6 +25,7 @@
 #include <unordered_map>
 #endif  // UINTPTR_MAX == UINT64_MAX
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace google {
@@ -113,6 +115,8 @@ class HttpHeader {
   // This class provides operator< only for sorting purposes.
   friend bool operator<(HttpHeader const& lhs, HttpHeader const& rhs);
 
+  friend Status ValidateHttpHeader(HttpHeader const& header);
+
   // If the key is empty, the entire HttpHeader is considered empty.
   bool empty() const { return name_.empty(); }
 
@@ -169,6 +173,20 @@ using HttpHeaders = absl::flat_hash_map<HttpHeaderName, HttpHeader>;
 // 32-bit architecture
 using HttpHeaders = std::unordered_map<HttpHeaderName, HttpHeader>;
 #endif  // UINTPTR_MAX == UINT64_MAX
+
+/// Returns true for header names whose values are formatted as `[censored]`.
+bool IsCensoredHeader(std::string_view name);
+
+/// Returns true if @p name is a valid HTTP header field name per RFC 9110
+/// section 5.6.2 (`1*tchar`).
+bool IsValidHttpHeaderName(std::string_view name);
+
+/// Returns true if @p value is a valid HTTP header field value per RFC 9110
+/// section 5.5 (rejecting ASCII control characters other than HTAB).
+bool IsValidHttpHeaderValue(std::string_view value);
+
+/// Validates the header name and all values per RFC 9110.
+Status ValidateHttpHeader(HttpHeader const& header);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal

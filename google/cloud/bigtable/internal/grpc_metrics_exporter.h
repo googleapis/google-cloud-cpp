@@ -117,12 +117,9 @@ GrpcMetricsPluginConfig MakeGrpcMetricsPluginConfig(
     Options const& options, std::string const& client_uid);
 
 void EnableGrpcMetrics(
+    opentelemetry::sdk::resource::Resource const& detected_resource,
     std::shared_ptr<monitoring_v3::MetricServiceConnection> const& conn,
     Options const& options, std::string const& client_uid);
-#else
-inline void EnableGrpcMetrics(
-    std::shared_ptr<monitoring_v3::MetricServiceConnection> const&,
-    Options const&, std::string const&) {}
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_GRPC_OTEL_METRICS
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

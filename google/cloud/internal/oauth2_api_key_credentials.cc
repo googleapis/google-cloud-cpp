@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_api_key_credentials.h"
+#include "google/cloud/internal/make_status.h"
 
 namespace google {
 namespace cloud {
@@ -30,6 +31,15 @@ StatusOr<AccessToken> ApiKeyCredentials::GetToken(
 StatusOr<rest_internal::HttpHeader> ApiKeyCredentials::Authorization(
     std::chrono::system_clock::time_point) {
   return rest_internal::HttpHeader{"x-goog-api-key", api_key_};
+}
+
+StatusOr<std::string> ApiKeyCredentials::universe_domain() const {
+  return internal::UnimplementedError(
+      "ApiKeyCredentials do not support universe_domain", GCP_ERROR_INFO());
+}
+
+StatusOr<std::string> ApiKeyCredentials::universe_domain(Options const&) const {
+  return universe_domain();
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

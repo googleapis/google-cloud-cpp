@@ -23,63 +23,174 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc)
     : rpc_(std::move(rpc)) {}
 
-void OpenStream::Cancel() {
-  cancel_.store(true);
+OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
+                       std::chrono::milliseconds read_timeout)
+    : cq_(std::move(cq)), read_timeout_(read_timeout), rpc_(std::move(rpc)) {}
+
+void OpenStream::Cancel() { Cancel(std::unique_lock<std::mutex>(mu_)); }
+
+void OpenStream::Cancel(std::unique_lock<std::mutex> lk) {
+  std::shared_ptr<OpenStream> self = shared_from_this();
+  if (cancel_) return;
+  cancel_ = true;
+  ++pending_ops_;
+  if (!finish_issued_) {
+    finish_issued_ = true;
+    finish_deferred_ = true;
+    finish_promise_ = promise<Status>{};
+    finish_ = finish_promise_.get_future();
+  }
+  // The pending `Read()`, if any, completes once the RPC is cancelled.
+  DisarmReadTimer(std::move(lk));
   rpc_->Cancel();
-  MaybeFinish();
+  EndOp();
 }
 
 future<bool> OpenStream::Start() {
-  if (cancel_) return make_ready_future(false);
-  return rpc_->Start();
+  if (!BeginOp()) return make_ready_future(false);
+  return rpc_->Start().then([s = shared_from_this()](future<bool> f) mutable {
+    std::shared_ptr<OpenStream> self = std::move(s);
+    bool const cancelled = self->EndOp();
+    bool const ok = f.get();
+    return !cancelled && ok;
+  });
 }
 
 future<bool> OpenStream::Write(
     google::storage::v2::BidiReadObjectRequest const& request) {
-  if (cancel_) return make_ready_future(false);
-  pending_write_.store(true);
+  if (!BeginOp()) return make_ready_future(false);
   return rpc_->Write(request, grpc::WriteOptions{})
-      .then([s = shared_from_this()](auto f) mutable {
-        auto self = std::move(s);
-        self->OnWrite();
-        return f.get();
+      .then([s = shared_from_this()](future<bool> f) mutable {
+        std::shared_ptr<OpenStream> self = std::move(s);
+        bool const cancelled = self->EndOp();
+        bool const ok = f.get();
+        return !cancelled && ok;
       });
 }
 
 future<OpenStream::ReadType> OpenStream::Read() {
-  if (cancel_) return make_ready_future(ReadType(std::nullopt));
-  pending_read_.store(true);
-  return rpc_->Read().then([s = shared_from_this()](auto f) mutable {
-    auto self = std::move(s);
-    self->OnRead();
-    return f.get();
-  });
-}
-
-future<Status> OpenStream::Finish() {
-  if (finish_issued_.exchange(true)) return {};
-  return rpc_->Finish().then([s = shared_from_this()](auto f) mutable {
-    auto result = f.get();
-    s.reset();
+  // A read timer that expires inline cancels the stream, which may release the
+  // caller's last reference before `rpc_->Read()`.
+  std::shared_ptr<OpenStream> self = shared_from_this();
+  std::unique_lock<std::mutex> lk(mu_);
+  if (!BeginOp(lk)) return make_ready_future(ReadType(std::nullopt));
+  read_pending_ = true;
+  ArmReadTimer(std::move(lk));
+  return rpc_->Read().then([s = std::move(self)](future<ReadType> f) mutable {
+    std::shared_ptr<OpenStream> self = std::move(s);
+    std::unique_lock<std::mutex> lk(self->mu_);
+    self->read_pending_ = false;
+    self->DisarmReadTimer(std::move(lk));
+    bool const cancelled = self->EndOp();
+    ReadType result = f.get();
+    if (cancelled) return ReadType(std::nullopt);
     return result;
   });
 }
 
-void OpenStream::OnWrite() {
-  pending_write_.store(false);
-  return MaybeFinish();
+void OpenStream::SetReadActive(bool active, std::uint64_t sequence) {
+  std::unique_lock<std::mutex> lk(mu_);
+  if (sequence <= read_active_sequence_) return;
+  read_active_sequence_ = sequence;
+  if (read_active_ == active) return;
+  read_active_ = active;
+  if (active) return ArmReadTimer(std::move(lk));
+  DisarmReadTimer(std::move(lk));
 }
 
-void OpenStream::OnRead() {
-  pending_read_.store(false);
-  return MaybeFinish();
+void OpenStream::ArmReadTimer(std::unique_lock<std::mutex> lk) {
+  if (cancel_ || !read_pending_ || !read_active_ || !cq_ ||
+      read_timeout_ == std::chrono::milliseconds(0)) {
+    return;
+  }
+  std::uint64_t const timer_id = ++read_timer_id_;
+  // The timer callback acquires `mu_`, and it may run inline. If it does, it
+  // cancels the stream, which may release the last reference to `*this`.
+  std::shared_ptr<OpenStream> self = shared_from_this();
+  lk.unlock();
+  future<void> timer =
+      cq_->MakeRelativeTimer(read_timeout_)
+          .then([w = weak_from_this(), timer_id](
+                    future<StatusOr<std::chrono::system_clock::time_point>> f) {
+            std::shared_ptr<OpenStream> self = w.lock();
+            if (self && f.get().ok()) self->OnReadTimeout(timer_id);
+          });
+  lk.lock();
+  if (timer_id == read_timer_id_) std::swap(read_timer_, timer);
+  lk.unlock();
+  // Cancel the timer this call replaced, or the new timer if the timer was
+  // disarmed while `mu_` was released.
+  if (timer.valid()) timer.cancel();
 }
 
-void OpenStream::MaybeFinish() {
-  if (!cancel_) return;
-  // Once `cancel_` is true these can only become false.
-  if (pending_read_ || pending_write_) return;
-  Finish();
+void OpenStream::DisarmReadTimer(std::unique_lock<std::mutex> lk) {
+  ++read_timer_id_;
+  future<void> timer = std::move(read_timer_);
+  lk.unlock();
+  if (timer.valid()) timer.cancel();
+}
+
+void OpenStream::OnReadTimeout(std::uint64_t timer_id) {
+  std::unique_lock<std::mutex> lk(mu_);
+  // Check and cancel without releasing `mu_`, so a `Read()` that completes
+  // first is never cancelled.
+  if (timer_id != read_timer_id_) return;
+  Cancel(std::move(lk));
+}
+
+future<Status> OpenStream::Finish() {
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (finish_issued_) return std::move(finish_);
+    finish_issued_ = true;
+    if (pending_ops_ > 0) {
+      finish_deferred_ = true;
+      finish_promise_ = promise<Status>{};
+      return finish_promise_.get_future();
+    }
+  }
+  return rpc_->Finish().then(
+      [s = shared_from_this()](future<Status> f) mutable {
+        s.reset();
+        return f.get();
+      });
+}
+
+bool OpenStream::BeginOp() {
+  std::unique_lock<std::mutex> lk(mu_);
+  return BeginOp(lk);
+}
+
+bool OpenStream::BeginOp(std::unique_lock<std::mutex> const&) {
+  if (cancel_ || finish_issued_) return false;
+  ++pending_ops_;
+  return true;
+}
+
+bool OpenStream::EndOp() {
+  promise<Status> deferred_finish{null_promise_t{}};
+  bool issue_finish = false;
+  bool cancelled = false;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    --pending_ops_;
+    cancelled = cancel_;
+    if (finish_deferred_ && pending_ops_ == 0) {
+      finish_deferred_ = false;
+      deferred_finish = std::move(finish_promise_);
+      issue_finish = true;
+    }
+  }
+  if (issue_finish) {
+    rpc_->Finish().then(
+        [s = shared_from_this(),
+         p = std::move(deferred_finish)](future<Status> f) mutable {
+          promise<Status> out = std::move(p);
+          s.reset();
+          out.set_value(f.get());
+        });
+  }
+  return cancelled;
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

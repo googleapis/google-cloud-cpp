@@ -13,14 +13,40 @@
 // limitations under the License.
 
 #include "google/cloud/internal/http_header.h"
+#include "google/cloud/internal/make_status.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/strip.h"
+#include <algorithm>
+#include <array>
+#include <string_view>
 
 namespace google {
 namespace cloud {
 namespace rest_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace {
+
+// RFC 9110 section 5.6.2:
+//   tchar = "!" / "#" / "$" / "%" / "&" / "'" / "*"
+//         / "+" / "-" / "." / "^" / "_" / "`" / "|" / "~"
+//         / DIGIT / ALPHA
+constexpr std::array<bool, 256> MakeTcharTable() {
+  std::array<bool, 256> table{};
+  for (unsigned char c = '0'; c <= '9'; ++c) table[c] = true;
+  for (unsigned char c = 'A'; c <= 'Z'; ++c) table[c] = true;
+  for (unsigned char c = 'a'; c <= 'z'; ++c) table[c] = true;
+  std::string_view constexpr kPunct = "!#$%&'*+-.^_`|~";
+  for (char const c : kPunct) {
+    table[static_cast<unsigned char>(c)] = true;
+  }
+  return table;
+}
+
+constexpr std::array<bool, 256> kTcharTable = MakeTcharTable();
+
+}  // namespace
 
 HttpHeader::HttpHeader(HttpHeaderName key) : name_(std::move(key)) {}
 
@@ -64,6 +90,9 @@ HttpHeader::operator std::string() const {
 std::string HttpHeader::DebugString() const {
   if (name_.empty()) return {};
   if (values_.empty()) return absl::StrCat(name_.name(), ":");
+  if (IsCensoredHeader(name_.name())) {
+    return absl::StrCat(name_.name(), ": [censored]");
+  }
   return absl::StrCat(
       name_.name(), ": ",
       absl::StrJoin(values_, ",", [](std::string* out, std::string const& v) {
@@ -82,6 +111,44 @@ HttpHeader& HttpHeader::MergeHeader(HttpHeader&& other) {
   values_.insert(values_.end(), std::make_move_iterator(other.values_.begin()),
                  std::make_move_iterator(other.values_.end()));
   return *this;
+}
+
+bool IsCensoredHeader(std::string_view name) {
+  std::string_view constexpr kEncryptionKeyHeader = "x-goog-encryption-key";
+  std::string_view constexpr kCopySourceEncryptionKeyHeader =
+      "x-goog-copy-source-encryption-key";
+  return absl::EqualsIgnoreCase(name, kEncryptionKeyHeader) ||
+         absl::EqualsIgnoreCase(name, kCopySourceEncryptionKeyHeader);
+}
+
+bool IsValidHttpHeaderName(std::string_view name) {
+  if (name.empty()) return false;
+  return std::all_of(name.begin(), name.end(), [](char c) {
+    return kTcharTable[static_cast<unsigned char>(c)];
+  });
+}
+
+bool IsValidHttpHeaderValue(std::string_view value) {
+  return std::all_of(value.begin(), value.end(), [](char c) {
+    auto const b = static_cast<unsigned char>(c);
+    return b == '\t' || (b >= 0x20 && b != 0x7f);
+  });
+}
+
+Status ValidateHttpHeader(HttpHeader const& header) {
+  if (!IsValidHttpHeaderName(header.name_.name())) {
+    return internal::InvalidArgumentError("Invalid HTTP header name",
+                                          GCP_ERROR_INFO());
+  }
+  for (std::string const& value : header.values_) {
+    if (!IsValidHttpHeaderValue(value)) {
+      return internal::InvalidArgumentError(
+          absl::StrCat("Invalid HTTP header value for '", header.name_.name(),
+                       "'"),
+          GCP_ERROR_INFO());
+    }
+  }
+  return {};
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

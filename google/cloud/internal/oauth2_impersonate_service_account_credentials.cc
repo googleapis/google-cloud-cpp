@@ -15,9 +15,15 @@
 #include "google/cloud/internal/oauth2_impersonate_service_account_credentials.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_credential_constants.h"
+#include "google/cloud/internal/oauth2_error_credentials.h"
+#include "google/cloud/internal/oauth2_universe_domain.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/unified_rest_credentials.h"
-#include "absl/strings/strip.h"
+#include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -35,13 +41,38 @@ GenerateAccessTokenRequest MakeRequest(
   };
 }
 
+std::shared_ptr<MinimalIamCredentialsRest> MakeStub(
+    google::cloud::internal::ImpersonateServiceAccountConfig const& config,
+    HttpClientFactory client_factory) {
+  if (!config.base_credentials()) {
+    return MakeMinimalIamCredentialsRestStub(
+        std::make_shared<ErrorCredentials>(internal::InvalidArgumentError(
+            "ImpersonateServiceAccountCredentials base_credentials cannot be "
+            "null",
+            GCP_ERROR_INFO())),
+        config.options(), std::move(client_factory));
+  }
+  std::shared_ptr<Credentials> base = rest_internal::MapCredentials(
+      *config.base_credentials(), client_factory, config.options());
+  return MakeMinimalIamCredentialsRestStub(std::move(base), config.options(),
+                                           std::move(client_factory));
+}
+
+StatusOr<std::optional<std::string>> ParseOptionalUniverseDomain(
+    nlohmann::json const& json) {
+  if (!json.contains("universe_domain")) return std::optional<std::string>{};
+  StatusOr<std::string> ud = GetUniverseDomainFromCredentialsJson(json);
+  if (!ud) return std::move(ud).status();
+  return std::optional<std::string>(*std::move(ud));
+}
+
 }  // namespace
 
 StatusOr<ImpersonatedServiceAccountCredentialsInfo>
 ParseImpersonatedServiceAccountCredentials(std::string const& content,
                                            std::string const& source) {
-  auto credentials = nlohmann::json::parse(content, nullptr, false);
-  if (credentials.is_discarded()) {
+  nlohmann::json credentials = nlohmann::json::parse(content, nullptr, false);
+  if (credentials.is_discarded() || !credentials.is_object()) {
     return internal::InvalidArgumentError(
         "Invalid ImpersonateServiceAccountCredentials, parsing failed on data "
         "from " +
@@ -65,23 +96,25 @@ ParseImpersonatedServiceAccountCredentials(std::string const& content,
             source,
         GCP_ERROR_INFO());
   }
-  // We strip the service account from the path URL.
-  auto url = it->get<std::string>();
-  auto slash = url.rfind('/');
-  if (slash == std::string::npos) {
+  StatusOr<internal::ParsedIamImpersonationUrl> parsed_url =
+      internal::ParseIamImpersonationUrl(it->get<std::string>(), source);
+  if (!parsed_url) return std::move(parsed_url).status();
+  info.service_account = std::move(parsed_url->service_account);
+
+  StatusOr<std::optional<std::string>> top_universe_domain =
+      ParseOptionalUniverseDomain(credentials);
+  if (!top_universe_domain) return std::move(top_universe_domain).status();
+  if (top_universe_domain->has_value() &&
+      !absl::EqualsIgnoreCase(**top_universe_domain,
+                              parsed_url->universe_domain)) {
     return internal::InvalidArgumentError(
-        "Malformed `service_account_impersonation_url` field contents on data "
-        "from " +
-            source,
+        absl::StrCat("Universe domain mismatch between `universe_domain` (",
+                     **top_universe_domain,
+                     ") and `service_account_impersonation_url` host (",
+                     parsed_url->universe_domain, ") on data from ", source),
         GCP_ERROR_INFO());
   }
-
-  // In the url, after the last slash, it is in the format of
-  // `service_account[:action]`
-  auto service_account_action = url.substr(slash + 1);
-  auto colon = service_account_action.rfind(':');
-  auto end = colon == std::string::npos ? service_account_action.size() : colon;
-  info.service_account = service_account_action.substr(0, end);
+  info.universe_domain = std::move(parsed_url->universe_domain);
 
   it = credentials.find("delegates");
   if (it != credentials.end()) {
@@ -130,6 +163,21 @@ ParseImpersonatedServiceAccountCredentials(std::string const& content,
             source,
         GCP_ERROR_INFO());
   }
+  StatusOr<std::optional<std::string>> source_universe_domain =
+      ParseOptionalUniverseDomain(*it);
+  if (!source_universe_domain) {
+    return std::move(source_universe_domain).status();
+  }
+  if (source_universe_domain->has_value() &&
+      !absl::EqualsIgnoreCase(**source_universe_domain, info.universe_domain)) {
+    return internal::InvalidArgumentError(
+        absl::StrCat("Universe domain mismatch between impersonated "
+                     "credentials (",
+                     info.universe_domain, ") and `source_credentials` (",
+                     **source_universe_domain, ") on data from ", source),
+        GCP_ERROR_INFO());
+  }
+  (*it)["universe_domain"] = info.universe_domain;
   info.source_credentials = it->dump();
 
   return info;
@@ -139,9 +187,7 @@ ImpersonateServiceAccountCredentials::ImpersonateServiceAccountCredentials(
     google::cloud::internal::ImpersonateServiceAccountConfig const& config,
     HttpClientFactory client_factory)
     : ImpersonateServiceAccountCredentials(
-          config, MakeMinimalIamCredentialsRestStub(
-                      rest_internal::MapCredentials(*config.base_credentials()),
-                      config.options(), std::move(client_factory))) {}
+          config, MakeStub(config, std::move(client_factory))) {}
 
 ImpersonateServiceAccountCredentials::ImpersonateServiceAccountCredentials(
     google::cloud::internal::ImpersonateServiceAccountConfig const& config,

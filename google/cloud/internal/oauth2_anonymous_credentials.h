@@ -16,6 +16,7 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_OAUTH2_ANONYMOUS_CREDENTIALS_H
 
 #include "google/cloud/internal/oauth2_credentials.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <string>
@@ -46,6 +47,9 @@ class AnonymousCredentials : public oauth2_internal::Credentials {
    */
   StatusOr<AccessToken> GetToken(
       std::chrono::system_clock::time_point tp) override;
+
+  StatusOr<std::string> universe_domain() const override;
+  StatusOr<std::string> universe_domain(Options const& options) const override;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

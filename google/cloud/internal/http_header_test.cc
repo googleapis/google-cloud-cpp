@@ -12,18 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// TODO(#16171): MSVC is a lot pickier about the conversion operators.
-//   Skip for now.
-#ifndef _WIN32
-
 #include "google/cloud/internal/http_header.h"
+#include "google/cloud/testing_util/status_matchers.h"
+#include "absl/strings/match.h"
 #include <gmock/gmock.h>
+#include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
 namespace rest_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
+
+using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::StatusIs;
+using ::testing::AllOf;
+using ::testing::HasSubstr;
+using ::testing::Not;
+
+// TODO(#16171): MSVC is a lot pickier about the conversion operators.
+//   Skip for now.
+#ifndef _WIN32
 
 using ::testing::Eq;
 
@@ -146,6 +156,41 @@ TEST(HttpHeader, DebugString) {
   EXPECT_THAT(long_value.DebugString(), Eq("key: valuelonge"));
 }
 
+/// @test Verify DebugString formats encryption key header values as [censored]
+/// while preserving headers with no values and sibling header truncation.
+TEST(HttpHeader, DebugStringEncryptionKeyHeaders) {
+  EXPECT_THAT(HttpHeader("x-goog-encryption-key",
+                         "MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=")
+                  .DebugString(),
+              Eq("x-goog-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("X-Goog-Encryption-Key", "short").DebugString(),
+              Eq("x-goog-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("x-goog-copy-source-encryption-key",
+                         "QUJDRDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg=")
+                  .DebugString(),
+              Eq("x-goog-copy-source-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("X-Goog-Copy-Source-Encryption-Key", {"k1", "k2"})
+                  .DebugString(),
+              Eq("x-goog-copy-source-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("x-goog-encryption-key", "").DebugString(),
+              Eq("x-goog-encryption-key: [censored]"));
+  EXPECT_THAT(HttpHeader("x-goog-encryption-key").DebugString(),
+              Eq("x-goog-encryption-key:"));
+  EXPECT_THAT(HttpHeader("x-goog-encryption-key-sha256",
+                         "dGVzdC1zaGEyNTYtaGFzaC12YWx1ZS0wMTIzNDU2Nzg5")
+                  .DebugString(),
+              Eq("x-goog-encryption-key-sha256: dGVzdC1zaG"));
+  EXPECT_THAT(HttpHeader("x-goog-copy-source-encryption-key-sha256",
+                         "c291cmNlLXNoYTI1Ni1oYXNoLXZhbHVlLTAxMjM0NTY3")
+                  .DebugString(),
+              Eq("x-goog-copy-source-encryption-key-sha256: c291cmNlLX"));
+  EXPECT_THAT(HttpHeader("x-goog-encryption-algorithm", "AES256").DebugString(),
+              Eq("x-goog-encryption-algorithm: AES256"));
+  EXPECT_THAT(HttpHeader("x-custom-x-goog-encryption-key", "customvalue123")
+                  .DebugString(),
+              Eq("x-custom-x-goog-encryption-key: customvalu"));
+}
+
 TEST(HttpHeader, MergeHeader) {
   HttpHeader k1_v1("k1", "k1-value1");
   HttpHeader k2_v1("k2", "k2-value1");
@@ -177,11 +222,110 @@ TEST(HttpHeader, MergeHeader) {
               Eq(HttpHeader("k3", {"k3-value10", "k3-value2", "k3-value3",
                                    "k3-value5", "k3-value5"})));
 }
+#endif
+
+/// @test Verify RFC 9110 section 5.6.2 token validation across all byte values.
+TEST(HttpHeaderValidation, IsValidHttpHeaderName) {
+  EXPECT_FALSE(IsValidHttpHeaderName(""));
+  EXPECT_TRUE(IsValidHttpHeaderName("Content-Type"));
+  EXPECT_TRUE(IsValidHttpHeaderName("x-goog-user-project"));
+  EXPECT_TRUE(IsValidHttpHeaderName("!#$%&'*+-.^_`|~09AZaz"));
+
+  EXPECT_FALSE(IsValidHttpHeaderName("x-foo\r\nx-bar"));
+  EXPECT_FALSE(IsValidHttpHeaderName("x-foo\nx-bar"));
+  EXPECT_FALSE(IsValidHttpHeaderName("x-foo: bar"));
+  EXPECT_FALSE(IsValidHttpHeaderName("x-foo;"));
+  EXPECT_FALSE(IsValidHttpHeaderName("x foo"));
+  EXPECT_FALSE(IsValidHttpHeaderName("x\tfoo"));
+  EXPECT_FALSE(IsValidHttpHeaderName(std::string_view("x-foo\0bar", 9)));
+
+  std::string_view constexpr kPunct = "!#$%&'*+-.^_`|~";
+  for (int code = 0; code < 256; ++code) {
+    auto const c = static_cast<char>(code);
+    std::string const s(1, c);
+    bool const expected =
+        (code >= '0' && code <= '9') || (code >= 'A' && code <= 'Z') ||
+        (code >= 'a' && code <= 'z') || absl::StrContains(kPunct, c);
+    EXPECT_EQ(IsValidHttpHeaderName(s), expected) << "byte=" << code;
+  }
+}
+
+/// @test Verify RFC 9110 section 5.5 header value validation across all bytes.
+TEST(HttpHeaderValidation, IsValidHttpHeaderValue) {
+  EXPECT_TRUE(IsValidHttpHeaderValue(""));
+  EXPECT_TRUE(IsValidHttpHeaderValue("\"etag\""));
+  EXPECT_TRUE(IsValidHttpHeaderValue("application/json; charset=UTF-8"));
+  EXPECT_TRUE(IsValidHttpHeaderValue("tab\tseparated value"));
+  EXPECT_TRUE(IsValidHttpHeaderValue("utf8-\xc3\xa9"));
+
+  EXPECT_FALSE(
+      IsValidHttpHeaderValue("\"etag\"\r\nx-goog-user-project: probe"));
+  EXPECT_FALSE(IsValidHttpHeaderValue("\"etag\"\nx-goog-user-project: probe"));
+  EXPECT_FALSE(IsValidHttpHeaderValue("value\r"));
+  EXPECT_FALSE(
+      IsValidHttpHeaderValue(std::string_view("text/plain\0x-probe: 1", 21)));
+
+  for (int code = 0; code < 256; ++code) {
+    auto const c = static_cast<char>(code);
+    std::string const s(1, c);
+    bool const expected = (code == '\t') || (code >= 0x20 && code != 0x7f);
+    EXPECT_EQ(IsValidHttpHeaderValue(s), expected) << "byte=" << code;
+  }
+}
+
+/// @test Verify ValidateHttpHeader accepts valid headers and rejects invalid
+/// names and values without echoing raw control/secret values.
+TEST(HttpHeaderValidation, ValidateHttpHeader) {
+  EXPECT_THAT(ValidateHttpHeader(HttpHeader("Expect")), IsOk());
+  EXPECT_THAT(ValidateHttpHeader(HttpHeader("Transfer-Encoding", "")), IsOk());
+  EXPECT_THAT(ValidateHttpHeader(HttpHeader("If-None-Match", "\"etag\"")),
+              IsOk());
+  EXPECT_THAT(ValidateHttpHeader(
+                  HttpHeader("X-Multi", {"val1", "val\t2", "obs-\xc3\xa9"})),
+              IsOk());
+
+  EXPECT_THAT(ValidateHttpHeader(HttpHeader{}),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid HTTP header name")));
+  EXPECT_THAT(ValidateHttpHeader(HttpHeader("", "value")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid HTTP header name")));
+  EXPECT_THAT(ValidateHttpHeader(HttpHeader("bad:name", "value")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       AllOf(HasSubstr("Invalid HTTP header name"),
+                             Not(HasSubstr("bad:name")))));
+  EXPECT_THAT(ValidateHttpHeader(HttpHeader("bad;name", "value")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid HTTP header name")));
+  EXPECT_THAT(ValidateHttpHeader(HttpHeader("bad\r\nname", "value")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid HTTP header name")));
+
+  EXPECT_THAT(
+      ValidateHttpHeader(HttpHeader("If-None-Match",
+                                    "\"etag\"\r\nx-goog-user-project: probe")),
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("Invalid HTTP header value for 'if-none-match'"),
+                     Not(HasSubstr("probe")))));
+  EXPECT_THAT(
+      ValidateHttpHeader(
+          HttpHeader("Authorization", "Bearer secret-token\nx-injected: 1")),
+      StatusIs(StatusCode::kInvalidArgument,
+               AllOf(HasSubstr("Invalid HTTP header value for 'authorization'"),
+                     Not(HasSubstr("secret-token")))));
+  EXPECT_THAT(
+      ValidateHttpHeader(HttpHeader("Content-Type",
+                                    std::string("text/plain\0x-probe: 1", 21))),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr("Invalid HTTP header value for 'content-type'")));
+  EXPECT_THAT(
+      ValidateHttpHeader(HttpHeader("X-Multi", {"good", "bad\x7fvalue"})),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr("Invalid HTTP header value for 'x-multi'")));
+}
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal
 }  // namespace cloud
 }  // namespace google
-
-#endif
