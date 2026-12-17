@@ -529,13 +529,14 @@ TEST_F(AuthorizedUserCredentialsTest,
   EXPECT_THAT(gdu_upper->token_uri, Eq("https://oauth2.googleapis.com/token"));
   EXPECT_THAT(gdu_upper->universe_domain, Eq("GOOGLEAPIS.COM"));
 
-  StatusOr<AuthorizedUserCredentialsInfo> tpc_valid =
+  StatusOr<AuthorizedUserCredentialsInfo> non_default_valid =
       ParseAuthorizedUserCredentials(
           make_config("my-ud.net", "https://oauth2.my-ud.net/token"),
           "test-data");
-  ASSERT_STATUS_OK(tpc_valid);
-  EXPECT_THAT(tpc_valid->token_uri, Eq("https://oauth2.my-ud.net/token"));
-  EXPECT_THAT(tpc_valid->universe_domain, Eq("my-ud.net"));
+  ASSERT_STATUS_OK(non_default_valid);
+  EXPECT_THAT(non_default_valid->token_uri,
+              Eq("https://oauth2.my-ud.net/token"));
+  EXPECT_THAT(non_default_valid->universe_domain, Eq("my-ud.net"));
 }
 
 TEST_F(AuthorizedUserCredentialsTest,
@@ -606,7 +607,7 @@ TEST_F(AuthorizedUserCredentialsTest,
 
   // Empty token_uri fails closed for both GDU and non-GDU credentials.
   for (std::string const& ud :
-       {GoogleDefaultUniverseDomain(), std::string{"my-tpc.net"}}) {
+       {GoogleDefaultUniverseDomain(), std::string{"test-ud.net"}}) {
     SCOPED_TRACE(ud);
     AuthorizedUserCredentials credentials(make_info(ud, ""), Options{},
                                           client_factory.AsStdFunction());
@@ -624,13 +625,13 @@ TEST_F(AuthorizedUserCredentialsTest,
            "https://oauth2.google%61pis.com/token",
        }) {
     SCOPED_TRACE(bad_uri);
-    AuthorizedUserCredentials credentials(make_info("my-tpc.net", bad_uri),
+    AuthorizedUserCredentials credentials(make_info("test-ud.net", bad_uri),
                                           Options{},
                                           client_factory.AsStdFunction());
     EXPECT_THAT(
         credentials.GetToken(std::chrono::system_clock::now()),
         StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("token_uri"), HasSubstr("my-tpc.net"))));
+                 AllOf(HasSubstr("token_uri"), HasSubstr("test-ud.net"))));
   }
 }
 
@@ -673,7 +674,8 @@ TEST_F(AuthorizedUserCredentialsTest, GetTokenCapturesEnvVarAtConstruction) {
     EXPECT_CALL(client_factory, Call).Times(0);
     std::unique_ptr<AuthorizedUserCredentials> credentials;
     {
-      ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-tpc.net");
+      ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                  "test-ud.net");
       credentials = std::make_unique<AuthorizedUserCredentials>(
           *gdu_info, Options{}, client_factory.AsStdFunction());
     }
@@ -681,25 +683,25 @@ TEST_F(AuthorizedUserCredentialsTest, GetTokenCapturesEnvVarAtConstruction) {
         credentials->GetToken(std::chrono::system_clock::now()),
         StatusIs(StatusCode::kInvalidArgument,
                  AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.net"))));
+                       HasSubstr("googleapis.com"), HasSubstr("test-ud.net"))));
   }
 
-  std::string const tpc_config = R"""({
+  std::string const non_default_config = R"""({
       "client_id": "a-client-id.example.com",
       "client_secret": "a-123456ABCDEF",
       "refresh_token": "1/THETOKEN",
-      "token_uri": "https://oauth2.my-tpc.net/token",
+      "token_uri": "https://oauth2.test-ud.net/token",
       "type": "authorized_user",
-      "universe_domain": "my-tpc.net"
+      "universe_domain": "test-ud.net"
 })""";
-  StatusOr<AuthorizedUserCredentialsInfo> tpc_info =
-      ParseAuthorizedUserCredentials(tpc_config, "test-data");
-  ASSERT_STATUS_OK(tpc_info);
+  StatusOr<AuthorizedUserCredentialsInfo> non_default_info =
+      ParseAuthorizedUserCredentials(non_default_config, "test-data");
+  ASSERT_STATUS_OK(non_default_info);
 
   {
     std::string const response_payload = R"""({
       "token_type": "Bearer",
-      "access_token": "tpc-access-token",
+      "access_token": "test-ud-access-token",
       "expires_in": 1234
 })""";
     auto response = std::make_unique<MockRestResponse>();
@@ -711,7 +713,7 @@ TEST_F(AuthorizedUserCredentialsTest, GetTokenCapturesEnvVarAtConstruction) {
     auto client = std::make_unique<MockRestClient>();
     using FormDataType = std::vector<std::pair<std::string, std::string>>;
     auto expected_request =
-        Property(&RestRequest::path, Eq("https://oauth2.my-tpc.net/token"));
+        Property(&RestRequest::path, Eq("https://oauth2.test-ud.net/token"));
     auto expected_form_data = MatcherCast<FormDataType const&>(IsSupersetOf({
         Pair("grant_type", "refresh_token"),
         Pair("client_id", "a-client-id.example.com"),
@@ -726,12 +728,13 @@ TEST_F(AuthorizedUserCredentialsTest, GetTokenCapturesEnvVarAtConstruction) {
     EXPECT_CALL(client_factory, Call)
         .WillOnce(Return(ByMove(std::move(client))));
     AuthorizedUserCredentials credentials(
-        *tpc_info, Options{}.set<internal::UniverseDomainOption>("MY-TPC.NET"),
+        *non_default_info,
+        Options{}.set<internal::UniverseDomainOption>("TEST-UD.NET"),
         client_factory.AsStdFunction());
     StatusOr<AccessToken> token =
         credentials.GetToken(std::chrono::system_clock::now());
     ASSERT_STATUS_OK(token);
-    EXPECT_THAT(token->token, Eq("tpc-access-token"));
+    EXPECT_THAT(token->token, Eq("test-ud-access-token"));
   }
 }
 
@@ -741,9 +744,9 @@ TEST_F(AuthorizedUserCredentialsTest,
       "client_id": "a-client-id.example.com",
       "client_secret": "a-123456ABCDEF",
       "refresh_token": "1/THETOKEN",
-      "token_uri": "https://oauth2.tpc-b.net/token",
+      "token_uri": "https://oauth2.test-ud-b.net/token",
       "type": "authorized_user",
-      "universe_domain": "tpc-b.net"
+      "universe_domain": "test-ud-b.net"
 })""";
   StatusOr<AuthorizedUserCredentialsInfo> info =
       ParseAuthorizedUserCredentials(config, "test-data");
@@ -755,30 +758,31 @@ TEST_F(AuthorizedUserCredentialsTest,
   // Case-insensitive match succeeds.
   {
     AuthorizedUserCredentials credentials(
-        *info, Options{}.set<internal::UniverseDomainOption>("TPC-B.NET"),
+        *info, Options{}.set<internal::UniverseDomainOption>("TEST-UD-B.NET"),
         client_factory.AsStdFunction());
-    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("tpc-b.net"));
-    EXPECT_THAT(credentials.universe_domain(
-                    Options{}.set<internal::UniverseDomainOption>("tpc-b.net")),
-                IsOkAndHolds("tpc-b.net"));
+    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds("test-ud-b.net"));
+    EXPECT_THAT(
+        credentials.universe_domain(
+            Options{}.set<internal::UniverseDomainOption>("test-ud-b.net")),
+        IsOkAndHolds("test-ud-b.net"));
   }
 
   // Mismatched credential option fails closed on both universe_domain() and
   // GetToken() without making any HTTP request.
   {
     AuthorizedUserCredentials credentials(
-        *info, Options{}.set<internal::UniverseDomainOption>("tpc-a.net"),
+        *info, Options{}.set<internal::UniverseDomainOption>("test-ud-a.net"),
         client_factory.AsStdFunction());
-    EXPECT_THAT(
-        credentials.universe_domain(),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
-    EXPECT_THAT(
-        credentials.GetToken(std::chrono::system_clock::now()),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(credentials.universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
   }
 
   // Mismatched call-time option and empty option fail closed.
@@ -787,10 +791,11 @@ TEST_F(AuthorizedUserCredentialsTest,
                                           client_factory.AsStdFunction());
     EXPECT_THAT(
         credentials.universe_domain(
-            Options{}.set<internal::UniverseDomainOption>("tpc-a.net")),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+            Options{}.set<internal::UniverseDomainOption>("test-ud-a.net")),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr("Universe domain mismatch"),
+                  HasSubstr("test-ud-b.net"), HasSubstr("test-ud-a.net"))));
     EXPECT_THAT(credentials.universe_domain(
                     Options{}.set<internal::UniverseDomainOption>("")),
                 StatusIs(StatusCode::kInvalidArgument,
@@ -800,19 +805,20 @@ TEST_F(AuthorizedUserCredentialsTest,
   // GOOGLE_CLOUD_UNIVERSE_DOMAIN mismatch fails closed on both
   // universe_domain() and GetToken().
   {
-    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-a.net");
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                "test-ud-a.net");
     AuthorizedUserCredentials credentials(*info, Options{},
                                           client_factory.AsStdFunction());
-    EXPECT_THAT(
-        credentials.universe_domain(),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
-    EXPECT_THAT(
-        credentials.GetToken(std::chrono::system_clock::now()),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(credentials.universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
+    EXPECT_THAT(credentials.GetToken(std::chrono::system_clock::now()),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
   }
 }
 
