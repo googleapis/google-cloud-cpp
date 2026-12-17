@@ -103,9 +103,9 @@ def gl_cpp_workspace0(name = None):
         http_archive,
         name = "build_bazel_rules_apple",
         urls = [
-            "https://github.com/bazelbuild/rules_apple/releases/download/4.3.3/rules_apple.4.3.3.tar.gz",
+            "https://github.com/bazelbuild/rules_apple/releases/download/5.5.0/rules_apple.5.5.0.tar.gz",
         ],
-        sha256 = "fad623b4d0dbe7883fffc95a3275eaabfd13bd9336fca6788cb40bee96e5f131",
+        sha256 = "35cef2d87d8e87daeca079edf6d48ded182dfb1631dcfcf992ca0bf4e1ddaa68",
     )
 
     # Load Abseil
