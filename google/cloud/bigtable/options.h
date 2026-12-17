@@ -302,6 +302,20 @@ struct EnableClientConfigurationPollingOption {
   using Type = bool;
 };
 
+/**
+ * Option to enable the Cloud Bigtable Sessions bidirectional streaming
+ * transport for eligible data-plane operations (`ReadRow`, `AsyncReadRow`,
+ * `Apply`, and `AsyncApply`).
+ *
+ * By default, Sessions are disabled unless enabled via this option or the
+ * `GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS` environment variable.
+ *
+ * @ingroup google-cloud-bigtable-options
+ */
+struct EnableSessionsOption {
+  using Type = bool;
+};
+
 }  // namespace experimental
 
 /// The complete list of options accepted by `bigtable::*Client`
@@ -407,7 +421,8 @@ using DataPolicyOptionList =
                MetricsPeriodOption,
                experimental::DynamicChannelPoolSizingPolicyOption,
                experimental::DirectPathInitializationModeOption,
-               experimental::EnableClientConfigurationPollingOption>;
+               experimental::EnableClientConfigurationPollingOption,
+               experimental::EnableSessionsOption>;
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable
