@@ -165,11 +165,10 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     std::function<bool()> transport_ok)
     // Empty clean-resume and subsequent-stream factories fall back to
     // `make_stream` so every open behaves the same way.
-    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
-                           std::move(make_stream), OpenStreamFactory{},
-                           OpenStreamFactory{},
-                           std::move(read_object_spec), std::move(stream),
-                           std::move(options), std::move(transport_ok)) {}
+    : ObjectDescriptorImpl(
+          std::move(cq), std::move(resume_policy), std::move(make_stream),
+          OpenStreamFactory{}, OpenStreamFactory{}, std::move(read_object_spec),
+          std::move(stream), std::move(options), std::move(transport_ok)) {}
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
     CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
