@@ -277,8 +277,8 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
           local_state->RecordOnce(result.status());
           if (payload_metrics && result.ok()) {
             payload_metrics->RecordRequestBodySize(
-                {"WriteObject", "AsyncClient::InsertObject"}, payload_size,
-                local_state->context());
+                {local_state->operation(), local_state->client_method()},
+                payload_size, local_state->context());
           }
           return result;
         });

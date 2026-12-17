@@ -38,7 +38,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// writers (`StartUnbufferedUpload`, `StartBufferedUpload`,
 /// `ResumeUnbufferedUpload`, and `ResumeBufferedUpload`) wrap the returned
 /// `AsyncWriterConnection` so operation metrics span from upload initiation
-/// until `Finalize()`, `Close()`, a fatal error, or writer destruction.
+/// until `Finalize()`, `Close()`, a fatal error, or writer destruction
+/// (destroying an open writer records `CANCELLED`).
 /// Already-finalized resumed writers (whose `PersistedState()` holds an
 /// `Object`) record `OK` immediately and are returned unwrapped.
 ///
