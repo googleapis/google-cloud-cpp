@@ -1627,12 +1627,14 @@ TEST(AsyncMetricsConnectionTest,
   }
   // OK nullptr results with null payload_metrics record OK and skip payloads.
   {
-    auto r = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> r =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(r);
     EXPECT_EQ(*r, nullptr);
   }
   {
-    auto d = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> d =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(d);
     EXPECT_EQ(*d, nullptr);
   }
@@ -1792,7 +1794,8 @@ TEST(AsyncMetricsConnectionTest,
 
   // Empty OK reader -> OK + 0 bytes.
   {
-    auto r = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> r =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(r);
     EXPECT_STATUS_OK(std::get<Status>((*r)->Read().get()));
   }
@@ -1803,13 +1806,15 @@ TEST(AsyncMetricsConnectionTest,
     opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
         token = opentelemetry::context::RuntimeContext::Attach(
             opentelemetry::context::Context("trace_marker", std::int64_t{101}));
-    auto r = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> r =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(r);
     EXPECT_EQ(*r, nullptr);
   }
   // Partial read + error -> UNAVAILABLE + 3 bytes.
   {
-    auto r = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> r =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(r);
     (void)(*r)->Read().get();
     EXPECT_THAT(std::get<Status>((*r)->Read().get()),
@@ -1817,20 +1822,23 @@ TEST(AsyncMetricsConnectionTest,
   }
   // Zero-byte error -> PERMISSION_DENIED, no payload.
   {
-    auto r = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> r =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(r);
     EXPECT_THAT(std::get<Status>((*r)->Read().get()),
                 StatusIs(StatusCode::kPermissionDenied));
   }
   // Abandoned with 4 bytes -> CANCELLED + 4 bytes.
   {
-    auto r = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> r =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(r);
     (void)(*r)->Read().get();
   }
   // Abandoned with 0 bytes -> CANCELLED, no payload.
   {
-    auto r = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> r =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(r);
   }
   // Open failure & Open OK nullptr.
@@ -1839,7 +1847,8 @@ TEST(AsyncMetricsConnectionTest,
     opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
         token = opentelemetry::context::RuntimeContext::Attach(
             opentelemetry::context::Context("trace_marker", std::int64_t{102}));
-    auto d = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> d =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(d);
     EXPECT_EQ(*d, nullptr);
   }
@@ -1930,15 +1939,18 @@ TEST(AsyncMetricsConnectionTest,
   }
   open_promise.set_value(
       std::shared_ptr<storage::ObjectDescriptorConnection>(desc_mock));
-  auto desc = open_future.get();
+  StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> desc =
+      open_future.get();
   ASSERT_STATUS_OK(desc);
   EXPECT_EQ((*desc)->options().get<TestOption>(), 3);
   EXPECT_EQ((*desc)->metadata()->name(), "test-object");
   (*desc)->MakeSubsequentStream();
   EXPECT_TRUE((*desc)->IsOpen());
 
-  auto r1 = (*desc)->Read({0, 5});
-  auto r2 = (*desc)->Read({5, 5});
+  std::unique_ptr<storage::AsyncReaderConnection> r1 =
+      (*desc)->Read({0, 5});
+  std::unique_ptr<storage::AsyncReaderConnection> r2 =
+      (*desc)->Read({5, 5});
   EXPECT_EQ((*desc)->Read({10, 5}), nullptr);
 
   EXPECT_THAT(r1->GetRequestMetadata().headers, ElementsAre(Pair("h", "1")));
@@ -2020,39 +2032,48 @@ TEST(AsyncMetricsConnectionTest,
       mock, harness->metrics, harness->payload_metrics);
 
   {
-    auto d = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> d =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(d);
   }
   {
-    auto d = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> d =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(d);
     EXPECT_STATUS_OK(std::get<Status>((*d)->Read({0, 0})->Read().get()));
   }
   {
-    auto d = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> d =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(d);
-    auto r1 = (*d)->Read({0, 5});
+    std::unique_ptr<storage::AsyncReaderConnection> r1 =
+        (*d)->Read({0, 5});
     (void)r1->Read().get();
     EXPECT_STATUS_OK(std::get<Status>(r1->Read().get()));
-    auto r2 = (*d)->Read({5, 5});
+    std::unique_ptr<storage::AsyncReaderConnection> r2 =
+        (*d)->Read({5, 5});
     EXPECT_THAT(std::get<Status>(r2->Read().get()),
                 StatusIs(StatusCode::kUnavailable));
     // Must not emit Open metrics before teardown.
     EXPECT_EQ(harness->ops.size(), 2U);
-    auto r3 = (*d)->Read({10, 5});
+    std::unique_ptr<storage::AsyncReaderConnection> r3 =
+        (*d)->Read({10, 5});
     EXPECT_THAT(std::get<Status>(r3->Read().get()),
                 StatusIs(StatusCode::kInternal));
   }
   {
-    auto d = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> d =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(d);
     EXPECT_THAT(std::get<Status>((*d)->Read({0, 5})->Read().get()),
                 StatusIs(StatusCode::kPermissionDenied));
   }
   {
-    auto d = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> d =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(d);
-    auto r = (*d)->Read({0, 5});
+    std::unique_ptr<storage::AsyncReaderConnection> r =
+        (*d)->Read({0, 5});
     (void)r->Read().get();
     // Dropped without reading terminal Status -> CANCELLED on teardown.
   }
@@ -2145,9 +2166,11 @@ TEST(AsyncMetricsConnectionTest,
       mock, harness->metrics, harness->payload_metrics);
 
   {
-    auto reader = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(reader);
-    auto pending = (*reader)->Read();
+    future<storage::AsyncReaderConnection::ReadResponse> pending =
+        (*reader)->Read();
     (*reader)->Cancel();
     in_flight_read.set_value(storage::ReadPayload("1234"));
     EXPECT_THAT(std::get<storage::ReadPayload>(pending.get()).contents(),
@@ -2157,10 +2180,13 @@ TEST(AsyncMetricsConnectionTest,
     EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
   }
   {
-    auto desc = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> desc =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(desc);
-    auto range = (*desc)->Read({0, 5});
-    auto sibling = (*desc)->Read({5, 3});
+    std::unique_ptr<storage::AsyncReaderConnection> range =
+        (*desc)->Read({0, 5});
+    std::unique_ptr<storage::AsyncReaderConnection> sibling =
+        (*desc)->Read({5, 3});
     (void)range->Read().get();
     range->Cancel();
     (void)range->Read().get();
@@ -2173,7 +2199,8 @@ TEST(AsyncMetricsConnectionTest,
   }
   // Cancel + empty drained chunk + Status{} stays OK.
   {
-    auto reader = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(reader);
     (*reader)->Cancel();
     (void)(*reader)->Read().get();
@@ -2181,7 +2208,8 @@ TEST(AsyncMetricsConnectionTest,
   }
   // Cancel + non-empty drained chunk + non-OK status preserves UNAVAILABLE.
   {
-    auto reader = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(reader);
     (void)(*reader)->Read().get();
     (*reader)->Cancel();
@@ -2217,9 +2245,11 @@ TEST(AsyncMetricsConnectionTest,
 
   std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
       mock, harness->metrics, harness->payload_metrics);
-  auto reader = conn->ReadObject({}).get();
+  StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+      conn->ReadObject({}).get();
   ASSERT_STATUS_OK(reader);
-  auto pending = (*reader)->Read();
+  future<storage::AsyncReaderConnection::ReadResponse> pending =
+      (*reader)->Read();
   reader->reset();
   EXPECT_TRUE(harness->ops.empty());
 
@@ -2268,14 +2298,16 @@ TEST(AsyncMetricsConnectionTest,
       mock, harness->metrics, harness->payload_metrics);
   // 1. Destroying reader destroys impl_ before control_ records teardown.
   {
-    auto reader = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(reader);
     (void)(*reader)->Read().get();
   }
   EXPECT_THAT(events, ElementsAre("impl_destroyed_before_metrics"));
   // 2. Calling Read() again after a terminal Status records payload only once.
   {
-    auto reader = conn->ReadObject({}).get();
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+        conn->ReadObject({}).get();
     ASSERT_STATUS_OK(reader);
     (void)(*reader)->Read().get();
     EXPECT_STATUS_OK(std::get<Status>((*reader)->Read().get()));
@@ -2287,6 +2319,52 @@ TEST(AsyncMetricsConnectionTest,
   ASSERT_EQ(harness->response_payloads.size(), 2U);
   EXPECT_EQ(harness->response_payloads[0].bytes, 2U);
   EXPECT_EQ(harness->response_payloads[1].bytes, 3U);
+}
+
+TEST(AsyncMetricsConnectionTest, OpenDescriptorDestroyedBeforeTeardownMetrics) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  std::vector<std::string> events;
+  class OrderingDescriptor : public MockAsyncObjectDescriptorConnection {
+   public:
+    OrderingDescriptor(std::vector<std::string>* events,
+                       MetricsHarness const* harness)
+        : events_(events), harness_(harness) {}
+    ~OrderingDescriptor() override {
+      if (harness_->ops.empty() && harness_->response_payloads.empty()) {
+        events_->emplace_back("impl_destroyed_before_metrics");
+      }
+    }
+
+   private:
+    std::vector<std::string>* events_;
+    MetricsHarness const* harness_;
+  };
+  auto ordering_desc =
+      std::make_shared<OrderingDescriptor>(&events, harness.get());
+  EXPECT_CALL(*ordering_desc, Read)
+      .WillOnce(Return(ByMove(
+          MakeReaderMock({storage::ReadPayload("ab"), Status{}}))));
+  EXPECT_CALL(*mock, Open)
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(std::shared_ptr<storage::ObjectDescriptorConnection>(
+              std::move(ordering_desc)))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+  {
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> desc =
+        conn->Open({}).get();
+    ASSERT_STATUS_OK(desc);
+    std::unique_ptr<storage::AsyncReaderConnection> range = (*desc)->Read({});
+    (void)range->Read().get();
+    EXPECT_STATUS_OK(std::get<Status>(range->Read().get()));
+  }
+  EXPECT_THAT(events, ElementsAre("impl_destroyed_before_metrics"));
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+  ASSERT_EQ(harness->response_payloads.size(), 1U);
+  EXPECT_EQ(harness->response_payloads[0].bytes, 2U);
 }
 
 #ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
@@ -2374,8 +2452,10 @@ TEST(AsyncMetricsConnectionTest,
   std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
       mock, harness->metrics, harness->payload_metrics);
 
-  auto read_fut = conn->ReadObject({});
-  auto open_fut = conn->Open({});
+  future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>> read_fut =
+      conn->ReadObject({});
+  future<StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>>>
+      open_fut = conn->Open({});
   std::size_t range_ops_at_downstream = 0;
   future<void> range_done = conn->ReadObjectRange({}).then(
       [&](future<StatusOr<storage::ReadPayload>> f) {
@@ -2393,10 +2473,12 @@ TEST(AsyncMetricsConnectionTest,
 
   // Broken Read() promise on a descriptor range reader records CANCELLED.
   {
-    auto desc = conn->Open({}).get();
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> desc =
+        conn->Open({}).get();
     ASSERT_STATUS_OK(desc);
-    auto r = (*desc)->Read({0, 5});
-    auto rf = r->Read();
+    std::unique_ptr<storage::AsyncReaderConnection> r =
+        (*desc)->Read({0, 5});
+    future<storage::AsyncReaderConnection::ReadResponse> rf = r->Read();
     range_read_p.reset();
     EXPECT_THROW((void)rf.get(), std::future_error);
   }

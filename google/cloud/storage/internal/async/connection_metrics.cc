@@ -162,13 +162,15 @@ class ObjectDescriptorMetricsState {
         payload_metrics_(std::move(payload_metrics)) {}
 
   ~ObjectDescriptorMetricsState() {
+    std::string const operation = op_state_->operation();
+    std::string const client_method = op_state_->client_method();
     opentelemetry::context::Context const ctx = op_state_->context();
     op_state_.reset();
     std::uint64_t const total_bytes = bytes_.load(std::memory_order_acquire);
     bool const failed = has_error_.load(std::memory_order_acquire);
     if ((!failed || total_bytes > 0) && payload_metrics_) {
-      payload_metrics_->RecordResponseBodySize(
-          {"ReadObject", "AsyncClient::Open"}, total_bytes, ctx);
+      payload_metrics_->RecordResponseBodySize({operation, client_method},
+                                               total_bytes, ctx);
     }
   }
 
