@@ -15,6 +15,7 @@
 #include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
@@ -39,13 +40,16 @@
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/unique_ptr.h>
 #include <opentelemetry/nostd/variant.h>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -61,6 +65,14 @@ namespace {
 using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
 using ::google::cloud::storage::testing::MockAsyncBidiReadObjectStream;
 using ::google::cloud::storage::testing::MockAsyncBidiWriteObjectStream;
+
+struct CountingSteadyClock : google::cloud::internal::SteadyClock {
+  mutable std::atomic<int> calls{0};
+  std::chrono::steady_clock::time_point Now() const override {
+    ++calls;
+    return std::chrono::steady_clock::now();
+  }
+};
 using ::google::cloud::storage::testing::MockAsyncInsertStream;
 using ::google::cloud::storage::testing::MockAsyncObjectMediaStream;
 using ::google::cloud::storage::testing::MockInsertStream;
@@ -1721,7 +1733,18 @@ TEST_F(GrpcMetricsStubTest,
 
 TEST_F(GrpcMetricsStubTest,
        AsyncReadFirstNulloptPreResponseAndDeferredFinishAfterDestroy) {
+  std::vector<storage::testing::ActiveRequestEvent> active_events;
   auto harness = MakeHarness();
+  auto current_active = [&active_events] {
+    std::int64_t total = 0;
+    for (storage::testing::ActiveRequestEvent const& e : active_events) {
+      total += e.delta;
+    }
+    return total;
+  };
+  harness->config.debug_request_metrics =
+      storage::testing::MakeActiveRequestDebugMetrics(&active_events,
+                                                      "storage.googleapis.com");
   auto mock = std::make_shared<MockStorageStub>();
   promise<Status> deferred_bidi_finish;
   promise<Status> deferred_read_finish;
@@ -1786,8 +1809,10 @@ TEST_F(GrpcMetricsStubTest,
     pending_bidi_finish = stream->Finish();
   }
   EXPECT_THAT(harness->attempts, SizeIs(1));
+  EXPECT_EQ(current_active(), 1);
   deferred_bidi_finish.set_value(Status{});
   EXPECT_THAT(pending_bidi_finish.get(), IsOk());
+  EXPECT_EQ(current_active(), 0);
   ASSERT_THAT(harness->attempts, SizeIs(2));
   EXPECT_EQ(harness->attempts[1].attrs["error.type"], "OK");
 
@@ -1798,10 +1823,491 @@ TEST_F(GrpcMetricsStubTest,
     pending_read_finish = stream->Finish();
   }
   EXPECT_THAT(harness->attempts, SizeIs(2));
+  EXPECT_EQ(current_active(), 1);
   deferred_read_finish.set_value(Status(StatusCode::kInternal, "late error"));
   EXPECT_THAT(pending_read_finish.get(), StatusIs(StatusCode::kInternal));
+  EXPECT_EQ(current_active(), 0);
   ASSERT_THAT(harness->attempts, SizeIs(3));
   EXPECT_EQ(harness->attempts[2].attrs["error.type"], "INTERNAL");
+}
+
+TEST_F(GrpcMetricsStubTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
+  std::vector<storage::testing::ActiveRequestEvent> events;
+  auto current_active = [&events] {
+    std::int64_t total = 0;
+    for (storage::testing::ActiveRequestEvent const& e : events) {
+      total += e.delta;
+    }
+    return total;
+  };
+
+  auto counting_clock = std::make_shared<CountingSteadyClock>();
+
+  // Debug-only config must not be skipped by MakeStorageMetricsStub.
+  GrpcAttemptMetricsConfig debug_only;
+  debug_only.clock = counting_clock;
+  debug_only.debug_request_metrics =
+      storage::testing::MakeActiveRequestDebugMetrics(&events,
+                                                      "storage.googleapis.com");
+
+  auto mock = std::make_shared<MockStorageStub>();
+  std::int64_t active_during_unary = 0;
+  EXPECT_CALL(*mock, GetObject)
+      .WillOnce([&](grpc::ClientContext&, Options const&,
+                    google::storage::v2::GetObjectRequest const&) {
+        active_during_unary = current_active();
+        return google::storage::v2::Object{};
+      });
+
+  promise<StatusOr<google::storage::v2::Object>> async_p;
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  auto broken_p =
+      std::make_unique<promise<StatusOr<google::storage::v2::Object>>>();
+#endif
+  auto& async_exp = EXPECT_CALL(*mock, AsyncComposeObject)
+                        .WillOnce(Return(ByMove(async_p.get_future())));
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  async_exp.WillOnce(Return(ByMove(broken_p->get_future())));
+#else
+  (void)async_exp;
+#endif
+
+  auto read_eof = std::make_unique<MockObjectMediaStream>();
+  EXPECT_CALL(*read_eof, Read)
+      .WillOnce(Return(std::optional<Status>{}))
+      .WillOnce(Return(Status{}));
+  auto read_err = std::make_unique<MockObjectMediaStream>();
+  EXPECT_CALL(*read_err, Read)
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "stream reset")));
+  auto read_abandoned = std::make_unique<MockObjectMediaStream>();
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(std::move(read_eof))))
+      .WillOnce(Return(ByMove(std::move(read_err))))
+      .WillOnce(Return(ByMove(std::move(read_abandoned))))
+      .WillOnce(Return(
+          ByMove(std::unique_ptr<google::cloud::internal::StreamingReadRpc<
+                     google::storage::v2::ReadObjectResponse>>(nullptr))));
+
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  auto async_read_p = std::make_unique<promise<Status>>();
+  auto async_read_stream = std::make_unique<MockAsyncObjectMediaStream>();
+  EXPECT_CALL(*async_read_stream, Finish)
+      .WillOnce(Return(ByMove(async_read_p->get_future())));
+  EXPECT_CALL(*mock, AsyncReadObject)
+      .WillOnce(Return(ByMove(std::move(async_read_stream))));
+
+  auto async_write_p = std::make_unique<
+      promise<StatusOr<google::storage::v2::WriteObjectResponse>>>();
+  auto async_write_stream = std::make_unique<MockAsyncInsertStream>();
+  EXPECT_CALL(*async_write_stream, Finish)
+      .WillOnce(Return(ByMove(async_write_p->get_future())));
+  EXPECT_CALL(*mock, AsyncWriteObject)
+      .WillOnce(Return(ByMove(std::move(async_write_stream))));
+
+  auto bidi_read_p = std::make_unique<promise<Status>>();
+  auto bidi_read_stream = std::make_unique<MockAsyncBidiReadObjectStream>();
+  EXPECT_CALL(*bidi_read_stream, Finish)
+      .WillOnce(Return(ByMove(bidi_read_p->get_future())));
+  EXPECT_CALL(*mock, AsyncBidiReadObject)
+      .WillOnce(Return(ByMove(std::move(bidi_read_stream))));
+
+  auto bidi_write_p = std::make_unique<promise<Status>>();
+  auto bidi_write_stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+  EXPECT_CALL(*bidi_write_stream, Finish)
+      .WillOnce(Return(ByMove(bidi_write_p->get_future())));
+  EXPECT_CALL(*mock, AsyncBidiWriteObject)
+      .WillOnce(Return(ByMove(std::move(bidi_write_stream))));
+#endif
+
+  std::shared_ptr<StorageStub> stub = MakeStorageMetricsStub(mock, debug_only);
+  ASSERT_NE(stub, mock);
+  CompletionQueue cq;
+  google::cloud::internal::ImmutableOptions const opts =
+      google::cloud::internal::MakeImmutableOptions(Options{});
+
+  // 1. Sync unary.
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{66}));
+    grpc::ClientContext ctx;
+    ASSERT_STATUS_OK(stub->GetObject(ctx, Options{}, {}));
+  }
+  auto check_pair = [&](std::size_t idx, std::string_view expected_op,
+                        std::int64_t expected_marker) {
+    SCOPED_TRACE(idx);
+    ASSERT_GE(events.size(), idx + 2U);
+    EXPECT_EQ(events[idx].delta, 1);
+    EXPECT_EQ(events[idx + 1].delta, -1);
+    EXPECT_EQ(events[idx].attrs["rpc.system.name"], "grpc");
+    EXPECT_EQ(events[idx].attrs["gcp.storage.operation"], expected_op);
+    EXPECT_EQ(events[idx].attrs.count("network.path"), 0U);
+    EXPECT_EQ(events[idx + 1].attrs, events[idx].attrs);
+    EXPECT_EQ(events[idx].marker, expected_marker);
+    EXPECT_EQ(events[idx + 1].marker, expected_marker);
+  };
+
+  EXPECT_EQ(active_during_unary, 1);
+  EXPECT_EQ(current_active(), 0);
+  ASSERT_EQ(events.size(), 2U);
+  check_pair(0U, "GetObject", 66);
+
+  // 2. Async unary completion after detaching trace_marker pins captured ctx.
+  future<StatusOr<google::storage::v2::Object>> af;
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{77}));
+    af = stub->AsyncComposeObject(cq, std::make_shared<grpc::ClientContext>(),
+                                  opts, {});
+  }
+  EXPECT_EQ(current_active(), 1);
+  async_p.set_value(google::storage::v2::Object{});
+  ASSERT_STATUS_OK(af.get());
+  EXPECT_EQ(current_active(), 0);
+  ASSERT_EQ(events.size(), 4U);
+  check_pair(2U, "ComposeObject", 77);
+
+  // 3. Streaming read EOF, abandonment, and null stream.
+  using ReadStreamPtr =
+      std::unique_ptr<google::cloud::internal::StreamingReadRpc<
+          google::storage::v2::ReadObjectResponse>>;
+  {
+    ReadStreamPtr s = stub->ReadObject(std::make_shared<grpc::ClientContext>(),
+                                       Options{}, {});
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(current_active(), 1);
+    google::storage::v2::ReadObjectResponse resp;
+    EXPECT_FALSE(s->Read(&resp).has_value());
+    EXPECT_EQ(current_active(), 1);
+    EXPECT_TRUE(s->Read(&resp).has_value());
+    EXPECT_EQ(current_active(), 0);
+  }
+  EXPECT_EQ(current_active(), 0);
+  {
+    ReadStreamPtr s = stub->ReadObject(std::make_shared<grpc::ClientContext>(),
+                                       Options{}, {});
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(current_active(), 1);
+    google::storage::v2::ReadObjectResponse resp;
+    std::optional<Status> const status = s->Read(&resp);
+    ASSERT_TRUE(status.has_value());
+    EXPECT_THAT(*status, StatusIs(StatusCode::kUnavailable));
+    EXPECT_EQ(current_active(), 0);
+  }
+  EXPECT_EQ(current_active(), 0);
+  {
+    ReadStreamPtr s = stub->ReadObject(std::make_shared<grpc::ClientContext>(),
+                                       Options{}, {});
+    ASSERT_NE(s, nullptr);
+    EXPECT_EQ(current_active(), 1);
+  }
+  EXPECT_EQ(current_active(), 0);
+  EXPECT_EQ(
+      stub->ReadObject(std::make_shared<grpc::ClientContext>(), Options{}, {}),
+      nullptr);
+  EXPECT_EQ(current_active(), 0);
+  check_pair(4U, "ReadObject", 0);
+  check_pair(6U, "ReadObject", 0);
+  check_pair(8U, "ReadObject", 0);
+  check_pair(10U, "ReadObject", 0);
+
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  // 4. Broken async unary & streaming Finish() promises decrement before
+  // downstream .then() runs, even while the stream wrapper stays alive.
+  {
+    std::int64_t active_at_downstream = -1;
+    future<void> done =
+        stub->AsyncComposeObject(cq, std::make_shared<grpc::ClientContext>(),
+                                 opts, {})
+            .then([&](future<StatusOr<google::storage::v2::Object>> f) {
+              active_at_downstream = current_active();
+              EXPECT_THROW((void)f.get(), std::future_error);
+            });
+    EXPECT_EQ(current_active(), 1);
+    broken_p.reset();
+    done.get();
+    EXPECT_EQ(active_at_downstream, 0);
+  }
+  auto check_broken_finish = [&](char const* label, auto stream, auto& prom) {
+    SCOPED_TRACE(label);
+    ASSERT_NE(stream, nullptr);
+    std::int64_t active_at_downstream = -1;
+    future<void> done = stream->Finish().then([&](auto f) {
+      active_at_downstream = current_active();
+      EXPECT_THROW((void)f.get(), std::future_error);
+    });
+    EXPECT_EQ(current_active(), 1);
+    prom.reset();
+    done.get();
+    EXPECT_EQ(active_at_downstream, 0);
+  };
+  check_broken_finish(
+      "AsyncReadObject",
+      stub->AsyncReadObject(cq, std::make_shared<grpc::ClientContext>(), opts,
+                            {}),
+      async_read_p);
+  check_broken_finish(
+      "AsyncWriteObject",
+      stub->AsyncWriteObject(cq, std::make_shared<grpc::ClientContext>(), opts),
+      async_write_p);
+  check_broken_finish("AsyncBidiReadObject",
+                      stub->AsyncBidiReadObject(
+                          cq, std::make_shared<grpc::ClientContext>(), opts),
+                      bidi_read_p);
+  check_broken_finish("AsyncBidiWriteObject",
+                      stub->AsyncBidiWriteObject(
+                          cq, std::make_shared<grpc::ClientContext>(), opts),
+                      bidi_write_p);
+  EXPECT_EQ(events.size(), 22U);
+  check_pair(12U, "ComposeObject", 0);
+  check_pair(14U, "ReadObject", 0);
+  check_pair(16U, "WriteObject", 0);
+  check_pair(18U, "ReadObject", 0);
+  check_pair(20U, "WriteObject", 0);
+#else
+  EXPECT_EQ(events.size(), 12U);
+#endif
+
+  // 5. Non-exception async stream normal Finish(), flush, and abandonment.
+  {
+    std::size_t const before = events.size();
+    auto stream_mock = std::make_shared<MockStorageStub>();
+    auto ok_stream = std::make_unique<MockAsyncObjectMediaStream>();
+    promise<Status> ok_p;
+    EXPECT_CALL(*ok_stream, Read).WillOnce([] {
+      return make_ready_future(
+          std::optional<google::storage::v2::ReadObjectResponse>{});
+    });
+    EXPECT_CALL(*ok_stream, Finish).WillOnce(Return(ByMove(ok_p.get_future())));
+    auto abandoned_stream = std::make_unique<MockAsyncBidiReadObjectStream>();
+    auto flush_stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+    EXPECT_CALL(*flush_stream, WritesDone).WillOnce([] {
+      return make_ready_future(true);
+    });
+    EXPECT_CALL(*stream_mock, AsyncReadObject)
+        .WillOnce(Return(ByMove(std::move(ok_stream))));
+    EXPECT_CALL(*stream_mock, AsyncBidiReadObject)
+        .WillOnce(Return(ByMove(std::move(abandoned_stream))));
+    EXPECT_CALL(*stream_mock, AsyncBidiWriteObject)
+        .WillOnce(Return(ByMove(std::move(flush_stream))));
+    std::shared_ptr<StorageStub> stream_stub =
+        MakeStorageMetricsStub(stream_mock, debug_only);
+    using AsyncReadStreamPtr =
+        std::unique_ptr<google::cloud::internal::AsyncStreamingReadRpc<
+            google::storage::v2::ReadObjectResponse>>;
+    using AsyncBidiReadStreamPtr =
+        std::unique_ptr<google::cloud::AsyncStreamingReadWriteRpc<
+            google::storage::v2::BidiReadObjectRequest,
+            google::storage::v2::BidiReadObjectResponse>>;
+    using AsyncBidiWriteStreamPtr =
+        std::unique_ptr<google::cloud::AsyncStreamingReadWriteRpc<
+            google::storage::v2::BidiWriteObjectRequest,
+            google::storage::v2::BidiWriteObjectResponse>>;
+    {
+      AsyncReadStreamPtr s = stream_stub->AsyncReadObject(
+          cq, std::make_shared<grpc::ClientContext>(), opts, {});
+      EXPECT_EQ(current_active(), 1);
+      EXPECT_FALSE(s->Read().get().has_value());
+      EXPECT_EQ(current_active(), 1);
+      future<Status> f = s->Finish();
+      ok_p.set_value(Status{});
+      EXPECT_STATUS_OK(f.get());
+      EXPECT_EQ(current_active(), 0);
+    }
+    {
+      AsyncBidiReadStreamPtr s = stream_stub->AsyncBidiReadObject(
+          cq, std::make_shared<grpc::ClientContext>(), opts);
+      EXPECT_EQ(current_active(), 1);
+    }
+    {
+      AsyncBidiWriteStreamPtr s = stream_stub->AsyncBidiWriteObject(
+          cq, std::make_shared<grpc::ClientContext>(), opts);
+      EXPECT_TRUE(s->WritesDone().get());
+    }
+    EXPECT_EQ(current_active(), 0);
+    check_pair(before, "ReadObject", 0);
+    check_pair(before + 2U, "ReadObject", 0);
+    check_pair(before + 4U, "WriteObject", 0);
+  }
+  EXPECT_EQ(counting_clock->calls.load(), 0);
+
+  // 6. Combined standard + debug config records both without interfering.
+  {
+    std::unique_ptr<MetricsHarness> h = MakeHarness();
+    h->config.debug_request_metrics =
+        storage::testing::MakeActiveRequestDebugMetrics(
+            &events, "storage.googleapis.com");
+    std::size_t const before = events.size();
+    auto unary_mock = std::make_shared<MockStorageStub>();
+    EXPECT_CALL(*unary_mock, GetObject)
+        .WillOnce(Return(google::storage::v2::Object{}));
+    std::shared_ptr<StorageStub> combined =
+        MakeStorageMetricsStub(unary_mock, h->config);
+    grpc::ClientContext ctx;
+    ASSERT_STATUS_OK(combined->GetObject(ctx, Options{}, {}));
+    EXPECT_THAT(h->attempts, SizeIs(1));
+    EXPECT_EQ(events.size(), before + 2U);
+    EXPECT_EQ(current_active(), 0);
+    check_pair(before, "GetObject", 0);
+
+    // Combined sync streaming read decrements on EOF while stream stays alive.
+    std::size_t const read_before = events.size();
+    auto combined_mock = std::make_shared<MockStorageStub>();
+    auto combined_read = std::make_unique<MockObjectMediaStream>();
+    EXPECT_CALL(*combined_read, Read)
+        .WillOnce(Return(std::optional<Status>{}))
+        .WillOnce(Return(Status{}));
+    EXPECT_CALL(*combined_mock, ReadObject)
+        .WillOnce(Return(ByMove(std::move(combined_read))));
+    std::shared_ptr<StorageStub> combined_stream_stub =
+        MakeStorageMetricsStub(combined_mock, h->config);
+    {
+      ReadStreamPtr s = combined_stream_stub->ReadObject(
+          std::make_shared<grpc::ClientContext>(), Options{}, {});
+      ASSERT_NE(s, nullptr);
+      EXPECT_EQ(current_active(), 1);
+      google::storage::v2::ReadObjectResponse resp;
+      EXPECT_FALSE(s->Read(&resp).has_value());
+      EXPECT_EQ(current_active(), 1);
+      std::optional<Status> const eof = s->Read(&resp);
+      ASSERT_TRUE(eof.has_value());
+      EXPECT_STATUS_OK(*eof);
+      EXPECT_EQ(current_active(), 0);
+      ASSERT_THAT(h->attempts, SizeIs(2));
+      EXPECT_EQ(h->attempts[1].attrs["gcp.storage.operation"], "ReadObject");
+      EXPECT_EQ(h->attempts[1].attrs["error.type"], "OK");
+      EXPECT_THAT(h->errors, IsEmpty());
+    }
+    EXPECT_EQ(events.size(), read_before + 2U);
+    check_pair(read_before, "ReadObject", 0);
+  }
+}
+
+TEST_F(GrpcMetricsStubTest,
+       AsyncReadTracksFirstMessageWithOnlyServerUnreached) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockStorageStub>();
+  auto with_msg = std::make_unique<MockAsyncObjectMediaStream>();
+  EXPECT_CALL(*with_msg, Read).WillOnce([] {
+    return make_ready_future(
+        std::make_optional(google::storage::v2::ReadObjectResponse{}));
+  });
+  EXPECT_CALL(*with_msg, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kUnavailable, "reset"));
+  });
+  auto without_msg = std::make_unique<MockAsyncObjectMediaStream>();
+  EXPECT_CALL(*without_msg, Read).WillOnce([] {
+    return make_ready_future(
+        std::optional<google::storage::v2::ReadObjectResponse>{});
+  });
+  EXPECT_CALL(*without_msg, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kUnavailable, "reset"));
+  });
+  auto bidi_with_msg = std::make_unique<MockAsyncBidiReadObjectStream>();
+  EXPECT_CALL(*bidi_with_msg, Read).WillOnce([] {
+    return make_ready_future(
+        std::make_optional(google::storage::v2::BidiReadObjectResponse{}));
+  });
+  EXPECT_CALL(*bidi_with_msg, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kUnavailable, "reset"));
+  });
+  auto bidi_without_msg = std::make_unique<MockAsyncBidiReadObjectStream>();
+  EXPECT_CALL(*bidi_without_msg, Read).WillOnce([] {
+    return make_ready_future(
+        std::optional<google::storage::v2::BidiReadObjectResponse>{});
+  });
+  EXPECT_CALL(*bidi_without_msg, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kUnavailable, "reset"));
+  });
+  auto bidi_write_with_msg = std::make_unique<MockAsyncBidiWriteObjectStream>();
+  EXPECT_CALL(*bidi_write_with_msg, Read).WillOnce([] {
+    return make_ready_future(
+        std::make_optional(google::storage::v2::BidiWriteObjectResponse{}));
+  });
+  EXPECT_CALL(*bidi_write_with_msg, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kUnavailable, "reset"));
+  });
+  auto bidi_write_without_msg =
+      std::make_unique<MockAsyncBidiWriteObjectStream>();
+  EXPECT_CALL(*bidi_write_without_msg, Read).WillOnce([] {
+    return make_ready_future(
+        std::optional<google::storage::v2::BidiWriteObjectResponse>{});
+  });
+  EXPECT_CALL(*bidi_write_without_msg, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kUnavailable, "reset"));
+  });
+  EXPECT_CALL(*mock, AsyncReadObject)
+      .WillOnce(Return(ByMove(std::move(with_msg))))
+      .WillOnce(Return(ByMove(std::move(without_msg))));
+  EXPECT_CALL(*mock, AsyncBidiReadObject)
+      .WillOnce(Return(ByMove(std::move(bidi_with_msg))))
+      .WillOnce(Return(ByMove(std::move(bidi_without_msg))));
+  EXPECT_CALL(*mock, AsyncBidiWriteObject)
+      .WillOnce(Return(ByMove(std::move(bidi_write_with_msg))))
+      .WillOnce(Return(ByMove(std::move(bidi_write_without_msg))));
+
+  auto counting_clock = std::make_shared<CountingSteadyClock>();
+  GrpcAttemptMetricsConfig partial;
+  partial.clock = counting_clock;
+  partial.server_unreached_metrics = harness->config.server_unreached_metrics;
+  std::shared_ptr<StorageStub> stub =
+      MakeStorageMetricsStub(mock, std::move(partial));
+  CompletionQueue cq;
+  google::cloud::internal::ImmutableOptions const opts =
+      google::cloud::internal::MakeImmutableOptions(Options{});
+  std::unique_ptr<google::cloud::internal::AsyncStreamingReadRpc<
+      google::storage::v2::ReadObjectResponse>>
+      stream = stub->AsyncReadObject(
+          cq, std::make_shared<grpc::ClientContext>(), opts, {});
+  ASSERT_NE(stream, nullptr);
+  EXPECT_TRUE(stream->Read().get().has_value());
+  EXPECT_THAT(stream->Finish().get(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(harness->server_unreached, IsEmpty());
+
+  stream = stub->AsyncReadObject(cq, std::make_shared<grpc::ClientContext>(),
+                                 opts, {});
+  ASSERT_NE(stream, nullptr);
+  EXPECT_FALSE(stream->Read().get().has_value());
+  EXPECT_THAT(stream->Finish().get(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(harness->server_unreached, SizeIs(1));
+
+  using BidiReadStreamPtr =
+      std::unique_ptr<google::cloud::AsyncStreamingReadWriteRpc<
+          google::storage::v2::BidiReadObjectRequest,
+          google::storage::v2::BidiReadObjectResponse>>;
+  BidiReadStreamPtr bidi = stub->AsyncBidiReadObject(
+      cq, std::make_shared<grpc::ClientContext>(), opts);
+  ASSERT_NE(bidi, nullptr);
+  EXPECT_TRUE(bidi->Read().get().has_value());
+  EXPECT_THAT(bidi->Finish().get(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(harness->server_unreached, SizeIs(1));
+
+  bidi = stub->AsyncBidiReadObject(cq, std::make_shared<grpc::ClientContext>(),
+                                   opts);
+  ASSERT_NE(bidi, nullptr);
+  EXPECT_FALSE(bidi->Read().get().has_value());
+  EXPECT_THAT(bidi->Finish().get(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(harness->server_unreached, SizeIs(2));
+
+  using BidiWriteStreamPtr =
+      std::unique_ptr<google::cloud::AsyncStreamingReadWriteRpc<
+          google::storage::v2::BidiWriteObjectRequest,
+          google::storage::v2::BidiWriteObjectResponse>>;
+  BidiWriteStreamPtr bidi_write = stub->AsyncBidiWriteObject(
+      cq, std::make_shared<grpc::ClientContext>(), opts);
+  ASSERT_NE(bidi_write, nullptr);
+  EXPECT_TRUE(bidi_write->Read().get().has_value());
+  EXPECT_THAT(bidi_write->Finish().get(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(harness->server_unreached, SizeIs(2));
+
+  bidi_write = stub->AsyncBidiWriteObject(
+      cq, std::make_shared<grpc::ClientContext>(), opts);
+  ASSERT_NE(bidi_write, nullptr);
+  EXPECT_FALSE(bidi_write->Read().get().has_value());
+  EXPECT_THAT(bidi_write->Finish().get(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(harness->server_unreached, SizeIs(3));
+  EXPECT_EQ(counting_clock->calls.load(), 0);
 }
 
 }  // namespace

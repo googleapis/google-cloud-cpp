@@ -15,6 +15,7 @@
 #include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/network_metrics.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
@@ -50,6 +51,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1368,6 +1370,407 @@ TEST(MetricsRestClientTest, Http503RecordsNetworkTimingsAndFailedAttempt) {
   EXPECT_EQ(h->errors[0].at("error.type"), "UNAVAILABLE");
   EXPECT_TRUE(h->server_unreached.empty());
 }
+
+TEST(MetricsRestClientTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
+  std::vector<storage::testing::ActiveRequestEvent> events;
+
+  // Debug-only config must not be skipped by MakeMetricsRestClient.
+  RestAttemptMetricsConfig debug_only;
+  debug_only.debug_request_metrics =
+      storage::testing::MakeActiveRequestDebugMetrics(&events,
+                                                      "storage.googleapis.com");
+
+  auto mock_client = std::make_shared<MockRestClient>();
+  std::int64_t active_during_get = 0;
+  auto current_active = [&events] {
+    std::int64_t total = 0;
+    for (storage::testing::ActiveRequestEvent const& e : events) {
+      total += e.delta;
+    }
+    return total;
+  };
+
+  // 1. Streaming read: +1 before fn(), stays +1 across headers & first Read,
+  // -1 once on EOF.
+  auto stream_payload = std::make_unique<MockHttpPayload>();
+  EXPECT_CALL(*stream_payload, Read)
+      .WillOnce(Return(std::size_t{4}))
+      .WillOnce(Return(std::size_t{0}));
+  EXPECT_CALL(*stream_payload, HasUnreadData).WillOnce(Return(true));
+  auto err_payload = std::make_unique<MockHttpPayload>();
+  EXPECT_CALL(*err_payload, Read)
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "body reset")));
+  EXPECT_CALL(*err_payload, HasUnreadData).WillRepeatedly(Return(true));
+  EXPECT_CALL(*mock_client, Get)
+      .WillOnce([&](RestContext&, RestRequest const&) {
+        active_during_get = current_active();
+        return MakeMockResponse(HttpStatusCode::kOk, {},
+                                std::move(stream_payload));
+      })
+      // 1b. In-stream payload Read() error -> -1 while payload is still alive.
+      .WillOnce([p = std::move(err_payload)](RestContext&,
+                                             RestRequest const&) mutable {
+        return MakeMockResponse(HttpStatusCode::kOk, {}, std::move(p));
+      })
+      // 2. Transport error -> +1 then -1.
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "reset")))
+      // 3. OK nullptr -> +1 then -1.
+      .WillOnce(Return(ByMove(std::unique_ptr<RestResponse>(nullptr))))
+      // 4. Abandoned response (destroyed without EOF) -> +1 then -1.
+      .WillOnce(Return(ByMove(MakeMockResponse(HttpStatusCode::kOk))));
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  std::int64_t active_during_delete = -1;
+  EXPECT_CALL(*mock_client, Delete)
+      .WillOnce(
+          [&](RestContext&,
+              RestRequest const&) -> StatusOr<std::unique_ptr<RestResponse>> {
+            active_during_delete = current_active();
+            throw std::runtime_error("boom");
+          });
+#endif
+
+  std::shared_ptr<RestClient> client =
+      MakeMetricsRestClient(mock_client, debug_only);
+  ASSERT_NE(client, mock_client);
+  RestContext ctx;
+  RestRequest read_req("storage/v1/b/b1/o/o1");
+  read_req.AddQueryParameter("alt", "media");
+
+  {
+    StatusOr<std::unique_ptr<RestResponse>> resp;
+    {
+      opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+          tok = opentelemetry::context::RuntimeContext::Attach(
+              opentelemetry::context::Context("trace_marker",
+                                              std::int64_t{55}));
+      resp = client->Get(ctx, read_req);
+    }
+    ASSERT_STATUS_OK(resp);
+    EXPECT_EQ(active_during_get, 1);
+    EXPECT_EQ(current_active(), 1);
+    std::unique_ptr<HttpPayload> payload = std::move(**resp).ExtractPayload();
+    std::array<char, 8> buf{};
+    ASSERT_STATUS_OK(payload->Read(absl::MakeSpan(buf)));
+    EXPECT_EQ(current_active(), 1);
+    ASSERT_STATUS_OK(payload->Read(absl::MakeSpan(buf)));
+    EXPECT_EQ(current_active(), 0);
+  }
+  auto check_pair = [&](std::size_t idx, std::string_view expected_op,
+                        std::int64_t expected_marker) {
+    SCOPED_TRACE(idx);
+    ASSERT_GE(events.size(), idx + 2U);
+    EXPECT_EQ(events[idx].delta, 1);
+    EXPECT_EQ(events[idx + 1].delta, -1);
+    EXPECT_EQ(events[idx].attrs["rpc.system.name"], "http");
+    EXPECT_EQ(events[idx].attrs["gcp.storage.operation"], expected_op);
+    EXPECT_EQ(events[idx].attrs.count("network.path"), 0U);
+    EXPECT_EQ(events[idx + 1].attrs, events[idx].attrs);
+    EXPECT_EQ(events[idx].marker, expected_marker);
+    EXPECT_EQ(events[idx + 1].marker, expected_marker);
+  };
+
+  EXPECT_EQ(current_active(), 0);
+  ASSERT_EQ(events.size(), 2U);
+  check_pair(0U, "ReadObject", 55);
+
+  {
+    StatusOr<std::unique_ptr<RestResponse>> resp = client->Get(ctx, read_req);
+    ASSERT_STATUS_OK(resp);
+    EXPECT_EQ(current_active(), 1);
+    std::unique_ptr<HttpPayload> payload = std::move(**resp).ExtractPayload();
+    std::array<char, 8> buf{};
+    EXPECT_THAT(payload->Read(absl::MakeSpan(buf)),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_EQ(current_active(), 0);
+  }
+  check_pair(2U, "ReadObject", 0);
+
+  RestRequest get_req("storage/v1/b/b1/o/o1");
+  EXPECT_THAT(client->Get(ctx, get_req), StatusIs(StatusCode::kUnavailable));
+  EXPECT_EQ(current_active(), 0);
+  check_pair(4U, "GetObject", 0);
+  {
+    StatusOr<std::unique_ptr<RestResponse>> r = client->Get(ctx, get_req);
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(*r, nullptr);
+  }
+  EXPECT_EQ(current_active(), 0);
+  check_pair(6U, "GetObject", 0);
+  {
+    StatusOr<std::unique_ptr<RestResponse>> r = client->Get(ctx, get_req);
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(current_active(), 1);
+  }
+  EXPECT_EQ(current_active(), 0);
+  check_pair(8U, "GetObject", 0);
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  EXPECT_THROW((void)client->Delete(ctx, get_req), std::runtime_error);
+  EXPECT_EQ(active_during_delete, 1);
+  EXPECT_EQ(current_active(), 0);
+  check_pair(10U, "DeleteObject", 0);
+  EXPECT_EQ(events.size(), 12U);
+#else
+  EXPECT_EQ(events.size(), 10U);
+#endif
+
+  // Debug-only mode skips StatusCode/Headers inspection on HTTP error
+  // responses.
+  {
+    std::size_t const before = events.size();
+    auto err_mock = std::make_shared<MockRestClient>();
+    auto err_resp = std::make_unique<StrictMock<MockRestResponse>>();
+    EXPECT_CALL(*err_resp, StatusCode).Times(0);
+    EXPECT_CALL(*err_resp, Headers).Times(0);
+    EXPECT_CALL(*err_mock, Get)
+        .WillOnce(
+            Return(ByMove(std::unique_ptr<RestResponse>(std::move(err_resp)))));
+    std::shared_ptr<RestClient> err_client =
+        MakeMetricsRestClient(err_mock, debug_only);
+    {
+      StatusOr<std::unique_ptr<RestResponse>> r = err_client->Get(ctx, get_req);
+      ASSERT_STATUS_OK(r);
+      EXPECT_EQ(current_active(), 1);
+    }
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_EQ(events.size(), before + 2U);
+    check_pair(before, "GetObject", 0);
+  }
+
+  // Debug + network_metrics (with no standard recorders) still records network
+  // timings on OK and transport errors, while skipping OK nullptr.
+  {
+    std::vector<TimingSample> dns_samples;
+    std::vector<TimingSample> tcp_samples;
+    std::vector<TimingSample> tls_samples;
+    RestAttemptMetricsConfig debug_net;
+    debug_net.debug_request_metrics = debug_only.debug_request_metrics;
+    debug_net.network_metrics =
+        MakeRecordingNetworkMetrics(&dns_samples, &tcp_samples, &tls_samples);
+    auto net_mock = std::make_shared<MockRestClient>();
+    using std::chrono::microseconds;
+    EXPECT_CALL(*net_mock, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(2000));
+          c.set_connect_time(microseconds(6000));
+          c.set_appconnect_time(microseconds(14000));
+          return MakeMockResponse(HttpStatusCode::kOk);
+        })
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(2000));
+          c.set_connect_time(microseconds(6000));
+          return StatusOr<std::unique_ptr<RestResponse>>(nullptr);
+        })
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(3000));
+          c.set_connect_time(microseconds(0));
+          return Status(StatusCode::kUnavailable,
+                        "CURL error [7]=Couldn't connect to server");
+        });
+    std::shared_ptr<RestClient> net_client =
+        MakeMetricsRestClient(net_mock, debug_net);
+    std::size_t const b = events.size();
+    {
+      StatusOr<std::unique_ptr<RestResponse>> r = net_client->Get(ctx, get_req);
+      ASSERT_STATUS_OK(r);
+      EXPECT_EQ(current_active(), 1);
+      ASSERT_EQ(dns_samples.size(), 1U);
+      ASSERT_EQ(tcp_samples.size(), 1U);
+      ASSERT_EQ(tls_samples.size(), 1U);
+    }
+    {
+      StatusOr<std::unique_ptr<RestResponse>> r = net_client->Get(ctx, get_req);
+      ASSERT_STATUS_OK(r);
+      EXPECT_EQ(*r, nullptr);
+      EXPECT_EQ(dns_samples.size(), 1U);
+    }
+    EXPECT_THAT(net_client->Get(ctx, get_req),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_EQ(dns_samples.size(), 2U);
+    EXPECT_EQ(tcp_samples.size(), 1U);
+    EXPECT_EQ(tls_samples.size(), 1U);
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_EQ(events.size(), b + 6U);
+    check_pair(b, "GetObject", 0);
+    check_pair(b + 2U, "GetObject", 0);
+    check_pair(b + 4U, "GetObject", 0);
+  }
+
+  // Combined standard + debug config records both without interfering.
+  {
+    std::unique_ptr<MetricsHarness> h = MakeHarness();
+    h->config.debug_request_metrics =
+        storage::testing::MakeActiveRequestDebugMetrics(
+            &events, "storage.googleapis.com");
+    std::size_t const before = events.size();
+    auto combined_mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*combined_mock, Get).WillOnce([] {
+      return MakeMockResponse(HttpStatusCode::kOk);
+    });
+    std::shared_ptr<rest_internal::RestClient> combined =
+        MakeMetricsRestClient(combined_mock, h->config);
+    ASSERT_STATUS_OK(combined->Get(ctx, get_req));
+    EXPECT_EQ(h->attempts.size(), 1U);
+    EXPECT_EQ(events.size(), before + 2U);
+    EXPECT_EQ(current_active(), 0);
+    check_pair(before, "GetObject", 0);
+
+    // Combined streaming payload decrements on EOF while payload stays alive.
+    std::size_t const stream_before = events.size();
+    auto combined_stream_mock = std::make_shared<MockRestClient>();
+    auto combined_payload = std::make_unique<MockHttpPayload>();
+    EXPECT_CALL(*combined_payload, Read)
+        .WillOnce(Return(std::size_t{4}))
+        .WillOnce(Return(std::size_t{0}));
+    EXPECT_CALL(*combined_payload, HasUnreadData).WillOnce(Return(true));
+    EXPECT_CALL(*combined_stream_mock, Get)
+        .WillOnce([p = std::move(combined_payload)](
+                      RestContext&, RestRequest const&) mutable {
+          return MakeMockResponse(HttpStatusCode::kOk, {}, std::move(p));
+        });
+    std::shared_ptr<rest_internal::RestClient> combined_stream =
+        MakeMetricsRestClient(combined_stream_mock, h->config);
+    {
+      StatusOr<std::unique_ptr<RestResponse>> r =
+          combined_stream->Get(ctx, read_req);
+      ASSERT_STATUS_OK(r);
+      EXPECT_EQ(current_active(), 1);
+      std::unique_ptr<HttpPayload> payload = std::move(**r).ExtractPayload();
+      EXPECT_EQ(current_active(), 1);
+      std::array<char, 8> buf{};
+      StatusOr<std::size_t> const n1 = payload->Read(absl::MakeSpan(buf));
+      ASSERT_STATUS_OK(n1);
+      EXPECT_EQ(*n1, 4U);
+      EXPECT_EQ(current_active(), 1);
+      StatusOr<std::size_t> const n2 = payload->Read(absl::MakeSpan(buf));
+      ASSERT_STATUS_OK(n2);
+      EXPECT_EQ(*n2, 0U);
+      EXPECT_EQ(current_active(), 0);
+      ASSERT_EQ(h->attempts.size(), 2U);
+      EXPECT_EQ(h->attempts[1].strings["gcp.storage.operation"], "ReadObject");
+      EXPECT_EQ(h->attempts[1].strings["error.type"], "OK");
+      EXPECT_EQ(h->attempts[1].ints["http.response.status_code"], 200);
+      EXPECT_EQ(h->http_durations.size(), 2U);
+      EXPECT_TRUE(h->errors.empty());
+    }
+    EXPECT_EQ(events.size(), stream_before + 2U);
+    check_pair(stream_before, "ReadObject", 0);
+  }
+
+  // Debug-only final non-zero Read() with `!HasUnreadData()` and abandoned
+  // extracted HttpPayload.
+  {
+    auto extra_mock = std::make_shared<MockRestClient>();
+    auto single_chunk = std::make_unique<MockHttpPayload>();
+    EXPECT_CALL(*single_chunk, Read).WillOnce(Return(std::size_t{3}));
+    EXPECT_CALL(*single_chunk, HasUnreadData).WillOnce(Return(false));
+    auto abandoned_payload = std::make_unique<MockHttpPayload>();
+    EXPECT_CALL(*extra_mock, Get)
+        .WillOnce([p = std::move(single_chunk)](RestContext&,
+                                                RestRequest const&) mutable {
+          return MakeMockResponse(HttpStatusCode::kOk, {}, std::move(p));
+        })
+        .WillOnce([p = std::move(abandoned_payload)](
+                      RestContext&, RestRequest const&) mutable {
+          return MakeMockResponse(HttpStatusCode::kOk, {}, std::move(p));
+        });
+    std::shared_ptr<RestClient> extra_client =
+        MakeMetricsRestClient(extra_mock, debug_only);
+    std::size_t const b1 = events.size();
+    {
+      StatusOr<std::unique_ptr<RestResponse>> r =
+          extra_client->Get(ctx, read_req);
+      ASSERT_STATUS_OK(r);
+      std::unique_ptr<HttpPayload> payload = std::move(**r).ExtractPayload();
+      EXPECT_EQ(current_active(), 1);
+      std::array<char, 8> buf{};
+      ASSERT_STATUS_OK(payload->Read(absl::MakeSpan(buf)));
+      EXPECT_EQ(current_active(), 0);
+    }
+    EXPECT_EQ(events.size(), b1 + 2U);
+    check_pair(b1, "ReadObject", 0);
+
+    std::size_t const b2 = events.size();
+    {
+      StatusOr<std::unique_ptr<RestResponse>> r =
+          extra_client->Get(ctx, read_req);
+      ASSERT_STATUS_OK(r);
+      std::unique_ptr<HttpPayload> payload = std::move(**r).ExtractPayload();
+      EXPECT_EQ(current_active(), 1);
+    }
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_EQ(events.size(), b2 + 2U);
+    check_pair(b2, "ReadObject", 0);
+  }
+
+  // Each remaining standard recorder individually enables the standard path
+  // alongside debug_request_metrics.
+  {
+    std::unique_ptr<MetricsHarness> h = MakeHarness();
+    RestAttemptMetricsConfig c;
+    c.debug_request_metrics = debug_only.debug_request_metrics;
+    c.attempt_metrics = h->config.attempt_metrics;
+    std::size_t const b = events.size();
+    std::int64_t active_in_get = -1;
+    auto m = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*m, Get).WillOnce([&](RestContext&, RestRequest const&) {
+      active_in_get = current_active();
+      return MakeMockResponse(HttpStatusCode::kOk);
+    });
+    ASSERT_STATUS_OK(MakeMetricsRestClient(m, c)->Get(ctx, get_req));
+    EXPECT_EQ(active_in_get, 1);
+    ASSERT_EQ(h->attempts.size(), 1U);
+    EXPECT_EQ(h->attempts[0].strings["gcp.storage.operation"], "GetObject");
+    EXPECT_EQ(h->attempts[0].strings["error.type"], "OK");
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_EQ(events.size(), b + 2U);
+    check_pair(b, "GetObject", 0);
+  }
+  {
+    std::unique_ptr<MetricsHarness> h = MakeHarness();
+    RestAttemptMetricsConfig c;
+    c.debug_request_metrics = debug_only.debug_request_metrics;
+    c.attempt_timing_metrics = h->config.attempt_timing_metrics;
+    std::size_t const b = events.size();
+    std::int64_t active_in_get = -1;
+    auto m = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*m, Get).WillOnce([&](RestContext&, RestRequest const&) {
+      active_in_get = current_active();
+      return MakeMockResponse(HttpStatusCode::kOk);
+    });
+    ASSERT_STATUS_OK(MakeMetricsRestClient(m, c)->Get(ctx, get_req));
+    EXPECT_EQ(active_in_get, 1);
+    ASSERT_EQ(h->ttfbs.size(), 1U);
+    EXPECT_EQ(h->ttfbs[0]["gcp.storage.operation"], "GetObject");
+    EXPECT_EQ(h->ttfbs[0]["network.path"], "cloudpath");
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_EQ(events.size(), b + 2U);
+    check_pair(b, "GetObject", 0);
+  }
+  {
+    std::unique_ptr<MetricsHarness> h = MakeHarness();
+    RestAttemptMetricsConfig c;
+    c.debug_request_metrics = debug_only.debug_request_metrics;
+    c.server_unreached_metrics = h->config.server_unreached_metrics;
+    std::size_t const b = events.size();
+    std::int64_t active_in_get = -1;
+    auto m = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*m, Get).WillOnce([&](RestContext&, RestRequest const&) {
+      active_in_get = current_active();
+      return Status(StatusCode::kUnavailable,
+                    "CURL error [6]=Could not resolve host");
+    });
+    EXPECT_THAT(MakeMetricsRestClient(m, c)->Get(ctx, get_req),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_EQ(active_in_get, 1);
+    ASSERT_EQ(h->server_unreached.size(), 1U);
+    EXPECT_EQ(h->server_unreached[0]["gcp.storage.operation"], "GetObject");
+    EXPECT_EQ(h->server_unreached[0]["error.type"], "DNS_FAILURE");
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_EQ(events.size(), b + 2U);
+    check_pair(b, "GetObject", 0);
+  }
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

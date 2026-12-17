@@ -33,6 +33,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -133,6 +134,73 @@ MakeStallDebugRequestMetrics(
                       "gcp.storage.client.auth.credential_refresh.duration"),
                   ::testing::_, ::testing::_))
       .WillOnce(::testing::Return(::testing::ByMove(DoubleHistPtr{})));
+
+  auto provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(::testing::Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  return std::make_shared<storage_internal::DebugRequestMetrics>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          provider),
+      std::move(server_address));
+}
+
+struct ActiveRequestEvent {
+  std::int64_t delta;
+  std::map<std::string, std::string> attrs;
+  std::int64_t marker;
+};
+
+class RecordingUpDownCounter
+    : public opentelemetry::metrics::UpDownCounter<std::int64_t> {
+ public:
+  explicit RecordingUpDownCounter(std::vector<ActiveRequestEvent>* events)
+      : events_(events) {}
+  void Add(std::int64_t) noexcept override {
+    ADD_FAILURE() << "Unexpected 1-arg UpDownCounter::Add";
+  }
+  void Add(std::int64_t,
+           opentelemetry::context::Context const&) noexcept override {
+    ADD_FAILURE() << "Unexpected 2-arg UpDownCounter::Add";
+  }
+  void Add(std::int64_t,
+           opentelemetry::common::KeyValueIterable const&) noexcept override {
+    ADD_FAILURE() << "Unexpected 2-arg UpDownCounter::Add (no context)";
+  }
+  void Add(std::int64_t value,  // NOLINT(bugprone-exception-escape)
+           opentelemetry::common::KeyValueIterable const& kv,
+           opentelemetry::context::Context const& ctx) noexcept override {
+    events_->push_back(ActiveRequestEvent{value, ExtractStringMetricAttrs(kv),
+                                          ExtractContextMarker(ctx)});
+  }
+
+ private:
+  std::vector<ActiveRequestEvent>* events_;
+};
+
+/// Builds a `DebugRequestMetrics` recording `gcp.storage.client.request.active`
+/// increments/decrements into @p events (must outlive the returned recorder).
+/// Not synchronized; callers must serialize updates and reads of @p events.
+inline std::shared_ptr<storage_internal::DebugRequestMetrics>
+MakeActiveRequestDebugMetrics(std::vector<ActiveRequestEvent>* events,
+                              std::string server_address) {
+  using DoubleHistPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::Histogram<double>>;
+  using UpDownCounterPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::UpDownCounter<std::int64_t>>;
+
+  auto meter = std::make_shared<testing_util::MockMeter>();
+  EXPECT_CALL(*meter, CreateInt64UpDownCounter(
+                          opentelemetry::nostd::string_view(
+                              "gcp.storage.client.request.active"),
+                          ::testing::_, ::testing::Eq("{request}")))
+      .WillOnce(::testing::Return(::testing::ByMove(
+          UpDownCounterPtr(new RecordingUpDownCounter(events)))));
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(::testing::_, ::testing::_, ::testing::_))
+      .Times(2)
+      .WillRepeatedly([] { return DoubleHistPtr{}; });
 
   auto provider = std::make_shared<testing_util::MockMeterProvider>();
   EXPECT_CALL(*provider, GetMeter)
