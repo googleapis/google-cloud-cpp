@@ -17,6 +17,7 @@
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
+#include "google/cloud/storage/internal/network_metrics.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
 #include "google/cloud/storage/retry_policy.h"
 #include "google/cloud/internal/algorithm.h"
@@ -180,6 +181,43 @@ bool IsProvenPreResponseError(Status const& status,
 bool IsRetryableFailure(Status const& status) {
   return !status.ok() &&
          !storage::internal::StatusTraits::IsPermanentFailure(status);
+}
+
+void RecordHttpNetworkTimings(NetworkMetrics const& network_metrics,
+                              rest_internal::RestContext const& context,
+                              std::string_view error_type,
+                              bool connect_phase_error,
+                              opentelemetry::context::Context const& ctx) {
+  std::optional<std::chrono::microseconds> const dns =
+      context.namelookup_time();
+  std::optional<std::chrono::microseconds> const connect =
+      context.connect_time();
+  std::optional<std::chrono::microseconds> const appconnect =
+      context.appconnect_time();
+  auto constexpr kZero = std::chrono::microseconds::zero();
+  // On reused pooled connections libcurl reports `connect_time == 0` while
+  // occasionally reporting a tiny non-zero `namelookup_time` for cache lookup.
+  // Without `CURLINFO_NUM_CONNECTS`, post-connect errors (including timeouts)
+  // on reused connections share that shape, so only `connect_phase_error`
+  // keeps DNS when `connect_time <= 0` (at the cost of skipping DNS on an
+  // ambiguous mid-TCP-connect timeout).
+  if (!connect_phase_error && connect.has_value() && *connect <= kZero) return;
+
+  if (error_type == "DNS_FAILURE") return;
+  if (dns.has_value() && *dns > kZero) {
+    network_metrics.RecordHttpDnsLookupDuration(*dns, ctx);
+  }
+
+  if (connect_phase_error || !connect.has_value()) return;
+  network_metrics.RecordHttpTcpConnectDuration(
+      kCloudPath, *connect - dns.value_or(kZero), ctx);
+
+  if (error_type == "TLS_FAILURE" || !appconnect.has_value() ||
+      *appconnect <= kZero) {
+    return;
+  }
+  network_metrics.RecordHttpTlsHandshakeDuration(kCloudPath,
+                                                 *appconnect - *connect, ctx);
 }
 
 std::string ComputeHttpStatusErrorType(std::string_view method,
@@ -454,7 +492,7 @@ class MetricsRestClient : public rest_internal::RestClient {
   template <typename Fn>
   StatusOr<std::unique_ptr<rest_internal::RestResponse>> Execute(
       std::string_view method, bool has_request_body,
-      rest_internal::RestContext const& context,
+      rest_internal::RestContext& context,
       rest_internal::RestRequest const& request, Fn&& fn) {
     std::chrono::steady_clock::time_point const start =
         std::chrono::steady_clock::now();
@@ -474,6 +512,14 @@ class MetricsRestClient : public rest_internal::RestClient {
       }
     }
 
+    if (config_.network_metrics) {
+      // Clear any timings left on a reused `RestContext` so an early failure
+      // before `CurlHandle::CaptureMetadata()` cannot re-record stale samples.
+      context.reset_namelookup_time();
+      context.reset_connect_time();
+      context.reset_appconnect_time();
+    }
+
     StatusOr<std::unique_ptr<rest_internal::RestResponse>> response =
         std::forward<Fn>(fn)();
     std::chrono::steady_clock::duration const headers_elapsed =
@@ -491,6 +537,11 @@ class MetricsRestClient : public rest_internal::RestClient {
 
     if (!response) {
       std::string const error_type = ComputeErrorType(response.status());
+      if (config_.network_metrics) {
+        RecordHttpNetworkTimings(*config_.network_metrics, context, error_type,
+                                 IsConnectPhaseCurlError(response.status()),
+                                 ctx);
+      }
       state->http_status_code = 0;
       state->server_reached =
           !IsProvenPreResponseError(response.status(), error_type);
@@ -502,6 +553,12 @@ class MetricsRestClient : public rest_internal::RestClient {
       state->server_reached = true;
       state->RecordOnce("OK", /*is_retryable_failure=*/false);
       return response;
+    }
+
+    if (config_.network_metrics) {
+      RecordHttpNetworkTimings(*config_.network_metrics, context,
+                               /*error_type=*/"",
+                               /*connect_phase_error=*/false, ctx);
     }
 
     // For data-sending uploads (single-shot media/multipart POSTs and
@@ -553,7 +610,8 @@ std::shared_ptr<rest_internal::RestClient> MakeMetricsRestClient(
     RestAttemptMetricsConfig config) {
   if (!child) return nullptr;
   if (!config.attempt_metrics && !config.attempt_timing_metrics &&
-      !config.http_attempt_timing_metrics && !config.server_unreached_metrics) {
+      !config.http_attempt_timing_metrics && !config.server_unreached_metrics &&
+      !config.network_metrics) {
     return child;
   }
   return std::make_shared<MetricsRestClient>(std::move(child),

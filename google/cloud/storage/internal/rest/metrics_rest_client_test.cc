@@ -16,6 +16,7 @@
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/network_metrics.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/internal/http_payload.h"
@@ -43,6 +44,7 @@
 #include <opentelemetry/nostd/variant.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -77,6 +79,7 @@ using ::google::cloud::testing_util::MockRestResponse;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::ByMove;
+using ::testing::DoubleNear;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Ge;
@@ -1036,6 +1039,326 @@ TEST(MetricsRestClientTest, FactoryReturnsChildWhenDisabledOrNull) {
   auto mock_client = std::make_shared<MockRestClient>();
   EXPECT_EQ(MakeMetricsRestClient(mock_client, RestAttemptMetricsConfig{}),
             mock_client);
+}
+
+TEST(MetricsRestClientTest, RecordsHttpNetworkTimingsAndSkipsReusedOrFailed) {
+  struct TimingSample {
+    double seconds;
+    std::map<std::string, std::string> attrs;
+    std::int64_t marker;
+  };
+  std::vector<TimingSample> dns_samples;
+  std::vector<TimingSample> tcp_samples;
+  std::vector<TimingSample> tls_samples;
+  auto make_hist = [](std::vector<TimingSample>* out) {
+    auto hist = std::make_unique<MockHistogram<double>>();
+    EXPECT_CALL(*hist, Record(_, _, _))
+        .WillRepeatedly([out](double v,
+                              opentelemetry::common::KeyValueIterable const& kv,
+                              opentelemetry::context::Context const& ctx) {
+          out->push_back(TimingSample{v, ExtractStringMetricAttrs(kv),
+                                      ExtractMarker(ctx)});
+        });
+    return DoubleHistPtr(hist.release());
+  };
+
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter, CreateDoubleHistogram(
+                          Eq("gcp.storage.client.network.dns.lookup.duration"),
+                          _, Eq("s")))
+      .WillOnce(Return(ByMove(make_hist(&dns_samples))));
+  EXPECT_CALL(*meter, CreateDoubleHistogram(
+                          Eq("gcp.storage.client.network.tcp.connect.duration"),
+                          _, Eq("s")))
+      .WillOnce(Return(ByMove(make_hist(&tcp_samples))));
+  EXPECT_CALL(
+      *meter,
+      CreateDoubleHistogram(
+          Eq("gcp.storage.client.network.tls.handshake.duration"), _, Eq("s")))
+      .WillOnce(Return(ByMove(make_hist(&tls_samples))));
+  auto network_io = std::make_unique<StrictMock<MockCounter<std::uint64_t>>>();
+  EXPECT_CALL(*meter, CreateUInt64Counter(Eq("gcp.storage.client.network.io"),
+                                          _, Eq("By")))
+      .WillOnce(Return(ByMove(CounterPtr(network_io.release()))));
+
+  // Network-metrics-only config must not be skipped by MakeMetricsRestClient.
+  RestAttemptMetricsConfig net_only;
+  net_only.network_metrics = std::make_shared<NetworkMetrics>(
+      MakeProvider(std::move(meter)), "storage.googleapis.com");
+
+  using std::chrono::microseconds;
+  auto mock_client = std::make_shared<MockRestClient>();
+  std::shared_ptr<RestClient> client =
+      MakeMetricsRestClient(mock_client, net_only);
+  ASSERT_NE(client, mock_client);
+  RestRequest req("storage/v1/b/b1/o/o1");
+  RestContext ctx;
+  auto clear_samples = [&]() {
+    dns_samples.clear();
+    tcp_samples.clear();
+    tls_samples.clear();
+  };
+
+  {
+    SCOPED_TRACE("new HTTPS connection");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(5000));
+          c.set_connect_time(microseconds(12000));
+          c.set_appconnect_time(microseconds(30000));
+          return MakeMockResponse(HttpStatusCode::kOk);
+        });
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{42}));
+    { ASSERT_STATUS_OK(client->Get(ctx, req)); }
+    ASSERT_EQ(dns_samples.size(), 1U);
+    EXPECT_THAT(dns_samples[0].seconds, DoubleNear(0.005, 1e-9));
+    EXPECT_EQ(dns_samples[0].attrs["rpc.system.name"], "http");
+    EXPECT_EQ(dns_samples[0].attrs.count("network.path"), 0U);
+    EXPECT_EQ(dns_samples[0].marker, 42);
+    ASSERT_EQ(tcp_samples.size(), 1U);
+    EXPECT_THAT(tcp_samples[0].seconds, DoubleNear(0.007, 1e-9));
+    EXPECT_EQ(tcp_samples[0].attrs["rpc.system.name"], "http");
+    EXPECT_EQ(tcp_samples[0].attrs["network.path"], "cloudpath");
+    EXPECT_EQ(tcp_samples[0].marker, 42);
+    ASSERT_EQ(tls_samples.size(), 1U);
+    EXPECT_THAT(tls_samples[0].seconds, DoubleNear(0.018, 1e-9));
+    EXPECT_EQ(tls_samples[0].attrs["rpc.system.name"], "http");
+    EXPECT_EQ(tls_samples[0].attrs["network.path"], "cloudpath");
+    EXPECT_EQ(tls_samples[0].marker, 42);
+  }
+  {
+    SCOPED_TRACE("reused connection with non-zero DNS cache lookup");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(50));
+          c.set_connect_time(microseconds(0));
+          c.set_appconnect_time(microseconds(0));
+          return MakeMockResponse(HttpStatusCode::kOk);
+        });
+    { ASSERT_STATUS_OK(client->Get(ctx, req)); }
+    EXPECT_TRUE(dns_samples.empty());
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("cached-DNS / IP-literal new connection");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(0));
+          c.set_connect_time(microseconds(10000));
+          c.set_appconnect_time(microseconds(25000));
+          return MakeMockResponse(HttpStatusCode::kOk);
+        });
+    { ASSERT_STATUS_OK(client->Get(ctx, req)); }
+    EXPECT_TRUE(dns_samples.empty());
+    ASSERT_EQ(tcp_samples.size(), 1U);
+    EXPECT_THAT(tcp_samples[0].seconds, DoubleNear(0.010, 1e-9));
+    ASSERT_EQ(tls_samples.size(), 1U);
+    EXPECT_THAT(tls_samples[0].seconds, DoubleNear(0.015, 1e-9));
+  }
+  {
+    SCOPED_TRACE("connect set with DNS and appconnect unset");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_connect_time(microseconds(11000));
+          return MakeMockResponse(HttpStatusCode::kOk);
+        });
+    { ASSERT_STATUS_OK(client->Get(ctx, req)); }
+    EXPECT_TRUE(dns_samples.empty());
+    ASSERT_EQ(tcp_samples.size(), 1U);
+    EXPECT_THAT(tcp_samples[0].seconds, DoubleNear(0.011, 1e-9));
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("plain HTTP with appconnect == 0");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(3000));
+          c.set_connect_time(microseconds(9000));
+          c.set_appconnect_time(microseconds(0));
+          return MakeMockResponse(HttpStatusCode::kOk);
+        });
+    { ASSERT_STATUS_OK(client->Get(ctx, req)); }
+    ASSERT_EQ(dns_samples.size(), 1U);
+    EXPECT_THAT(dns_samples[0].seconds, DoubleNear(0.003, 1e-9));
+    ASSERT_EQ(tcp_samples.size(), 1U);
+    EXPECT_THAT(tcp_samples[0].seconds, DoubleNear(0.006, 1e-9));
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("response with connect unset and DNS set");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(4000));
+          c.set_appconnect_time(microseconds(20000));
+          return MakeMockResponse(HttpStatusCode::kOk);
+        });
+    { ASSERT_STATUS_OK(client->Get(ctx, req)); }
+    ASSERT_EQ(dns_samples.size(), 1U);
+    EXPECT_THAT(dns_samples[0].seconds, DoubleNear(0.004, 1e-9));
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("DNS_FAILURE skips all timings");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(5000));
+          c.set_connect_time(microseconds(10000));
+          return Status(StatusCode::kUnavailable,
+                        "CURL error [6]=Could not resolve host");
+        });
+    EXPECT_THAT(client->Get(ctx, req), StatusIs(StatusCode::kUnavailable));
+    EXPECT_TRUE(dns_samples.empty());
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("connect-phase error with connect == 0 records DNS only");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(6000));
+          c.set_connect_time(microseconds(0));
+          return Status(StatusCode::kUnavailable,
+                        "CURL error [7]=Couldn't connect to server");
+        });
+    EXPECT_THAT(client->Get(ctx, req), StatusIs(StatusCode::kUnavailable));
+    ASSERT_EQ(dns_samples.size(), 1U);
+    EXPECT_THAT(dns_samples[0].seconds, DoubleNear(0.006, 1e-9));
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("connect-phase error with connect > 0 records DNS only");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(7000));
+          c.set_connect_time(microseconds(15000));
+          c.set_appconnect_time(microseconds(20000));
+          return Status(StatusCode::kUnavailable,
+                        "CURL error [7]=Couldn't connect to server");
+        });
+    EXPECT_THAT(client->Get(ctx, req), StatusIs(StatusCode::kUnavailable));
+    ASSERT_EQ(dns_samples.size(), 1U);
+    EXPECT_THAT(dns_samples[0].seconds, DoubleNear(0.007, 1e-9));
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("TLS_FAILURE records DNS and TCP only");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(2000));
+          c.set_connect_time(microseconds(8000));
+          c.set_appconnect_time(microseconds(19000));
+          return Status(StatusCode::kUnavailable,
+                        "CURL error [35]=SSL connect error");
+        });
+    EXPECT_THAT(client->Get(ctx, req), StatusIs(StatusCode::kUnavailable));
+    ASSERT_EQ(dns_samples.size(), 1U);
+    EXPECT_THAT(dns_samples[0].seconds, DoubleNear(0.002, 1e-9));
+    ASSERT_EQ(tcp_samples.size(), 1U);
+    EXPECT_THAT(tcp_samples[0].seconds, DoubleNear(0.006, 1e-9));
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("reused-connection CURLE_RECV_ERROR skips all timings");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(50));
+          c.set_connect_time(microseconds(0));
+          return Status(StatusCode::kUnavailable,
+                        "CURL error [56]=Failure when receiving data");
+        });
+    EXPECT_THAT(client->Get(ctx, req), StatusIs(StatusCode::kUnavailable));
+    EXPECT_TRUE(dns_samples.empty());
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("reused-connection timeout skips all timings");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(50));
+          c.set_connect_time(microseconds(0));
+          return Status(StatusCode::kDeadlineExceeded,
+                        "CURL error [28]=Timeout was reached");
+        });
+    EXPECT_THAT(client->Get(ctx, req), StatusIs(StatusCode::kDeadlineExceeded));
+    EXPECT_TRUE(dns_samples.empty());
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("post-handshake CURLE_RECV_ERROR with full timings");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(1000));
+          c.set_connect_time(microseconds(4000));
+          c.set_appconnect_time(microseconds(10000));
+          return Status(StatusCode::kUnavailable,
+                        "CURL error [56]=Failure when receiving data");
+        });
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{99}));
+    EXPECT_THAT(client->Get(ctx, req), StatusIs(StatusCode::kUnavailable));
+    ASSERT_EQ(dns_samples.size(), 1U);
+    EXPECT_THAT(dns_samples[0].seconds, DoubleNear(0.001, 1e-9));
+    EXPECT_EQ(dns_samples[0].marker, 99);
+    ASSERT_EQ(tcp_samples.size(), 1U);
+    EXPECT_THAT(tcp_samples[0].seconds, DoubleNear(0.003, 1e-9));
+    EXPECT_EQ(tcp_samples[0].marker, 99);
+    ASSERT_EQ(tls_samples.size(), 1U);
+    EXPECT_THAT(tls_samples[0].seconds, DoubleNear(0.006, 1e-9));
+    EXPECT_EQ(tls_samples[0].marker, 99);
+  }
+  {
+    SCOPED_TRACE("early failure clears reused RestContext");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce(Return(Status(StatusCode::kUnauthenticated, "no token")));
+    EXPECT_THAT(client->Get(ctx, req), StatusIs(StatusCode::kUnauthenticated));
+    EXPECT_FALSE(ctx.namelookup_time().has_value());
+    EXPECT_FALSE(ctx.connect_time().has_value());
+    EXPECT_FALSE(ctx.appconnect_time().has_value());
+    EXPECT_TRUE(dns_samples.empty());
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
+  {
+    SCOPED_TRACE("OK nullptr response skips all timings");
+    clear_samples();
+    EXPECT_CALL(*mock_client, Get)
+        .WillOnce([](RestContext& c, RestRequest const&) {
+          c.set_namelookup_time(microseconds(5000));
+          c.set_connect_time(microseconds(10000));
+          c.set_appconnect_time(microseconds(20000));
+          return StatusOr<std::unique_ptr<RestResponse>>(nullptr);
+        });
+    StatusOr<std::unique_ptr<RestResponse>> r = client->Get(ctx, req);
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(*r, nullptr);
+    EXPECT_TRUE(dns_samples.empty());
+    EXPECT_TRUE(tcp_samples.empty());
+    EXPECT_TRUE(tls_samples.empty());
+  }
 }
 
 }  // namespace
