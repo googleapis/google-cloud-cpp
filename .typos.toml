@@ -72,6 +72,11 @@ extend-exclude = [
 ]
 
 [default]
+extend-ignore-re = [
+  # Bigtable Application Frontend telemetry identifiers.
+  "AfeSnapshotRow",
+  "afe_location",
+]
 extend-ignore-identifiers-re = [
   # This pattern can be found in long hex strings.
   "[0-9]caf[0-9]",
