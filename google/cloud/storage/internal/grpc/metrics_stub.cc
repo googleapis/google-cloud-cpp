@@ -16,6 +16,7 @@
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
@@ -174,6 +175,22 @@ struct GrpcAttemptState {
   bool received_server_message = false;
   bool received_post_flush_message = false;
   bool recorded = false;
+  bool active_request = false;
+
+  ~GrpcAttemptState() { DecrementActiveOnce(); }
+
+  void DecrementActiveOnce() {
+    if (!config.debug_request_metrics) return;
+    bool should_decrement = false;
+    {
+      std::lock_guard<std::mutex> const lk(mu);
+      should_decrement = active_request;
+      active_request = false;
+    }
+    if (should_decrement) {
+      config.debug_request_metrics->DecrementGrpcActiveRequests(operation, ctx);
+    }
+  }
 
   void MarkFlushStart() {
     std::lock_guard<std::mutex> const lk(mu);
@@ -291,7 +308,14 @@ struct GrpcAttemptState {
       config.server_unreached_metrics->RecordGrpcServerUnreached(
           {operation, error_type, network_path}, ctx);
     }
+
+    DecrementActiveOnce();
   }
+};
+
+struct ActiveRequestGuard {
+  std::shared_ptr<GrpcAttemptState> state;
+  ~ActiveRequestGuard() { state->DecrementActiveOnce(); }
 };
 
 std::shared_ptr<GrpcAttemptState> MakeAttemptState(
@@ -312,6 +336,11 @@ std::shared_ptr<GrpcAttemptState> MakeAttemptState(
   }
   state->start = config.clock->Now();
   state->ctx = opentelemetry::context::RuntimeContext::GetCurrent();
+  if (config.debug_request_metrics) {
+    config.debug_request_metrics->IncrementGrpcActiveRequests(operation,
+                                                              state->ctx);
+    state->active_request = true;
+  }
   return state;
 }
 
@@ -462,11 +491,12 @@ class MetricsAsyncStreamingReadRpc
 
   future<Status> Finish() override {
     future<Status> result = impl_->Finish().then(
-        [context = context_, state = state_](future<Status> f) {
+        [context = context_, state = state_](future<Status> f) mutable {
+          ActiveRequestGuard const guard{std::move(state)};
           Status status = f.get();
-          state->RecordCompletion(context.get(), status,
-                                  TtfbOnCompletion::kNone,
-                                  /*abandoned=*/false);
+          guard.state->RecordCompletion(context.get(), status,
+                                        TtfbOnCompletion::kNone,
+                                        /*abandoned=*/false);
           return status;
         });
     finish_called_ = true;
@@ -531,11 +561,13 @@ class MetricsAsyncStreamingWriteRpc
     future<StatusOr<google::storage::v2::WriteObjectResponse>> result =
         impl_->Finish().then(
             [context = context_, state = state_](
-                future<StatusOr<google::storage::v2::WriteObjectResponse>> f) {
+                future<StatusOr<google::storage::v2::WriteObjectResponse>>
+                    f) mutable {
+              ActiveRequestGuard const guard{std::move(state)};
               StatusOr<google::storage::v2::WriteObjectResponse> r = f.get();
-              state->RecordCompletion(context.get(), r.status(),
-                                      TtfbOnCompletion::kFromFlushOnly,
-                                      /*abandoned=*/false);
+              guard.state->RecordCompletion(context.get(), r.status(),
+                                            TtfbOnCompletion::kFromFlushOnly,
+                                            /*abandoned=*/false);
               return r;
             });
     finish_called_ = true;
@@ -609,11 +641,12 @@ class MetricsAsyncBidiReadObjectRpc
 
   future<Status> Finish() override {
     future<Status> result = impl_->Finish().then(
-        [context = context_, state = state_](future<Status> f) {
+        [context = context_, state = state_](future<Status> f) mutable {
+          ActiveRequestGuard const guard{std::move(state)};
           Status status = f.get();
-          state->RecordCompletion(context.get(), status,
-                                  TtfbOnCompletion::kNone,
-                                  /*abandoned=*/false);
+          guard.state->RecordCompletion(context.get(), status,
+                                        TtfbOnCompletion::kNone,
+                                        /*abandoned=*/false);
           return status;
         });
     finish_called_ = true;
@@ -698,11 +731,12 @@ class MetricsAsyncBidiWriteObjectRpc
 
   future<Status> Finish() override {
     future<Status> result = impl_->Finish().then(
-        [context = context_, state = state_](future<Status> f) {
+        [context = context_, state = state_](future<Status> f) mutable {
+          ActiveRequestGuard const guard{std::move(state)};
           Status status = f.get();
-          state->RecordCompletion(context.get(), status,
-                                  TtfbOnCompletion::kFromFlushOnly,
-                                  /*abandoned=*/false);
+          guard.state->RecordCompletion(context.get(), status,
+                                        TtfbOnCompletion::kFromFlushOnly,
+                                        /*abandoned=*/false);
           return status;
         });
     finish_called_ = true;
@@ -1112,11 +1146,12 @@ class StorageMetricsStub : public StorageStub {
         /*is_async=*/true);
     return std::forward<Fn>(fn)().then(
         [context = std::move(context),
-         state = std::move(state)](auto completed) {
+         state = std::move(state)](auto completed) mutable {
+          ActiveRequestGuard const guard{std::move(state)};
           auto result = completed.get();
-          state->RecordCompletion(context.get(), ExtractStatus(result),
-                                  TtfbOnCompletion::kFromStart,
-                                  /*abandoned=*/false);
+          guard.state->RecordCompletion(context.get(), ExtractStatus(result),
+                                        TtfbOnCompletion::kFromStart,
+                                        /*abandoned=*/false);
           return result;
         });
   }
@@ -1132,7 +1167,7 @@ std::shared_ptr<StorageStub> MakeStorageMetricsStub(
     std::shared_ptr<StorageStub> child, GrpcAttemptMetricsConfig config) {
   if (!child) return nullptr;
   if (!config.attempt_metrics && !config.attempt_timing_metrics &&
-      !config.server_unreached_metrics) {
+      !config.server_unreached_metrics && !config.debug_request_metrics) {
     return child;
   }
   if (!config.clock) {

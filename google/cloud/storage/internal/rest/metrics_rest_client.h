@@ -26,23 +26,27 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 class AttemptMetrics;
 class AttemptTimingMetrics;
+class DebugRequestMetrics;
 class HttpAttemptTimingMetrics;
 class ServerUnreachedMetrics;
 
 /// Recorders used by `MakeMetricsRestClient()` to emit per-attempt HTTP
 /// OpenTelemetry Storage metrics (`gcp.storage.client.attempts`,
 /// `gcp.storage.client.errors`, `gcp.storage.client.retries`,
-/// `gcp.storage.client.ttfb`, `http.client.request.duration`, and
-/// `gcp.storage.client.server.unreached`).
+/// `gcp.storage.client.ttfb`, `http.client.request.duration`,
+/// `gcp.storage.client.server.unreached`, and, when `debug_request_metrics` is
+/// non-null, `gcp.storage.client.request.active`).
 struct RestAttemptMetricsConfig {
   std::shared_ptr<AttemptMetrics> attempt_metrics;
   std::shared_ptr<AttemptTimingMetrics> attempt_timing_metrics;
   std::shared_ptr<HttpAttemptTimingMetrics> http_attempt_timing_metrics;
   std::shared_ptr<ServerUnreachedMetrics> server_unreached_metrics;
+  std::shared_ptr<DebugRequestMetrics> debug_request_metrics;
 };
 
 /// Wraps @p child in a `RestClient` decorator that emits per-attempt HTTP
-/// Standard OpenTelemetry metrics for all Storage REST requests.
+/// OpenTelemetry metrics (and `gcp.storage.client.request.active` when
+/// `config.debug_request_metrics` is non-null) for all Storage REST requests.
 ///
 /// Returns @p child unchanged when @p child is null or all recorders in
 /// @p config are null.

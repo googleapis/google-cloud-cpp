@@ -15,6 +15,7 @@
 #include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
@@ -47,6 +48,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1036,6 +1038,150 @@ TEST(MetricsRestClientTest, FactoryReturnsChildWhenDisabledOrNull) {
   auto mock_client = std::make_shared<MockRestClient>();
   EXPECT_EQ(MakeMetricsRestClient(mock_client, RestAttemptMetricsConfig{}),
             mock_client);
+}
+
+TEST(MetricsRestClientTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
+  struct ActiveEvent {
+    std::int64_t delta;
+    std::map<std::string, std::string> attrs;
+    std::int64_t marker;
+  };
+  class RecordingUpDownCounter
+      : public opentelemetry::metrics::UpDownCounter<std::int64_t> {
+   public:
+    explicit RecordingUpDownCounter(std::vector<ActiveEvent>* events)
+        : events_(events) {}
+    void Add(std::int64_t) noexcept override {}
+    void Add(std::int64_t,
+             opentelemetry::context::Context const&) noexcept override {}
+    void Add(std::int64_t,
+             opentelemetry::common::KeyValueIterable const&) noexcept override {
+    }
+    void Add(std::int64_t value,  // NOLINT(bugprone-exception-escape)
+             opentelemetry::common::KeyValueIterable const& kv,
+             opentelemetry::context::Context const& ctx) noexcept override {
+      events_->push_back(
+          ActiveEvent{value, ExtractStringMetricAttrs(kv), ExtractMarker(ctx)});
+    }
+
+   private:
+    std::vector<ActiveEvent>* events_;
+  };
+
+  std::vector<ActiveEvent> events;
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter,
+              CreateInt64UpDownCounter(Eq("gcp.storage.client.request.active"),
+                                       _, Eq("{request}")))
+      .WillOnce(
+          Return(ByMove(opentelemetry::nostd::unique_ptr<
+                        opentelemetry::metrics::UpDownCounter<std::int64_t>>(
+              new RecordingUpDownCounter(&events)))));
+  EXPECT_CALL(*meter, CreateDoubleHistogram(_, _, _))
+      .Times(2)
+      .WillRepeatedly([] { return DoubleHistPtr{}; });
+
+  // Debug-only config must not be skipped by MakeMetricsRestClient.
+  RestAttemptMetricsConfig debug_only;
+  debug_only.debug_request_metrics = std::make_shared<DebugRequestMetrics>(
+      MakeProvider(std::move(meter)), "storage.googleapis.com");
+
+  auto mock_client = std::make_shared<MockRestClient>();
+  std::int64_t active_during_get = 0;
+  auto current_active = [&events] {
+    std::int64_t total = 0;
+    for (auto const& e : events) total += e.delta;
+    return total;
+  };
+
+  // 1. Streaming read: +1 before fn(), stays +1 across headers & first Read,
+  // -1 once on EOF.
+  auto stream_payload = std::make_unique<MockHttpPayload>();
+  EXPECT_CALL(*stream_payload, Read)
+      .WillOnce(Return(std::size_t{4}))
+      .WillOnce(Return(std::size_t{0}));
+  EXPECT_CALL(*stream_payload, HasUnreadData).WillOnce(Return(true));
+  EXPECT_CALL(*mock_client, Get)
+      .WillOnce([&](RestContext&, RestRequest const&) {
+        active_during_get = current_active();
+        return MakeMockResponse(HttpStatusCode::kOk, {},
+                                std::move(stream_payload));
+      })
+      // 2. Transport error -> +1 then -1.
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "reset")))
+      // 3. OK nullptr -> +1 then -1.
+      .WillOnce(Return(ByMove(std::unique_ptr<RestResponse>(nullptr))))
+      // 4. Abandoned response (destroyed without EOF) -> +1 then -1.
+      .WillOnce(Return(ByMove(MakeMockResponse(HttpStatusCode::kOk))));
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  EXPECT_CALL(*mock_client, Delete)
+      .WillOnce(
+          [&](RestContext&,
+              RestRequest const&) -> StatusOr<std::unique_ptr<RestResponse>> {
+            throw std::runtime_error("boom");
+          });
+#endif
+
+  std::shared_ptr<RestClient> client =
+      MakeMetricsRestClient(mock_client, debug_only);
+  ASSERT_NE(client, mock_client);
+  RestContext ctx;
+  RestRequest read_req("storage/v1/b/b1/o/o1");
+  read_req.AddQueryParameter("alt", "media");
+
+  {
+    StatusOr<std::unique_ptr<RestResponse>> resp;
+    {
+      opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+          tok = opentelemetry::context::RuntimeContext::Attach(
+              opentelemetry::context::Context("trace_marker",
+                                              std::int64_t{55}));
+      resp = client->Get(ctx, read_req);
+    }
+    ASSERT_STATUS_OK(resp);
+    EXPECT_EQ(active_during_get, 1);
+    EXPECT_EQ(current_active(), 1);
+    std::unique_ptr<HttpPayload> payload = std::move(**resp).ExtractPayload();
+    std::array<char, 8> buf{};
+    ASSERT_STATUS_OK(payload->Read(absl::MakeSpan(buf)));
+    EXPECT_EQ(current_active(), 1);
+    ASSERT_STATUS_OK(payload->Read(absl::MakeSpan(buf)));
+    EXPECT_EQ(current_active(), 0);
+  }
+  EXPECT_EQ(current_active(), 0);
+  ASSERT_EQ(events.size(), 2U);
+  EXPECT_EQ(events[0].delta, 1);
+  EXPECT_EQ(events[0].attrs["rpc.system.name"], "http");
+  EXPECT_EQ(events[0].attrs["gcp.storage.operation"], "ReadObject");
+  EXPECT_EQ(events[0].attrs.count("network.path"), 0U);
+  EXPECT_EQ(events[0].marker, 55);
+  EXPECT_EQ(events[1].delta, -1);
+  EXPECT_EQ(events[1].attrs, events[0].attrs);
+  EXPECT_EQ(events[1].marker, 55);
+
+  RestRequest get_req("storage/v1/b/b1/o/o1");
+  EXPECT_THAT(client->Get(ctx, get_req), StatusIs(StatusCode::kUnavailable));
+  EXPECT_EQ(current_active(), 0);
+  {
+    StatusOr<std::unique_ptr<RestResponse>> r = client->Get(ctx, get_req);
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(*r, nullptr);
+  }
+  EXPECT_EQ(current_active(), 0);
+  {
+    StatusOr<std::unique_ptr<RestResponse>> r = client->Get(ctx, get_req);
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(current_active(), 1);
+  }
+  EXPECT_EQ(current_active(), 0);
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  EXPECT_THROW((void)client->Delete(ctx, get_req), std::runtime_error);
+  EXPECT_EQ(current_active(), 0);
+  EXPECT_EQ(events.size(), 10U);
+#else
+  EXPECT_EQ(events.size(), 8U);
+#endif
 }
 
 }  // namespace
