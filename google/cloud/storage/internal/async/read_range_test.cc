@@ -153,6 +153,40 @@ TEST(ReadRange, Error) {
               VariantWith<Status>(StatusIs(PermanentError().code())));
 }
 
+/// @test Verify `ReadRange::OnFinish()` keeps the first terminal status, so a
+/// range that already finished before descriptor cancellation is not
+/// overwritten with `StatusCode::kCancelled`.
+TEST(ReadRange, FinishKeepsFirstStatus) {
+  ReadRange actual(10000, 40);
+  actual.OnFinish(PermanentError());
+  actual.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<Status>(StatusIs(PermanentError().code())));
+}
+
+/// @test Verify `ReadRange::OnFinish()` keeps the buffered payload and `kOk`
+/// status when the range already ended with `range_end: true`.
+TEST(ReadRange, FinishKeepsOkAfterRangeEnd) {
+  ReadRange actual(10000, 40);
+  google::storage::v2::ObjectRangeData data;
+  constexpr std::string_view kData = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 10000 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(std::string(kData), &data));
+  EXPECT_TRUE(actual.OnRead(std::move(data)));
+
+  actual.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+
+  EXPECT_THAT(actual.Read().get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("0123456789"))));
+  EXPECT_THAT(actual.Read().get(), VariantWith<Status>(IsOk()));
+}
+
 TEST(ReadRange, Queue) {
   ReadRange actual(10000, 40);
 
