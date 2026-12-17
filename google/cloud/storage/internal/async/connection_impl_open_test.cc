@@ -662,7 +662,11 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
     bucket: "test-only-invalid"
     object: "test-object"
   )pb";
+  std::string const expected_features =
+      EncodeFeatureMask(FeatureBit(TrackedFeature::kMultistreamInMrd));
 
+  ValidateMetadataFixture fixture;
+  std::vector<std::multimap<std::string, std::string>> metadata;
   AsyncSequencer<bool> sequencer;
 
   // The stream the caller opens on. It serves one response, then ends
@@ -714,21 +718,24 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
       // no resume ever happened, which is the bug it is meant to catch.
       .Times(AtLeast(3))
       .WillOnce([&](CompletionQueue const&,
-                    std::shared_ptr<grpc::ClientContext> const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const&) {
+        metadata.push_back(fixture.GetMetadata(*context));
         return closing_stream();
       })
       // The first re-open loses the race with teardown and fails transiently.
       .WillOnce([&](CompletionQueue const&,
-                    std::shared_ptr<grpc::ClientContext> const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const&) {
+        metadata.push_back(fixture.GetMetadata(*context));
         return teardown_stream();
       })
       // Its retry succeeds, so the resume completes and nothing has gone
       // wrong from the caller's point of view.
       .WillRepeatedly([&](CompletionQueue const&,
-                          std::shared_ptr<grpc::ClientContext> const&,
+                          std::shared_ptr<grpc::ClientContext> const& context,
                           google::cloud::internal::ImmutableOptions const&) {
+        metadata.push_back(fixture.GetMetadata(*context));
         return MakeParkedStream(sequencer);
       });
 
@@ -742,8 +749,11 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
   auto connection = std::make_shared<AsyncConnectionImpl>(
       CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
       // Allow a resume, which the default test options switch off.
-      TestOptions(Options{}.set<storage::ResumePolicyOption>(
-          storage::LimitedErrorCountResumePolicy(1))));
+      TestOptions(
+          Options{}
+              .set<storage::ResumePolicyOption>(
+                  storage::LimitedErrorCountResumePolicy(1))
+              .set<storage::EnableMultiStreamOptimizationOption>(true)));
 
   auto request = google::storage::v2::BidiReadObjectSpec{};
   ASSERT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &request));
@@ -757,6 +767,9 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
   EXPECT_EQ(next.second, "Read");
   next.first.set_value(false);
 
+  ASSERT_THAT(metadata, SizeIs(Ge(3)));
+  EXPECT_THAT(metadata,
+              Each(Contains(Pair(kFeaturesHeader, expected_features))));
   EXPECT_THAT(RetryRecords(log), IsEmpty());
 }
 
@@ -1713,8 +1726,8 @@ TEST_F(OpenHedgingWiringTest, GatingAndPerCallOverrides) {
   ASSERT_THAT(res2, IsOkAndHolds(NotNull()));
   res2->reset();
 
-  // 3. Client enabled, suppressed per-call via
-  // `EnableReadHedgingOption(false)`.
+  // 3. Client enabled, suppressed per-call by setting
+  // `EnableReadHedgingOption` to `false`.
   std::shared_ptr<AsyncConnectionImpl> enabled_conn = MakeConnection(
       Options{}.set<storage_experimental::EnableReadHedgingOption>(true));
   EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
@@ -1727,7 +1740,8 @@ TEST_F(OpenHedgingWiringTest, GatingAndPerCallOverrides) {
   ASSERT_THAT(res3, IsOkAndHolds(NotNull()));
   res3->reset();
 
-  // 4. Client enabled, suppressed per-call via `MaxReadHedgesOption(0)`.
+  // 4. Client enabled, suppressed per-call by setting `MaxReadHedgesOption`
+  // to `0`.
   EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
       .WillOnce(capture_sequenced("Start4"));
   Options disable_zero = enabled_conn->options();

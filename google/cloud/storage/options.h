@@ -41,7 +41,11 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * This option and the connection-wide limit options
  * (`ReadHedgeRateLimitOption`, `MaxConcurrentHedgesOption`, and
  * `MaxTotalHedgesOption`) must be configured at client creation time; enabling
- * hedging or setting connection-wide limits only per call has no effect.
+ * hedging or setting connection-wide limits only per call has no effect. When
+ * hedging is enabled on the client, individual `storage::Client::ReadObject()`
+ * and `storage::AsyncClient::Open()` calls may opt out by setting
+ * `EnableReadHedgingOption` to `false` or `MaxReadHedgesOption` to `0`, or
+ * override `ReadHedgeDelayOption` and `MaxReadHedgesOption`.
  *
  * For `storage::Client::ReadObject()`, opening a download races the initial
  * request against one or more delayed, duplicate ("hedged") requests, and the
@@ -51,12 +55,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *
  * For `storage::AsyncClient::Open()`, `Open()` races the initial
  * `BidiReadObject` stream-open handshake against up to `MaxReadHedgesOption`
- * delayed attempts spaced by `ReadHedgeDelayOption`. Individual calls may opt
- * out via `EnableReadHedgingOption(false)` or `MaxReadHedgesOption(0)`, or
- * override `ReadHedgeDelayOption` and `MaxReadHedgesOption`. Any initial read
- * ranges passed to `AsyncClient::Open()`
- * (`storage::AsyncClient::InitialReadRanges`) are sent with each hedged open
- * attempt; subsequent reads and stream resumes are not hedged.
+ * delayed attempts spaced by `ReadHedgeDelayOption`. Any initial read ranges
+ * passed to `AsyncClient::Open()` (`storage::AsyncClient::InitialReadRanges`)
+ * are sent with each hedged open attempt; subsequent reads and stream resumes
+ * are not hedged.
  *
  * Hedging reduces tail latency at the cost of additional requests. For
  * `storage::AsyncClient::Open()`, each hedged attempt retries independently
