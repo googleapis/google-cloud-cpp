@@ -518,6 +518,8 @@ std::vector<ValidContentTypeCase> AllValidMultipartContentTypes() {
       {"ContentTypeOverridesMetadata", "text/plain",
        ObjectMetadata().set_content_type("application/json"),
        "\r\ncontent-type: text/plain\r\n\r\n"},
+      {"DefaultFallback", std::nullopt, std::nullopt,
+       "\r\ncontent-type: application/octet-stream\r\n\r\n"},
       {"EmptyMetadataFallback", std::nullopt, ObjectMetadata(),
        "\r\ncontent-type: application/octet-stream\r\n\r\n"},
       {"EmptyContentTypeOption", "", std::nullopt,

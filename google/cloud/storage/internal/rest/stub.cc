@@ -169,7 +169,8 @@ Status ValidateContentType(std::string_view content_type) {
     auto const byte = static_cast<unsigned char>(ch);
     if ((byte < 0x20 && byte != '\t') || byte == 0x7F) {
       return google::cloud::internal::InvalidArgumentError(
-          "Content-Type must not contain control characters", GCP_ERROR_INFO());
+          "Content-Type must not contain control characters other than tab",
+          GCP_ERROR_INFO());
     }
   }
   return {};
@@ -427,7 +428,7 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
   std::string content_type = "application/octet-stream";
   if (request.HasOption<ContentType>()) {
     content_type = request.GetOption<ContentType>().value();
-  } else if (auto it = metadata.find("contentType");
+  } else if (auto const it = metadata.find("contentType");
              it != metadata.end() && it->is_string()) {
     content_type = it->get<std::string>();
   }
