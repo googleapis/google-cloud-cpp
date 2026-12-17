@@ -968,7 +968,7 @@ TEST(RestStubTest, SignBlobFiltersLoggingComponents) {
   RestContext context =
       RestContext(options).AddHeader("test-header", "test-value");
   StatusOr<SignBlobResponse> const response =
-      tested->SignBlob(context, options, SignBlobRequest());
+      tested->SignBlob(context, TestOptions(), SignBlobRequest());
   EXPECT_THAT(response,
               StatusIs(PermanentError().code(), PermanentError().message()));
 }
