@@ -46,7 +46,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// `< 1ms` guard for successful calls as defense-in-depth against cache hits.
 /// Only `GetToken()` and `Authorization()` are timed (delegating directly to
 /// `impl_->Authorization()`); `AllowedLocations()` and metadata methods forward
-/// without recording.
+/// without recording. `error.type` is reported as `"OK"`, `"CANCELLED"`,
+/// `"TIMEOUT"`, or `"AUTHENTICATION_ERROR"` for all other failures.
 class MetricsCredentials : public oauth2_internal::Credentials {
  public:
   MetricsCredentials(

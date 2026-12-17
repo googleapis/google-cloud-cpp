@@ -28,6 +28,14 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+std::string_view AuthRefreshErrorType(Status const& status) {
+  std::string const error_type = ComputeErrorType(status);
+  if (error_type == "OK") return "OK";
+  if (error_type == "CANCELLED") return "CANCELLED";
+  if (error_type == "TIMEOUT") return "TIMEOUT";
+  return "AUTHENTICATION_ERROR";
+}
+
 template <typename Fn>
 auto RecordRefresh(std::shared_ptr<DebugRequestMetrics> const& metrics,
                    google::cloud::internal::SteadyClock& clock, Fn&& fn) {
@@ -38,7 +46,7 @@ auto RecordRefresh(std::shared_ptr<DebugRequestMetrics> const& metrics,
   auto result = std::forward<Fn>(fn)();
   std::chrono::steady_clock::duration const elapsed = clock.Now() - start;
   metrics->RecordAuthCredentialRefreshDuration(
-      ComputeErrorType(result.status()), elapsed, ctx);
+      AuthRefreshErrorType(result.status()), elapsed, ctx);
   return result;
 }
 

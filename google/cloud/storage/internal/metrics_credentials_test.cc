@@ -219,6 +219,7 @@ TEST(MetricsCredentialsTest, IgnoresFastSuccessfulCacheHitBelowOneMillisecond) {
 TEST(MetricsCredentialsTest, RecordsFastFailedRefreshWithClassifiedErrorType) {
   std::map<std::string, std::string> unavailable_attrs;
   std::map<std::string, std::string> timeout_attrs;
+  std::map<std::string, std::string> cancelled_attrs;
   auto auth_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
   EXPECT_CALL(*auth_hist, Record(DoubleNear(0.0002, 1e-6), _, _))
       .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
@@ -231,6 +232,12 @@ TEST(MetricsCredentialsTest, RecordsFastFailedRefreshWithClassifiedErrorType) {
                     opentelemetry::context::Context const& ctx) {
         EXPECT_EQ(ExtractMarker(ctx), 85);
         timeout_attrs = ExtractStringMetricAttrs(kv);
+      });
+  EXPECT_CALL(*auth_hist, Record(DoubleNear(0.003, 1e-6), _, _))
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractMarker(ctx), 85);
+        cancelled_attrs = ExtractStringMetricAttrs(kv);
       });
 
   std::shared_ptr<DebugRequestMetrics> const metrics =
@@ -248,6 +255,10 @@ TEST(MetricsCredentialsTest, RecordsFastFailedRefreshWithClassifiedErrorType) {
         clock->AdvanceTime(std::chrono::milliseconds(150));
         return Status(StatusCode::kDeadlineExceeded,
                       "CURL error [28]=Timeout was reached");
+      })
+      .WillOnce([&](std::chrono::system_clock::time_point) {
+        clock->AdvanceTime(std::chrono::milliseconds(3));
+        return Status(StatusCode::kCancelled, "caller cancelled");
       });
 
   std::shared_ptr<oauth2_internal::Credentials> const creds =
@@ -259,19 +270,26 @@ TEST(MetricsCredentialsTest, RecordsFastFailedRefreshWithClassifiedErrorType) {
       opentelemetry::context::RuntimeContext::Attach(active_ctx);
   EXPECT_THAT(creds->GetToken(now), StatusIs(StatusCode::kUnavailable));
   EXPECT_THAT(creds->GetToken(now), StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(creds->GetToken(now), StatusIs(StatusCode::kCancelled));
 
   EXPECT_THAT(
       unavailable_attrs,
       UnorderedElementsAre(Pair("gcp.client.version", ExpectedVersion()),
                            Pair("gcp.client.artifact", "google-cloud-cpp"),
                            Pair("gcp.client.service", "storage"),
-                           Pair("error.type", "UNAVAILABLE")));
+                           Pair("error.type", "AUTHENTICATION_ERROR")));
   EXPECT_THAT(
       timeout_attrs,
       UnorderedElementsAre(Pair("gcp.client.version", ExpectedVersion()),
                            Pair("gcp.client.artifact", "google-cloud-cpp"),
                            Pair("gcp.client.service", "storage"),
                            Pair("error.type", "TIMEOUT")));
+  EXPECT_THAT(
+      cancelled_attrs,
+      UnorderedElementsAre(Pair("gcp.client.version", ExpectedVersion()),
+                           Pair("gcp.client.artifact", "google-cloud-cpp"),
+                           Pair("gcp.client.service", "storage"),
+                           Pair("error.type", "CANCELLED")));
 }
 
 TEST(MetricsCredentialsTest, AuthenticationHeadersRecordsRefreshDuration) {
@@ -373,7 +391,7 @@ TEST(MetricsCredentialsTest, AuthorizationRecordsFailedRefresh) {
                                 Pair("gcp.client.version", ExpectedVersion()),
                                 Pair("gcp.client.artifact", "google-cloud-cpp"),
                                 Pair("gcp.client.service", "storage"),
-                                Pair("error.type", "UNAUTHENTICATED")));
+                                Pair("error.type", "AUTHENTICATION_ERROR")));
   EXPECT_THAT(
       timeout_attrs,
       UnorderedElementsAre(Pair("gcp.client.version", ExpectedVersion()),
@@ -505,7 +523,7 @@ TEST(MetricsCredentialsTest, TwoArgFactoryUsesRealSteadyClock) {
       UnorderedElementsAre(Pair("gcp.client.version", ExpectedVersion()),
                            Pair("gcp.client.artifact", "google-cloud-cpp"),
                            Pair("gcp.client.service", "storage"),
-                           Pair("error.type", "UNAUTHENTICATED")));
+                           Pair("error.type", "AUTHENTICATION_ERROR")));
 }
 
 TEST(MetricsCredentialsTest, DirectConstructionHandlesNullMetricsAndClock) {
