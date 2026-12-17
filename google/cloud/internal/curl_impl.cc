@@ -269,7 +269,7 @@ CurlImpl::~CurlImpl() {
 }
 
 void CurlImpl::SetHeader(HttpHeader header) {
-  if (header.empty()) return;
+  if (header.empty() && header.EmptyValues()) return;
 
   // The API for credentials is complicated, and the authorization
   // header can be empty, but we don't actually want to send it. See, for
@@ -281,10 +281,28 @@ void CurlImpl::SetHeader(HttpHeader header) {
   pending_request_headers_.push_back(std::move(header));
 }
 
-void CurlImpl::WriteHeader(std::string const& header) {
-  auto* headers = curl_slist_append(request_headers_.get(), header.c_str());
+Status CurlImpl::WriteHeader(std::string const& header) {
+  curl_slist* headers =
+      curl_slist_append(request_headers_.get(), header.c_str());
+  if (headers == nullptr) {
+    return internal::ResourceExhaustedError(
+        "Failed to append HTTP header to libcurl slist", GCP_ERROR_INFO());
+  }
   (void)request_headers_.release();  // Now owned by list, not us.
   request_headers_.reset(headers);
+  return {};
+}
+
+Status CurlImpl::ValidateRequestHeaders() const {
+  if (!IsValidHttpHeaderValue(user_agent_)) {
+    return internal::InvalidArgumentError(
+        "Invalid HTTP header value for 'user-agent'", GCP_ERROR_INFO());
+  }
+  for (HttpHeader const& header : pending_request_headers_) {
+    Status status = ValidateHttpHeader(header);
+    if (!status.ok()) return status;
+  }
+  return {};
 }
 
 Status CurlImpl::SetConnectTimeout(std::chrono::seconds fallback) {
@@ -303,8 +321,12 @@ Status CurlImpl::SetConnectTimeout(std::chrono::seconds fallback) {
   return handle_.SetOption(CURLOPT_CONNECTTIMEOUT_MS, timeout_ms);
 }
 
-void CurlImpl::MergeAndWriteHeaders(
+Status CurlImpl::MergeAndWriteHeaders(
     std::function<void(HttpHeader const&)> const& write_fn) {
+  for (HttpHeader const& header : pending_request_headers_) {
+    Status status = ValidateHttpHeader(header);
+    if (!status.ok()) return status;
+  }
   // There are some headers that we do not want to merge. These headers
   // could have been added via custom user headers or due to bugs in the SDK.
   static constexpr std::array<char const*, 2> kDoNotMergeHeaderKeys{
@@ -342,6 +364,7 @@ void CurlImpl::MergeAndWriteHeaders(
     write_fn(*current);
     current = next;
   }
+  return {};
 }
 
 void CurlImpl::SetHeaders(HttpHeaders const& headers) {
@@ -395,7 +418,13 @@ std::string CurlImpl::LastClientIpAddress() const {
 
 Status CurlImpl::MakeRequest(HttpMethod method, RestContext& context,
                              std::vector<absl::Span<char const>> request) {
-  Status status;
+  Status status = ValidateRequestHeaders();
+  if (!status.ok()) {
+    // No transfer was started and the CURL handle was not modified; mark it
+    // closed so ~CurlImpl() skips EasyPerform() and returns it to the pool.
+    curl_closed_ = true;
+    return status;
+  }
   status = handle_.SetOption(CURLOPT_CUSTOMREQUEST, HttpMethodToName(method));
   if (!status.ok()) return OnTransferError(context, std::move(status));
   status = handle_.SetOption(CURLOPT_UPLOAD, 0L);
@@ -648,8 +677,15 @@ Status CurlImpl::MakeRequestImpl(RestContext& context) {
   Status status;
   status = handle_.SetOption(CURLOPT_URL, url_.c_str());
   if (!status.ok()) return OnTransferError(context, std::move(status));
-  MergeAndWriteHeaders(
-      [this](HttpHeader const& h) { WriteHeader(std::string(h)); });
+  Status write_status;
+  status = MergeAndWriteHeaders([this, &write_status](HttpHeader const& h) {
+    if (!write_status.ok()) return;
+    write_status = WriteHeader(std::string(h));
+  });
+  if (!status.ok()) return OnTransferError(context, std::move(status));
+  if (!write_status.ok()) {
+    return OnTransferError(context, std::move(write_status));
+  }
   status = handle_.SetOption(CURLOPT_HTTPHEADER, request_headers_.get());
   if (!status.ok()) return OnTransferError(context, std::move(status));
   status = handle_.SetOption(CURLOPT_USERAGENT, user_agent_.c_str());
