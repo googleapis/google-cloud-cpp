@@ -17,12 +17,13 @@ github:
   name: google-cloud-cpp
   owner: googleapis
   push:
-    branch: main
+    branch: ^main$
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 name: conformance-ci
 substitutions:
   _BUILD_NAME: conformance
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: ci
 tags:
 - ci
