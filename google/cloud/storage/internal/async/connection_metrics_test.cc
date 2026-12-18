@@ -2124,6 +2124,11 @@ TEST(AsyncMetricsConnectionTest,
       .WillOnce(Return(
           ByMove(make_ready_future(storage::AsyncReaderConnection::ReadResponse(
               Status(StatusCode::kUnavailable, "reset"))))));
+  promise<storage::AsyncReaderConnection::ReadResponse> in_flight_cancel;
+  auto in_flight_cancel_mock = std::make_unique<MockAsyncReaderConnection>();
+  EXPECT_CALL(*in_flight_cancel_mock, Cancel).Times(1);
+  EXPECT_CALL(*in_flight_cancel_mock, Read)
+      .WillOnce(Return(ByMove(in_flight_cancel.get_future())));
   EXPECT_CALL(*mock, ReadObject)
       .WillOnce(Return(ByMove(make_ready_future(
           make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
@@ -2135,7 +2140,10 @@ TEST(AsyncMetricsConnectionTest,
           make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
               std::move(err_cancel_mock)))))))
       .WillOnce(Return(ByMove(make_ready_future(make_status_or(MakeReaderMock(
-          {Status(StatusCode::kCancelled, "external cancel")}))))));
+          {Status(StatusCode::kCancelled, "external cancel")}))))))
+      .WillOnce(Return(ByMove(make_ready_future(
+          make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
+              std::move(in_flight_cancel_mock)))))));
 
   // Open: one cancelled range + one uncancelled sibling range.
   auto desc_mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
@@ -2224,17 +2232,33 @@ TEST(AsyncMetricsConnectionTest,
                 StatusIs(StatusCode::kCancelled));
   }
 
-  ASSERT_EQ(harness->ops.size(), 5U);
+  // In-flight Read() completed with kCancelled after Cancel() records OK.
+  {
+    StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+        conn->ReadObject({}).get();
+    ASSERT_STATUS_OK(reader);
+    future<storage::AsyncReaderConnection::ReadResponse> pending =
+        (*reader)->Read();
+    (*reader)->Cancel();
+    in_flight_cancel.set_value(
+        Status(StatusCode::kCancelled, "cancelled in flight"));
+    EXPECT_THAT(std::get<Status>(pending.get()),
+                StatusIs(StatusCode::kCancelled));
+  }
+
+  ASSERT_EQ(harness->ops.size(), 6U);
   EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
   EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "OK");
   EXPECT_EQ(harness->ops[2].op_attrs["error.type"], "OK");
   EXPECT_EQ(harness->ops[3].op_attrs["error.type"], "UNAVAILABLE");
   EXPECT_EQ(harness->ops[4].op_attrs["error.type"], "CANCELLED");
-  ASSERT_EQ(harness->response_payloads.size(), 4U);
+  EXPECT_EQ(harness->ops[5].op_attrs["error.type"], "OK");
+  ASSERT_EQ(harness->response_payloads.size(), 5U);
   EXPECT_EQ(harness->response_payloads[0].bytes, 4U);
   EXPECT_EQ(harness->response_payloads[1].bytes, 5U);
   EXPECT_EQ(harness->response_payloads[2].bytes, 0U);
   EXPECT_EQ(harness->response_payloads[3].bytes, 2U);
+  EXPECT_EQ(harness->response_payloads[4].bytes, 0U);
 }
 
 TEST(AsyncMetricsConnectionTest,
