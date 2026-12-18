@@ -88,7 +88,7 @@ std::shared_ptr<storage::AsyncConnection> MakeTestConnection(
 std::unique_ptr<AsyncBidiWriteObjectStream> MakeErrorBidiWriteStream(
     AsyncSequencer<bool>& sequencer, Status const& status) {
   auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-  EXPECT_CALL(*stream, Start).WillOnce([&] {
+  EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
     return sequencer.PushBack("Start");
   });
   EXPECT_CALL(*stream, Finish).WillOnce([&, status] {
@@ -150,7 +150,7 @@ TEST_F(AsyncConnectionImplTest, StartUnbufferedUpload) {
           [&] { return MakeErrorBidiWriteStream(sequencer, TransientError()); })
       .WillOnce([&]() {
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-        EXPECT_CALL(*stream, Start).WillOnce([&] {
+        EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
           return sequencer.PushBack("Start");
         });
         EXPECT_CALL(*stream, Write)
@@ -302,7 +302,7 @@ TEST_F(AsyncConnectionImplTest, UnbufferedUploadNewUploadWithTimeout) {
       });
   EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
     auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&sequencer] {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write).WillOnce([&sequencer] {
@@ -430,7 +430,7 @@ TEST_F(AsyncConnectionImplTest, BidiStreamLifetime) {
   EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
     auto stream = std::make_unique<MockAsyncBidiWriteObjectStreamLifetime>(
         dtor.AsStdFunction());
-    EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&sequencer] {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Finish).WillOnce([&sequencer] {
@@ -526,7 +526,7 @@ TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUpload) {
           [&] { return MakeErrorBidiWriteStream(sequencer, TransientError()); })
       .WillOnce([&]() {
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-        EXPECT_CALL(*stream, Start).WillOnce([&] {
+        EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
           return sequencer.PushBack("Start");
         });
         EXPECT_CALL(*stream, Write)
@@ -900,7 +900,7 @@ TEST_F(AsyncConnectionImplTest, BufferedUploadNewUpload) {
           [&] { return MakeErrorBidiWriteStream(sequencer, TransientError()); })
       .WillOnce([&]() {
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-        EXPECT_CALL(*stream, Start).WillOnce([&] {
+        EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
           return sequencer.PushBack("Start");
         });
         EXPECT_CALL(*stream, Write)
@@ -1013,7 +1013,7 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
   EXPECT_CALL(*mock, AsyncBidiWriteObject)
       .WillOnce([&]() {
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-        EXPECT_CALL(*stream, Start).WillOnce([&] {
+        EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
           return sequencer.PushBack("Start(1)");
         });
         EXPECT_CALL(*stream, Write).WillOnce([&] {
@@ -1036,7 +1036,7 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
       .WillOnce([&]() {
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
         // This stream is created but then immediately cancelled.
-        EXPECT_CALL(*stream, Start).WillOnce([&] {
+        EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
           return sequencer.PushBack("Start(2)");
         });
         EXPECT_CALL(*stream, Cancel).Times(1);
@@ -1148,7 +1148,7 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUpload) {
           [&] { return MakeErrorBidiWriteStream(sequencer, TransientError()); })
       .WillOnce([&]() {
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-        EXPECT_CALL(*stream, Start).WillOnce([&] {
+        EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
           return sequencer.PushBack("Start");
         });
         EXPECT_CALL(*stream, Write)
