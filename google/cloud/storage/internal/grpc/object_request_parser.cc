@@ -344,38 +344,9 @@ StatusOr<google::storage::v2::ComposeObjectRequest> ToProto(
   auto& destination = *result.mutable_destination();
   destination.set_bucket(GrpcBucketIdToName(request.bucket_name()));
   destination.set_name(request.object_name());
-  if (request.HasOption<storage::WithObjectMetadata>()) {
-    auto metadata = request.GetOption<storage::WithObjectMetadata>().value();
-    for (auto const& a : metadata.acl()) {
-      *destination.add_acl() = storage_internal::ToProto(a);
-    }
-    for (auto const& kv : metadata.metadata()) {
-      (*destination.mutable_metadata())[kv.first] = kv.second;
-    }
-    if (metadata.has_contexts()) {
-      for (auto const& kv : metadata.contexts().custom()) {
-        auto& payload =
-            (*destination.mutable_contexts()->mutable_custom())[kv.first];
-        payload.set_value(kv.second.value);
-      }
-    }
-    destination.set_content_encoding(metadata.content_encoding());
-    destination.set_content_disposition(metadata.content_disposition());
-    destination.set_cache_control(metadata.cache_control());
-    destination.set_content_language(metadata.content_language());
-    destination.set_content_type(metadata.content_type());
-    destination.set_storage_class(metadata.storage_class());
-    destination.set_temporary_hold(metadata.temporary_hold());
-    destination.set_event_based_hold(metadata.event_based_hold());
-    if (metadata.has_custom_time()) {
-      *destination.mutable_custom_time() =
-          google::cloud::internal::ToProtoTimestamp(metadata.custom_time());
-    }
-    if (metadata.has_retention()) {
-      status = SetRetention(destination, metadata.retention());
-      if (!status.ok()) return status;
-    }
-  }
+  status = SetObjectMetadata(destination, request);
+  if (!status.ok()) return status;
+  SetStorageClass(destination, request);
   for (auto const& s : request.source_objects()) {
     google::storage::v2::ComposeObjectRequest::SourceObject source;
     source.set_name(s.object_name);
