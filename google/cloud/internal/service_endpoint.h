@@ -36,6 +36,31 @@ std::string GoogleDefaultUniverseDomain();
 bool IsGoogleDefaultUniverseDomain(std::string_view universe_domain);
 
 /**
+ * Returns true if @p host is `googleapis.com` or a subdomain thereof
+ * (`*.googleapis.com`), ignoring ASCII case.
+ *
+ * Expects a valid bare hostname with no scheme, port, or trailing `.` (such as
+ * a value returned by `ExtractValidatedAuthorityHost()`). Does not match
+ * `accounts.google.com`.
+ */
+bool IsGoogleapisHost(std::string_view host);
+
+/**
+ * Validates a `host[:port]` (or bracketed IPv6 `[addr][:port]`) authority and
+ * returns the host portion as a view into @p authority (preserving brackets for
+ * IPv6 hosts, e.g., `"[::1]:8443"` returns `"[::1]"`), or `std::nullopt` if
+ * invalid.
+ *
+ * Rejects empty values, whitespace or control characters, `@`, `%`, `/`, `?`,
+ * `#`, `\`, empty or non-numeric ports, malformed bracketed IPv6 authorities
+ * (checks matching brackets, an optional numeric port, and non-empty
+ * `[0-9a-fA-F:.]` contents rather than full RFC 4291 syntax), and invalid DNS
+ * labels. For non-IPv6 hostnames, strips at most one trailing `.`.
+ */
+std::optional<std::string_view> ExtractValidatedAuthorityHost(
+    std::string_view authority);
+
+/**
  * Extracts `UniverseDomainOption` from @p options if present, failing closed if
  * it is empty.
  */

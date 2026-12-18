@@ -81,6 +81,7 @@ storage_client_grpc_unit_tests = [
     "internal/grpc/metrics_exporter_options_test.cc",
     "internal/grpc/metrics_histograms_test.cc",
     "internal/grpc/metrics_meter_provider_test.cc",
+    "internal/grpc/metrics_stub_test.cc",
     "internal/grpc/monitoring_project_test.cc",
     "internal/grpc/object_access_control_parser_test.cc",
     "internal/grpc/object_metadata_parser_test.cc",

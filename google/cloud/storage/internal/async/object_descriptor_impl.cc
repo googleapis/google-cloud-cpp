@@ -30,6 +30,7 @@
 #include "google/cloud/storage/internal/retry_logging.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/grpc_error_delegate.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/rpc/status.pb.h"
 #include <algorithm>
@@ -150,7 +151,7 @@ bool MatchReadRangeErrors(
 }  // namespace
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
-    std::unique_ptr<storage::ResumePolicy> resume_policy,
+    CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
     OpenStreamFactory make_stream,
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
@@ -158,18 +159,19 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     // An empty clean-resume factory means "use `make_stream` for those
     // re-opens too", i.e. every re-open behaves the same way, including
     // whether it reports its retries.
-    : ObjectDescriptorImpl(std::move(resume_policy), std::move(make_stream),
-                           OpenStreamFactory{}, std::move(read_object_spec),
-                           std::move(stream), std::move(options),
-                           std::move(transport_ok)) {}
+    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
+                           std::move(make_stream), OpenStreamFactory{},
+                           std::move(read_object_spec), std::move(stream),
+                           std::move(options), std::move(transport_ok)) {}
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
-    std::unique_ptr<storage::ResumePolicy> resume_policy,
+    CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
     OpenStreamFactory make_stream, OpenStreamFactory make_clean_resume_stream,
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
-    : resume_policy_prototype_(std::move(resume_policy)),
+    : cq_(std::move(cq)),
+      resume_policy_prototype_(std::move(resume_policy)),
       make_stream_(std::move(make_stream)),
       make_clean_resume_stream_(std::move(make_clean_resume_stream)),
       read_object_spec_(std::move(read_object_spec)),
@@ -259,7 +261,11 @@ void ObjectDescriptorImpl::Cancel() {
   std::unique_lock<std::mutex> lk(mu_);
   if (cancelled_) return;
   cancelled_ = true;
-  if (stream_manager_) stream_manager_->CancelAll();
+  std::vector<std::shared_ptr<ReadRange>> active_ranges;
+  if (stream_manager_) {
+    stream_manager_->CancelAll();
+    active_ranges = stream_manager_->TakeActiveRanges();
+  }
   future<StatusOr<OpenStreamResult>> pending_stream =
       std::move(pending_stream_);
   std::unordered_map<std::int64_t, future<void>> pending_opens;
@@ -271,6 +277,22 @@ void ObjectDescriptorImpl::Cancel() {
   for (auto& [id, open] : pending_opens) {
     if (open.valid()) open.cancel();
   }
+  if (active_ranges.empty()) return;
+  // Once `cancelled_` is set `OnFinish()` no longer completes ranges, and once
+  // this object is destroyed no stream callback reaches it. Complete the
+  // detached ranges here, or their readers wait forever.
+  //
+  // `RunAsyncOrInline()` and not `RunAsync()`: the latter may drop the function
+  // once the completion queue is shut down, and these notifications must run.
+  Status status = internal::CancelledError(
+      "the ObjectDescriptor was destroyed before the read completed",
+      GCP_ERROR_INFO());
+  internal::RunAsyncOrInline(
+      cq_, [ranges = std::move(active_ranges), status = std::move(status)] {
+        for (std::shared_ptr<ReadRange> const& range : ranges) {
+          range->OnFinish(status);
+        }
+      });
 }
 
 std::optional<google::storage::v2::Object> ObjectDescriptorImpl::metadata()
@@ -475,7 +497,11 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
   read_range.set_read_id(id);
   read_range.set_read_offset(p.start);
   read_range.set_read_length(p.length);
+  std::shared_ptr<OpenStream> current_stream = read_stream->stream;
+  std::uint64_t const sequence = ++read_stream->read_active_sequence;
   Flush(std::move(lk), read_stream);
+  // Any pending `Read()` on this stream now waits for data.
+  current_stream->SetReadActive(true, sequence);
 
   if (!internal::TracingEnabled(options_)) {
     return std::unique_ptr<storage::AsyncReaderConnection>(
@@ -586,7 +612,17 @@ void ObjectDescriptorImpl::Flush(
     }
     *request.add_read_ranges() = std::move(range);
   }
-  if (request.read_ranges().empty()) return;
+  if (request.read_ranges().empty()) {
+    if (!it->active_ranges.empty()) return;
+    // Every queued range was cancelled before it was sent, and no other range
+    // is in flight. No write or `Read()` completion follows, so mark the
+    // pending `Read()` idle here.
+    std::uint64_t const sequence = ++read_stream->read_active_sequence;
+    std::shared_ptr<OpenStream> current_stream = read_stream->stream;
+    lk.unlock();
+    current_stream->SetReadActive(false, sequence);
+    return;
+  }
 
   read_stream->write_pending = true;
 
@@ -624,12 +660,19 @@ void ObjectDescriptorImpl::DoRead(
     std::shared_ptr<ReadStream> const& read_stream) {
   if (!read_stream || read_stream->read_pending) return;
   read_stream->read_pending = true;
+  // Without active ranges, the `Read()` waits for server-initiated messages,
+  // such as a stream close or a new read handle, and must not time out.
+  auto it = stream_manager_->Find(read_stream);
+  bool const active =
+      it != stream_manager_->End() && !it->active_ranges.empty();
+  std::uint64_t const sequence = ++read_stream->read_active_sequence;
 
   // Assign CurrentStream to a temporary variable to prevent
   // lifetime extension which can cause the lock to be held until the
   // end of the block.
   std::shared_ptr<OpenStream> current_stream = read_stream->stream;
   lk.unlock();
+  current_stream->SetReadActive(active, sequence);
   current_stream->Read().then(
       [w = WeakFromThis(), read_stream, current_stream](auto f) {
         if (auto self = w.lock()) {

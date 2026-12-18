@@ -33,6 +33,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 namespace {
 constexpr std::string_view kGoogleDefaultUniverse = "googleapis.com";
+constexpr std::string_view kGoogleDefaultUniverseSuffix = ".googleapis.com";
 
 bool HasControlOrWhitespace(std::string_view value) {
   return std::any_of(value.begin(), value.end(), [](char c) {
@@ -84,13 +85,36 @@ std::optional<std::string_view> ExtractValidatedTokenUriHost(
     return std::nullopt;
   }
 
-  std::size_t const authority_end = uri.find_first_of("/?#\\");
-  if (authority_end != std::string_view::npos && uri[authority_end] == '\\') {
+  return ExtractValidatedAuthorityHost(uri.substr(0, uri.find_first_of("/?#")));
+}
+
+bool IsGoogleDefaultUniverseHost(std::string_view host) {
+  return IsGoogleapisHost(host) ||
+         absl::EqualsIgnoreCase(host, "accounts.google.com") ||
+         absl::EndsWithIgnoreCase(host, ".accounts.google.com");
+}
+}  // namespace
+
+std::string GoogleDefaultUniverseDomain() {
+  return std::string(kGoogleDefaultUniverse);
+}
+
+bool IsGoogleDefaultUniverseDomain(std::string_view universe_domain) {
+  return absl::EqualsIgnoreCase(universe_domain, kGoogleDefaultUniverse);
+}
+
+bool IsGoogleapisHost(std::string_view host) {
+  return IsGoogleDefaultUniverseDomain(host) ||
+         (host.size() > kGoogleDefaultUniverseSuffix.size() &&
+          absl::EndsWithIgnoreCase(host, kGoogleDefaultUniverseSuffix));
+}
+
+std::optional<std::string_view> ExtractValidatedAuthorityHost(
+    std::string_view authority) {
+  if (authority.empty() || HasControlOrWhitespace(authority)) {
     return std::nullopt;
   }
-  std::string_view const authority = uri.substr(0, authority_end);
-  if (authority.empty()) return std::nullopt;
-  if (authority.find_first_of("@%") != std::string_view::npos) {
+  if (authority.find_first_of("@%/?#\\") != std::string_view::npos) {
     return std::nullopt;
   }
 
@@ -117,23 +141,6 @@ std::optional<std::string_view> ExtractValidatedTokenUriHost(
   if (!host.empty() && host.back() == '.') host.remove_suffix(1);
   if (!IsValidHostname(host)) return std::nullopt;
   return host;
-}
-
-bool IsGoogleDefaultUniverseHost(std::string_view host) {
-  return IsGoogleDefaultUniverseDomain(host) ||
-         absl::EndsWithIgnoreCase(
-             host, absl::StrCat(".", GoogleDefaultUniverseDomain())) ||
-         absl::EqualsIgnoreCase(host, "accounts.google.com") ||
-         absl::EndsWithIgnoreCase(host, ".accounts.google.com");
-}
-}  // namespace
-
-std::string GoogleDefaultUniverseDomain() {
-  return std::string(kGoogleDefaultUniverse);
-}
-
-bool IsGoogleDefaultUniverseDomain(std::string_view universe_domain) {
-  return absl::EqualsIgnoreCase(universe_domain, kGoogleDefaultUniverse);
 }
 
 StatusOr<std::optional<std::string>> GetExplicitUniverseDomainOption(

@@ -1,0 +1,58 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_REST_METRICS_REST_CLIENT_H
+#define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_REST_METRICS_REST_CLIENT_H
+
+#include "google/cloud/storage/version.h"
+#include "google/cloud/internal/rest_client.h"
+#include <memory>
+
+namespace google {
+namespace cloud {
+namespace storage_internal {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+
+class AttemptMetrics;
+class AttemptTimingMetrics;
+class HttpAttemptTimingMetrics;
+class ServerUnreachedMetrics;
+
+/// Recorders used by `MakeMetricsRestClient()` to emit per-attempt HTTP
+/// OpenTelemetry Storage metrics (`gcp.storage.client.attempts`,
+/// `gcp.storage.client.errors`, `gcp.storage.client.retries`,
+/// `gcp.storage.client.ttfb`, `http.client.request.duration`, and
+/// `gcp.storage.client.server.unreached`).
+struct RestAttemptMetricsConfig {
+  std::shared_ptr<AttemptMetrics> attempt_metrics;
+  std::shared_ptr<AttemptTimingMetrics> attempt_timing_metrics;
+  std::shared_ptr<HttpAttemptTimingMetrics> http_attempt_timing_metrics;
+  std::shared_ptr<ServerUnreachedMetrics> server_unreached_metrics;
+};
+
+/// Wraps @p child in a `RestClient` decorator that emits per-attempt HTTP
+/// Standard OpenTelemetry metrics for all Storage REST requests.
+///
+/// Returns @p child unchanged when @p child is null or all recorders in
+/// @p config are null.
+std::shared_ptr<rest_internal::RestClient> MakeMetricsRestClient(
+    std::shared_ptr<rest_internal::RestClient> child,
+    RestAttemptMetricsConfig config);
+
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage_internal
+}  // namespace cloud
+}  // namespace google
+
+#endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_REST_METRICS_REST_CLIENT_H

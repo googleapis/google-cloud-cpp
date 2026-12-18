@@ -22,12 +22,18 @@
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/internal/async/default_options.h"
+#include "google/cloud/storage/internal/async/open_object.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
+#include "google/cloud/completion_queue.h"
+#include "google/cloud/internal/background_threads_impl.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/testing_util/async_sequencer.h"
+#include "google/cloud/testing_util/fake_completion_queue_impl.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
+#include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/match.h"
@@ -36,10 +42,21 @@
 #include <google/protobuf/util/message_differencer.h>
 #include <gmock/gmock.h>
 #include <atomic>
+#include <chrono>
+#include <deque>
+#include <functional>
+#include <future>
 #include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <ostream>
+#include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -52,8 +69,10 @@ using ::google::cloud::storage::testing::MockResumePolicy;
 using ::google::cloud::storage::testing::canonical_errors::PermanentError;
 using ::google::cloud::storage::testing::canonical_errors::TransientError;
 using ::google::cloud::testing_util::AsyncSequencer;
+using ::google::cloud::testing_util::FakeCompletionQueueImpl;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
+using ::google::cloud::testing_util::MockCompletionQueueImpl;
 using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
@@ -91,6 +110,12 @@ auto constexpr kMetadataText = R"pb(
 
 auto NoResume() { return storage::LimitedErrorCountResumePolicy(0)(); }
 
+// Returns a completion queue that never executes scheduled work, for tests
+// that do not inspect range-cancellation notifications.
+CompletionQueue IdleCompletionQueue() {
+  return CompletionQueue(std::make_shared<FakeCompletionQueueImpl>());
+}
+
 // The `[gcs-retry]` records, in order. Everything else the library logs is
 // noise for these tests.
 std::vector<std::string> RetryRecords(ScopedLog& log) {
@@ -110,7 +135,7 @@ auto MakeTested(
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
   return std::make_shared<ObjectDescriptorImpl>(
-      std::move(resume_policy), std::move(make_stream),
+      IdleCompletionQueue(), std::move(resume_policy), std::move(make_stream),
       std::move(read_object_spec), std::move(stream), std::move(options),
       std::move(transport_ok));
 }
@@ -254,8 +279,8 @@ TEST(ObjectDescriptorImpl, CleanResumeUsesTheSilentFactory) {
   // Keep `MakeSubsequentStream()` out of the way.
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(), clean_factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      clean_factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options,
       std::function<bool()>{});
   tested->Start(Response{});
@@ -302,8 +327,9 @@ TEST(ObjectDescriptorImpl, FailedResumeUsesTheReportingFactory) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      clean_factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), clean_factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options,
       std::function<bool()>{});
   tested->Start(Response{});
@@ -352,8 +378,8 @@ TEST(ObjectDescriptorImpl, NoRetryLogForPermanentStreamFailure) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options,
       std::function<bool()>{});
   tested->Start(Response{});
@@ -421,8 +447,9 @@ TEST(ObjectDescriptorImpl, ResumeAttemptCountsConsecutiveFailures) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(3)(), factory.AsStdFunction(),
-      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(3)(),
+      factory.AsStdFunction(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(make_failing_stream("s1")), options,
       std::function<bool()>{});
   tested->Start(Response{});
@@ -2114,7 +2141,7 @@ TEST(ObjectDescriptorImpl, MultiStreamOptimizationDisabled) {
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -2177,7 +2204,7 @@ TEST(ObjectDescriptorImpl, IsOpenFalseOnTransportFailure) {
   MockFactory factory;
   auto transport_ok = [] { return false; };
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), Options{},
       std::move(transport_ok));
@@ -2193,7 +2220,7 @@ TEST(ObjectDescriptorImpl, IsOpenTrueOnTransportSuccess) {
   MockFactory factory;
   auto transport_ok = [] { return true; };
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), Options{},
       std::move(transport_ok));
@@ -2270,7 +2297,7 @@ TEST(ObjectDescriptorImpl, FullReadChecksumValidationSuccess) {
   options.set<storage::EnableMD5ValidationOption>(true);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -2377,7 +2404,7 @@ TEST(ObjectDescriptorImpl, FullReadChecksumValidationMismatchCrc32c) {
   options.set<storage::EnableMD5ValidationOption>(true);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -2485,7 +2512,7 @@ TEST(ObjectDescriptorImpl, FullReadChecksumValidationMismatchMd5) {
   options.set<storage::EnableMD5ValidationOption>(true);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -2592,7 +2619,7 @@ TEST(ObjectDescriptorImpl, PartialReadChecksumValidationBypassed) {
   options.set<storage::EnableMD5ValidationOption>(true);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -2703,7 +2730,7 @@ TEST(ObjectDescriptorImpl,
   options.set<storage::EnableMD5ValidationOption>(true);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -2813,7 +2840,7 @@ TEST(ObjectDescriptorImpl,
   options.set<storage::EnableMD5ValidationOption>(true);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -2898,7 +2925,7 @@ TEST(ObjectDescriptorImpl, PrewarmedCacheHit) {
   options.set<ReadRangesOption>({{0, 15}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -2997,7 +3024,7 @@ TEST(ObjectDescriptorImpl, PrewarmedCacheMiss) {
   options.set<ReadRangesOption>({{0, 15}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -3102,7 +3129,7 @@ TEST(ObjectDescriptorImpl, PrewarmedPacingEviction) {
   options.set<PreWarmBufferLimitOption>(5);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -3181,7 +3208,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesExactRangeCacheHit) {
   options.set<ReadRangesOption>({{0, 1024}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -3279,7 +3306,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesSubRangeCacheMiss) {
   options.set<ReadRangesOption>({{0, 1024}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -3384,7 +3411,7 @@ TEST(ObjectDescriptorImpl, PreWarmBufferLimitEvictionTombstone) {
   options.set<PreWarmBufferLimitOption>(5);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -3448,7 +3475,7 @@ TEST(ObjectDescriptorImpl, DuplicateInitialRangesDeduplication) {
   options.set<ReadRangesOption>({{0, 1024}, {0, 1024}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -3802,8 +3829,8 @@ TEST(ObjectDescriptorImpl, UserCancelStopsStreamWithoutResume) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(2)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(2)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
   Response start_resp;
@@ -3897,8 +3924,8 @@ TEST(ObjectDescriptorImpl, ConcurrentReadPreservedAcrossMultipleResumeRetries) {
   });
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(3)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(3)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)),
       Options{}.set<storage::EnableMultiStreamOptimizationOption>(false));
 
@@ -4089,7 +4116,7 @@ TEST(ObjectDescriptorImpl, ResumePolicyObservesCancelledStatus) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      std::move(prototype), factory.AsStdFunction(),
+      IdleCompletionQueue(), std::move(prototype), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
@@ -4176,8 +4203,8 @@ TEST(ObjectDescriptorImpl, ResumeBudgetIsNotResetByASuccessfulReconnect) {
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   // A budget of exactly one resume for the lifetime of this descriptor.
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
   tested->Start(Response{});
@@ -4275,8 +4302,9 @@ TEST(ObjectDescriptorImpl, ConcurrentReadAndMetadataUpdate) {
   spec.set_object("test-object-with-long-non-sso-allocated-name");
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(), std::move(spec),
-      std::make_shared<OpenStream>(std::move(stream)), options);
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      std::move(spec), std::make_shared<OpenStream>(std::move(stream)),
+      options);
 
   tested->Start(MakeMetadataUpdateResponse(0));
 
@@ -4386,8 +4414,9 @@ TEST(ObjectDescriptorImpl, ConcurrentMultiStreamReadAndStreamSize) {
   spec.set_object("test-object-with-long-non-sso-allocated-name");
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(), std::move(spec),
-      std::make_shared<OpenStream>(std::move(initial_stream)), options);
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      std::move(spec), std::make_shared<OpenStream>(std::move(initial_stream)),
+      options);
 
   tested->Start(MakeMetadataUpdateResponse(0));
 
@@ -4903,8 +4932,8 @@ TEST(ObjectDescriptorImpl, ResumeStreamOpenedAfterDestructionIsClosed) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
 
@@ -4963,8 +4992,9 @@ TEST(ObjectDescriptorImpl, CleanResumeStreamOpenedAfterDestructionIsClosed) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      clean_factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), clean_factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options,
       [] { return true; });
   tested->Start(Response{});
@@ -5005,7 +5035,7 @@ TEST(ObjectDescriptorImpl, OnFinishDoesNotQueuePendingStreamWhenDisabled) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
@@ -5059,8 +5089,8 @@ TEST(ObjectDescriptorImpl, ResumeStreamOpenedAfterCancelIsClosed) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
 
@@ -5127,8 +5157,8 @@ TEST(ObjectDescriptorImpl, ResumeCancelledDuringFactoryCallIsClosed) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
 
@@ -5188,6 +5218,453 @@ TEST(ObjectDescriptorImpl, MakeSubsequentStreamDoesNotQueueAfterCancel) {
   read1.first.set_value(true);
 }
 
+/**
+ * The timers of a mock `CompletionQueue`.
+ *
+ * As with a real `CompletionQueue`, cancelling a timer completes it with an
+ * error. The test expires the timers that are still pending.
+ */
+class FakeTimers {
+ public:
+  using TimerResult = StatusOr<std::chrono::system_clock::time_point>;
+
+  FakeTimers() = default;
+  FakeTimers(FakeTimers const&) = delete;
+  FakeTimers& operator=(FakeTimers const&) = delete;
+  ~FakeTimers() { CompleteAll(CancelledTimer()); }
+
+  CompletionQueue MakeQueue() {
+    auto mock = std::make_shared<MockCompletionQueueImpl>();
+    EXPECT_CALL(*mock, MakeRelativeTimer).WillRepeatedly([this] {
+      std::lock_guard<std::mutex> lk(mu_);
+      int const id = ++id_generator_;
+      auto [it, inserted] = pending_.emplace(
+          id, promise<TimerResult>([this, id] { Cancel(id); }));
+      return it->second.get_future();
+    });
+    return CompletionQueue(std::move(mock));
+  }
+
+  std::size_t pending() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return pending_.size();
+  }
+
+  void ExpireAll() { CompleteAll(std::chrono::system_clock::now()); }
+
+ private:
+  static TimerResult CancelledTimer() {
+    return internal::CancelledError("test-only", GCP_ERROR_INFO());
+  }
+
+  void Cancel(int id) {
+    promise<TimerResult> timer(null_promise_t{});
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = pending_.find(id);
+      if (it == pending_.end()) return;
+      timer = std::move(it->second);
+      pending_.erase(it);
+    }
+    timer.set_value(CancelledTimer());
+  }
+
+  // Completing a timer runs its callbacks, which may create new timers.
+  void CompleteAll(TimerResult const& result) {
+    std::map<int, promise<TimerResult>> timers;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      timers.swap(pending_);
+    }
+    for (auto& [id, timer] : timers) timer.set_value(result);
+  }
+
+  std::mutex mu_;
+  int id_generator_ = 0;
+  std::map<int, promise<TimerResult>> pending_;
+};
+
+/// `Read()` calls parked on mock streams. As with gRPC, cancelling a stream
+/// completes the parked calls without a response.
+class ParkedReads {
+ public:
+  using ReadType = std::optional<Response>;
+
+  ParkedReads() = default;
+  ParkedReads(ParkedReads const&) = delete;
+  ParkedReads& operator=(ParkedReads const&) = delete;
+  ~ParkedReads() { Cancel(); }
+
+  future<ReadType> Park() {
+    std::lock_guard<std::mutex> lk(mu_);
+    parked_.emplace_back();
+    return parked_.back().get_future();
+  }
+
+  std::size_t size() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return parked_.size();
+  }
+
+  void Complete(Response response) {
+    promise<ReadType> read(null_promise_t{});
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (parked_.empty()) return;
+      read = std::move(parked_.front());
+      parked_.pop_front();
+    }
+    read.set_value(std::move(response));
+  }
+
+  void Cancel() {
+    std::deque<promise<ReadType>> parked;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      parked.swap(parked_);
+    }
+    for (auto& read : parked) read.set_value(std::nullopt);
+  }
+
+ private:
+  std::mutex mu_;
+  std::deque<promise<ReadType>> parked_;
+};
+
+Options StallTimeoutOptions() {
+  return Options{}
+      .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(1))
+      .set<storage::EnableMultiStreamOptimizationOption>(false);
+}
+
+/// Returns the last chunk of the range with id @p read_id.
+Response RangeData(std::int64_t read_id) {
+  auto constexpr kText = R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_offset: 0 }
+      checksummed_data { content: "data" }
+    }
+  )pb";
+  auto response = Response{};
+  EXPECT_TRUE(TextFormat::ParseFromString(kText, &response));
+  response.mutable_object_data_ranges(0)->mutable_read_range()->set_read_id(
+      read_id);
+  return response;
+}
+
+/**
+ * Opens a stream using `OpenObject`, which applies
+ * `DownloadStallTimeoutOption`.
+ *
+ * The handshake completes immediately. Any other `Read()` calls park in
+ * @p reads. Each `Write()` calls @p on_write before it completes.
+ */
+std::shared_ptr<OpenStream> OpenWithStallTimeout(
+    CompletionQueue cq, ParkedReads& reads, std::function<void()> on_write) {
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Start).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*stream, Write).WillRepeatedly([on_write = std::move(on_write)] {
+    on_write();
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream, Read)
+      .WillOnce(
+          [] { return make_ready_future(std::make_optional(Response{})); })
+      .WillRepeatedly([&reads] { return reads.Park(); });
+  EXPECT_CALL(*stream, Cancel).WillRepeatedly([&reads] { reads.Cancel(); });
+  EXPECT_CALL(*stream, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+  });
+  storage::testing::MockStorageStub stub;
+  EXPECT_CALL(stub, AsyncBidiReadObject).WillOnce([&stream] {
+    return std::unique_ptr<OpenStream::StreamingRpc>(std::move(stream));
+  });
+  auto open = std::make_shared<OpenObject>(
+      stub, cq, std::make_shared<grpc::ClientContext>(),
+      internal::MakeImmutableOptions(StallTimeoutOptions()), Request{});
+  StatusOr<OpenStreamResult> result = open->Call().get();
+  EXPECT_THAT(result, IsOk());
+  if (!result) return nullptr;
+  return std::move(result->stream);
+}
+
+std::shared_ptr<OpenStream> OpenWithStallTimeout(CompletionQueue cq,
+                                                 ParkedReads& reads) {
+  return OpenWithStallTimeout(std::move(cq), reads, [] {});
+}
+
+OpenStreamFactory NoReopen() {
+  return [](Request const&) {
+    ADD_FAILURE() << "unexpected re-open";
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  };
+}
+
+/// @test A stream without active ranges does not arm the stall timer.
+TEST(ObjectDescriptorImpl, IdleDescriptorDoesNotArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  // A new range makes the parked `Read()` wait for data.
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  // The range is done, so the next parked `Read()` is idle again.
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Idle periods do not count as failures against the resume policy.
+TEST(ObjectDescriptorImpl, IdleTimeoutsDoNotExhaustLimitedResumePolicy) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  int reopen_count = 0;
+  auto reopen = [&](Request const&) {
+    ++reopen_count;
+    return make_ready_future(make_status_or(
+        OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  };
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      reopen, google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  // Stay idle for longer than the resume policy tolerates stall timeouts.
+  timers.ExpireAll();
+  timers.ExpireAll();
+  EXPECT_EQ(reopen_count, 0);
+  EXPECT_TRUE(tested->IsOpen());
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  auto payload = reader->Read();
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(payload.get(), VariantWith<storage::ReadPayload>(_));
+}
+
+/// @test A stalled `Read()` with active ranges still cancels the stream.
+TEST(ObjectDescriptorImpl, StalledActiveRangeCancelsStream) {
+  FakeTimers timers;
+  ParkedReads reads;
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  auto payload = reader->Read();
+  timers.ExpireAll();
+  EXPECT_THAT(payload.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_FALSE(tested->IsOpen());
+}
+
+/// @test After a stall, the resumed stream applies the timeout to the ranges
+/// it carries over, including ranges requested while it reopens.
+TEST(ObjectDescriptorImpl, ResumedStreamArmsStallTimerForActiveRanges) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  promise<StatusOr<OpenStreamResult>> reopened;
+  int reopen_count = 0;
+  auto reopen = [&](Request const&) {
+    ++reopen_count;
+    return reopened.get_future();
+  };
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      reopen, google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), StallTimeoutOptions());
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 4});
+  auto payload1 = reader1->Read();
+  timers.ExpireAll();
+  EXPECT_EQ(reopen_count, 1);
+
+  // The stalled stream is gone, so this range waits for the new stream.
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({0, 4});
+  auto payload2 = reader2->Read();
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  reopened.set_value(make_status_or(
+      OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(payload1.get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Complete(RangeData(2));
+  EXPECT_THAT(payload2.get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Pre-warmed ranges are active until they complete.
+TEST(ObjectDescriptorImpl, PrewarmedRangesArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  Options options = StallTimeoutOptions();
+  options.set<ReadRangesOption>({{0, 4}});
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options);
+  tested->Start(Response{});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+
+  reads.Complete(RangeData(1));
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Streams from `MakeSubsequentStream()` do not arm the stall timer
+/// while idle.
+TEST(ObjectDescriptorImpl, IdleSubsequentStreamDoesNotArmStallTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+  auto reopen = [&](Request const&) {
+    return make_ready_future(make_status_or(
+        OpenStreamResult{OpenWithStallTimeout(cq, reads), Response{}}));
+  };
+  Options options = StallTimeoutOptions();
+  options.set<storage::EnableMultiStreamOptimizationOption>(true);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), reopen,
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(cq, reads), options);
+  tested->Start(Response{});
+
+  // Make the first stream busy, so `MakeSubsequentStream()` adds a stream.
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  tested->MakeSubsequentStream();
+  EXPECT_EQ(tested->StreamSize(), std::size_t{2});
+  EXPECT_EQ(reads.size(), std::size_t{2});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+}
+
+/// @test A range that completes before `Read()` marks the stream active does
+/// not leave the next, idle `Read()` with a stall timer.
+TEST(ObjectDescriptorImpl, RangeDoneDuringFlushLeavesStreamIdle) {
+  FakeTimers timers;
+  ParkedReads reads;
+  // The write completes the parked `Read()` with all the data for the range,
+  // so `DoRead()` marks the stream idle before `Read()` marks it active.
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads,
+                           [&reads] { reads.Complete(RangeData(1)); }),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+}
+
+/// @test When `Flush()` drops the last active range because it was cancelled
+/// before it was sent, the parked `Read()` is idle again.
+TEST(ObjectDescriptorImpl, CancelledQueuedRangeLeavesStreamIdle) {
+  FakeTimers timers;
+  ParkedReads reads;
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+  std::unique_ptr<storage::AsyncReaderConnection> queued;
+  bool first_write = true;
+  // While the first write from the descriptor is pending, queue a second range,
+  // complete the first range, and cancel the second range before it is sent.
+  // The parked `Read()` is active for the queued range when the write
+  // completes. The handshake write runs before `tested` is set, so skip it.
+  auto on_write = [&] {
+    if (!tested || !first_write) return;
+    first_write = false;
+    queued = tested->Read({4, 4});
+    reads.Complete(RangeData(1));
+    EXPECT_NE(timers.pending(), std::size_t{0});
+    queued->Cancel();
+  };
+  tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads, on_write),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_FALSE(first_write);
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+  EXPECT_THAT(queued->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
+/// @test When `Flush()` drops a cancelled queued range while another range is
+/// still active, the parked `Read()` keeps its stall timer armed.
+TEST(ObjectDescriptorImpl, CancelledQueuedRangeKeepsStallTimerArmed) {
+  FakeTimers timers;
+  ParkedReads reads;
+  std::shared_ptr<ObjectDescriptorImpl> tested;
+  std::unique_ptr<storage::AsyncReaderConnection> queued;
+  bool first_write = true;
+  // While the first write from the descriptor is pending, queue a second range
+  // and cancel it before it is sent, leaving the first range active.
+  // The handshake write runs before `tested` is set, so skip it.
+  auto on_write = [&] {
+    if (!tested || !first_write) return;
+    first_write = false;
+    queued = tested->Read({4, 4});
+    EXPECT_NE(timers.pending(), std::size_t{0});
+    queued->Cancel();
+  };
+  tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads, on_write),
+      StallTimeoutOptions());
+  tested->Start(Response{});
+  EXPECT_EQ(reads.size(), std::size_t{1});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 4});
+  EXPECT_FALSE(first_write);
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  future<storage::AsyncReaderConnection::ReadResponse> cancelled =
+      queued->Read();
+  ASSERT_TRUE(cancelled.is_ready());
+  EXPECT_THAT(cancelled.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+
+  reads.Complete(RangeData(1));
+  EXPECT_EQ(reads.size(), std::size_t{1});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  future<storage::AsyncReaderConnection::ReadResponse> payload = reader->Read();
+  ASSERT_TRUE(payload.is_ready());
+  EXPECT_THAT(payload.get(), VariantWith<storage::ReadPayload>(_));
+  future<storage::AsyncReaderConnection::ReadResponse> done = reader->Read();
+  ASSERT_TRUE(done.is_ready());
+  EXPECT_THAT(done.get(), VariantWith<Status>(IsOk()));
+}
+
 TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32c) {
   auto constexpr kResponse0 = R"pb(
     metadata {
@@ -5240,7 +5717,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32c) {
   options.set<ReadRangesOption>({{0, 15}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -5326,7 +5803,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32cBeforeRead) {
   options.set<ReadRangesOption>({{0, 15}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -5394,7 +5871,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChunkCrc32cInFirstResponse) {
   options.set<ReadRangesOption>({{0, 15}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -5473,7 +5950,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectCrc32c) {
   options.set<ReadRangesOption>({{0, 43}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -5577,7 +6054,7 @@ TEST(ObjectDescriptorImpl,
   options.set<ReadRangesOption>({{0, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -5691,7 +6168,7 @@ TEST(ObjectDescriptorImpl,
   options.set<ReadRangesOption>({{0, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -5806,7 +6283,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectMd5) {
   options.set<ReadRangesOption>({{0, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -5899,7 +6376,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesFullObjectMd5Success) {
   options.set<ReadRangesOption>({{0, 43}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -5978,7 +6455,7 @@ TEST(ObjectDescriptorImpl,
   options.set<ReadRangesOption>({{0, 43}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -6068,7 +6545,7 @@ TEST(ObjectDescriptorImpl, PrewarmedPartialRangeValidatesChunkCrc32cOnly) {
   options.set<ReadRangesOption>({{10, 15}, {30, 15}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -6164,7 +6641,7 @@ TEST(ObjectDescriptorImpl, PrewarmedUnfinalizedRangeValidatesChunkCrc32cOnly) {
   options.set<ReadRangesOption>({{0, 0}, {0, 15}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -6272,7 +6749,7 @@ TEST(ObjectDescriptorImpl, PrewarmedGzipRangeFullObjectValidation) {
   options.set<ReadRangesOption>({{0, 15}, {0, 0}, {0, 100}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -6425,8 +6902,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeValidatesChecksumsAcrossResume) {
   options.set<ReadRangesOption>({{0, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
   Response response;
@@ -6565,8 +7042,8 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeDetectsMismatchAcrossResume) {
   options.set<ReadRangesOption>({{0, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
   Response response;
@@ -6681,7 +7158,7 @@ TEST(ObjectDescriptorImpl, PrewarmedBatchCorruptChunkDoesNotEvictOrHideError) {
   options.set<PreWarmBufferLimitOption>(20);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -6788,7 +7265,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeFullObjectPredicateBoundaries) {
   options.set<ReadRangesOption>({{10, 0}, {0, 10}, {0, 100}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -6919,7 +7396,7 @@ TEST(ObjectDescriptorImpl, PrewarmedRangeEvictedBeforeMetadataDoesNotCrash) {
   options.set<PreWarmBufferLimitOption>(5);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -7041,7 +7518,7 @@ TEST(ObjectDescriptorImpl, PrewarmedTailRangeAutoCompletesAndValidatesCrc32c) {
   options.set<ReadRangesOption>({{-10, 0}, {-15, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -7118,7 +7595,7 @@ TEST(ObjectDescriptorImpl, OnFinishReleasesMutexBeforeNotifyingRanges) {
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(mock)), options);
 
@@ -7222,7 +7699,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesUnboundedReceivesAllChunks) {
   options.set<ReadRangesOption>({{0, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -7334,7 +7811,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesFromOffsetReceivesAllChunks) {
   options.set<ReadRangesOption>({{100, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -7447,7 +7924,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesTailReceivesAllChunks) {
   options.set<ReadRangesOption>({{-10, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -7546,7 +8023,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesTailShorterThanLimit) {
   options.set<ReadRangesOption>({{-10, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -7665,8 +8142,8 @@ void VerifyInitialRangeResumesWithLimit(std::int64_t start, std::int64_t length,
   options.set<ReadRangesOption>({{start, length}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
   Response first_response;
@@ -7810,7 +8287,7 @@ TEST(ObjectDescriptorImpl,
   options.set<ReadRangesOption>({{0, 0}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
@@ -7934,7 +8411,7 @@ TEST(ObjectDescriptorImpl,
   options.set<ReadRangesOption>({{0, 0}, {100, 10}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
@@ -8083,7 +8560,7 @@ TEST(ObjectDescriptorImpl, InitialReadRangesNegativeLengthReceivesAllChunks) {
   options.set<ReadRangesOption>({{0, -5}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -8226,8 +8703,8 @@ void VerifyReadResumesWithLimit(std::int64_t start, std::int64_t length,
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
 
   Response first_response;
@@ -8348,7 +8825,7 @@ TEST(ObjectDescriptorImpl,
   options.set<ReadRangesOption>({{-10, 4}});
 
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream)), options);
 
@@ -8546,8 +9023,8 @@ TEST(ObjectDescriptorImpl, CancelledRangeDropsLateDataAndIsOmittedFromResume) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      storage::LimitedErrorCountResumePolicy(1)(), factory.AsStdFunction(),
-      google::storage::v2::BidiReadObjectSpec{},
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
 
@@ -8650,7 +9127,7 @@ TEST(ObjectDescriptorImpl,
   // `NoResume()` stops on any stream-level failure, so only `kRangeError`
   // classification can resume healthy sibling reader2.
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
@@ -8722,7 +9199,7 @@ TEST(ObjectDescriptorImpl, RangeEndClearsCancelledReadIdTracking) {
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
@@ -8807,7 +9284,7 @@ TEST(ObjectDescriptorImpl,
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(false);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      NoResume(), factory.AsStdFunction(),
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
@@ -8838,6 +9315,498 @@ TEST(ObjectDescriptorImpl,
 
   tested->Cancel();
   read1_p.set_value(std::nullopt);
+}
+
+/// How a test triggers cancellation of an `ObjectDescriptorImpl`.
+enum class CancelTrigger {
+  // Drop the last reference, which is the only path reachable from the public
+  // API.
+  kDestroy,
+  // Call `Cancel()` directly while keeping the impl alive.
+  kCancel,
+};
+
+std::ostream& operator<<(std::ostream& os, CancelTrigger trigger) {
+  switch (trigger) {
+    case CancelTrigger::kDestroy:
+      return os << "Destroy";
+    case CancelTrigger::kCancel:
+      return os << "Cancel";
+  }
+  return os << "Unknown";
+}
+
+/// Parameter case for `ObjectDescriptorImplCancelRangeTest`: the range state
+/// before cancellation and the data/status the reader must observe afterward.
+struct RangeAtCancel {
+  std::string name;
+  // Text-proto response delivered by the stream before cancellation; empty if
+  // no response is delivered.
+  std::string initial_response_text;
+  bool has_pending_read;
+  std::vector<std::string> expected_data;
+  StatusCode expected_status;
+};
+
+std::ostream& operator<<(std::ostream& os, RangeAtCancel const& range) {
+  return os << range.name;
+}
+
+// The `Cancel()` tests start their first read with `Read({0, 100})`, which
+// assigns `read_id: 1`. This text proto delivers a partial chunk for it.
+constexpr std::string_view kPartialRangeResponse = R"pb(
+  object_data_ranges {
+    read_range { read_id: 1 read_offset: 0 }
+    checksummed_data { content: "0123456789" }
+  }
+)pb";
+
+// The same chunk marked as the final message (`range_end: true`) for
+// `read_id: 1`.
+constexpr std::string_view kCompleteRangeResponse = R"pb(
+  object_data_ranges {
+    range_end: true
+    read_range { read_id: 1 read_offset: 0 }
+    checksummed_data { content: "0123456789" }
+  }
+)pb";
+
+using ReadResponse = storage::AsyncReaderConnection::ReadResponse;
+
+// Returns the value of a future the test expects to be satisfied. Calling
+// `get()` on one that is not would block the test forever.
+ReadResponse GetNow(future<ReadResponse> pending) {
+  if (pending.valid() && pending.is_ready()) return pending.get();
+  ADD_FAILURE() << "the Read() has not completed";
+  return Status(StatusCode::kUnknown, "the Read() has not completed");
+}
+
+ReadResponse ReadNow(storage::AsyncReaderConnection& reader) {
+  return GetNow(reader.Read());
+}
+
+MATCHER_P(IsData, contents,
+          "is a payload with contents " + ::testing::PrintToString(contents)) {
+  return ::testing::ExplainMatchResult(
+      VariantWith<storage::ReadPayload>(ResultOf(
+          "contents",
+          [](storage::ReadPayload const& payload) {
+            return payload.contents();
+          },
+          ElementsAre(std::string_view{contents}))),
+      arg, result_listener);
+}
+
+MATCHER(IsCancelled, "is a kCancelled status") {
+  return ::testing::ExplainMatchResult(
+      VariantWith<Status>(StatusIs(StatusCode::kCancelled)), arg,
+      result_listener);
+}
+
+/**
+ * Runs an `ObjectDescriptorImpl` over mock streams to test `Cancel()`.
+ *
+ * `Cancel()` schedules active-range notifications on the completion queue. Most
+ * tests supply a `FakeCompletionQueueImpl` so they can assert reader state both
+ * before and after the queued notification runs.
+ */
+class ObjectDescriptorImplCancelTest : public ::testing::Test {
+ protected:
+  void TearDown() override {
+    // Complete any parked stream reads as gRPC does for a cancelled RPC, so
+    // `OpenStream` proceeds to `Finish()`.
+    while (!sequencer_.empty()) sequencer_.PopFront().set_value(false);
+  }
+
+  static Options SingleStreamOptions() {
+    return Options{}.set<storage::EnableMultiStreamOptimizationOption>(false);
+  }
+
+  // Returns a mock stream whose `Read()` calls park in `sequencer_` as
+  // "Read[<stream_id>]" and that expects one `Cancel()` and one `Finish()`.
+  std::unique_ptr<MockStream> MakeStream(int stream_id,
+                                         Status const& finish_status) {
+    auto stream = std::make_unique<MockStream>();
+    EXPECT_CALL(*stream, Write)
+        .WillRepeatedly([this, stream_id](Request const&, grpc::WriteOptions) {
+          write_stream_ids_.push_back(stream_id);
+          return make_ready_future(true);
+        });
+    EXPECT_CALL(*stream, Read).WillRepeatedly([this, stream_id] {
+      return sequencer_.PushBack("Read[" + std::to_string(stream_id) + "]")
+          .then([this](future<bool> f) -> std::optional<Response> {
+            if (!f.get()) return std::nullopt;
+            return std::exchange(next_response_, std::nullopt);
+          });
+    });
+    EXPECT_CALL(*stream, Finish).WillOnce([finish_status] {
+      return make_ready_future(finish_status);
+    });
+    EXPECT_CALL(*stream, Cancel).WillOnce([this] { ++stream_cancel_count_; });
+    return stream;
+  }
+
+  std::unique_ptr<MockStream> MakeStream(int stream_id) {
+    return MakeStream(stream_id, Status(StatusCode::kCancelled, "cancelled"));
+  }
+
+  void StartDescriptor(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
+                       std::unique_ptr<MockStream> stream, Options options) {
+    tested_ = std::make_shared<ObjectDescriptorImpl>(
+        std::move(cq), std::move(resume_policy), factory_.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        std::make_shared<OpenStream>(std::move(stream)), std::move(options),
+        std::function<bool()>{});
+    tested_->Start(Response{});
+  }
+
+  // Starts a single-stream descriptor that does not resume.
+  void StartDescriptor() {
+    StartDescriptor(CompletionQueue(cq_), NoResume(), MakeStream(1),
+                    SingleStreamOptions());
+  }
+
+  // Pops the oldest parked stream `Read()` and checks that its label matches
+  // @p expected_name.
+  promise<bool> PopStreamRead(std::string const& expected_name) {
+    std::pair<promise<bool>, std::string> next = sequencer_.PopFrontWithName();
+    EXPECT_EQ(next.second, expected_name);
+    return std::move(next.first);
+  }
+
+  // Completes @p stream_read with the parsed text proto @p response_text.
+  void DeliverResponse(promise<bool> stream_read,
+                       std::string const& response_text) {
+    next_response_.emplace();
+    ASSERT_TRUE(TextFormat::ParseFromString(response_text, &*next_response_));
+    stream_read.set_value(true);
+  }
+
+  void TriggerCancel(CancelTrigger trigger) {
+    switch (trigger) {
+      case CancelTrigger::kDestroy:
+        tested_.reset();
+        break;
+      case CancelTrigger::kCancel:
+        tested_->Cancel();
+        break;
+    }
+  }
+
+  void RunCompletionQueue() { cq_->SimulateCompletion(/*ok=*/true); }
+
+  AsyncSequencer<bool> sequencer_;
+  MockFactory factory_;
+  std::shared_ptr<FakeCompletionQueueImpl> cq_ =
+      std::make_shared<FakeCompletionQueueImpl>();
+  std::optional<Response> next_response_;
+  std::vector<int> write_stream_ids_;
+  int stream_cancel_count_ = 0;
+  std::shared_ptr<ObjectDescriptorImpl> tested_;
+};
+
+class ObjectDescriptorImplCancelRangeTest
+    : public ObjectDescriptorImplCancelTest,
+      public ::testing::WithParamInterface<
+          std::tuple<CancelTrigger, RangeAtCancel>> {};
+
+/// @test Verify what a reader returns after its descriptor is cancelled, across
+/// both cancellation triggers and every pre-cancel range state.
+TEST_P(ObjectDescriptorImplCancelRangeTest, ReaderReturnsDataThenStatus) {
+  CancelTrigger const trigger = std::get<0>(GetParam());
+  RangeAtCancel const& range_case = std::get<1>(GetParam());
+
+  StartDescriptor();
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  if (!range_case.initial_response_text.empty()) {
+    DeliverResponse(PopStreamRead("Read[1]"), range_case.initial_response_text);
+  }
+  future<ReadResponse> pending_read;
+  if (range_case.has_pending_read) pending_read = reader->Read();
+
+  TriggerCancel(trigger);
+  // `Cancel()` only queues the notification, so a pending read's continuation
+  // does not run on the cancelling thread.
+  if (range_case.has_pending_read) {
+    EXPECT_FALSE(pending_read.is_ready());
+  }
+  RunCompletionQueue();
+
+  for (std::string const& expected_chunk : range_case.expected_data) {
+    EXPECT_THAT(ReadNow(*reader), IsData(expected_chunk));
+  }
+  ReadResponse const final_response = range_case.has_pending_read
+                                          ? GetNow(std::move(pending_read))
+                                          : ReadNow(*reader);
+  EXPECT_THAT(final_response,
+              VariantWith<Status>(StatusIs(range_case.expected_status)));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ObjectDescriptorImpl, ObjectDescriptorImplCancelRangeTest,
+    ::testing::Combine(
+        ::testing::Values(CancelTrigger::kDestroy, CancelTrigger::kCancel),
+        ::testing::Values(RangeAtCancel{"ReadPending",
+                                        "",
+                                        /*has_pending_read=*/true,
+                                        {},
+                                        StatusCode::kCancelled},
+                          RangeAtCancel{"NoReadYet",
+                                        "",
+                                        /*has_pending_read=*/false,
+                                        {},
+                                        StatusCode::kCancelled},
+                          RangeAtCancel{"DataBuffered",
+                                        std::string{kPartialRangeResponse},
+                                        /*has_pending_read=*/false,
+                                        {"0123456789"},
+                                        StatusCode::kCancelled},
+                          // A range that already finished before cancellation
+                          // keeps its OK status.
+                          RangeAtCancel{"RangeComplete",
+                                        std::string{kCompleteRangeResponse},
+                                        /*has_pending_read=*/false,
+                                        {"0123456789"},
+                                        StatusCode::kOk})),
+    [](::testing::TestParamInfo<
+        ObjectDescriptorImplCancelRangeTest::ParamType> const& info) {
+      std::ostringstream os;
+      os << std::get<0>(info.param) << std::get<1>(info.param);
+      return std::move(os).str();
+    });
+
+/// @test Verify `Cancel()` does not schedule completion-queue work when no
+/// active range needs notification.
+TEST_F(ObjectDescriptorImplCancelTest, DoesNotQueueWorkWhenNoRangesActive) {
+  StartDescriptor();
+  tested_.reset();
+  EXPECT_TRUE(cq_->empty());
+}
+
+/// @test Verify `Cancel()` completes ranges attached to a reconnecting stream,
+/// both those written before the failure and those queued for the new stream.
+TEST_F(ObjectDescriptorImplCancelTest, CompletesRangesOfReconnectingStream) {
+  EXPECT_CALL(factory_, Call).WillOnce([this](Request const&) {
+    return sequencer_.PushBack("Reconnect").then([](future<bool>) {
+      return StatusOr<OpenStreamResult>(PermanentError());
+    });
+  });
+  StartDescriptor(CompletionQueue(cq_),
+                  storage::LimitedErrorCountResumePolicy(1)(),
+                  MakeStream(1, TransientError()), SingleStreamOptions());
+
+  std::unique_ptr<storage::AsyncReaderConnection> sent_reader =
+      tested_->Read({0, 100});
+  // Fail the stream so the descriptor enters the reconnecting state.
+  PopStreamRead("Read[1]").set_value(false);
+  std::unique_ptr<storage::AsyncReaderConnection> waiting_reader =
+      tested_->Read({200, 100});
+  // Only the first range was written; the second waits for the new stream.
+  EXPECT_THAT(write_stream_ids_, ElementsAre(1));
+  future<ReadResponse> sent_read = sent_reader->Read();
+  future<ReadResponse> waiting_read = waiting_reader->Read();
+
+  tested_.reset();
+  RunCompletionQueue();
+
+  EXPECT_THAT(GetNow(std::move(sent_read)), IsCancelled());
+  EXPECT_THAT(GetNow(std::move(waiting_read)), IsCancelled());
+}
+
+/// @test Verify `Cancel()` completes active ranges across all managed streams.
+TEST_F(ObjectDescriptorImplCancelTest, CompletesRangesOfAllStreams) {
+  EXPECT_CALL(factory_, Call)
+      .WillOnce([this](Request const&) {
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(MakeStream(2)), Response{}}));
+      })
+      .WillRepeatedly([](Request const&) {
+        return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+      });
+  StartDescriptor(
+      CompletionQueue(cq_), NoResume(), MakeStream(1),
+      Options{}.set<storage::EnableMultiStreamOptimizationOption>(true));
+
+  std::unique_ptr<storage::AsyncReaderConnection> first_reader =
+      tested_->Read({0, 100});
+  // Stream 1 is busy, so `MakeSubsequentStream()` activates stream 2.
+  tested_->MakeSubsequentStream();
+  std::unique_ptr<storage::AsyncReaderConnection> second_reader =
+      tested_->Read({200, 100});
+  EXPECT_THAT(write_stream_ids_, ElementsAre(1, 2));
+  future<ReadResponse> first_read = first_reader->Read();
+  future<ReadResponse> second_read = second_reader->Read();
+
+  tested_.reset();
+  EXPECT_EQ(stream_cancel_count_, 2);
+  RunCompletionQueue();
+
+  EXPECT_THAT(GetNow(std::move(first_read)), IsCancelled());
+  EXPECT_THAT(GetNow(std::move(second_read)), IsCancelled());
+}
+
+/// @test Verify `Cancel()` completes a claimed pre-warmed range and tears down
+/// cleanly when an unclaimed pre-warmed range is also present.
+TEST_F(ObjectDescriptorImplCancelTest, CompletesPrewarmedRanges) {
+  StartDescriptor(
+      CompletionQueue(cq_), NoResume(), MakeStream(1),
+      SingleStreamOptions().set<ReadRangesOption>({{0, 100}, {200, 50}}));
+
+  // Claims the first pre-warmed range while leaving the second unclaimed.
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  EXPECT_THAT(write_stream_ids_, IsEmpty());
+  future<ReadResponse> pending_read = reader->Read();
+
+  tested_.reset();
+  EXPECT_FALSE(pending_read.is_ready());
+  RunCompletionQueue();
+
+  EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
+}
+
+/// @test Verify active ranges complete when the last reference to the
+/// descriptor is released by a stream callback.
+TEST_F(ObjectDescriptorImplCancelTest,
+       CompletesRangesWhenDestroyedByStreamCallback) {
+  StartDescriptor();
+  std::unique_ptr<storage::AsyncReaderConnection> first_reader =
+      tested_->Read({0, 100});
+  std::unique_ptr<storage::AsyncReaderConnection> second_reader =
+      tested_->Read({200, 100});
+  // Drop the test's reference inside the stream callback so the callback's own
+  // `shared_ptr` becomes the last reference and destroys the descriptor on
+  // return.
+  future<ReadResponse> first_read =
+      first_reader->Read().then([this](future<ReadResponse> f) {
+        tested_.reset();
+        return f.get();
+      });
+  future<ReadResponse> second_read = second_reader->Read();
+
+  DeliverResponse(PopStreamRead("Read[1]"), std::string{kPartialRangeResponse});
+  EXPECT_EQ(stream_cancel_count_, 1);
+  EXPECT_THAT(GetNow(std::move(first_read)), IsData("0123456789"));
+  EXPECT_FALSE(second_read.is_ready());
+  RunCompletionQueue();
+
+  EXPECT_THAT(GetNow(std::move(second_read)), IsCancelled());
+  EXPECT_THAT(ReadNow(*first_reader), IsCancelled());
+}
+
+/// @test Verify a cancellation continuation for one reader can safely read from
+/// another reader of the same descriptor.
+TEST_F(ObjectDescriptorImplCancelTest, CallbackCanReadFromAnotherReader) {
+  StartDescriptor();
+  // Declared before `first_reader` so they outlive its continuation.
+  future<ReadResponse> second_read_from_callback;
+  std::unique_ptr<storage::AsyncReaderConnection> second_reader =
+      tested_->Read({200, 100});
+  std::unique_ptr<storage::AsyncReaderConnection> first_reader =
+      tested_->Read({0, 100});
+  // Ranges are notified in arbitrary order, so `second_reader` may already be
+  // cancelled or still awaiting notification when this continuation runs.
+  future<ReadResponse> first_read = first_reader->Read().then(
+      [&second_reader, &second_read_from_callback](future<ReadResponse> f) {
+        second_read_from_callback = second_reader->Read();
+        return f.get();
+      });
+
+  tested_.reset();
+  RunCompletionQueue();
+
+  EXPECT_THAT(GetNow(std::move(first_read)), IsCancelled());
+  EXPECT_THAT(GetNow(std::move(second_read_from_callback)), IsCancelled());
+}
+
+/// @test Verify `Cancel()` releases the descriptor mutex before triggering
+/// range notifications.
+TEST_F(ObjectDescriptorImplCancelTest, NotifiesWithoutHoldingMutex) {
+  StartDescriptor();
+  // Declared before `reader` so it outlives the continuation.
+  bool is_open_during_callback = true;
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  // A shut-down completion queue runs the notifications inline inside
+  // `Cancel()`. Calling `IsOpen()` from the continuation would deadlock if
+  // `mu_` were still held.
+  cq_->Shutdown();
+  future<ReadResponse> pending_read = reader->Read().then(
+      [this, &is_open_during_callback](future<ReadResponse> f) {
+        is_open_during_callback = tested_->IsOpen();
+        return f.get();
+      });
+
+  tested_->Cancel();
+
+  EXPECT_FALSE(is_open_during_callback);
+  EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
+}
+
+/// @test Verify cancellation notifications run on a completion-queue thread
+/// rather than on the thread that destroys the descriptor.
+TEST_F(ObjectDescriptorImplCancelTest, NotifiesInCompletionQueueThread) {
+  internal::AutomaticallyCreatedBackgroundThreads background_threads;
+  StartDescriptor(background_threads.cq(), NoResume(), MakeStream(1),
+                  SingleStreamOptions());
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  future<std::thread::id> notification_thread_id =
+      reader->Read().then([](future<ReadResponse> f) {
+        EXPECT_THAT(f.get(), IsCancelled());
+        return std::this_thread::get_id();
+      });
+
+  tested_.reset();
+
+  // Bound the wait so the test fails instead of hanging if nothing notifies the
+  // reader.
+  ASSERT_EQ(notification_thread_id.wait_for(std::chrono::seconds(60)),
+            std::future_status::ready);
+  EXPECT_NE(notification_thread_id.get(), std::this_thread::get_id());
+}
+
+/// @test Verify active ranges still complete inline on the destroying thread
+/// when the completion queue has already been shut down.
+TEST_F(ObjectDescriptorImplCancelTest, NotifiesAfterCompletionQueueShutdown) {
+  internal::AutomaticallyCreatedBackgroundThreads background_threads;
+  StartDescriptor(background_threads.cq(), NoResume(), MakeStream(1),
+                  SingleStreamOptions());
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  future<ReadResponse> pending_read = reader->Read();
+  background_threads.Shutdown();
+
+  tested_.reset();
+
+  EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
+}
+
+/// @test Verify a second `Cancel()` neither cancels streams nor queues
+/// notifications again, and late stream data delivered after `Cancel()` is
+/// ignored.
+TEST_F(ObjectDescriptorImplCancelTest, IgnoresSecondCancelAndLateData) {
+  StartDescriptor();
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  future<ReadResponse> pending_read = reader->Read();
+
+  tested_->Cancel();
+  tested_->Cancel();
+  EXPECT_EQ(stream_cancel_count_, 1);
+  EXPECT_EQ(cq_->size(), 1U);
+
+  // Deliver a late response after `Cancel()` and before the completion queue
+  // runs. `OpenStream::Read()` drops responses once cancelled, so `OnRead()`
+  // exits without delivering data and the reader only sees `kCancelled`.
+  DeliverResponse(PopStreamRead("Read[1]"), std::string{kPartialRangeResponse});
+  EXPECT_FALSE(pending_read.is_ready());
+
+  RunCompletionQueue();
+  EXPECT_TRUE(cq_->empty());
+  EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
 }
 
 }  // namespace
