@@ -83,7 +83,7 @@ class SessionCreationBudget {
   int max_concurrent_requests_;
   std::chrono::nanoseconds penalty_duration_;
   // In-flight reservations plus unexpired cooldown penalty tokens.
-  int active_creations_;
+  int active_creations_{0};
   // Sorted in non-decreasing expiration order.
   std::deque<TimePoint> delayed_creation_tokens_;
 };

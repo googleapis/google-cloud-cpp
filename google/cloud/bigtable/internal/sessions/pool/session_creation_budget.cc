@@ -51,8 +51,7 @@ SessionCreationBudget::TimePoint AddCapped(SessionCreationBudget::TimePoint now,
 SessionCreationBudget::SessionCreationBudget(int max_concurrent_requests,
                                              std::chrono::nanoseconds penalty)
     : max_concurrent_requests_((std::max)(0, max_concurrent_requests)),
-      penalty_duration_(ClampPenalty(penalty)),
-      active_creations_(0) {}
+      penalty_duration_(ClampPenalty(penalty)) {}
 
 void SessionCreationBudget::UpdateConfig(
     google::bigtable::v2::SessionClientConfiguration::
