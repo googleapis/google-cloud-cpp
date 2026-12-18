@@ -867,6 +867,82 @@ TEST(AsyncStreamingReadWriteRpcTimeout,
   }
 }
 
+TEST(AsyncStreamingReadWriteRpcTimeout,
+     WriteAndReadCompleteWithoutWaitingForCancelledTimer) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Write(42, _)).WillOnce([&] {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then(
+        [](auto) { return std::make_optional(std::string("ok")); });
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kWriteTimeout)))
+      .WillOnce([&](auto) {
+        return sequencer.PushBack("WriteTimer").then(MakeTimerStatus);
+      });
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kReadTimeout)))
+      .WillOnce([&](auto) {
+        return sequencer.PushBack("ReadTimer").then(MakeTimerStatus);
+      });
+
+  CompletionQueue cq(mock_cq);
+  TestedStream uut(cq, kStartTimeout, kReadTimeout, kWriteTimeout,
+                   std::move(mock));
+
+  auto write_result = uut.Write(42, grpc::WriteOptions{});
+  auto write_timer = sequencer.PopFrontWithName();
+  auto write = sequencer.PopFrontWithName();
+  write.first.set_value(true);
+  EXPECT_TRUE(write_result.is_ready());
+  EXPECT_TRUE(write_result.get());
+  write_timer.first.set_value(false);
+
+  auto read_result = uut.Read();
+  auto read_timer = sequencer.PopFrontWithName();
+  auto read = sequencer.PopFrontWithName();
+  read.first.set_value(true);
+  EXPECT_TRUE(read_result.is_ready());
+  EXPECT_THAT(read_result.get(), Optional(std::string("ok")));
+  read_timer.first.set_value(false);
+}
+
+TEST(AsyncStreamingReadWriteRpcTimeout,
+     LateTimerExpirationDoesNotCancelAfterCompletion) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Write(42, _)).WillOnce([&] {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kWriteTimeout)))
+      .WillOnce([&](auto) {
+        return sequencer.PushBack("WriteTimer").then(MakeTimerStatus);
+      });
+
+  CompletionQueue cq(mock_cq);
+  TestedStream uut(cq, kStartTimeout, kReadTimeout, kWriteTimeout,
+                   std::move(mock));
+
+  auto result = uut.Write(42, grpc::WriteOptions{});
+  auto timer = sequencer.PopFrontWithName();
+  auto write = sequencer.PopFrontWithName();
+  write.first.set_value(true);
+  EXPECT_TRUE(result.is_ready());
+  EXPECT_TRUE(result.get());
+  // Timer races and reports expiration after the write already completed.
+  timer.first.set_value(true);
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
