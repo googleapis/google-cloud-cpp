@@ -47,14 +47,17 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// forwarded unchanged here and will be instrumented in follow-up changes.
 ///
 /// `ReadObject` wraps the returned `AsyncReaderConnection` and records
-/// operation metrics on EOF, error, or abandonment (`CANCELLED`), also
-/// recording `CANCELLED` if a cancelled read drops unread non-empty buffered
-/// chunks before receiving `OK`. `Open` wraps the returned
+/// operation metrics on EOF, error, or early close. Matching sync
+/// `MetricsObjectReadSource` (and Go/Java readers), a user-initiated early
+/// close via `Cancel()` (the only path used by `~AsyncReader()`, which has no
+/// `Close()`) or dropping the reader without a broken `Read()` promise records
+/// `OK` (still recording non-`CANCELLED` errors, external `CANCELLED` statuses
+/// when `Cancel()` was not called, and `CANCELLED` on a broken `Read()`
+/// promise or broken/abandoned open future). `Open` wraps the returned
 /// `ObjectDescriptorConnection` and its `Read()` range readers, recording
 /// operation metrics once when the descriptor and all its range readers are
-/// destroyed (`OK` if every opened range reached EOF cleanly, otherwise the
-/// first observed error, or `CANCELLED` if a range reader was abandoned or
-/// dropped unread buffered chunks after `Cancel()`).
+/// destroyed (`OK` if no range failed or hit a broken promise, otherwise the
+/// first observed error).
 ///
 /// Returns @p impl unchanged if @p metrics is null.
 std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
@@ -71,13 +74,13 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
 /// successful completion (including `0`-byte objects) and omits the metric on
 /// error.
 ///
-/// For `ReadObject`, records `response.body.size` on EOF, error, or abandonment
-/// (`CANCELLED`). For `Open`, records aggregated delivered bytes once when the
+/// For `ReadObject`, records `response.body.size` on EOF, error, or early
+/// close. For `Open`, records aggregated delivered bytes once when the
 /// descriptor and all its range readers are destroyed. Both record `0` for
-/// valid empty completions and omit the metric when an error or abandonment
-/// occurs with `0` bytes delivered, while still recording delivered bytes on
-/// partial transfers. Chunks drained by `Read()` calls started after `Cancel()`
-/// are excluded from `response.body.size`.
+/// valid empty completions and `OK` early closes, and omit the metric when an
+/// error occurs with `0` bytes delivered, while still recording delivered bytes
+/// on partial transfers. Chunks drained by `Read()` calls started after
+/// `Cancel()` are excluded from `response.body.size`.
 ///
 /// For resumable upload writers, records the cumulative bytes passed to
 /// successful `Write()`, `Flush()`, `Close()`, and `Finalize()` calls on

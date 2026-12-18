@@ -201,7 +201,7 @@ class MetricsReaderConnection : public storage::AsyncReaderConnection {
         impl_(std::move(impl)) {}
 
   void Cancel() override {
-    control_->cancelled.store(true, std::memory_order_relaxed);
+    control_->cancelled.store(true, std::memory_order_release);
     impl_->Cancel();
   }
 
@@ -211,30 +211,38 @@ class MetricsReaderConnection : public storage::AsyncReaderConnection {
     // a `Read()` that was already in flight when `Cancel()` ran are still
     // counted, while chunks drained by subsequent `Read()` calls are excluded.
     bool const cancelled_before_read =
-        ctrl->cancelled.load(std::memory_order_relaxed);
+        ctrl->cancelled.load(std::memory_order_acquire);
     return impl_->Read().then([ctrl = std::move(ctrl), cancelled_before_read](
                                   future<ReadResponse> f) mutable {
-      std::shared_ptr<ReaderControl> local_ctrl = std::move(ctrl);
-      ReadResponse result = f.get();
-      if (auto const* payload = std::get_if<storage::ReadPayload>(&result)) {
-        if (cancelled_before_read) {
-          if (payload->size() > 0) {
-            local_ctrl->dropped_post_cancel_bytes.store(
-                true, std::memory_order_relaxed);
+      struct BrokenReadGuard {
+        std::shared_ptr<ReaderControl> ctrl;
+        bool completed = false;
+        ~BrokenReadGuard() {
+          if (!completed) {
+            ctrl->broken_promise.store(true, std::memory_order_release);
           }
-        } else {
-          local_ctrl->state->AddBytes(
+        }
+      };
+      BrokenReadGuard guard{std::move(ctrl)};
+      ReadResponse result = f.get();
+      guard.completed = true;
+      if (auto const* payload = std::get_if<storage::ReadPayload>(&result)) {
+        if (!cancelled_before_read) {
+          guard.ctrl->state->AddBytes(
               static_cast<std::uint64_t>(payload->size()));
         }
       } else if (auto const* status = std::get_if<Status>(&result)) {
-        local_ctrl->terminal_seen.store(true, std::memory_order_release);
+        guard.ctrl->terminal_seen.store(true, std::memory_order_release);
+        // `AsyncReader` has no `Close()`; `~AsyncReader()` closes early via
+        // `Cancel()`. Record `OK` for a `kCancelled` resulting from `Cancel()`
+        // to match sync `MetricsObjectReadSource` and Go/Java readers, while
+        // preserving real errors and uncancelled `kCancelled` statuses.
         Status const effective =
-            status->ok() && local_ctrl->dropped_post_cancel_bytes.load(
-                                std::memory_order_relaxed)
-                ? Status(StatusCode::kCancelled,
-                         "read cancelled with unread buffered data")
+            guard.ctrl->cancelled.load(std::memory_order_acquire) &&
+                    status->code() == StatusCode::kCancelled
+                ? Status{}
                 : *status;
-        local_ctrl->state->OnStatus(effective);
+        guard.ctrl->state->OnStatus(effective);
       }
       return result;
     });
@@ -249,12 +257,16 @@ class MetricsReaderConnection : public storage::AsyncReaderConnection {
     explicit ReaderControl(std::shared_ptr<State> s) : state(std::move(s)) {}
     ~ReaderControl() {
       if (!terminal_seen.load(std::memory_order_acquire)) {
-        state->OnStatus(Status(StatusCode::kCancelled, "read abandoned"));
+        Status const status =
+            broken_promise.load(std::memory_order_acquire)
+                ? Status(StatusCode::kCancelled, "read promise broken")
+                : Status{};
+        state->OnStatus(status);
       }
     }
     std::shared_ptr<State> state;
     std::atomic<bool> cancelled{false};
-    std::atomic<bool> dropped_post_cancel_bytes{false};
+    std::atomic<bool> broken_promise{false};
     std::atomic<bool> terminal_seen{false};
   };
 
