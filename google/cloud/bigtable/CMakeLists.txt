@@ -228,6 +228,8 @@ add_library(
     internal/row_reader_impl.h
     internal/rpc_policy_parameters.h
     internal/rpc_policy_parameters.inc
+    internal/sessions/transport/peak_ewma_tracker.cc
+    internal/sessions/transport/peak_ewma_tracker.h
     internal/sessions/transport/peer_info.cc
     internal/sessions/transport/peer_info.h
     internal/stub_manager.cc
@@ -499,6 +501,7 @@ if (BUILD_TESTING)
         internal/query_plan_test.cc
         internal/rate_limiter_test.cc
         internal/retry_traits_test.cc
+        internal/sessions/transport/peak_ewma_tracker_test.cc
         internal/sessions/transport/peer_info_test.cc
         internal/stub_manager_test.cc
         internal/table_schema_metrics_test.cc
