@@ -19,13 +19,54 @@
 #include "google/cloud/storage/internal/tracing_connection.h"
 #include "google/cloud/options.h"
 #include "google/cloud/version.h"
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <memory>
+#include <string_view>
 
 namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 class GenericStub;
+class OperationMetrics;
+class PayloadMetrics;
+
+/// Internal option allowing callers (such as the gRPC plugin or unit tests) to
+/// inject the OpenTelemetry `MeterProvider` used when
+/// `storage_experimental::EnableOTelMetricsOption` is enabled.
+struct OTelMeterProviderOption {
+  using Type =
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>;
+};
+
+/// Internal bundle of operation- and payload-scoped Standard OpenTelemetry
+/// metrics recorders attached to `StorageConnection::options()` so `Client`
+/// streaming helpers (such as `WriteObject()`) share the connection's
+/// recorders without changing `Client`'s layout.
+struct StandardOperationMetrics {
+  std::shared_ptr<OperationMetrics> operation_metrics;
+  std::shared_ptr<PayloadMetrics> payload_metrics;
+};
+
+/// Internal option carrying `StandardOperationMetrics` for a connection.
+struct StandardOperationMetricsOption {
+  using Type = StandardOperationMetrics;
+};
+
+/// Returns the `MeterProvider` for Standard OpenTelemetry Storage metrics under
+/// @p opts, or null when `storage_experimental::EnableOTelMetricsOption` is
+/// false or an explicitly injected `OTelMeterProviderOption` is null. Falls
+/// back to the global OpenTelemetry `Provider::GetMeterProvider()` when no
+/// `OTelMeterProviderOption` is set.
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+ResolveStandardMeterProvider(Options const& opts);
+
+/// Constructs `OperationMetrics` and `PayloadMetrics` for @p rpc_system and
+/// @p endpoint when `ResolveStandardMeterProvider(opts)` is non-null.
+StandardOperationMetrics MakeStandardOperationMetrics(
+    Options const& opts, std::string_view rpc_system,
+    std::string_view endpoint);
 
 /**
  * Applies all the decorators configured in @p opts to @p connection.
@@ -45,6 +86,10 @@ std::shared_ptr<storage::internal::StorageConnection> DecorateConnection(
  * wrap them with all the decorators, including the `*Connection`. We also want
  * to make the plugin compile-time and link-time optional, so we cannot simply
  * initialize this stub in the usual `MakeStorageConnection(Options)` function.
+ *
+ * Note: `MetricsConnection` is inserted by this overload only when
+ * `EnableOTelMetricsOption` is true and `StandardOperationMetricsOption` is
+ * already populated on @p opts.
  */
 std::shared_ptr<storage::internal::StorageConnection> MakeStorageConnection(
     Options const& opts, std::unique_ptr<GenericStub> stub,
