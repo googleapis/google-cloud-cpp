@@ -16,6 +16,8 @@
 #include "google/cloud/storage/internal/http_response.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
 #include "google/cloud/storage/internal/object_read_source.h"
+#include "google/cloud/storage/internal/payload_metrics.h"
+#include "google/cloud/storage/internal/payload_object_read_source.h"
 #include "google/cloud/storage/object_read_stream.h"
 #include "google/cloud/options.h"
 #include "google/cloud/status.h"
@@ -42,7 +44,10 @@ template <typename Fn>
 auto RecordCall(OperationMetrics const* metrics, std::string_view operation,
                 std::string_view client_method, std::string_view rpc_method,
                 Fn&& fn) {
-  if (!metrics) return std::forward<Fn>(fn)();
+  if (!metrics || google::cloud::internal::CurrentOptions()
+                      .get<SuppressOperationMetricsOption>()) {
+    return std::forward<Fn>(fn)();
+  }
   std::chrono::steady_clock::time_point const start =
       std::chrono::steady_clock::now();
   opentelemetry::context::Context const ctx =
@@ -124,7 +129,15 @@ class MetricsObjectReadSource : public storage::internal::ObjectReadSource {
 
 MetricsConnection::MetricsConnection(std::shared_ptr<StorageConnection> impl,
                                      std::shared_ptr<OperationMetrics> metrics)
-    : impl_(std::move(impl)), metrics_(std::move(metrics)) {}
+    : MetricsConnection(std::move(impl), std::move(metrics), nullptr) {}
+
+MetricsConnection::MetricsConnection(
+    std::shared_ptr<StorageConnection> impl,
+    std::shared_ptr<OperationMetrics> metrics,
+    std::shared_ptr<PayloadMetrics> payload_metrics)
+    : impl_(std::move(impl)),
+      metrics_(std::move(metrics)),
+      payload_metrics_(std::move(payload_metrics)) {}
 
 Options MetricsConnection::options() const { return impl_->options(); }
 
@@ -205,9 +218,24 @@ StatusOr<storage::BucketMetadata> MetricsConnection::LockBucketRetentionPolicy(
 
 StatusOr<storage::ObjectMetadata> MetricsConnection::InsertObjectMedia(
     storage::internal::InsertObjectMediaRequest const& request) {
-  return RecordCall(metrics_.get(), "WriteObject", "Client::InsertObject",
-                    "google.storage.v2.Storage/WriteObject",
-                    [&] { return impl_->InsertObjectMedia(request); });
+  if (google::cloud::internal::CurrentOptions()
+          .get<SuppressOperationMetricsOption>()) {
+    return impl_->InsertObjectMedia(request);
+  }
+  std::shared_ptr<OperationMetrics> const metrics = metrics_;
+  std::shared_ptr<PayloadMetrics> const payload_metrics = payload_metrics_;
+  opentelemetry::context::Context const ctx =
+      payload_metrics ? opentelemetry::context::RuntimeContext::GetCurrent()
+                      : opentelemetry::context::Context{};
+  StatusOr<storage::ObjectMetadata> result =
+      RecordCall(metrics.get(), "WriteObject", "Client::InsertObject",
+                 "google.storage.v2.Storage/WriteObject",
+                 [&] { return impl_->InsertObjectMedia(request); });
+  if (payload_metrics && result.ok()) {
+    payload_metrics->RecordRequestBodySize(
+        {"WriteObject", "Client::InsertObject"}, request.payload().size(), ctx);
+  }
+  return result;
 }
 
 StatusOr<storage::ObjectMetadata> MetricsConnection::CopyObject(
@@ -227,20 +255,43 @@ StatusOr<storage::ObjectMetadata> MetricsConnection::GetObjectMetadata(
 StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>>
 MetricsConnection::ReadObject(
     storage::internal::ReadObjectRangeRequest const& request) {
-  if (!metrics_) return impl_->ReadObject(request);
+  if (google::cloud::internal::CurrentOptions()
+          .get<SuppressOperationMetricsOption>()) {
+    return impl_->ReadObject(request);
+  }
+  std::shared_ptr<OperationMetrics> const metrics = metrics_;
+  std::shared_ptr<PayloadMetrics> const payload_metrics = payload_metrics_;
+  if (!metrics && !payload_metrics) return impl_->ReadObject(request);
   std::chrono::steady_clock::time_point const start =
-      std::chrono::steady_clock::now();
+      metrics ? std::chrono::steady_clock::now()
+              : std::chrono::steady_clock::time_point{};
   opentelemetry::context::Context const ctx =
       opentelemetry::context::RuntimeContext::GetCurrent();
   StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> reader =
       impl_->ReadObject(request);
   if (!reader) {
-    RecordReadObject(*metrics_, start, ctx, reader.status());
+    if (metrics) RecordReadObject(*metrics, start, ctx, reader.status());
     return reader;
   }
-  return std::unique_ptr<storage::internal::ObjectReadSource>(
-      std::make_unique<MetricsObjectReadSource>(metrics_, start, ctx,
-                                                *std::move(reader)));
+  std::unique_ptr<storage::internal::ObjectReadSource> source =
+      *std::move(reader);
+  if (!source) {
+    if (metrics) RecordReadObject(*metrics, start, ctx, Status{});
+    if (payload_metrics) {
+      payload_metrics->RecordResponseBodySize(
+          {"ReadObject", "Client::ReadObject"}, 0, ctx);
+    }
+    return source;
+  }
+  if (metrics) {
+    source = std::make_unique<MetricsObjectReadSource>(metrics, start, ctx,
+                                                       std::move(source));
+  }
+  if (payload_metrics) {
+    source = MakePayloadObjectReadSource(std::move(source), payload_metrics,
+                                         "Client::ReadObject");
+  }
+  return source;
 }
 
 StatusOr<storage::internal::ListObjectsResponse> MetricsConnection::ListObjects(
@@ -594,9 +645,16 @@ std::vector<std::string> MetricsConnection::InspectStackStructure() const {
 std::shared_ptr<storage::internal::StorageConnection> MakeMetricsConnection(
     std::shared_ptr<storage::internal::StorageConnection> impl,
     std::shared_ptr<OperationMetrics> metrics) {
-  if (!metrics) return impl;
-  return std::make_shared<MetricsConnection>(std::move(impl),
-                                             std::move(metrics));
+  return MakeMetricsConnection(std::move(impl), std::move(metrics), nullptr);
+}
+
+std::shared_ptr<storage::internal::StorageConnection> MakeMetricsConnection(
+    std::shared_ptr<storage::internal::StorageConnection> impl,
+    std::shared_ptr<OperationMetrics> metrics,
+    std::shared_ptr<PayloadMetrics> payload_metrics) {
+  if (!impl || (!metrics && !payload_metrics)) return impl;
+  return std::make_shared<MetricsConnection>(
+      std::move(impl), std::move(metrics), std::move(payload_metrics));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

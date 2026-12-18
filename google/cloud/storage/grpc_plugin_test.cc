@@ -13,14 +13,20 @@
 // limitations under the License.
 
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/background_threads.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
+#include "google/cloud/opentelemetry_options.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/metrics/meter.h>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <memory>
 #include <optional>
 
@@ -145,6 +151,82 @@ TEST(GrpcPluginTest, MakeGrpcClientWithGrpcCredentialOption) {
   Options const options = impl->options();
   EXPECT_FALSE(options.has<UnifiedCredentialsOption>());
   EXPECT_TRUE(options.has<GrpcCredentialOption>());
+}
+
+TEST(GrpcPluginTest, OTelStandardMetricsWiringAndOrdering) {
+  using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::Return;
+
+  ScopedEnvironment logging("CLOUD_STORAGE_ENABLE_TRACING", std::nullopt);
+  ScopedEnvironment otel_tracing("GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING",
+                                 std::nullopt);
+  ScopedEnvironment otel_metrics("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
+                                 std::nullopt);
+  ScopedEnvironment config("GOOGLE_CLOUD_CPP_STORAGE_GRPC_CONFIG",
+                           std::nullopt);
+  ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt);
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+
+  auto base = [] {
+    return Options{}
+        .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials())
+        .set<EndpointOption>("localhost:1")
+        .set<GrpcNumChannelsOption>(1)
+        .set<GrpcBackgroundThreadPoolSizeOption>(1)
+        .set<storage_experimental::EnableGrpcMetricsOption>(false);
+  };
+
+  auto provider = std::make_shared<MockMeterProvider>();
+  // 2 meters for operation/payload + 3 meters for attempt/timing/unreached.
+  EXPECT_CALL(*provider, GetMeter)
+      .Times(5)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+  Client enabled = MakeGrpcClient(
+      base()
+          .set<OpenTelemetryTracingOption>(true)
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(provider)));
+  std::shared_ptr<internal::StorageConnection> const enabled_impl =
+      ClientImplDetails::GetConnection(enabled);
+  ASSERT_THAT(enabled_impl, NotNull());
+  EXPECT_THAT(enabled_impl->InspectStackStructure(),
+              ElementsAre("GrpcStub", "StorageConnectionImpl",
+                          "MetricsConnection", "TracingConnection"));
+  EXPECT_TRUE(enabled_impl->options().has<StandardOperationMetricsOption>());
+
+  Client null_provider = MakeGrpcClient(
+      base()
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>{}));
+  std::shared_ptr<internal::StorageConnection> const null_impl =
+      ClientImplDetails::GetConnection(null_provider);
+  ASSERT_THAT(null_impl, NotNull());
+  EXPECT_THAT(null_impl->InspectStackStructure(),
+              ElementsAre("GrpcStub", "StorageConnectionImpl"));
+  EXPECT_FALSE(null_impl->options().has<StandardOperationMetricsOption>());
+
+  auto unused_provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*unused_provider, GetMeter).Times(0);
+  Client disabled = MakeGrpcClient(
+      base()
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(unused_provider)));
+  std::shared_ptr<internal::StorageConnection> const disabled_impl =
+      ClientImplDetails::GetConnection(disabled);
+  ASSERT_THAT(disabled_impl, NotNull());
+  EXPECT_THAT(disabled_impl->InspectStackStructure(),
+              ElementsAre("GrpcStub", "StorageConnectionImpl"));
+  EXPECT_FALSE(disabled_impl->options().has<StandardOperationMetricsOption>());
 }
 
 }  // namespace

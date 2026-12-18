@@ -432,6 +432,14 @@ Options RestStub::ResolveIamAuthority(Options const& options) {
   return Options(options).set<AuthorityOption>("iamcredentials.googleapis.com");
 }
 
+std::string RestStub::ResolveRestEndpoint(Options const& options) {
+  return RestEndpoint(options);
+}
+
+std::string RestStub::ResolveIamEndpoint(Options const& options) {
+  return IamEndpoint(options);
+}
+
 Options RestStub::options() const { return options_; }
 
 StatusOr<ListBucketsResponse> RestStub::ListBuckets(

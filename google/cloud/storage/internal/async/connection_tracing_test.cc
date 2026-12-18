@@ -16,6 +16,7 @@
 #include "google/cloud/storage/async/object_descriptor_connection.h"
 #include "google/cloud/storage/async/reader_connection.h"
 #include "google/cloud/storage/internal/async/options.h"
+#include "google/cloud/storage/internal/metrics_connection.h"
 #include "google/cloud/storage/mocks/mock_async_connection.h"
 #include "google/cloud/storage/mocks/mock_async_object_descriptor_connection.h"
 #include "google/cloud/storage/mocks/mock_async_reader_connection.h"
@@ -916,9 +917,11 @@ TEST(ConnectionTracing, BucketMetadataCacheSuccess) {
       .WillOnce(expect_context(delete_promise_1))
       .WillOnce(expect_context(delete_promise_2));
 
-  EXPECT_CALL(*mock, GetBucket).WillOnce([&](auto const&) {
-    return bucket_promise.get_future();
-  });
+  EXPECT_CALL(*mock, GetBucket)
+      .WillOnce([&](AsyncConnection::GetBucketParams const& params) {
+        EXPECT_TRUE(params.options.get<SuppressOperationMetricsOption>());
+        return bucket_promise.get_future();
+      });
 
   auto actual = MakeTracingAsyncConnection(std::move(mock));
 

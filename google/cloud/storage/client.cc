@@ -17,6 +17,8 @@
 #include "google/cloud/storage/idempotency_policy.h"
 #include "google/cloud/storage/internal/base64.h"
 #include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/internal/metrics_error_type.h"
+#include "google/cloud/storage/internal/operation_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/internal/curl_handle.h"
 #include "google/cloud/internal/curl_options.h"
@@ -38,9 +40,13 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -209,8 +215,28 @@ ObjectReadStream Client::ReadObjectImpl(
 
 ObjectWriteStream Client::WriteObjectImpl(
     internal::ResumableUploadRequest const& request) {
+  Options const conn_options = connection_->options();
+  storage_internal::StandardOperationMetrics upload_metrics;
+  if (conn_options.get<storage_experimental::EnableOTelMetricsOption>() &&
+      conn_options.has<storage_internal::StandardOperationMetricsOption>()) {
+    upload_metrics =
+        conn_options.get<storage_internal::StandardOperationMetricsOption>();
+  }
+  std::optional<std::chrono::steady_clock::time_point> start;
+  opentelemetry::context::Context ctx;
+  if (upload_metrics.operation_metrics) {
+    start = std::chrono::steady_clock::now();
+    ctx = opentelemetry::context::RuntimeContext::GetCurrent();
+  }
   auto response = internal::CreateOrResume(*connection_, request);
   if (!response) {
+    if (upload_metrics.operation_metrics) {
+      upload_metrics.operation_metrics->RecordOperation(
+          {"WriteObject", "Client::WriteObject",
+           "google.storage.v2.Storage/WriteObject",
+           storage_internal::ComputeErrorType(response.status())},
+          std::chrono::steady_clock::now() - *start, ctx);
+    }
     ObjectWriteStream error_stream(
         std::make_unique<internal::ObjectWriteStreambuf>(
             std::move(response).status()));
@@ -221,6 +247,12 @@ ObjectWriteStream Client::WriteObjectImpl(
   auto const& current = google::cloud::internal::CurrentOptions();
   auto const buffer_size = request.GetOption<UploadBufferSize>().value_or(
       current.get<UploadBufferSizeOption>());
+  internal::UploadMetricsConfig metrics_config;
+  if (upload_metrics.operation_metrics || upload_metrics.payload_metrics) {
+    metrics_config = {std::move(upload_metrics.operation_metrics),
+                      std::move(upload_metrics.payload_metrics),
+                      "Client::WriteObject", start};
+  }
   return ObjectWriteStream(std::make_unique<internal::ObjectWriteStreambuf>(
       connection_, request, std::move(response->upload_id),
       response->committed_size, std::move(response->metadata), buffer_size,
@@ -237,8 +269,8 @@ ObjectWriteStream Client::WriteObjectImpl(
         return internal::HashValues{std::move(crc), std::move(md5)};
       }(),
       internal::CreateHashValidator(request),
-      request.GetOption<AutoFinalize>().value_or(
-          AutoFinalizeConfig::kEnabled)));
+      request.GetOption<AutoFinalize>().value_or(AutoFinalizeConfig::kEnabled),
+      std::move(metrics_config)));
 }
 
 bool Client::UseSimpleUpload(std::string const& file_name, std::size_t& size) {

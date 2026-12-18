@@ -21,6 +21,7 @@
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/async/checksum_helpers.h"
+#include "google/cloud/storage/internal/async/connection_metrics.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/async/handle_redirect_error.h"
 #include "google/cloud/storage/internal/async/insert_object.h"
@@ -39,6 +40,7 @@
 #include "google/cloud/storage/internal/async/writer_connection_finalized.h"
 #include "google/cloud/storage/internal/async/writer_connection_impl.h"
 #include "google/cloud/storage/internal/async/writer_connection_resumed.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/crc32c.h"
 #include "google/cloud/storage/internal/grpc/channel_refresh.h"
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
@@ -954,10 +956,16 @@ std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
     CompletionQueue cq, Options options) {
   options = DefaultOptionsAsync(std::move(options));
   EnableGrpcMetrics(options);
+  StandardOperationMetrics metrics =
+      AttachGrpcStandardOperationMetrics(options);
   auto p = CreateStorageStub(cq, options);
-  return std::make_shared<AsyncConnectionImpl>(
-      std::move(cq), std::move(p.first), std::move(p.second),
-      std::move(options));
+  // `AsyncClient` wraps the returned connection in `AsyncConnectionTracing`,
+  // so metrics sit inside tracing and capture the active operation span.
+  return MakeMetricsAsyncConnection(
+      std::make_shared<AsyncConnectionImpl>(std::move(cq), std::move(p.first),
+                                            std::move(p.second),
+                                            std::move(options)),
+      std::move(metrics.operation_metrics), std::move(metrics.payload_metrics));
 }
 
 std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(

@@ -35,6 +35,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 google::cloud::storage::Client MakeGrpcClient(Options opts) {
   opts = google::cloud::storage_internal::DefaultOptionsGrpc(std::move(opts));
   storage_internal::EnableGrpcMetrics(opts);
+  (void)storage_internal::AttachGrpcStandardOperationMetrics(opts);
   auto stub = std::make_unique<storage_internal::GrpcStub>(opts);
   storage_internal::TracingConnection::AsyncRunner runner;
   if (google::cloud::internal::TracingEnabled(opts)) {
