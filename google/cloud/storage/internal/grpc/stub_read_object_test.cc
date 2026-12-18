@@ -308,10 +308,10 @@ TEST(GrpcClientReadObjectTest,
               StatusIs(StatusCode::kUnavailable));
 
   StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>>
-      non_watchdog_stream = client->ReadObject(
-          context, client->options(),
-          storage::internal::ReadObjectRangeRequest("test-bucket",
-                                                    "test-object"));
+      non_watchdog_stream =
+          client->ReadObject(context, client->options(),
+                             storage::internal::ReadObjectRangeRequest(
+                                 "test-bucket", "test-object"));
   ASSERT_STATUS_OK(non_watchdog_stream);
   EXPECT_THAT((*non_watchdog_stream)->Read(unused.data(), unused.size()),
               StatusIs(StatusCode::kDeadlineExceeded));
