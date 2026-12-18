@@ -95,11 +95,10 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
 
   void Cancel() override {
     auto scope = opentelemetry::trace::Scope(state_->span());
-    state_->span()->AddEvent("gl-cpp.cancel",
-                             {
-                                 {sc::thread::kThreadId,
-                                  internal::CurrentThreadId()},
-                             });
+    state_->span()->AddEvent("gl-cpp.cancel", {
+                                                  {sc::thread::kThreadId,
+                                                   internal::CurrentThreadId()},
+                                              });
     return impl_->Cancel();
   }
 
