@@ -21,6 +21,7 @@
 #include "google/cloud/storage/async/read_all.h"
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/testing/storage_integration_test.h"
+#include "google/cloud/future.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
@@ -30,6 +31,8 @@
 #include "absl/strings/str_join.h"
 #include <gmock/gmock.h>
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <memory>
 #include <numeric>
@@ -1799,6 +1802,59 @@ TEST_F(AsyncClientIntegrationTest, DestroyReaderWithPendingRead) {
   reader.reset();
   Status const status = pending.get().status();
   EXPECT_THAT(status.code(), AnyOf(StatusCode::kOk, StatusCode::kCancelled));
+}
+
+/// @test Verify destroying an `ObjectDescriptor` while a range `Read()` is in
+/// progress completes the reader without hanging.
+TEST_F(AsyncClientIntegrationTest, DestroyObjectDescriptorDuringRead) {
+  if (!UsingEmulator()) GTEST_SKIP();
+  AsyncClient async(TestOptions());
+  Client client = MakeIntegrationTestClient(true, TestOptions());
+  std::string const object_name = MakeRandomObjectName();
+
+  StatusOr<BucketMetadata> create = client.CreateBucket(
+      bucket_name(), BucketMetadata{}.set_location("us-west4"));
+  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
+    GTEST_FAIL() << "cannot create bucket: " << create.status();
+  }
+
+  std::int64_t constexpr kSize = 16 * 1024 * 1024;
+  StatusOr<google::storage::v2::Object> insert =
+      async
+          .InsertObject(BucketName(bucket_name()), object_name,
+                        std::string(static_cast<std::size_t>(kSize), 'x'),
+                        AlwaysRetry())
+          .get();
+  ASSERT_STATUS_OK(insert);
+  ScheduleForDelete(*insert);
+
+  google::storage::v2::BidiReadObjectSpec spec;
+  spec.set_bucket(BucketName(bucket_name()).FullName());
+  spec.set_object(object_name);
+  StatusOr<ObjectDescriptor> opened = async.Open(spec).get();
+  ASSERT_STATUS_OK(opened);
+  auto descriptor = std::make_unique<ObjectDescriptor>(*std::move(opened));
+
+  AsyncReader reader;
+  AsyncToken token;
+  std::tie(reader, token) = descriptor->Read(0, kSize);
+  StatusOr<std::pair<ReadPayload, AsyncToken>> first =
+      reader.Read(std::move(token)).get();
+  ASSERT_STATUS_OK(first);
+  ASSERT_TRUE(first->second.valid());
+
+  future<StatusOr<std::pair<ReadPayload, AsyncToken>>> pending =
+      reader.Read(std::move(first->second));
+  // Destroy the descriptor while the second `Read()` may be pending.
+  descriptor.reset();
+  // Drain any chunks already buffered before cancellation until the reader
+  // reaches its terminal status.
+  StatusOr<std::pair<ReadPayload, AsyncToken>> next = pending.get();
+  while (next && next->second.valid()) {
+    next = reader.Read(std::move(next->second)).get();
+  }
+  EXPECT_THAT(next.status().code(),
+              AnyOf(StatusCode::kOk, StatusCode::kCancelled));
 }
 
 }  // namespace
