@@ -462,11 +462,16 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
        current_routing_options = std::make_shared<RoutingHeaderOptions>(),
        id = invocation_id_generator_.MakeInvocationId()](
           google::storage::v2::BidiWriteObjectRequest req) {
-        auto call = [stub, request = std::move(req), current_routing_options,
-                     id](CompletionQueue& cq,
-                         std::shared_ptr<grpc::ClientContext> context,
-                         google::cloud::internal::ImmutableOptions options,
-                         RequestPlaceholder const&) mutable
+        auto call =
+            [stub,
+             request =
+                 std::make_shared<google::storage::v2::BidiWriteObjectRequest>(
+                     std::move(req)),
+             current_routing_options,
+             id](CompletionQueue& cq,
+                 std::shared_ptr<grpc::ClientContext> context,
+                 google::cloud::internal::ImmutableOptions options,
+                 RequestPlaceholder const&)
             -> future<StatusOr<WriteObject::WriteResult>> {
           auto start_timeout = ScaleStallTimeout(
               options->get<storage::TransferStallTimeoutOption>(),
@@ -476,11 +481,11 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
           auto per_write_timeout = start_timeout;
 
           // Apply the routing header
-          if (request.has_write_object_spec())
-            ApplyRoutingHeaders(*context, request.write_object_spec(),
+          if (request->has_write_object_spec())
+            ApplyRoutingHeaders(*context, request->write_object_spec(),
                                 *current_routing_options);
           else
-            ApplyRoutingHeaders(*context, request.append_object_spec(),
+            ApplyRoutingHeaders(*context, request->append_object_spec(),
                                 *current_routing_options);
 
           AddIdempotencyToken(*context, id);
@@ -490,10 +495,10 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
           rpc = std::make_unique<StreamingRpcTimeout>(
               cq, start_timeout, per_read_timeout, per_write_timeout,
               std::move(rpc));
-          request.set_state_lookup(true);
-          auto open = std::make_shared<WriteObject>(std::move(rpc), request);
+          request->set_state_lookup(true);
+          auto open = std::make_shared<WriteObject>(std::move(rpc), *request);
           return open->Call().then(
-              [open, &request, current_routing_options](auto f) mutable {
+              [open, request, current_routing_options](auto f) mutable {
                 open.reset();
                 auto response = f.get();
                 if (!response) {
@@ -501,7 +506,7 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
                       ExtractGrpcStatus(response.status());
                   // Handle redirect and get info for updating routing options.
                   BidiWriteRedirectInfo redirect_info =
-                      HandleBidiWriteRedirect(request, grpc_status);
+                      HandleBidiWriteRedirect(*request, grpc_status);
 
                   // Only update the routing token if the new info has a
                   // non-empty token.
