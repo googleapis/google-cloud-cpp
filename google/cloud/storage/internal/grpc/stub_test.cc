@@ -37,6 +37,7 @@ namespace {
 
 namespace v2 = ::google::storage::v2;
 using ::google::cloud::storage::BucketMetadata;
+using ::google::cloud::storage::DestinationKmsKeyName;
 using ::google::cloud::storage::Fields;
 using ::google::cloud::storage::ObjectMetadata;
 using ::google::cloud::storage::QuotaUser;
@@ -523,6 +524,32 @@ TEST_F(GrpcClientTest, CopyObject) {
   EXPECT_EQ(response.status(), PermanentError());
 }
 
+TEST_F(GrpcClientTest, CopyObjectDestinationKmsKeyName) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce([](grpc::ClientContext&, Options const&,
+                   v2::RewriteObjectRequest const& request) {
+        EXPECT_THAT(request.source_bucket(),
+                    "projects/_/buckets/test-source-bucket");
+        EXPECT_THAT(request.source_object(), "test-source-object");
+        EXPECT_THAT(request.destination_bucket(),
+                    "projects/_/buckets/test-bucket");
+        EXPECT_THAT(request.destination_name(), "test-object");
+        EXPECT_THAT(request.destination_kms_key(), "test-kms-key");
+        EXPECT_FALSE(request.has_destination());
+        return PermanentError();
+      });
+  std::unique_ptr<GrpcStub> client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  StatusOr<ObjectMetadata> const response = client->CopyObject(
+      context, TestOptions(),
+      storage::internal::CopyObjectRequest("test-source-bucket",
+                                           "test-source-object", "test-bucket",
+                                           "test-object")
+          .set_multiple_options(DestinationKmsKeyName("test-kms-key")));
+  EXPECT_EQ(response.status(), PermanentError());
+}
+
 TEST_F(GrpcClientTest, CopyObjectTooLarge) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, RewriteObject)
@@ -854,6 +881,33 @@ TEST_F(GrpcClientTest, RewriteObject) {
           "test-object", "test-token")
           .set_multiple_options(Fields("field1,field2"),
                                 QuotaUser("test-quota-user")));
+  EXPECT_EQ(response.status(), PermanentError());
+}
+
+TEST_F(GrpcClientTest, RewriteObjectDestinationKmsKeyName) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce([](grpc::ClientContext&, Options const&,
+                   v2::RewriteObjectRequest const& request) {
+        EXPECT_THAT(request.source_bucket(),
+                    "projects/_/buckets/test-source-bucket");
+        EXPECT_THAT(request.source_object(), "test-source-object");
+        EXPECT_THAT(request.destination_bucket(),
+                    "projects/_/buckets/test-bucket");
+        EXPECT_THAT(request.destination_name(), "test-object");
+        EXPECT_THAT(request.destination_kms_key(), "test-kms-key");
+        EXPECT_FALSE(request.has_destination());
+        return PermanentError();
+      });
+  std::unique_ptr<GrpcStub> client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  StatusOr<storage::internal::RewriteObjectResponse> const response =
+      client->RewriteObject(
+          context, TestOptions(),
+          storage::internal::RewriteObjectRequest(
+              "test-source-bucket", "test-source-object", "test-bucket",
+              "test-object", "test-token")
+              .set_multiple_options(DestinationKmsKeyName("test-kms-key")));
   EXPECT_EQ(response.status(), PermanentError());
 }
 

@@ -34,6 +34,7 @@ using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
 using ::testing::ElementsAre;
+using ::testing::IsEmpty;
 using ::testing::Pair;
 using ::testing::ResultOf;
 using ::testing::UnorderedElementsAre;
@@ -73,8 +74,8 @@ auto constexpr kAlt = "How vexingly quick daft zebras jump!";
 //   we leave those undefined here, and explicitly set them in each test
 // - Some fields, like the object name and bucket, are required in some gRPC
 //   requests, but not others. We also leave those undefined here.
-// - Some fields, like `kms_key`, can be set via an option or via the object
-//   metadata. We leave those undefined here too.
+// - Some fields, like `kms_key`, are set via request options rather than via
+//   `WithObjectMetadata`. We leave those undefined here too.
 google::storage::v2::Object ExpectedFullObjectMetadata() {
   // The fields are sorted as they appear in the .proto file.
   auto constexpr kProto = R"pb(
@@ -998,6 +999,7 @@ TEST(GrpcObjectRequestParser, RewriteObjectRequestAllOptions) {
   auto constexpr kTextProto = R"pb(
     destination_bucket: "projects/_/buckets/destination-bucket"
     destination_name: "destination-object"
+    destination_kms_key: "test-kms-key-name-from-option"
     source_bucket: "projects/_/buckets/source-bucket"
     source_object: "source-object"
     source_generation: 7
@@ -1021,8 +1023,6 @@ TEST(GrpcObjectRequestParser, RewriteObjectRequestAllOptions) {
   ASSERT_TRUE(TextFormat::ParseFromString(kTextProto, &expected));
   auto& destination = *expected.mutable_destination();
   destination = ExpectedFullObjectMetadata();
-  // Set via the `DestinationKmsKeyName()` option.
-  destination.set_kms_key("test-kms-key-name-from-option");
   destination.set_storage_class("STANDARD");
   *expected.mutable_common_object_request_params() =
       ExpectedCommonObjectRequestParams();
@@ -1103,6 +1103,63 @@ TEST(GrpcObjectRequestParser, RewriteObjectRequestNoDestination) {
   EXPECT_THAT(*actual, IsProtoEqual(expected));
 }
 
+TEST(GrpcObjectRequestParser, RewriteObjectRequestDestinationKmsKeyOnly) {
+  google::storage::v2::RewriteObjectRequest expected;
+  ASSERT_TRUE(TextFormat::ParseFromString(
+      R"pb(
+        destination_bucket: "projects/_/buckets/destination-bucket"
+        destination_name: "destination-object"
+        source_bucket: "projects/_/buckets/source-bucket"
+        source_object: "source-object"
+        rewrite_token: "test-only-rewrite-token"
+        destination_kms_key: "test-kms-key-name-from-option"
+      )pb",
+      &expected));
+
+  storage::internal::RewriteObjectRequest req(
+      "source-bucket", "source-object", "destination-bucket",
+      "destination-object", "test-only-rewrite-token");
+  req.set_multiple_options(
+      storage::DestinationKmsKeyName("test-kms-key-name-from-option"));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_FALSE(actual->has_destination());
+  EXPECT_THAT(*actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, RewriteObjectRequestEmptyDestinationKmsKey) {
+  storage::internal::RewriteObjectRequest req(
+      "source-bucket", "source-object", "destination-bucket",
+      "destination-object", "test-only-rewrite-token");
+  req.set_multiple_options(storage::DestinationKmsKeyName(""));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_FALSE(actual->has_destination());
+  EXPECT_THAT(actual->destination_kms_key(), IsEmpty());
+}
+
+TEST(GrpcObjectRequestParser, RewriteObjectRequestMetadataKmsKeyNameIgnored) {
+  storage::internal::RewriteObjectRequest req(
+      "source-bucket", "source-object", "destination-bucket",
+      "destination-object", "test-only-rewrite-token");
+  req.set_multiple_options(
+      storage::WithObjectMetadata(storage::ObjectMetadata()
+                                      .set_content_type("text/plain")
+                                      .set_kms_key_name("ignored-kms-key")));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_TRUE(actual->has_destination());
+  EXPECT_EQ(actual->destination().content_type(), "text/plain");
+  EXPECT_THAT(actual->destination().kms_key(), IsEmpty());
+  EXPECT_THAT(actual->destination_kms_key(), IsEmpty());
+}
+
 TEST(GrpcObjectRequestParser, RewriteObjectResponse) {
   google::storage::v2::RewriteResponse input;
   ASSERT_TRUE(TextFormat::ParseFromString(
@@ -1175,6 +1232,7 @@ TEST(GrpcObjectRequestParser, CopyObjectRequestAllOptions) {
   auto constexpr kTextProto = R"pb(
     destination_bucket: "projects/_/buckets/destination-bucket"
     destination_name: "destination-object"
+    destination_kms_key: "test-kms-key-name-from-option"
     source_bucket: "projects/_/buckets/source-bucket"
     source_object: "source-object"
     source_generation: 7
@@ -1196,7 +1254,6 @@ TEST(GrpcObjectRequestParser, CopyObjectRequestAllOptions) {
   ASSERT_TRUE(TextFormat::ParseFromString(kTextProto, &expected));
   auto& destination = *expected.mutable_destination();
   destination = ExpectedFullObjectMetadata();
-  destination.set_kms_key("test-kms-key-name-from-option");
   destination.set_storage_class("STANDARD");
   *expected.mutable_common_object_request_params() =
       ExpectedCommonObjectRequestParams();
@@ -1271,6 +1328,62 @@ TEST(GrpcObjectRequestParser, CopyObjectRequestNoDestination) {
   auto const actual = ToProto(req);
   ASSERT_STATUS_OK(actual);
   EXPECT_THAT(*actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, CopyObjectRequestDestinationKmsKeyOnly) {
+  google::storage::v2::RewriteObjectRequest expected;
+  ASSERT_TRUE(TextFormat::ParseFromString(
+      R"pb(
+        destination_bucket: "projects/_/buckets/destination-bucket"
+        destination_name: "destination-object"
+        source_bucket: "projects/_/buckets/source-bucket"
+        source_object: "source-object"
+        destination_kms_key: "test-kms-key-name-from-option"
+      )pb",
+      &expected));
+
+  storage::internal::CopyObjectRequest req("source-bucket", "source-object",
+                                           "destination-bucket",
+                                           "destination-object");
+  req.set_multiple_options(
+      storage::DestinationKmsKeyName("test-kms-key-name-from-option"));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_FALSE(actual->has_destination());
+  EXPECT_THAT(*actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, CopyObjectRequestEmptyDestinationKmsKey) {
+  storage::internal::CopyObjectRequest req("source-bucket", "source-object",
+                                           "destination-bucket",
+                                           "destination-object");
+  req.set_multiple_options(storage::DestinationKmsKeyName(""));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_FALSE(actual->has_destination());
+  EXPECT_THAT(actual->destination_kms_key(), IsEmpty());
+}
+
+TEST(GrpcObjectRequestParser, CopyObjectRequestMetadataKmsKeyNameIgnored) {
+  storage::internal::CopyObjectRequest req("source-bucket", "source-object",
+                                           "destination-bucket",
+                                           "destination-object");
+  req.set_multiple_options(
+      storage::WithObjectMetadata(storage::ObjectMetadata()
+                                      .set_content_type("text/plain")
+                                      .set_kms_key_name("ignored-kms-key")));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_TRUE(actual->has_destination());
+  EXPECT_EQ(actual->destination().content_type(), "text/plain");
+  EXPECT_THAT(actual->destination().kms_key(), IsEmpty());
+  EXPECT_THAT(actual->destination_kms_key(), IsEmpty());
 }
 
 TEST(GrpcObjectRequestParser, ResumableUploadRequestSimple) {
