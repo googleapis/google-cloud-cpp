@@ -232,6 +232,10 @@ add_library(
     internal/sessions/session/write_status.h
     internal/sessions/telemetry/debug_snapshot.h
     internal/sessions/telemetry/session_tracer.h
+    internal/sessions/transport/peak_ewma_tracker.cc
+    internal/sessions/transport/peak_ewma_tracker.h
+    internal/sessions/transport/peer_info.cc
+    internal/sessions/transport/peer_info.h
     internal/stub_manager.cc
     internal/stub_manager.h
     internal/table_schema_metrics.cc
@@ -503,6 +507,8 @@ if (BUILD_TESTING)
         internal/retry_traits_test.cc
         internal/sessions/session/write_status_test.cc
         internal/sessions/telemetry/session_tracer_test.cc
+        internal/sessions/transport/peak_ewma_tracker_test.cc
+        internal/sessions/transport/peer_info_test.cc
         internal/stub_manager_test.cc
         internal/table_schema_metrics_test.cc
         internal/traced_row_reader_test.cc

@@ -72,6 +72,8 @@ bigtable_client_unit_tests = [
     "internal/retry_traits_test.cc",
     "internal/sessions/session/write_status_test.cc",
     "internal/sessions/telemetry/session_tracer_test.cc",
+    "internal/sessions/transport/peak_ewma_tracker_test.cc",
+    "internal/sessions/transport/peer_info_test.cc",
     "internal/stub_manager_test.cc",
     "internal/table_schema_metrics_test.cc",
     "internal/traced_row_reader_test.cc",
