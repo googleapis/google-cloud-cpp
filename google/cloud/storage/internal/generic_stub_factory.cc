@@ -13,11 +13,22 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/generic_stub_factory.h"
+#include "google/cloud/storage/internal/attempt_metrics.h"
+#include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/logging_stub.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/rest/stub.h"
+#include "google/cloud/storage/internal/server_unreached_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/internal/algorithm.h"
+#include "google/cloud/internal/rest_client.h"
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace google {
@@ -50,8 +61,40 @@ std::unique_ptr<GenericStub> DecorateStub(Options const& opts,
 
 std::unique_ptr<GenericStub> MakeDefaultStorageStub(Options opts) {
   auto const logging = RequiresLogging(opts);
-  return DecorateStub(
-      logging, std::make_unique<storage::internal::RestStub>(std::move(opts)));
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+      provider = ResolveStandardMeterProvider(opts);
+  if (!provider) {
+    return DecorateStub(logging, std::make_unique<storage::internal::RestStub>(
+                                     std::move(opts)));
+  }
+  using storage::internal::RestStub;
+  std::string const endpoint = RestStub::ResolveRestEndpoint(opts);
+  std::string const server_address = NormalizeServerAddress(endpoint);
+  RestAttemptMetricsConfig config;
+  config.attempt_metrics =
+      std::make_shared<AttemptMetrics>(provider, server_address);
+  config.attempt_timing_metrics =
+      std::make_shared<AttemptTimingMetrics>(provider, server_address);
+  config.http_attempt_timing_metrics =
+      std::make_shared<HttpAttemptTimingMetrics>(provider, server_address);
+  config.server_unreached_metrics =
+      std::make_shared<ServerUnreachedMetrics>(provider, server_address);
+  // Wrap the pooled RestClient directly (note: `TracingRestClient` lives
+  // inside `MakePooledRestClient()`, so HTTP attempt exemplars attach to the
+  // enclosing operation span unless `MakePooledRestClient()` exposes an inner
+  // hook or this function builds `CurlRestClient` and `MakeTracingRestClient`
+  // directly).
+  std::shared_ptr<rest_internal::RestClient> storage_client =
+      MakeMetricsRestClient(
+          rest_internal::MakePooledRestClient(
+              endpoint, RestStub::ResolveStorageAuthority(opts)),
+          std::move(config));
+  std::shared_ptr<rest_internal::RestClient> iam_client =
+      rest_internal::MakePooledRestClient(RestStub::ResolveIamEndpoint(opts),
+                                          RestStub::ResolveIamAuthority(opts));
+  return DecorateStub(logging, std::make_unique<RestStub>(
+                                   std::move(opts), std::move(storage_client),
+                                   std::move(iam_client)));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

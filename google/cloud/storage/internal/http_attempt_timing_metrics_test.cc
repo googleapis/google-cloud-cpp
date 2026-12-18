@@ -181,6 +181,12 @@ TEST(ComputeUrlTemplateTest, NormalizesJsonAndXmlPaths) {
       {"https://my-bucket.storage.googleapis.com/dir/file.txt",
        "storage.googleapis.com", "/{bucket}/{object}"},
       {"/", "my-bucket.storage.googleapis.com", "/"},
+      // Segment-depth cap for arbitrary JSON-prefixed upload session URLs.
+      {"/storage/v1/x1/x2/x3/x4/x5/x6/x7/x8/x9/x10", "",
+       "/storage/v1/{segment}/{segment}/{segment}/{segment}/{segment}/"
+       "{segment}/{segment}/{segment}/{segment}/{segment}"},
+      {"/storage/v1/x1/x2/x3/x4/x5/x6/x7/x8/x9/x10/x11", "", "/{other}"},
+      {"/upload/storage/v1/b/my-b/o/my-o/1/2/3/4/5/6", "", "/{other}"},
   };
   for (TestCase const& c : cases) {
     EXPECT_EQ(ComputeUrlTemplate(c.path, c.host), c.expected)
