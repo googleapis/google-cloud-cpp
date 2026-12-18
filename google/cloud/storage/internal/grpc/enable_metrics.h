@@ -15,8 +15,11 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_GRPC_ENABLE_METRICS_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_GRPC_ENABLE_METRICS_H
 
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/options.h"
 #include "google/cloud/version.h"
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 #include <opentelemetry/sdk/resource/resource.h>
 #include <functional>
@@ -27,7 +30,35 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
-void EnableGrpcMetrics(Options const& storage_options);
+/**
+ * Configures the process-wide Cloud Monitoring exporter for gRPC metrics when
+ * enabled and export-eligible (including `DetectMetricsExportMode()` and
+ * `MonitoringProject()`).
+ *
+ * Returns the registered `MeterProvider` for the defaulted `AuthorityOption`,
+ * or null when metrics export is disabled, ineligible, missing a monitoring
+ * project, or skipped because `OTelMeterProviderOption` is already set.
+ */
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+EnableGrpcMetrics(Options const& storage_options);
+
+/**
+ * Resolves and snapshots `OTelMeterProviderOption` (even when null, so callers
+ * share one provider and do not fall back to the global `MeterProvider`) and
+ * builds `"grpc"` `StandardOperationMetrics` on already-defaulted @p options
+ * when `storage_experimental::EnableOTelMetricsOption` is enabled.
+ *
+ * Callers must pass the provider returned by `EnableGrpcMetrics()` (used only
+ * when `OTelMeterProviderOption` is not already set). When disabled, unsets
+ * `OTelMeterProviderOption` and `StandardOperationMetricsOption` and returns
+ * empty recorders. When enabled with a null effective provider, keeps
+ * `OTelMeterProviderOption` set to null, unsets
+ * `StandardOperationMetricsOption`, and returns empty recorders.
+ */
+StandardOperationMetrics AttachGrpcStandardOperationMetrics(
+    Options& options,
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+        registered_provider);
 
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 /**
@@ -38,10 +69,10 @@ void EnableGrpcMetrics(Options const& storage_options);
  * `MetricsExportMode::kWithHostResource`, avoiding an unnecessary metadata
  * server query otherwise.
  */
-void EnableGrpcMetrics(
-    Options const& storage_options,
-    std::function<opentelemetry::sdk::resource::Resource()> const&
-        detect_resource);
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+EnableGrpcMetrics(Options const& storage_options,
+                  std::function<opentelemetry::sdk::resource::Resource()> const&
+                      detect_resource);
 #endif  // GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

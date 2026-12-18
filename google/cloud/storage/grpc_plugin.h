@@ -85,8 +85,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * Clients with the same `google::cloud::AuthorityOption` (by default,
  * `storage.` followed by the universe domain) share one Cloud Monitoring
  * exporter for the life of the process. The first qualifying client creates
- * the exporter, and subsequent clients sharing that authority reuse it without
- * re-checking these requirements.
+ * the exporter. For `EnableGrpcMetricsOption`, once the shared gRPC plugin is
+ * registered, subsequent clients sharing that authority reuse it without
+ * re-checking these requirements. For `EnableOTelMetricsOption`, each client
+ * re-checks these requirements and verifies a monitoring project resolves
+ * before attaching to the shared provider, so an ineligible client skips
+ * standard metrics export instead of reusing another client's exporter. Because
+ * the shared registry is keyed on `AuthorityOption` alone, two eligible clients
+ * sharing an authority with different monitoring projects both export under the
+ * first exporter's project.
  *
  * Monitored resource attributes from the host (project, zone, and instance)
  * are used when the client authenticates through the host's metadata server.

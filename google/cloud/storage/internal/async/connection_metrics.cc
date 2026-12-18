@@ -20,6 +20,7 @@
 #include "google/cloud/storage/async/write_payload.h"
 #include "google/cloud/storage/async/writer_connection.h"
 #include "google/cloud/storage/internal/async/operation_metrics_state.h"
+#include "google/cloud/storage/internal/metrics_connection.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
 #include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/future.h"
@@ -442,6 +443,9 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
 
   future<StatusOr<google::storage::v2::Bucket>> GetBucket(
       GetBucketParams p) override {
+    if (p.options.get<SuppressOperationMetricsOption>()) {
+      return impl_->GetBucket(std::move(p));
+    }
     return WrapUnary<StatusOr<google::storage::v2::Bucket>>(
         "GetBucket", "AsyncClient::GetBucket",
         "google.storage.v2.Storage/GetBucket",
@@ -708,6 +712,7 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
     std::shared_ptr<storage::AsyncConnection> impl,
     std::shared_ptr<OperationMetrics> metrics,
     std::shared_ptr<PayloadMetrics> payload_metrics) {
+  if (!impl) return nullptr;
   if (!metrics && !payload_metrics) return impl;
   return std::make_shared<AsyncMetricsConnection>(
       std::move(impl), std::move(metrics), std::move(payload_metrics));
