@@ -19,6 +19,8 @@
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/async/write_payload_impl.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
+#include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
@@ -499,6 +501,159 @@ TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionWithGrpcCredentialOption) {
   Options const options = connection->options();
   EXPECT_FALSE(options.has<UnifiedCredentialsOption>());
   EXPECT_TRUE(options.has<GrpcCredentialOption>());
+}
+
+TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  std::string get_bucket_token;
+  EXPECT_CALL(*mock, AsyncGetBucket)
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::GetBucketRequest const&) {
+        EXPECT_THAT(GetMetadata(*context),
+                    testing::Not(testing::Contains(
+                        testing::Key("x-goog-gcs-idempotency-token"))));
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        get_bucket_token = options->get<GrpcAttemptIdempotencyTokenOption>();
+        EXPECT_FALSE(get_bucket_token.empty());
+        return sequencer.PushBack("GetBucket(1)").then([](auto) {
+          return StatusOr<google::storage::v2::Bucket>(TransientError());
+        });
+      })
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::GetBucketRequest const&) {
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  get_bucket_token);
+        return sequencer.PushBack("GetBucket(2)").then([](auto) {
+          return make_status_or(google::storage::v2::Bucket{});
+        });
+      })
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::GetBucketRequest const&) {
+        EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        return make_ready_future(make_status_or(google::storage::v2::Bucket{}));
+      });
+
+  std::string delete_token;
+  EXPECT_CALL(*mock, AsyncDeleteObject)
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::DeleteObjectRequest const&) {
+        auto const metadata = GetMetadata(*context);
+        auto const it = metadata.find("x-goog-gcs-idempotency-token");
+        EXPECT_NE(it, metadata.end());
+        if (it != metadata.end()) delete_token = it->second;
+        EXPECT_FALSE(delete_token.empty());
+        EXPECT_NE(delete_token, get_bucket_token);
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  delete_token);
+        return sequencer.PushBack("DeleteObject(1)").then([](auto) {
+          return TransientError();
+        });
+      })
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::DeleteObjectRequest const&) {
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  delete_token);
+        return sequencer.PushBack("DeleteObject(2)").then([](auto) {
+          return Status{};
+        });
+      });
+
+  std::vector<std::string> read_tokens;
+  EXPECT_CALL(*mock, AsyncReadObject)
+      .Times(2)
+      .WillRepeatedly([&](CompletionQueue const&,
+                          std::shared_ptr<grpc::ClientContext> const&,
+                          google::cloud::internal::ImmutableOptions const&
+                              options,
+                          google::storage::v2::ReadObjectRequest const&) {
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        std::string const token =
+            options->get<GrpcAttemptIdempotencyTokenOption>();
+        EXPECT_FALSE(token.empty());
+        read_tokens.push_back(token);
+        auto stream =
+            std::make_unique<storage::testing::MockAsyncObjectMediaStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(false);
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(
+              Status(StatusCode::kPermissionDenied, "denied"));
+        });
+        return std::unique_ptr<google::cloud::internal::AsyncStreamingReadRpc<
+            google::storage::v2::ReadObjectResponse>>(std::move(stream));
+      });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  Options const enabled =
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true);
+  auto connection = MakeTestConnection(pool.cq(), mock, enabled);
+
+  google::storage::v2::GetBucketRequest get_req;
+  get_req.set_name("projects/_/buckets/test-bucket");
+  auto get_future = connection->GetBucket({get_req, TestOptions(enabled)});
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "GetBucket(1)");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "GetBucket(2)");
+  next.first.set_value(true);
+  EXPECT_STATUS_OK(get_future.get());
+
+  // Disabled option omits the tracking token.
+  EXPECT_STATUS_OK(
+      connection
+          ->GetBucket(
+              {get_req,
+               TestOptions(
+                   Options{}.set<storage_experimental::EnableOTelMetricsOption>(
+                       false))})
+          .get());
+
+  google::storage::v2::DeleteObjectRequest del_req;
+  del_req.set_bucket("projects/_/buckets/test-bucket");
+  del_req.set_object("test-object");
+  del_req.set_generation(1);
+  auto del_future =
+      connection->DeleteObject({std::move(del_req), TestOptions(enabled)});
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "DeleteObject(1)");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "DeleteObject(2)");
+  next.first.set_value(true);
+  EXPECT_STATUS_OK(del_future.get());
+
+  // Factory outlives `AsyncConnectionImpl` safely via shared ID generator.
+  auto impl = std::make_shared<AsyncConnectionImpl>(pool.cq(), nullptr, mock,
+                                                    TestOptions(enabled));
+  google::storage::v2::ReadObjectRequest read_req;
+  read_req.set_bucket("projects/_/buckets/test-bucket");
+  read_req.set_object("test-object");
+  AsyncReaderConnectionFactory factory = impl->MakeReaderConnectionFactory(
+      internal::MakeImmutableOptions(TestOptions(enabled)), std::move(read_req),
+      storage::internal::CreateNullHashFunction());
+  impl.reset();
+  EXPECT_THAT(factory(storage::Generation{}, 0).get(),
+              StatusIs(StatusCode::kPermissionDenied));
+  EXPECT_THAT(factory(storage::Generation{}, 0).get(),
+              StatusIs(StatusCode::kPermissionDenied));
+  ASSERT_EQ(read_tokens.size(), 2U);
+  EXPECT_NE(read_tokens[0], read_tokens[1]);
 }
 
 }  // namespace

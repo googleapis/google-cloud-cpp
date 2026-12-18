@@ -19,6 +19,7 @@
 #include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
+#include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/internal/curl_handle.h"
 #include "google/cloud/internal/curl_options.h"
@@ -42,7 +43,9 @@
 #include "absl/strings/str_split.h"
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/context/runtime_context.h>
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
@@ -78,6 +81,16 @@ class WrapRestCredentials {
  private:
   std::shared_ptr<oauth2_internal::Credentials> impl_;
 };
+
+storage_internal::StandardOperationMetrics ReadStandardOperationMetrics(
+    internal::StorageConnection const& connection) {
+  Options const opts = connection.options();
+  if (opts.get<storage_experimental::EnableOTelMetricsOption>() &&
+      opts.has<storage_internal::StandardOperationMetricsOption>()) {
+    return opts.get<storage_internal::StandardOperationMetricsOption>();
+  }
+  return storage_internal::StandardOperationMetrics{};
+}
 
 }  // namespace
 
@@ -215,13 +228,8 @@ ObjectReadStream Client::ReadObjectImpl(
 
 ObjectWriteStream Client::WriteObjectImpl(
     internal::ResumableUploadRequest const& request) {
-  Options const conn_options = connection_->options();
-  storage_internal::StandardOperationMetrics upload_metrics;
-  if (conn_options.get<storage_experimental::EnableOTelMetricsOption>() &&
-      conn_options.has<storage_internal::StandardOperationMetricsOption>()) {
-    upload_metrics =
-        conn_options.get<storage_internal::StandardOperationMetricsOption>();
-  }
+  storage_internal::StandardOperationMetrics upload_metrics =
+      ReadStandardOperationMetrics(*connection_);
   std::optional<std::chrono::steady_clock::time_point> start;
   opentelemetry::context::Context ctx;
   if (upload_metrics.operation_metrics) {
@@ -306,10 +314,38 @@ StatusOr<ObjectMetadata> Client::UploadFileResumable(
 StatusOr<ObjectMetadata> Client::UploadStreamResumable(
     std::istream& source,
     internal::ResumableUploadRequest const& request) const {
-  auto response = internal::CreateOrResume(*connection_, request);
-  if (!response) return std::move(response).status();
+  storage_internal::StandardOperationMetrics upload_metrics =
+      ReadStandardOperationMetrics(*connection_);
+  std::optional<std::chrono::steady_clock::time_point> start;
+  opentelemetry::context::Context ctx;
+  if (upload_metrics.operation_metrics || upload_metrics.payload_metrics) {
+    if (upload_metrics.operation_metrics) {
+      start = std::chrono::steady_clock::now();
+    }
+    ctx = opentelemetry::context::RuntimeContext::GetCurrent();
+  }
+  std::uint64_t bytes_uploaded = 0;
+  auto finish = [&](StatusOr<ObjectMetadata> result) {
+    if (upload_metrics.operation_metrics) {
+      upload_metrics.operation_metrics->RecordOperation(
+          {"WriteObject", "Client::UploadFile",
+           "google.storage.v2.Storage/WriteObject",
+           storage_internal::ComputeErrorType(result.status())},
+          std::chrono::steady_clock::now() - *start, ctx);
+    }
+    if (upload_metrics.payload_metrics && (result.ok() || bytes_uploaded > 0)) {
+      upload_metrics.payload_metrics->RecordRequestBodySize(
+          {"WriteObject", "Client::UploadFile"}, bytes_uploaded, ctx);
+    }
+    return result;
+  };
 
-  if (response->metadata.has_value()) return *std::move(response->metadata);
+  auto response = internal::CreateOrResume(*connection_, request);
+  if (!response) return finish(std::move(response).status());
+
+  if (response->metadata.has_value()) {
+    return finish(*std::move(response->metadata));
+  }
 
   // How many bytes of the local file are uploaded to the GCS server.
   auto upload_id = std::move(response->upload_id);
@@ -319,11 +355,11 @@ StatusOr<ObjectMetadata> Client::UploadStreamResumable(
   // If `committed_size == upload_limit`, we will upload an empty string and
   // finalize the upload.
   if (committed_size > upload_limit) {
-    return google::cloud::internal::OutOfRangeError(
+    return finish(google::cloud::internal::OutOfRangeError(
         absl::StrCat("UploadLimit (", upload_limit,
                      ") is not bigger than the uploaded size (", committed_size,
                      ") on GCS server"),
-        GCP_ERROR_INFO());
+        GCP_ERROR_INFO()));
   }
   source.seekg(committed_size, std::ios::cur);
 
@@ -362,25 +398,33 @@ StatusOr<ObjectMetadata> Client::UploadStreamResumable(
     }();
     request.ForEachOption(internal::CopyCommonOptions(upload_request));
     auto upload = connection_->UploadChunk(upload_request);
-    if (!upload) return std::move(upload).status();
-    if (upload->payload.has_value()) return *std::move(upload->payload);
+    if (!upload) return finish(std::move(upload).status());
+    if (upload->payload.has_value()) {
+      bytes_uploaded += gcount;
+      return finish(*std::move(upload->payload));
+    }
     auto const actual_committed_size = upload->committed_size.value_or(0);
     if (actual_committed_size != expected) {
+      if (actual_committed_size > committed_size) {
+        bytes_uploaded += (std::min)(actual_committed_size - committed_size,
+                                     static_cast<std::uint64_t>(gcount));
+      }
       // Defensive programming: unless there is a bug, this should be dead code.
-      return google::cloud::internal::InternalError(
+      return finish(google::cloud::internal::InternalError(
           absl::StrCat(
               "Mismatch in committed size expected=", expected,
               " got=", actual_committed_size,
               ". This is a bug, please report it at "
               "https://github.com/googleapis/google-cloud-cpp/issues/new"),
-          GCP_ERROR_INFO());
+          GCP_ERROR_INFO()));
     }
 
     // We only update `committed_size` when uploading is successful.
+    bytes_uploaded += gcount;
     committed_size = expected;
   }
-  return google::cloud::internal::InternalError(
-      "Upload did not complete but source is exhausted", GCP_ERROR_INFO());
+  return finish(google::cloud::internal::InternalError(
+      "Upload did not complete but source is exhausted", GCP_ERROR_INFO()));
 }
 
 Status Client::DownloadFileImpl(internal::ReadObjectRangeRequest const& request,
