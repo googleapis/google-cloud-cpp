@@ -23,6 +23,7 @@ name: shared-ci
 substitutions:
   _BUILD_NAME: shared
   _DISTRO: fedora-latest-cmake
+  _POOL_REGION: us-west1
   _TRIGGER_TYPE: ci
 tags:
 - ci

@@ -23,6 +23,7 @@ name: integration-production-ci
 substitutions:
   _BUILD_NAME: integration-production
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: ci
 tags:
 - ci

@@ -24,6 +24,7 @@ name: noex-pr
 substitutions:
   _BUILD_NAME: noex
   _DISTRO: fedora-latest-cmake
+  _POOL_REGION: us-west1
   _TRIGGER_TYPE: pr
 tags:
 - pr

@@ -24,6 +24,7 @@ name: conformance-pr
 substitutions:
   _BUILD_NAME: conformance
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: pr
 tags:
 - pr

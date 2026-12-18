@@ -24,6 +24,7 @@ name: quickstart-cmake-ci
 substitutions:
   _BUILD_NAME: quickstart-cmake
   _DISTRO: ubuntu-24.04
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: ci
 tags:
 - ci

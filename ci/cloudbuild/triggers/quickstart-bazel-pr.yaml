@@ -24,6 +24,7 @@ name: quickstart-bazel-pr
 substitutions:
   _BUILD_NAME: quickstart-bazel
   _DISTRO: ubuntu-24.04
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: pr
 tags:
 - pr

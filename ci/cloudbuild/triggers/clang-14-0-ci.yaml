@@ -23,6 +23,7 @@ name: clang-14-0-ci
 substitutions:
   _BUILD_NAME: clang-14.0
   _DISTRO: ubuntu-22.04-install
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: ci
 tags:
 - ci

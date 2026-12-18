@@ -24,6 +24,7 @@ substitutions:
   _BUILD_NAME: cxx20
   _DISTRO: fedora-latest-cxx20
   _INTEGRATION_LIBRARIES: all_bar_storage
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: ci
 tags:
 - ci

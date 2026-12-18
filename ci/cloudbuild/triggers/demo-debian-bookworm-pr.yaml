@@ -24,6 +24,7 @@ name: demo-debian-bookworm-pr
 substitutions:
   _BUILD_NAME: demo-install
   _DISTRO: demo-debian-bookworm
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: pr
 tags:
 - pr

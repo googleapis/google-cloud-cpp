@@ -23,6 +23,7 @@ name: demo-ubuntu-24-04-ci
 substitutions:
   _BUILD_NAME: demo-install
   _DISTRO: demo-ubuntu-24.04
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: ci
 tags:
 - ci

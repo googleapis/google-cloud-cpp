@@ -24,6 +24,7 @@ name: demo-ubuntu-24-04-pr
 substitutions:
   _BUILD_NAME: demo-install
   _DISTRO: demo-ubuntu-24.04
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: pr
 tags:
 - pr

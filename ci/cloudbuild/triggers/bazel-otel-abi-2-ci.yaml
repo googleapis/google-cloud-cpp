@@ -23,6 +23,7 @@ name: bazel-otel-abi-2-ci
 substitutions:
   _BUILD_NAME: bazel-otel-abi-2
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: ci
 tags:
 - ci

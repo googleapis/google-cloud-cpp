@@ -25,6 +25,7 @@ substitutions:
   _BUILD_NAME: asan
   _DISTRO: fedora-latest-bazel
   _INTEGRATION_LIBRARIES: all_bar_storage
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: pr
 tags:
 - pr

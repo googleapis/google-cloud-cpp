@@ -23,6 +23,7 @@ name: bazel-bzlmod-latest-ci
 substitutions:
   _BUILD_NAME: bazel-bzlmod-latest
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: ci
 tags:
 - ci

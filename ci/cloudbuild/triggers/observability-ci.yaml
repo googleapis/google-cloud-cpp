@@ -23,6 +23,7 @@ name: observability-ci
 substitutions:
   _BUILD_NAME: observability
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: ci
 tags:
 - ci

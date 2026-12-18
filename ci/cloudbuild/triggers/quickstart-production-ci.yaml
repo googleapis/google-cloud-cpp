@@ -23,6 +23,7 @@ name: quickstart-production-ci
 substitutions:
   _BUILD_NAME: quickstart-production
   _DISTRO: fedora-cmake-quickstart
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: ci
 tags:
 - ci

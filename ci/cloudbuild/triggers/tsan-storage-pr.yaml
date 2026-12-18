@@ -25,6 +25,7 @@ substitutions:
   _BUILD_NAME: tsan
   _DISTRO: fedora-latest-bazel
   _INTEGRATION_LIBRARIES: storage
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: pr
 tags:
 - pr

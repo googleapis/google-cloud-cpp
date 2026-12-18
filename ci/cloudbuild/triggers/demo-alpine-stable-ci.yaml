@@ -23,6 +23,7 @@ name: demo-alpine-stable-ci
 substitutions:
   _BUILD_NAME: demo-install
   _DISTRO: demo-alpine-stable
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: ci
 tags:
 - ci

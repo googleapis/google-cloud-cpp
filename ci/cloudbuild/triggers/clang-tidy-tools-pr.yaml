@@ -24,6 +24,7 @@ name: clang-tidy-tools-pr
 substitutions:
   _BUILD_NAME: clang-tidy
   _DISTRO: fedora-latest-cmake
+  _POOL_REGION: us-west1
   _SHARD: __tools__
   _TRIGGER_TYPE: pr
 tags:

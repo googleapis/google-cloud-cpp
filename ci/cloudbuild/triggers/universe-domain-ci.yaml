@@ -23,6 +23,7 @@ name: universe-domain-ci
 substitutions:
   _BUILD_NAME: universe-domain
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: ci
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 tags:

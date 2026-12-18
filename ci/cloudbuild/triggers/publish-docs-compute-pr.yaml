@@ -25,6 +25,7 @@ substitutions:
   _BUILD_NAME: publish-docs
   _DISTRO: fedora-latest-publish-docs
   _LIBRARIES: compute
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: pr
 tags:
 - pr

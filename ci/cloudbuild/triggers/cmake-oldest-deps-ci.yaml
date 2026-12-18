@@ -23,6 +23,7 @@ name: cmake-oldest-deps-ci
 substitutions:
   _BUILD_NAME: cmake-oldest-deps
   _DISTRO: ubuntu-22.04
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: ci
 tags:
 - ci

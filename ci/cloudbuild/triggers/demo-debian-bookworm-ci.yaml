@@ -23,6 +23,7 @@ name: demo-debian-bookworm-ci
 substitutions:
   _BUILD_NAME: demo-install
   _DISTRO: demo-debian-bookworm
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: ci
 tags:
 - ci

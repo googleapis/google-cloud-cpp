@@ -24,6 +24,7 @@ name: generate-libraries-pr
 substitutions:
   _BUILD_NAME: generate-libraries
   _DISTRO: checkers
+  _POOL_REGION: us-west1
   _TRIGGER_TYPE: pr
 tags:
 - pr

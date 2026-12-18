@@ -24,6 +24,7 @@ name: clang-cxx20-pr
 substitutions:
   _BUILD_NAME: clang-cxx20
   _DISTRO: fedora-latest-cxx20
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: pr
 tags:
 - pr

@@ -23,6 +23,7 @@ name: checkers-ci
 substitutions:
   _BUILD_NAME: checkers
   _DISTRO: checkers
+  _POOL_REGION: us-west1
   _TRIGGER_TYPE: ci
 tags:
 - ci

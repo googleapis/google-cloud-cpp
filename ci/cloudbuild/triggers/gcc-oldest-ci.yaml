@@ -23,6 +23,7 @@ name: gcc-oldest-ci
 substitutions:
   _BUILD_NAME: gcc-oldest
   _DISTRO: gcc-oldest
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: ci
 tags:
 - ci

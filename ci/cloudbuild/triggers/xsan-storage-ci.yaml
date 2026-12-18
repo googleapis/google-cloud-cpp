@@ -24,6 +24,7 @@ substitutions:
   _BUILD_NAME: xsan
   _DISTRO: fedora-latest-bazel
   _INTEGRATION_LIBRARIES: storage
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: ci
 tags:
 - ci

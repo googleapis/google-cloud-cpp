@@ -24,6 +24,7 @@ name: openssl-4-pr
 substitutions:
   _BUILD_NAME: openssl-4
   _DISTRO: fedora-openssl-4
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: pr
 tags:
 - pr

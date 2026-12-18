@@ -23,6 +23,7 @@ name: generate-libraries-ci
 substitutions:
   _BUILD_NAME: generate-libraries
   _DISTRO: checkers
+  _POOL_REGION: us-west1
   _TRIGGER_TYPE: ci
 tags:
 - ci

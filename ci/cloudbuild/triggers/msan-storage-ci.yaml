@@ -24,6 +24,7 @@ substitutions:
   _BUILD_NAME: msan
   _DISTRO: fedora-msan
   _INTEGRATION_LIBRARIES: storage
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: ci
 tags:
 - ci

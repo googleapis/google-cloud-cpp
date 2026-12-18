@@ -25,6 +25,7 @@ name: m32-pr
 substitutions:
   _BUILD_NAME: m32
   _DISTRO: fedora-m32
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: pr
 tags:
 - pr

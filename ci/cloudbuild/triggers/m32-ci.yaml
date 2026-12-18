@@ -24,6 +24,7 @@ name: m32-ci
 substitutions:
   _BUILD_NAME: m32
   _DISTRO: fedora-m32
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: ci
 tags:
 - ci
