@@ -21,11 +21,14 @@
 #include "google/cloud/storage/version.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/rest_context.h"
+#include "google/cloud/options.h"
 #include "google/storage/v2/storage.pb.h"
 #include <grpcpp/client_context.h>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace google {
@@ -50,6 +53,31 @@ void ApplyRestContextHeaders(grpc::ClientContext& ctx,
 
 /// Configures @p ctx using @p token.
 void AddIdempotencyToken(grpc::ClientContext& ctx, std::string const& token);
+
+/**
+ * Copies @p options into @p storage with `GrpcAttemptIdempotencyTokenOption`
+ * set from the first value of the `x-goog-gcs-idempotency-token` header on
+ * @p context when OpenTelemetry metrics are enabled and that value is
+ * non-empty. Returns a reference to @p storage when populated, or @p options
+ * otherwise, avoiding an `Options` copy on the disabled path.
+ *
+ * Both @p options and @p storage must outlive the returned reference.
+ */
+Options const& WithAttemptIdempotencyToken(
+    Options const& options, rest_internal::RestContext const& context,
+    std::optional<Options>& storage);
+
+void WithAttemptIdempotencyToken(Options const&&,
+                                 rest_internal::RestContext const&,
+                                 std::optional<Options>&) = delete;
+
+/**
+ * Returns a copy of @p options with `GrpcAttemptIdempotencyTokenOption` set to
+ * @p token when OpenTelemetry metrics are enabled and @p token is non-empty;
+ * otherwise returns @p options unchanged without copying.
+ */
+google::cloud::internal::ImmutableOptions WithAttemptIdempotencyToken(
+    google::cloud::internal::ImmutableOptions options, std::string_view token);
 
 /**
  * Sets `storage_internal::kFeaturesHeader` on @p ctx to the encoding of

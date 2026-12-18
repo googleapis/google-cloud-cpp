@@ -14,7 +14,9 @@
 
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/tracked_features.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
@@ -1053,6 +1055,47 @@ TEST_F(GrpcClientTest, UnaryRpcAppliesTransferStallTimeoutAndGrpcSetupOption) {
   (void)client->SignBlob(
       context, options_with_setup,
       storage::internal::SignBlobRequest("sa@example.com", "blob", {}));
+}
+
+TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, ListBuckets)
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::ListBucketsRequest const&) {
+        EXPECT_FALSE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        return v2::ListBucketsResponse{};
+      })
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::ListBucketsRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return v2::ListBucketsResponse{};
+      });
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce([](std::shared_ptr<grpc::ClientContext> const&,
+                   Options const& options, v2::ReadObjectRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return std::make_unique<
+            google::cloud::storage::testing::MockObjectMediaStream>();
+      });
+
+  std::unique_ptr<GrpcStub> client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  storage::internal::ListBucketsRequest const request("test-project");
+  Options const enabled =
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(true);
+
+  EXPECT_STATUS_OK(client->ListBuckets(
+      context,
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(false),
+      request));
+  EXPECT_STATUS_OK(client->ListBuckets(context, enabled, request));
+  EXPECT_STATUS_OK(client->ReadObject(
+      context, enabled,
+      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")));
 }
 
 }  // namespace

@@ -148,7 +148,8 @@ class AsyncConnectionImpl
   std::shared_ptr<GrpcChannelRefresh> refresh_;
   std::shared_ptr<StorageStub> stub_;
   Options options_;
-  google::cloud::internal::InvocationIdGenerator invocation_id_generator_;
+  std::shared_ptr<google::cloud::internal::InvocationIdGenerator>
+      invocation_id_generator_;
 };
 
 /// Create a connection and the default stub.

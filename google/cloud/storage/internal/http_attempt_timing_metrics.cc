@@ -85,9 +85,15 @@ bool IsKnownJsonLiteralSegment(std::string_view segment) {
 // Normalizes a JSON API path (without leading '/') into a canonical
 // leading-'/' template with bounded cardinality.
 std::string NormalizeJsonPath(std::string_view trimmed_path) {
+  // The longest GCS JSON API route (rewriteTo/copyTo) has 11 segments; cap
+  // depth so caller-supplied upload session URLs cannot create unbounded
+  // labels.
+  constexpr std::size_t kMaxJsonPathSegments = 12;
   std::string result;
-  result.reserve(trimmed_path.size() + 1);
+  result.reserve((std::min)(trimmed_path.size() + 1,
+                            kMaxJsonPathSegments * std::size_t{20}));
   std::string_view pending_placeholder;
+  std::size_t segments = 0;
   std::size_t pos = 0;
   while (pos < trimmed_path.size()) {
     std::size_t const end = trimmed_path.find('/', pos);
@@ -99,6 +105,8 @@ std::string NormalizeJsonPath(std::string_view trimmed_path) {
       // resource segment cannot shift subsequent segments out of phase.
       pending_placeholder = {};
     } else {
+      if (segments == kMaxJsonPathSegments) return "/{other}";
+      ++segments;
       result.push_back('/');
       if (!pending_placeholder.empty()) {
         result.append(pending_placeholder);
