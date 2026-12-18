@@ -38,7 +38,8 @@ TEST(SignBlobRequestsTest, IOStream) {
   auto actual = std::move(os).str();
   EXPECT_THAT(actual, HasSubstr("SignBlobRequest"));
   EXPECT_THAT(actual, HasSubstr("service_account=test-sa1"));
-  EXPECT_THAT(actual, HasSubstr("base64_encoded_blob=blob-to-sign"));
+  EXPECT_THAT(actual, HasSubstr("base64_encoded_blob=[censored]"));
+  EXPECT_THAT(actual, Not(HasSubstr("blob-to-sign")));
   EXPECT_THAT(actual, HasSubstr("test-sa2"));
   EXPECT_THAT(actual, HasSubstr("test-sa3"));
 }
@@ -74,7 +75,8 @@ TEST(SignBlobRequestsTest, ResponseIOStream) {
   std::string actual = std::move(os).str();
   EXPECT_THAT(actual, HasSubstr("SignBlobResponse"));
   EXPECT_THAT(actual, HasSubstr("key_id=test-key-id"));
-  EXPECT_THAT(actual, HasSubstr("signed_blob=test-signed-blob"));
+  EXPECT_THAT(actual, HasSubstr("signed_blob=[censored]"));
+  EXPECT_THAT(actual, Not(HasSubstr("test-signed-blob")));
 }
 
 }  // namespace
