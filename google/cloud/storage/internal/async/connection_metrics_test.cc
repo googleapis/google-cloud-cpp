@@ -20,6 +20,7 @@
 #include "google/cloud/storage/async/rewriter_connection.h"
 #include "google/cloud/storage/async/write_payload.h"
 #include "google/cloud/storage/async/writer_connection.h"
+#include "google/cloud/storage/internal/metrics_connection.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
 #include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/storage/mocks/mock_async_connection.h"
@@ -1072,6 +1073,24 @@ TEST(AsyncMetricsConnectionTest,
   EXPECT_TRUE(harness->req_payloads.empty());
 }
 #endif  // GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+
+TEST(AsyncMetricsConnectionTest, SuppressOperationMetricsOptionSkipsGetBucket) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  EXPECT_CALL(*mock, GetBucket).Times(2).WillRepeatedly([] {
+    return make_ready_future(make_status_or(google::storage::v2::Bucket{}));
+  });
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeMetricsAsyncConnection(mock, harness->metrics);
+
+  ASSERT_STATUS_OK(
+      conn->GetBucket({{}, Options{}.set<SuppressOperationMetricsOption>(true)})
+          .get());
+  EXPECT_TRUE(harness->ops.empty());
+
+  ASSERT_STATUS_OK(conn->GetBucket({{}, Options{}}).get());
+  EXPECT_EQ(harness->ops.size(), 1U);
+}
 
 TEST(AsyncMetricsConnectionTest,
      PayloadOnlyWithoutOperationMetricsRecordsBodySize) {

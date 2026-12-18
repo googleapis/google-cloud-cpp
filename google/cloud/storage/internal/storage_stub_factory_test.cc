@@ -14,8 +14,10 @@
 
 #include "google/cloud/storage/internal/storage_stub_factory.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/retry_policy.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -25,6 +27,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/minimal_iam_credentials_stub.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
@@ -35,8 +38,18 @@
 #include "google/iam/credentials/v1/iamcredentials.grpc.pb.h"
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/metrics/meter.h>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/metrics/sync_instruments.h>
+#include <opentelemetry/nostd/shared_ptr.h>
+#include <opentelemetry/nostd/unique_ptr.h>
+#include <opentelemetry/trace/context.h>
 #include <chrono>
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -762,6 +775,114 @@ TEST_F(StorageStubFactory, TracingDisabled) {
   (void)stub->DeleteBucket(context, Options{}, {});
 
   EXPECT_THAT(span_catcher->GetSpans(), IsEmpty());
+}
+
+TEST_F(StorageStubFactory, StandardMetricsInsideTracingAndRespectsOptOut) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::testing_util::MockCounter;
+  using ::google::cloud::testing_util::MockMeter;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::_;
+  using ::testing::Eq;
+
+  auto span_catcher = testing_util::InstallSpanCatcher();
+
+  auto attempt_counter = std::make_unique<MockCounter<std::uint64_t>>();
+  std::map<std::string, std::string> recorded_attrs;
+  bool recorded_inside_active_span = false;
+  EXPECT_CALL(*attempt_counter, Add(std::uint64_t{1}, _, _))
+      .WillOnce([&](std::uint64_t,
+                    opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        recorded_attrs = ExtractStringMetricAttrs(kv);
+        recorded_inside_active_span =
+            opentelemetry::trace::GetSpan(ctx)->GetContext().IsValid();
+      });
+  auto error_counter = std::make_unique<MockCounter<std::uint64_t>>();
+  EXPECT_CALL(*error_counter, Add(std::uint64_t{1}, _, _)).Times(1);
+  opentelemetry::nostd::shared_ptr<MockMeter> attempt_meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*attempt_meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.attempts"), _, _))
+      .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                              opentelemetry::metrics::Counter<std::uint64_t>>(
+          attempt_counter.release()))));
+  EXPECT_CALL(*attempt_meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.errors"), _, _))
+      .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                              opentelemetry::metrics::Counter<std::uint64_t>>(
+          error_counter.release()))));
+  EXPECT_CALL(*attempt_meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.retries"), _, _))
+      .WillOnce(
+          Return(ByMove(opentelemetry::nostd::unique_ptr<
+                        opentelemetry::metrics::Counter<std::uint64_t>>{})));
+
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              attempt_meter)))
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}))
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call)
+      .WillOnce([](std::shared_ptr<grpc::Channel> const&) {
+        auto mock = std::make_shared<MockStorageStub>();
+        EXPECT_CALL(*mock, DeleteBucket)
+            .WillOnce([](auto& context, auto const&, auto const&) {
+              ValidatePropagator(context);
+              return internal::AbortedError("fail");
+            });
+        return mock;
+      });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  Options const opts =
+      EnableTracing({})
+          .set<GrpcNumChannelsOption>(1)
+          .set<EndpointOption>("https://storage.googleapis.com:443")
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(provider));
+  std::shared_ptr<StorageStub> stub =
+      CreateTestStub(pool.cq(), factory.AsStdFunction(), opts);
+  grpc::ClientContext context;
+  (void)stub->DeleteBucket(context, Options{}, {});
+
+  EXPECT_EQ(recorded_attrs["rpc.system.name"], "grpc");
+  EXPECT_EQ(recorded_attrs["server.address"], "storage.googleapis.com");
+  EXPECT_EQ(recorded_attrs["gcp.storage.operation"], "DeleteBucket");
+  EXPECT_EQ(recorded_attrs["error.type"], "ABORTED");
+  EXPECT_TRUE(recorded_inside_active_span);
+
+  // Disabled option and explicit null provider skip GetMeter completely.
+  auto unused_provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*unused_provider, GetMeter).Times(0);
+  MockFactory noop_factory;
+  EXPECT_CALL(noop_factory, Call).Times(2).WillRepeatedly([](auto const&) {
+    return std::make_shared<MockStorageStub>();
+  });
+  (void)CreateTestStub(
+      pool.cq(), noop_factory.AsStdFunction(),
+      DisableTracing({})
+          .set<GrpcNumChannelsOption>(1)
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(unused_provider)));
+  (void)CreateTestStub(
+      pool.cq(), noop_factory.AsStdFunction(),
+      DisableTracing({})
+          .set<GrpcNumChannelsOption>(1)
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>{}));
 }
 
 }  // namespace
