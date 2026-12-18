@@ -36,10 +36,12 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 class PayloadMetrics;
 
-/// Internal option set in `CurrentOptions()` for synthetic background calls
-/// (such as `TracingConnection` bucket metadata enrichment) so
-/// `MetricsConnection` does not count them as user operations (or emit
-/// payload-size metrics). Attempt-level transport metrics remain recorded.
+/// Internal option set in `CurrentOptions()` (or `GetBucketParams::options` for
+/// `AsyncConnectionTracing` / `AsyncMetricsConnection::GetBucket()`) for
+/// synthetic background calls (such as `TracingConnection` bucket metadata
+/// enrichment) so `MetricsConnection` and `AsyncMetricsConnection` do not count
+/// them as user operations (or emit payload-size metrics). Attempt-level
+/// transport metrics remain recorded.
 struct SuppressOperationMetricsOption {
   using Type = bool;
 };

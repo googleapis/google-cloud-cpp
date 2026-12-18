@@ -18,10 +18,12 @@
 #include "google/cloud/opentelemetry/internal/monitoring_exporter.h"
 #include "google/cloud/opentelemetry/monitoring_exporter.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/grpc/default_options.h"
 #include "google/cloud/storage/internal/grpc/enable_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/constants.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/temp_file.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -32,6 +34,7 @@
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/status.h"
 #include "google/cloud/testing_util/chrono_output.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/universe_domain_options.h"
@@ -39,6 +42,8 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 #include <nlohmann/json.hpp>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/sdk/metrics/meter_provider.h>
 #include <atomic>
 #include <chrono>
@@ -1733,6 +1738,156 @@ TEST_F(GrpcMetricsExporterConfigTest,
   EXPECT_FALSE(MakeMeterProviderConfig(HostResource(), disabled_options,
                                        MetricsExportMode::kWithHostResource)
                    .has_value());
+}
+
+TEST_F(GrpcMetricsExporterConfigTest,
+       EnableGrpcMetricsReturnsProviderAndAttachHonorsNullAndDisabled) {
+  std::string const authority = "test-only-resolve-std-provider.example.com";
+  std::optional<ExporterConfig> config = MakeMeterProviderConfig(
+      FullResource(), TestOptions().set<AuthorityOption>(authority));
+  ASSERT_TRUE(config.has_value());
+  EnableGrpcMetricsImpl(*config);
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> const registered =
+      FindMeterProvider(authority);
+  ScopedProviderShutdown const provider_shutdown(registered);
+  ASSERT_THAT(registered, NotNull());
+
+  auto detect_full = [] { return FullResource(); };
+  auto detect_empty = [] {
+    return opentelemetry::sdk::resource::Resource::GetEmpty();
+  };
+
+  // Looks up by `AuthorityOption` when export-eligible and project resolves.
+  Options const enabled =
+      TestOptions()
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<AuthorityOption>(authority)
+          .set<EndpointOption>("private.googleapis.com");
+  EXPECT_EQ(EnableGrpcMetrics(enabled, detect_full).get(), registered.get());
+
+  // Missing monitoring project returns null even when an exporter exists for
+  // the same authority.
+  {
+    ScopedEnvironment const no_project("GOOGLE_CLOUD_PROJECT", std::nullopt);
+    Options no_project_opts = Options(enabled).set<UnifiedCredentialsOption>(
+        AccessTokenCredentials());
+    no_project_opts.unset<storage::ProjectIdOption>();
+    EXPECT_EQ(EnableGrpcMetrics(no_project_opts, detect_empty).get(), nullptr);
+  }
+
+  // Export-ineligible clients (e.g. non-googleapis endpoint or insecure creds)
+  // return null instead of reusing another client's exporter.
+  EXPECT_EQ(EnableGrpcMetrics(Options(enabled).set<EndpointOption>(
+                                  "test-only-other-endpoint.example.com"),
+                              detect_full)
+                .get(),
+            nullptr);
+  EXPECT_EQ(EnableGrpcMetrics(Options(enabled).set<UnifiedCredentialsOption>(
+                                  MakeInsecureCredentials()),
+                              detect_full)
+                .get(),
+            nullptr);
+
+  // `AttachGrpcStandardOperationMetrics` snapshots the returned provider and
+  // constructs both operation and payload recorders.
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> const
+      nostd_registered(registered);
+  Options attach_enabled = enabled;
+  StandardOperationMetrics const attached =
+      AttachGrpcStandardOperationMetrics(attach_enabled, nostd_registered);
+  ASSERT_TRUE(attach_enabled.has<OTelMeterProviderOption>());
+  EXPECT_EQ(attach_enabled.get<OTelMeterProviderOption>().get(),
+            registered.get());
+  EXPECT_THAT(attached.operation_metrics, NotNull());
+  EXPECT_THAT(attached.payload_metrics, NotNull());
+
+  // Explicit null `OTelMeterProviderOption` suppresses `registered_provider`
+  // and clears any pre-set `StandardOperationMetricsOption`.
+  Options explicit_null = Options(enabled)
+                              .set<OTelMeterProviderOption>(
+                                  opentelemetry::nostd::shared_ptr<
+                                      opentelemetry::metrics::MeterProvider>{})
+                              .set<StandardOperationMetricsOption>(attached);
+  StandardOperationMetrics const null_attached =
+      AttachGrpcStandardOperationMetrics(explicit_null, nostd_registered);
+  EXPECT_THAT(null_attached.operation_metrics, IsNull());
+  EXPECT_FALSE(explicit_null.has<StandardOperationMetricsOption>());
+
+  // Disabled `EnableOTelMetricsOption` unsets both options and returns empty.
+  Options disabled =
+      Options(enabled)
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<OTelMeterProviderOption>(nostd_registered)
+          .set<StandardOperationMetricsOption>(attached);
+  StandardOperationMetrics const disabled_attached =
+      AttachGrpcStandardOperationMetrics(disabled, nostd_registered);
+  EXPECT_THAT(disabled_attached.operation_metrics, IsNull());
+  EXPECT_FALSE(disabled.has<OTelMeterProviderOption>());
+  EXPECT_FALSE(disabled.has<StandardOperationMetricsOption>());
+}
+
+TEST_F(GrpcMetricsExporterConfigTest,
+       EnableGrpcMetricsRespectsInjectedProvider) {
+  std::string const authority =
+      storage::testing::UniqueMetricsTestAuthority("test-only-injected-guard");
+  Options const base =
+      Options{}
+          .set<EndpointOption>("storage.googleapis.com")
+          .set<AuthorityOption>(authority)
+          .set<storage::ProjectIdOption>("project-id-option")
+          .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<storage_experimental::EnableGrpcMetricsOption>(false)
+          .set<storage_experimental::EnableOTelDebugMetricsOption>(false)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>{});
+  int detect_calls = 0;
+  auto detect = [&] {
+    ++detect_calls;
+    return opentelemetry::sdk::resource::Resource::GetEmpty();
+  };
+
+  // Only Standard OTel metrics enabled with an explicitly null provider: skip.
+  EXPECT_THAT(EnableGrpcMetrics(base, detect).get(), IsNull());
+  EXPECT_EQ(detect_calls, 0);
+  EXPECT_THAT(FindMeterProvider(authority), IsNull());
+
+  // Same with a non-null injected provider on this eligible endpoint.
+  auto mock_provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*mock_provider, GetMeter).Times(0);
+  Options const with_non_null = Options(base).set<OTelMeterProviderOption>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          mock_provider));
+  EXPECT_THAT(EnableGrpcMetrics(with_non_null, detect).get(), IsNull());
+  EXPECT_EQ(detect_calls, 0);
+  EXPECT_THAT(FindMeterProvider(authority), IsNull());
+
+  // Without an injected provider, Standard OTel metrics alone still run setup.
+  Options without_provider = base;
+  without_provider.unset<OTelMeterProviderOption>();
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> const
+      returned = EnableGrpcMetrics(without_provider, detect);
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> const created =
+      FindMeterProvider(authority);
+  ASSERT_THAT(created, NotNull());
+  EXPECT_EQ(returned.get(), created.get());
+  storage::testing::ScopedMeterProviderShutdown<
+      opentelemetry::sdk::metrics::MeterProvider> const shutdown(created);
+  EXPECT_EQ(detect_calls, 1);
+
+  // When `EnableGrpcMetricsOption` is also enabled, exporter setup still runs.
+  EnableGrpcMetrics(
+      Options(base).set<storage_experimental::EnableGrpcMetricsOption>(true),
+      detect);
+  EXPECT_EQ(detect_calls, 2);
+
+  // Same when `EnableOTelDebugMetricsOption` is also enabled.
+  EnableGrpcMetrics(
+      Options(base).set<storage_experimental::EnableOTelDebugMetricsOption>(
+          true),
+      detect);
+  EXPECT_EQ(detect_calls, 3);
 }
 
 }  // namespace

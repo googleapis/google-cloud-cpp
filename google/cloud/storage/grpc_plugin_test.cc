@@ -13,16 +13,29 @@
 // limitations under the License.
 
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/background_threads.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
+#include "google/cloud/opentelemetry_options.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/metrics/meter.h>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <memory>
 #include <optional>
+#ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
+#include "google/cloud/storage/internal/grpc/metrics_exporter_impl.h"
+#include <opentelemetry/sdk/metrics/meter_provider.h>
+#include <chrono>
+#include <string>
+#endif  // GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 namespace google {
 namespace cloud {
@@ -146,6 +159,144 @@ TEST(GrpcPluginTest, MakeGrpcClientWithGrpcCredentialOption) {
   EXPECT_FALSE(options.has<UnifiedCredentialsOption>());
   EXPECT_TRUE(options.has<GrpcCredentialOption>());
 }
+
+TEST(GrpcPluginTest, OTelStandardMetricsWiringAndOrdering) {
+  using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::Return;
+
+  ScopedEnvironment logging("CLOUD_STORAGE_ENABLE_TRACING", std::nullopt);
+  ScopedEnvironment otel_tracing("GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING",
+                                 std::nullopt);
+  ScopedEnvironment otel_metrics("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
+                                 std::nullopt);
+  ScopedEnvironment otel_debug_metrics(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+  ScopedEnvironment config("GOOGLE_CLOUD_CPP_STORAGE_GRPC_CONFIG",
+                           std::nullopt);
+  ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt);
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+
+  auto base = [] {
+    return Options{}
+        .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials())
+        .set<EndpointOption>("localhost:1")
+        .set<GrpcNumChannelsOption>(1)
+        .set<GrpcBackgroundThreadPoolSizeOption>(1)
+        .set<storage_experimental::EnableGrpcMetricsOption>(false)
+        .set<storage_experimental::EnableOTelDebugMetricsOption>(false);
+  };
+
+  auto provider = std::make_shared<MockMeterProvider>();
+  // 2 meters for operation/payload + 3 meters for attempt/timing/unreached.
+  EXPECT_CALL(*provider, GetMeter)
+      .Times(5)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+  Client enabled = MakeGrpcClient(
+      base()
+          .set<OpenTelemetryTracingOption>(true)
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(provider)));
+  std::shared_ptr<internal::StorageConnection> const enabled_impl =
+      ClientImplDetails::GetConnection(enabled);
+  ASSERT_THAT(enabled_impl, NotNull());
+  EXPECT_THAT(enabled_impl->InspectStackStructure(),
+              ElementsAre("GrpcStub", "StorageConnectionImpl",
+                          "MetricsConnection", "TracingConnection"));
+  EXPECT_TRUE(enabled_impl->options().has<StandardOperationMetricsOption>());
+  EXPECT_FALSE(enabled_impl->options().has<OTelMeterProviderOption>());
+
+  Client null_provider = MakeGrpcClient(
+      base()
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>{}));
+  std::shared_ptr<internal::StorageConnection> const null_impl =
+      ClientImplDetails::GetConnection(null_provider);
+  ASSERT_THAT(null_impl, NotNull());
+  EXPECT_THAT(null_impl->InspectStackStructure(),
+              ElementsAre("GrpcStub", "StorageConnectionImpl"));
+  EXPECT_FALSE(null_impl->options().has<StandardOperationMetricsOption>());
+  EXPECT_FALSE(null_impl->options().has<OTelMeterProviderOption>());
+
+  auto unused_provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*unused_provider, GetMeter).Times(0);
+  Client disabled = MakeGrpcClient(
+      base()
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(unused_provider)));
+  std::shared_ptr<internal::StorageConnection> const disabled_impl =
+      ClientImplDetails::GetConnection(disabled);
+  ASSERT_THAT(disabled_impl, NotNull());
+  EXPECT_THAT(disabled_impl->InspectStackStructure(),
+              ElementsAre("GrpcStub", "StorageConnectionImpl"));
+  EXPECT_FALSE(disabled_impl->options().has<StandardOperationMetricsOption>());
+  EXPECT_FALSE(disabled_impl->options().has<OTelMeterProviderOption>());
+}
+
+#ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
+TEST(GrpcPluginTest, OTelStandardMetricsFreshAuthorityWithoutInjectedProvider) {
+  using ::google::cloud::storage_internal::FindMeterProvider;
+  using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::testing::IsNull;
+
+  ScopedEnvironment logging("CLOUD_STORAGE_ENABLE_TRACING", std::nullopt);
+  ScopedEnvironment otel_tracing("GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING",
+                                 std::nullopt);
+  ScopedEnvironment otel_metrics("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
+                                 std::nullopt);
+  ScopedEnvironment otel_debug_metrics(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+  ScopedEnvironment config("GOOGLE_CLOUD_CPP_STORAGE_GRPC_CONFIG",
+                           std::nullopt);
+  ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt);
+  ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  ScopedEnvironment universe("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment project("GOOGLE_CLOUD_PROJECT", std::nullopt);
+
+  std::string const authority = storage::testing::UniqueMetricsTestAuthority(
+      "test-only-grpc-plugin-fresh-authority");
+  ASSERT_THAT(FindMeterProvider(authority), IsNull());
+
+  Client client = MakeGrpcClient(
+      Options{}
+          .set<UnifiedCredentialsOption>(MakeAccessTokenCredentials(
+              "test-only-invalid",
+              std::chrono::system_clock::now() + std::chrono::minutes(15)))
+          .set<ProjectIdOption>("test-only-project")
+          .set<AuthorityOption>(authority)
+          .set<GrpcNumChannelsOption>(1)
+          .set<GrpcBackgroundThreadPoolSizeOption>(1)
+          .set<storage_experimental::EnableGrpcMetricsOption>(false)
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<storage_experimental::EnableOTelDebugMetricsOption>(false)
+          .set<storage_experimental::GrpcMetricsPeriodOption>(
+              std::chrono::hours(24)));
+  storage::testing::ScopedMeterProviderShutdown<
+      opentelemetry::sdk::metrics::MeterProvider> const
+      shutdown(FindMeterProvider(authority));
+  ASSERT_THAT(shutdown.provider(), NotNull());
+
+  std::shared_ptr<internal::StorageConnection> const impl =
+      ClientImplDetails::GetConnection(client);
+  ASSERT_THAT(impl, NotNull());
+  EXPECT_THAT(
+      impl->InspectStackStructure(),
+      ElementsAre("GrpcStub", "StorageConnectionImpl", "MetricsConnection"));
+  EXPECT_TRUE(impl->options().has<StandardOperationMetricsOption>());
+  EXPECT_FALSE(impl->options().has<OTelMeterProviderOption>());
+}
+#endif  // GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
