@@ -1116,6 +1116,80 @@ TEST(ReadRange, EnableFullObjectValidationObjectSizeDetectsMismatch) {
               VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
 }
 
+TEST(ReadRange, IsCancelledTracksCancellationState) {
+  ReadRange pending(0, 10);
+  EXPECT_FALSE(pending.IsCancelled());
+
+  ReadRange ok_range(0, 10);
+  ok_range.OnFinish(Status{});
+  EXPECT_FALSE(ok_range.IsCancelled());
+
+  ReadRange failed(0, 10);
+  failed.OnFinish(PermanentError());
+  EXPECT_FALSE(failed.IsCancelled());
+
+  ReadRange cancelled(0, 10);
+  cancelled.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_TRUE(cancelled.IsCancelled());
+
+  ReadRange completed(0, 10);
+  google::storage::v2::ObjectRangeData data;
+  constexpr char const* kChunk = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kChunk, &data));
+  EXPECT_TRUE(completed.OnRead(std::move(data)));
+  completed.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_FALSE(completed.IsCancelled());
+}
+
+TEST(ReadRange, HasErrorTracksErrorState) {
+  ReadRange pending(0, 10);
+  EXPECT_FALSE(pending.HasError());
+
+  ReadRange ok_range(0, 10);
+  ok_range.OnFinish(Status{});
+  EXPECT_FALSE(ok_range.HasError());
+
+  ReadRange failed(0, 10);
+  failed.OnFinish(PermanentError());
+  EXPECT_TRUE(failed.HasError());
+
+  ReadRange cancelled(0, 10);
+  cancelled.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_TRUE(cancelled.HasError());
+
+  ReadRange crc_failed(
+      0, 10,
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+  google::storage::v2::ObjectRangeData corrupt;
+  constexpr char const* kCorruptChunk = R"pb(
+    checksummed_data { content: "0123456789" crc32c: 999999 }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: false
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kCorruptChunk, &corrupt));
+  EXPECT_FALSE(crc_failed.OnRead(std::move(corrupt)));
+  EXPECT_TRUE(crc_failed.HasError());
+  EXPECT_FALSE(crc_failed.IsCancelled());
+
+  ReadRange completed(0, 10);
+  google::storage::v2::ObjectRangeData data;
+  constexpr char const* kChunk = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kChunk, &data));
+  EXPECT_TRUE(completed.OnRead(std::move(data)));
+  completed.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_FALSE(completed.HasError());
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

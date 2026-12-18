@@ -49,6 +49,16 @@ bool ReadRange::IsDone() const {
   return status_.has_value();
 }
 
+bool ReadRange::IsCancelled() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return status_.has_value() && status_->code() == StatusCode::kCancelled;
+}
+
+bool ReadRange::HasError() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return status_.has_value() && !status_->ok();
+}
+
 std::optional<google::storage::v2::ReadRange> ReadRange::RangeForResume(
     std::int64_t read_id) const {
   auto range = google::storage::v2::ReadRange{};
