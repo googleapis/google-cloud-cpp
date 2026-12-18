@@ -22,6 +22,7 @@
 #include "google/cloud/storage/internal/async/open_stream.h"
 #include "google/cloud/storage/internal/async/read_range.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
@@ -35,6 +36,8 @@
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -56,6 +59,9 @@ struct ReadStream : public storage_internal::StreamBase {
   bool write_pending = false;
   bool read_pending = false;
   bool resuming = false;
+  // Orders the `OpenStream::SetReadActive()` calls, which are made without
+  // holding the descriptor's `mu_`. Guarded by the descriptor's `mu_`.
+  std::uint64_t read_active_sequence = 0;
   // Consecutive resume attempts for *this* stream, used only for diagnostics.
   // Guarded by the descriptor's `mu_`.
   //
@@ -65,13 +71,21 @@ struct ReadStream : public storage_internal::StreamBase {
   // failure has been retried, not how many times the download has ever hiccuped
   // since it started.
   int resume_count = 0;
+  // `read_id`s that finished locally (e.g. cancelled) and were swept from
+  // `active_ranges` while the server may still have them in flight. Cleared on
+  // `range_end`, when dropped unsent in `Flush()`, or when `OnResume()` creates
+  // a new `ReadStream`. Guarded by the descriptor's `mu_`.
+  std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 
 class ObjectDescriptorImpl
     : public storage::ObjectDescriptorConnection,
       public std::enable_shared_from_this<ObjectDescriptorImpl> {
  public:
-  ObjectDescriptorImpl(std::unique_ptr<storage::ResumePolicy> resume_policy,
+  /// @p cq schedules cancellation notifications for active ranges; see
+  /// `Cancel()`.
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
                        OpenStreamFactory make_stream,
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
                        std::shared_ptr<OpenStream> stream, Options options = {},
@@ -94,7 +108,8 @@ class ObjectDescriptorImpl
    * @p make_clean_resume_stream may be empty, in which case @p make_stream is
    * used for those re-opens as well.
    */
-  ObjectDescriptorImpl(std::unique_ptr<storage::ResumePolicy> resume_policy,
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
                        OpenStreamFactory make_stream,
                        OpenStreamFactory make_clean_resume_stream,
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
@@ -107,6 +122,13 @@ class ObjectDescriptorImpl
   void Start(google::storage::v2::BidiReadObjectResponse first_response);
 
   // Cancel the underlying RPC and stop the resume loop.
+  //
+  // Any unfinished ranges active when `Cancel()` runs complete with
+  // `StatusCode::kCancelled`. Notifications are scheduled on the completion
+  // queue rather than invoked inline because callers may destroy the descriptor
+  // while holding locks needed by their continuations. Only when the completion
+  // queue is already shut down are ranges notified before this function
+  // returns.
   void Cancel();
 
   Options options() const override { return options_; }
@@ -193,8 +215,21 @@ class ObjectDescriptorImpl
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
+  void RecordAndCleanupDoneRanges(StreamIterator it,
+                                  std::vector<std::int64_t> const& ended_ids);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
+  // Must be invoked while holding `mu_`.
+  void EnablePendingFullObjectValidation(
+      std::unique_lock<std::mutex> const& lk, bool is_transcoded,
+      std::optional<std::int64_t> object_size);
+  // Acquires `mu_`, so it must be invoked without holding it.
+  void DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
+                        std::int64_t id,
+                        std::shared_ptr<ReadRange> const& range,
+                        google::storage::v2::ObjectRangeData range_data,
+                        bool is_transcoded,
+                        std::optional<std::int64_t> object_size);
 
   std::shared_ptr<storage::internal::HashFunction> CreateHashFunction(
       bool is_full_read) const;
@@ -202,6 +237,8 @@ class ObjectDescriptorImpl
   std::unique_ptr<storage::internal::HashValidator> CreateHashValidator(
       bool is_full_read, std::unique_lock<std::mutex> const&) const;
 
+  // Schedules cancellation notifications for active ranges in `Cancel()`.
+  CompletionQueue cq_;
   std::unique_ptr<storage::ResumePolicy> resume_policy_prototype_;
   OpenStreamFactory make_stream_;
   // Used only to re-open a stream that ended cleanly. See the constructor.
@@ -222,6 +259,16 @@ class ObjectDescriptorImpl
   using PrewarmedRangesMap =
       std::map<std::pair<std::int64_t, std::int64_t>, PrewarmedRange>;
   PrewarmedRangesMap prewarmed_ranges_;
+
+  struct PendingMetadataRange {
+    std::int64_t offset;
+    std::int64_t length;
+    std::weak_ptr<ReadRange> range;
+  };
+  // Pre-warmed ranges created before object metadata arrives. Cleared once
+  // `metadata_` is populated so full-object validation can be enabled even if
+  // a range was claimed before the first metadata response.
+  std::vector<PendingMetadataRange> pending_metadata_ranges_;
 
   struct UnclaimedRangeState {
     std::size_t bytes_buffered;

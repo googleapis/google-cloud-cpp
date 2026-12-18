@@ -391,7 +391,7 @@ TEST(MinimalIamCredentialsRestTest,
 
   MinimalIamCredentialsRestStub stub(
       std::move(mock_credentials),
-      Options{}.set<internal::UniverseDomainOption>("my-tpc.com"),
+      Options{}.set<internal::UniverseDomainOption>("test-ud.net"),
       mock_client_factory.AsStdFunction());
   GenerateAccessTokenRequest request;
   request.service_account = "foo@somewhere.com";
@@ -400,13 +400,13 @@ TEST(MinimalIamCredentialsRestTest,
       access_token,
       StatusIs(StatusCode::kInvalidArgument,
                AllOf(HasSubstr("Universe domain mismatch"),
-                     HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+                     HasSubstr("googleapis.com"), HasSubstr("test-ud.net"))));
 }
 
 TEST(MinimalIamCredentialsRestTest,
      GenerateAccessTokenFailsClosedOnEnvUniverseDomainMismatch) {
   {
-    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-tpc.com");
+    ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "test-ud.net");
     auto mock_credentials = std::make_shared<MockCredentials>();
     EXPECT_CALL(*mock_credentials, universe_domain(_))
         .WillOnce(Return(StatusOr<std::string>{"googleapis.com"}));
@@ -423,7 +423,7 @@ TEST(MinimalIamCredentialsRestTest,
         access_token,
         StatusIs(StatusCode::kInvalidArgument,
                  AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+                       HasSubstr("googleapis.com"), HasSubstr("test-ud.net"))));
   }
 
   {
@@ -431,7 +431,7 @@ TEST(MinimalIamCredentialsRestTest,
                                 "googleapis.com");
     auto mock_credentials = std::make_shared<MockCredentials>();
     EXPECT_CALL(*mock_credentials, universe_domain(_))
-        .WillOnce(Return(StatusOr<std::string>{"my-tpc.com"}));
+        .WillOnce(Return(StatusOr<std::string>{"test-ud.net"}));
     EXPECT_CALL(*mock_credentials, GetToken).Times(0);
     MockHttpClientFactory mock_client_factory;
     EXPECT_CALL(mock_client_factory, Call).Times(0);
@@ -445,7 +445,7 @@ TEST(MinimalIamCredentialsRestTest,
         access_token,
         StatusIs(StatusCode::kInvalidArgument,
                  AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+                       HasSubstr("test-ud.net"), HasSubstr("googleapis.com"))));
   }
 }
 
@@ -517,7 +517,7 @@ TEST(MinimalIamCredentialsRestTest,
                   });
               EXPECT_THAT(
                   request.path(),
-                  Eq(absl::StrCat("https://iamcredentials.my-tpc.com/v1/",
+                  Eq(absl::StrCat("https://iamcredentials.test-ud.net/v1/",
                                   "projects/-/serviceAccounts/",
                                   service_account, ":generateAccessToken")));
               return std::unique_ptr<RestResponse>(std::move(mock_response));
@@ -527,7 +527,7 @@ TEST(MinimalIamCredentialsRestTest,
 
   auto mock_credentials = std::make_shared<MockCredentials>();
   EXPECT_CALL(*mock_credentials, universe_domain(_))
-      .WillOnce(Return(StatusOr<std::string>{"my-tpc.com"}));
+      .WillOnce(Return(StatusOr<std::string>{"test-ud.net"}));
   EXPECT_CALL(*mock_credentials, GetToken).WillOnce([](auto tp) {
     return AccessToken{"test-token", tp};
   });
@@ -535,7 +535,7 @@ TEST(MinimalIamCredentialsRestTest,
   MinimalIamCredentialsRestStub stub(
       std::move(mock_credentials),
       Options{}
-          .set<internal::UniverseDomainOption>("MY-TPC.COM")
+          .set<internal::UniverseDomainOption>("TEST-UD.NET")
           .set<EndpointOption>("https://override.example.com"),
       mock_client_factory.AsStdFunction());
   GenerateAccessTokenRequest request;
@@ -548,7 +548,7 @@ TEST(MinimalIamCredentialsRestTest,
 
 TEST(MinimalIamCredentialsRestTest,
      AllowedLocationsFailsClosedOnUniverseDomainMismatch) {
-  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "my-tpc.com");
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "test-ud.net");
   auto mock_credentials = std::make_shared<MockCredentials>();
   EXPECT_CALL(*mock_credentials, universe_domain(_))
       .Times(3)
@@ -587,29 +587,30 @@ TEST(MinimalIamCredentialsRestTest,
     EXPECT_CALL(*mock_credentials, universe_domain(_)).Times(0);
     MinimalIamCredentialsRestStub stub(
         std::move(mock_credentials),
-        Options{}.set<internal::UniverseDomainOption>("tpc-a.com"), {});
+        Options{}.set<internal::UniverseDomainOption>("test-ud-a.net"), {});
     EXPECT_THAT(
         stub.universe_domain(
-            Options{}.set<internal::UniverseDomainOption>("tpc-b.com")),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-a.com"), HasSubstr("tpc-b.com"))));
+            Options{}.set<internal::UniverseDomainOption>("test-ud-b.net")),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr("Universe domain mismatch"),
+                  HasSubstr("test-ud-a.net"), HasSubstr("test-ud-b.net"))));
   }
   {
     auto mock_credentials = std::make_shared<MockCredentials>();
     EXPECT_CALL(*mock_credentials, universe_domain(_))
         .WillOnce([](Options const& options) -> StatusOr<std::string> {
           EXPECT_THAT(options.get<TestOption>(), Eq("from-call"));
-          return std::string{"tpc-a.com"};
+          return std::string{"test-ud-a.net"};
         });
     MinimalIamCredentialsRestStub stub(
         std::move(mock_credentials),
         Options{}
-            .set<internal::UniverseDomainOption>("tpc-a.com")
+            .set<internal::UniverseDomainOption>("test-ud-a.net")
             .set<TestOption>("from-stub"),
         {});
     EXPECT_THAT(stub.universe_domain(Options{}.set<TestOption>("from-call")),
-                IsOkAndHolds(Eq("tpc-a.com")));
+                IsOkAndHolds(Eq("test-ud-a.net")));
   }
 }
 

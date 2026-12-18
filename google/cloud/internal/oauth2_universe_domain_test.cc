@@ -38,7 +38,7 @@ TEST(IsGoogleDefaultUniverseDomain, MatchesDefaultCaseInsensitively) {
   EXPECT_TRUE(IsGoogleDefaultUniverseDomain("googleapis.com"));
   EXPECT_TRUE(IsGoogleDefaultUniverseDomain("GOOGLEAPIS.COM"));
   EXPECT_TRUE(IsGoogleDefaultUniverseDomain("GoogleApis.Com"));
-  EXPECT_FALSE(IsGoogleDefaultUniverseDomain("my-tpc-universe.com"));
+  EXPECT_FALSE(IsGoogleDefaultUniverseDomain("test-ud.net"));
   EXPECT_FALSE(IsGoogleDefaultUniverseDomain(""));
 }
 

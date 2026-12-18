@@ -227,6 +227,10 @@ Options MakeMinimalIamCredentialsOptions(Options options) {
   // The supplied options come from a service. We are overriding the value of
   // its `EndpointOption`.
   options.unset<EndpointOption>();
+  // The service sets this option for its own endpoint. The IAM Credentials
+  // endpoint does not require ALTS, so its channel keeps the default strategy
+  // for Compute Engine credentials.
+  options.unset<GrpcComputeEngineUseGoogleDefaultOption>();
   auto ep = UniverseDomainEndpoint("iamcredentials.googleapis.com", options);
   return options.set<EndpointOption>(std::move(ep));
 }

@@ -218,11 +218,18 @@ google::monitoring::v3::TimeSeries ToTimeSeries(
     opentelemetry::sdk::metrics::MetricData const& metric_data,
     opentelemetry::sdk::metrics::SumPointData const& sum_data) {
   google::monitoring::v3::TimeSeries ts;
-  ts.set_metric_kind(google::api::MetricDescriptor::CUMULATIVE);
   ts.set_value_type(ToValueType(metric_data.instrument_descriptor.value_type_));
 
   auto& p = *ts.add_points();
-  *p.mutable_interval() = ToNonGaugeTimeInterval(metric_data);
+  if (sum_data.is_monotonic_) {
+    ts.set_metric_kind(google::api::MetricDescriptor::CUMULATIVE);
+    *p.mutable_interval() = ToNonGaugeTimeInterval(metric_data);
+  } else {
+    ts.set_metric_kind(google::api::MetricDescriptor::GAUGE);
+    // Note that the start timestamp is omitted for gauge metrics.
+    *p.mutable_interval()->mutable_end_time() =
+        ToProtoTimestamp(metric_data.end_ts);
+  }
   *p.mutable_value() = ToValue(sum_data.value_);
   return ts;
 }

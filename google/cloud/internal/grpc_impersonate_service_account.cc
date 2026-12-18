@@ -115,9 +115,18 @@ StatusOr<ResolvedCredentialsUniverse> ResolveGrpcCredentialsUniverseDomainImpl(
           result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
           return;
         }
-        case AdcSource::kServiceAccount:
-        case AdcSource::kExternalAccount: {
+        case AdcSource::kServiceAccount: {
           StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
+              *adc->contents, *adc->path, cfg.options(), caller_options_);
+          if (!ud) {
+            result = std::move(ud).status();
+            return;
+          }
+          result = ResolvedCredentialsUniverse{*std::move(ud), nullptr};
+          return;
+        }
+        case AdcSource::kExternalAccount: {
+          StatusOr<std::string> ud = ResolveExternalAccountJsonUniverseDomain(
               *adc->contents, *adc->path, cfg.options(), caller_options_);
           if (!ud) {
             result = std::move(ud).status();
@@ -241,7 +250,7 @@ StatusOr<ResolvedCredentialsUniverse> ResolveGrpcCredentialsUniverseDomainImpl(
     }
 
     void visit(ExternalAccountConfig const& cfg) override {
-      StatusOr<std::string> ud = ResolveJsonCredentialUniverseDomain(
+      StatusOr<std::string> ud = ResolveExternalAccountJsonUniverseDomain(
           cfg.json_object(), "ExternalAccountCredentials", cfg.options(),
           caller_options_);
       if (!ud) {
@@ -394,6 +403,19 @@ GrpcImpersonateServiceAccount::GrpcImpersonateServiceAccount(
       ResolveImpersonateBaseCredentials(config, opts);
   if (!resolved) {
     error_status_ = std::move(resolved).status();
+    return;
+  }
+  StatusOr<std::string> client_ud = ResolveConfiguredUniverseDomain(opts);
+  if (!client_ud) {
+    error_status_ = std::move(client_ud).status();
+    return;
+  }
+  Status match = CheckUniverseDomainMatch(
+      resolved->universe_domain,
+      "ImpersonateServiceAccountCredentials universe_domain", *client_ud,
+      "configured universe_domain");
+  if (!match.ok()) {
+    error_status_ = std::move(match);
     return;
   }
 

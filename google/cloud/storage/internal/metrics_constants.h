@@ -34,6 +34,11 @@ inline constexpr char const* kStorageMeterName = "gl-cpp";
 
 /// Shared OpenTelemetry instrument names referenced by both recorders and
 /// exporter/view registration so they cannot drift apart.
+inline constexpr std::string_view kHttpRequestDurationMetric =
+    "http.client.request.duration";
+inline constexpr std::string_view kAttemptsMetric =
+    "gcp.storage.client.attempts";
+inline constexpr std::string_view kErrorsMetric = "gcp.storage.client.errors";
 inline constexpr std::string_view kOperationsMetric =
     "gcp.storage.client.operations";
 inline constexpr std::string_view kRequestDurationMetric =
@@ -47,6 +52,23 @@ inline constexpr std::string_view kRpcCallDurationMetric =
     "rpc.client.call.duration";
 inline constexpr std::string_view kServerUnreachedMetric =
     "gcp.storage.client.server.unreached";
+inline constexpr std::string_view kRetriesMetric = "gcp.storage.client.retries";
+inline constexpr std::string_view kRequestActiveMetric =
+    "gcp.storage.client.request.active";
+inline constexpr std::string_view kStallDurationMetric =
+    "gcp.storage.client.stall.duration";
+inline constexpr std::string_view kAuthCredentialRefreshDurationMetric =
+    "gcp.storage.client.auth.credential_refresh.duration";
+inline constexpr std::string_view kNetworkDnsLookupDurationMetric =
+    "gcp.storage.client.network.dns.lookup.duration";
+inline constexpr std::string_view kNetworkTcpConnectDurationMetric =
+    "gcp.storage.client.network.tcp.connect.duration";
+inline constexpr std::string_view kNetworkTlsHandshakeDurationMetric =
+    "gcp.storage.client.network.tls.handshake.duration";
+inline constexpr std::string_view kNetworkIoMetric =
+    "gcp.storage.client.network.io";
+inline constexpr std::string_view kServerDurationMetric =
+    "gcp.storage.client.server.duration";
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

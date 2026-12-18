@@ -13,19 +13,32 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_authorized_user_credentials.h"
+#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/service_endpoint.h"
-#include "absl/strings/match.h"
+#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace google {
 namespace cloud {
 namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace {
+
+Status ValidateAuthorizedUserTokenUri(std::string_view token_uri,
+                                      std::string_view universe_domain,
+                                      std::string_view source) {
+  return internal::ValidateTokenUriForUniverseDomain(
+      token_uri, universe_domain, "AuthorizedUserCredentials", "token_uri",
+      source);
+}
+
+}  // namespace
 
 StatusOr<AuthorizedUserCredentialsInfo> ParseAuthorizedUserCredentials(
     std::string const& content, std::string const& source,
@@ -72,16 +85,11 @@ StatusOr<AuthorizedUserCredentialsInfo> ParseAuthorizedUserCredentials(
           GCP_ERROR_INFO());
     }
     token_uri = token_uri_it->get<std::string>();
-    if (token_uri.empty()) {
-      return internal::InvalidArgumentError(
-          "Invalid AuthorizedUserCredentials, the token_uri field is empty on "
-          "data loaded from " +
-              source,
-          GCP_ERROR_INFO());
-    }
+    Status token_uri_status =
+        ValidateAuthorizedUserTokenUri(token_uri, *universe_domain, source);
+    if (!token_uri_status.ok()) return token_uri_status;
   } else {
-    if (!absl::EqualsIgnoreCase(*universe_domain,
-                                GoogleDefaultUniverseDomain())) {
+    if (!internal::IsGoogleDefaultUniverseDomain(*universe_domain)) {
       return internal::InvalidArgumentError(
           absl::StrCat("Invalid AuthorizedUserCredentials, the token_uri field "
                        "is missing for non-default universe_domain (",
@@ -127,24 +135,33 @@ AuthorizedUserCredentials::AuthorizedUserCredentials(
     HttpClientFactory client_factory)
     : info_(std::move(info)),
       options_(std::move(options)),
-      client_factory_(std::move(client_factory)) {}
+      client_factory_(std::move(client_factory)) {
+  std::optional<std::string> env_ud =
+      internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) {
+    options_.set<internal::UniverseDomainOption>(*std::move(env_ud));
+  }
+}
 
 StatusOr<AccessToken> AuthorizedUserCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
+  if (info_.universe_domain.empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain field in AuthorizedUserCredentials cannot be empty",
+        GCP_ERROR_INFO());
+  }
   StatusOr<std::optional<std::string>> configured_ud =
       internal::ResolveExplicitConfiguredUniverseDomain(options_, Options{});
   if (!configured_ud) return std::move(configured_ud).status();
   if (configured_ud->has_value()) {
-    if (info_.universe_domain.empty()) {
-      return internal::InvalidArgumentError(
-          "universe_domain field in AuthorizedUserCredentials cannot be empty",
-          GCP_ERROR_INFO());
-    }
     Status match = internal::CheckUniverseDomainMatch(
         info_.universe_domain, "AuthorizedUserCredentials universe_domain",
         **configured_ud, "configured universe_domain");
     if (!match.ok()) return match;
   }
+  Status token_uri_status = ValidateAuthorizedUserTokenUri(
+      info_.token_uri, info_.universe_domain, "");
+  if (!token_uri_status.ok()) return token_uri_status;
   rest_internal::RestRequest request;
   request.SetPath(info_.token_uri);
   request.AddHeader("content-type", "application/x-www-form-urlencoded");

@@ -146,10 +146,17 @@ sequenceDiagram
         Script->>CB: Run Phase 2: generate-libraries-pr (without exit early)
         Note over CB: Runs Generator to emit C++ code from Protos
         CB-->>Script: Write C++ client library code under google/cloud/compute/
-        Script->>Script: Update service_dirs.cmake and service_dirs.bzl with new resource directories
+        Script->>Script: Update service_dirs.cmake, service_dirs.bzl, and libraries.bzl
     end
 
     Script->>Git: Commit updated config & C++ generated code
+
+    rect rgb(240, 240, 240)
+        Note over Script: If new resource protos were detected:
+        Script->>CB: Run check-api-pr for new compute_* libraries
+        CB-->>Script: Write ABI dumps under ci/abi-dumps/
+        Script->>Git: Commit new ABI dumps
+    end
 ```
 
 When a developer runs this script:
@@ -165,7 +172,10 @@ When a developer runs this script:
    - It re-runs the generator build, this time executing **Phase 2** to generate
      the actual C++ client code.
    - It inserts the new directories into C++ CMake and Bazel lists
-     (`google/cloud/compute/service_dirs.cmake` and
-     `google/cloud/compute/service_dirs.bzl`).
+     (`google/cloud/compute/service_dirs.cmake`,
+     `google/cloud/compute/service_dirs.bzl`, and `libraries.bzl`).
 1. It commits both the hand-crafted configuration updates and all generated code
    (protos, C++ code).
+1. If new `.proto` files were detected, it runs `check-api-pr` scoped to the
+   newly added `compute_*` libraries to generate and verify their baseline ABI
+   dumps under `ci/abi-dumps/`, then commits them.

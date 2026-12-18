@@ -43,9 +43,34 @@ io::run cmake --build cmake-out
 mapfile -t ctest_args < <(ctest::common_args)
 io::run env -C cmake-out ctest "${ctest_args[@]}" -LE "integration-test"
 
-# Verify the quickstart programs for generated libraries run. Note
-# that most of these run against production, and are therefore
-# integration tests with the usual flakiness issues.
+# Verify a curated subset of quickstart programs run against production:
+# - Representative GAPICs: compute (REST/Discovery), kms, secretmanager
+# - Veneers: bigtable, pubsub, spanner, storage (all variants)
+# - Handwritten non-GAPICs: oauth2, opentelemetry, universe_domain demos
+#
+# Most GAPIC quickstarts are intentionally excluded from live CI execution to
+# reduce flakiness from unrelated backend/service issues. All quickstarts are
+# still compiled above (and in install builds), and remain runnable locally via
+# `ctest -R <library>_quickstart`.
+readonly QUICKSTART_ALLOWLIST=(
+  # Representative GAPICs
+  "^compute_quickstart$"
+  "^kms_quickstart$"
+  "^secretmanager_quickstart$"
+  # Veneers (all quickstarts)
+  "^bigtable_quickstart"
+  "^pubsub_quickstart"
+  "^spanner_quickstart"
+  "^storage_quickstart"
+  # Handwritten non-GAPICs
+  "^oauth2_quickstart$"
+  "^opentelemetry_quickstart$"
+  "^universe_domain_.*_demo$"
+)
+quickstart_regex="$(printf "|%s" "${QUICKSTART_ALLOWLIST[@]}")"
+quickstart_regex="${quickstart_regex:1}"
+
 io::log_h2 "Running quickstart programs"
 io::run env -C cmake-out ctest "${ctest_args[@]}" \
-  --repeat until-pass:3 -L "quickstart"
+  --no-tests=error --repeat until-pass:3 \
+  -L "quickstart" -R "${quickstart_regex}"

@@ -70,12 +70,8 @@ void OperationMetrics::RecordOperation(
                      ctx);
   }
   if (request_duration_) {
-    double const duration_seconds =
-        elapsed < std::chrono::steady_clock::duration::zero()
-            ? 0.0
-            : std::chrono::duration<double>(elapsed).count();
     request_duration_->Record(
-        duration_seconds,
+        DurationToNonNegativeSeconds(elapsed),
         opentelemetry::common::MakeKeyValueIterableView(attrs), ctx);
   }
 }
