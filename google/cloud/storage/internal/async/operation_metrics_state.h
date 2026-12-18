@@ -92,6 +92,18 @@ class AsyncOperationState {
     Emit(status);
   }
 
+  /// Returns the logical Storage operation name captured at construction.
+  /// Safe to call concurrently from any thread.
+  std::string const& operation() const { return operation_; }
+
+  /// Returns the public client method name captured at construction.
+  /// Safe to call concurrently from any thread.
+  std::string const& client_method() const { return client_method_; }
+
+  /// Returns the `opentelemetry::context::Context` captured when this operation
+  /// started. Safe to call concurrently from any thread.
+  opentelemetry::context::Context const& context() const { return ctx_; }
+
  private:
   void Emit(Status const& status) const {
     if (!metrics_) return;
