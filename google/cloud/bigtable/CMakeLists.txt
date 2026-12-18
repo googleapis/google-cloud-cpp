@@ -229,6 +229,7 @@ add_library(
     internal/rpc_policy_parameters.h
     internal/rpc_policy_parameters.inc
     internal/sessions/logging_helper.h
+    internal/sessions/sessions_options.h
     internal/sessions/transport/peak_ewma_tracker.cc
     internal/sessions/transport/peak_ewma_tracker.h
     internal/sessions/transport/peer_info.cc
@@ -504,6 +505,7 @@ if (BUILD_TESTING)
         internal/query_plan_test.cc
         internal/rate_limiter_test.cc
         internal/retry_traits_test.cc
+        internal/sessions/sessions_options_test.cc
         internal/sessions/transport/peak_ewma_tracker_test.cc
         internal/sessions/transport/peer_info_test.cc
         internal/sessions/transport/session_stream_test.cc

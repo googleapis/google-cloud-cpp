@@ -33,10 +33,13 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace google {
@@ -264,6 +267,23 @@ Options MakeCloudPathOptions(Options opts) {
   return opts;
 }
 
+bool IsSessionsEnabled(Options const& options) {
+  std::optional<std::string> const env_sessions =
+      google::cloud::internal::GetEnv(
+          "GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS");
+  if (env_sessions.has_value()) {
+    if (*env_sessions == "false" || *env_sessions == "0") return false;
+    if (*env_sessions == "true" || *env_sessions == "1") return true;
+  }
+  std::optional<std::string> const cbt_sessions =
+      google::cloud::internal::GetEnv("CBT_ENABLE_SESSIONS");
+  if (cbt_sessions.has_value()) {
+    if (*cbt_sessions == "false" || *cbt_sessions == "0") return false;
+    if (*cbt_sessions == "true" || *cbt_sessions == "1") return true;
+  }
+  return options.get<experimental::EnableSessionsOption>();
+}
+
 Options HandleUniverseDomain(Options opts) {
   if (!opts.has<::google::cloud::bigtable_internal::DataEndpointOption>()) {
     auto ep = google::cloud::internal::UniverseDomainEndpoint(
@@ -442,6 +462,16 @@ Options DefaultDataOptions(Options opts) {
     opts.set<UnifiedCredentialsOption>(emulator.has_value()
                                            ? MakeInsecureCredentials()
                                            : MakeGoogleDefaultCredentials());
+  }
+  opts.set<experimental::EnableSessionsOption>(IsSessionsEnabled(opts));
+  if (opts.get<experimental::EnableSessionsOption>() &&
+      !opts.has<GrpcBackgroundThreadPoolSizeOption>() &&
+      !opts.has<GrpcCompletionQueueOption>() &&
+      !opts.has<GrpcBackgroundThreadsFactoryOption>()) {
+    auto const hc = std::thread::hardware_concurrency();
+    std::size_t const cq_threads =
+        hc == 0 ? 4U : std::clamp<std::size_t>(hc / 3U, 4U, 8U);
+    opts.set<GrpcBackgroundThreadPoolSizeOption>(cq_threads);
   }
   opts = DefaultOptions(std::move(opts));
   if (!opts.has<AuthorityOption>()) {

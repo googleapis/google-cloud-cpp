@@ -91,6 +91,11 @@ Options MakeDirectPathOptions(Options opts);
 Options MakeCloudPathOptions(Options opts);
 
 /**
+ * Returns true if Sessions transport is enabled for Bigtable.
+ */
+bool IsSessionsEnabled(Options const& options);
+
+/**
  * Returns an `Options` with the appropriate defaults for Bigtable.
  *
  * Environment variables and the optional @p opts argument may be consulted to

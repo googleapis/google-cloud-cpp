@@ -1630,6 +1630,55 @@ TEST_F(BigtableMetricsExportOptionsTest,
 }
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 
+TEST(SessionsEnvTest, DefaultDisabledAndOptionAndEnvPrecedence) {
+  ScopedEnvironment env_cpp("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                            std::nullopt);
+  ScopedEnvironment env_cbt("CBT_ENABLE_SESSIONS", std::nullopt);
+
+  Options default_opts = DefaultDataOptions(Options{});
+  EXPECT_FALSE(default_opts.get<experimental::EnableSessionsOption>());
+
+  Options explicit_true = DefaultDataOptions(
+      Options{}.set<experimental::EnableSessionsOption>(true));
+  EXPECT_TRUE(explicit_true.get<experimental::EnableSessionsOption>());
+
+  {
+    ScopedEnvironment enable_env("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                                 "true");
+    Options from_env = DefaultDataOptions(Options{});
+    EXPECT_TRUE(from_env.get<experimental::EnableSessionsOption>());
+
+    Options override_false = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(false));
+    EXPECT_TRUE(override_false.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment disable_env("CBT_ENABLE_SESSIONS", "false");
+    Options forced_off = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(true));
+    EXPECT_FALSE(forced_off.get<experimental::EnableSessionsOption>());
+  }
+}
+
+TEST(SessionsEnvTest, DefaultBackgroundThreadPoolSizeWhenEnabled) {
+  ScopedEnvironment env_cpp("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                            std::nullopt);
+  ScopedEnvironment env_cbt("CBT_ENABLE_SESSIONS", std::nullopt);
+
+  Options enabled = DefaultDataOptions(
+      Options{}.set<experimental::EnableSessionsOption>(true));
+  ASSERT_TRUE(enabled.has<GrpcBackgroundThreadPoolSizeOption>());
+  EXPECT_GE(enabled.get<GrpcBackgroundThreadPoolSizeOption>(), 4U);
+  EXPECT_LE(enabled.get<GrpcBackgroundThreadPoolSizeOption>(), 8U);
+
+  Options explicit_size =
+      DefaultDataOptions(Options{}
+                             .set<experimental::EnableSessionsOption>(true)
+                             .set<GrpcBackgroundThreadPoolSizeOption>(12));
+  EXPECT_EQ(explicit_size.get<GrpcBackgroundThreadPoolSizeOption>(), 12U);
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
