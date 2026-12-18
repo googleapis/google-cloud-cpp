@@ -73,6 +73,9 @@ extend-exclude = [
 
 [default]
 extend-ignore-re = [
+  # Bigtable Application Frontend telemetry identifiers.
+  "AfeSnapshotRow",
+  "afe_location",
   # Bigtable peer info Application Frontend ID fallback header.
   "bigtable-peer-info-afe-id",
 ]
