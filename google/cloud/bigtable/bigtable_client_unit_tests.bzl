@@ -73,6 +73,7 @@ bigtable_client_unit_tests = [
     "internal/sessions/sessions_options_test.cc",
     "internal/sessions/transport/peak_ewma_tracker_test.cc",
     "internal/sessions/transport/peer_info_test.cc",
+    "internal/sessions/transport/session_stream_test.cc",
     "internal/stub_manager_test.cc",
     "internal/table_schema_metrics_test.cc",
     "internal/traced_row_reader_test.cc",

@@ -186,6 +186,36 @@ TEST(GrpcBucketRequestParser, CreateBucketMetadataAllOptions) {
   EXPECT_THAT(actual, IsProtoEqual(expected));
 }
 
+TEST(GrpcBucketRequestParser,
+     CreateBucketAutoclassWithoutTerminalStorageClass) {
+  v2::CreateBucketRequest expected;
+  ASSERT_TRUE(TextFormat::ParseFromString(
+      R"pb(
+        parent: "projects/_"
+        bucket_id: "test-bucket"
+        bucket {
+          project: "projects/test-project"
+          autoclass {
+            enabled: true
+            toggle_time {}
+            terminal_storage_class_update_time {}
+          }
+        }
+      )pb",
+      &expected));
+
+  storage::internal::CreateBucketRequest const req(
+      "test-project", storage::BucketMetadata{}
+                          .set_name("test-bucket")
+                          .set_autoclass(storage::BucketAutoclass{true}));
+
+  v2::CreateBucketRequest const actual = ToProto(req);
+  EXPECT_THAT(actual, IsProtoEqual(expected));
+  ASSERT_TRUE(actual.bucket().has_autoclass());
+  EXPECT_TRUE(actual.bucket().autoclass().enabled());
+  EXPECT_FALSE(actual.bucket().autoclass().has_terminal_storage_class());
+}
+
 TEST(GrpcBucketRequestParser, ListBucketsRequestAllOptions) {
   google::storage::v2::ListBucketsRequest expected;
   ASSERT_TRUE(TextFormat::ParseFromString(

@@ -18,6 +18,7 @@
 #include "google/cloud/storage/internal/bucket_metadata_parser.h"
 #include "google/cloud/storage/internal/bucket_requests.h"
 #include "google/cloud/storage/internal/checksum_helpers.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/generate_message_boundary.h"
 #include "google/cloud/storage/internal/hmac_key_metadata_parser.h"
 #include "google/cloud/storage/internal/notification_metadata_parser.h"
@@ -28,6 +29,7 @@
 #include "google/cloud/storage/internal/rest/request_builder.h"
 #include "google/cloud/storage/internal/service_account_parser.h"
 #include "google/cloud/storage/version.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/internal/auth_header_error.h"
 #include "google/cloud/internal/curl_wrappers.h"
 #include "google/cloud/internal/getenv.h"
@@ -38,9 +40,12 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
+#include <opentelemetry/context/runtime_context.h>
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -171,6 +176,18 @@ Status AddHeaders(Options const& options, RestRequestBuilder& builder) {
   return {};
 }
 
+Status ValidateContentType(std::string_view content_type) {
+  for (char ch : content_type) {
+    auto const byte = static_cast<unsigned char>(ch);
+    if ((byte < 0x20 && byte != '\t') || byte == 0x7F) {
+      return google::cloud::internal::InvalidArgumentError(
+          "Content-Type must not contain control characters other than tab",
+          GCP_ERROR_INFO());
+    }
+  }
+  return {};
+}
+
 std::optional<std::string> GetEmulator() {
   auto emulator = GetEnv("CLOUD_STORAGE_EMULATOR_ENDPOINT");
   if (emulator) return emulator;
@@ -185,6 +202,13 @@ std::string IamEndpoint(Options const& options) {
   auto emulator = GetEmulator();
   if (emulator) return *emulator + "/iamapi";
   return options.get<IamEndpointOption>();
+}
+
+Options WithoutHttpLogging(Options options) {
+  if (options.has<LoggingComponentsOption>()) {
+    options.lookup<LoggingComponentsOption>().erase("http");
+  }
+  return options;
 }
 
 std::optional<std::uint16_t> ParsePort(std::string_view port_str) {
@@ -332,6 +356,24 @@ std::vector<std::string> ComputeAllowedUploadOrigins(Options const& options) {
   return origins;
 }
 
+// Note: `CurlRestClient` maps `CURLE_OPERATION_TIMEDOUT` (both low-speed stall
+// timeouts and connect timeouts) as well as pre-request credential refresh
+// timeouts to `StatusCode::kDeadlineExceeded` without structured metadata
+// separating them, so any `kDeadlineExceeded` returned by `RestClient` is
+// attributed to the configured stall timeout when positive.
+void MaybeRecordHttpStall(
+    std::shared_ptr<storage_internal::DebugRequestMetrics> const& debug_metrics,
+    Status const& status, std::chrono::seconds stall_timeout,
+    std::string_view operation, std::string_view rpc_method) {
+  if (!debug_metrics || status.code() != StatusCode::kDeadlineExceeded ||
+      stall_timeout <= std::chrono::seconds::zero()) {
+    return;
+  }
+  debug_metrics->RecordHttpStallDuration(
+      {operation, rpc_method, "cloudpath"}, stall_timeout,
+      opentelemetry::context::RuntimeContext::GetCurrent());
+}
+
 }  // namespace
 
 // Validates that an absolute resumable upload session URL matches the
@@ -385,7 +427,7 @@ RestStub::RestStub(Options options)
       storage_rest_client_(rest::MakePooledRestClient(
           RestEndpoint(options_), ResolveStorageAuthority(options_))),
       iam_rest_client_(rest::MakePooledRestClient(
-          IamEndpoint(options_), ResolveIamAuthority(options_))),
+          IamEndpoint(options_), MakeIamRestClientOptions(options_))),
       allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)) {
   rest_internal::CurlInitializeOnce(options_);
 }
@@ -395,10 +437,20 @@ RestStub::RestStub(
     std::shared_ptr<google::cloud::rest_internal::RestClient>
         storage_rest_client,
     std::shared_ptr<google::cloud::rest_internal::RestClient> iam_rest_client)
+    : RestStub(std::move(options), std::move(storage_rest_client),
+               std::move(iam_rest_client), nullptr) {}
+
+RestStub::RestStub(
+    Options options,
+    std::shared_ptr<google::cloud::rest_internal::RestClient>
+        storage_rest_client,
+    std::shared_ptr<google::cloud::rest_internal::RestClient> iam_rest_client,
+    std::shared_ptr<storage_internal::DebugRequestMetrics> debug_metrics)
     : options_(std::move(options)),
       storage_rest_client_(std::move(storage_rest_client)),
       iam_rest_client_(std::move(iam_rest_client)),
-      allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)) {
+      allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)),
+      debug_metrics_(std::move(debug_metrics)) {
   rest_internal::CurlInitializeOnce(options_);
 }
 
@@ -418,6 +470,10 @@ Options RestStub::ResolveIamAuthority(Options const& options) {
     return options;
   }
   return Options(options).set<AuthorityOption>("iamcredentials.googleapis.com");
+}
+
+Options RestStub::MakeIamRestClientOptions(Options const& options) {
+  return WithoutHttpLogging(ResolveIamAuthority(options));
 }
 
 Options RestStub::options() const { return options_; }
@@ -607,6 +663,22 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
 
+  nlohmann::json metadata = nlohmann::json::object();
+  if (request.HasOption<WithObjectMetadata>()) {
+    metadata = ObjectMetadataJsonForInsert(
+        request.GetOption<WithObjectMetadata>().value());
+  }
+
+  std::string content_type = "application/octet-stream";
+  if (request.HasOption<ContentType>()) {
+    content_type = request.GetOption<ContentType>().value();
+  } else if (auto const it = metadata.find("contentType");
+             it != metadata.end() && it->is_string()) {
+    content_type = it->get<std::string>();
+  }
+  Status status = ValidateContentType(content_type);
+  if (!status.ok()) return status;
+
   AddOptionsWithSkip<RestRequestBuilder, ContentType> no_content_type{builder};
   request.ForEachOption(no_content_type);
 
@@ -624,12 +696,6 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
   // 3. Use a std::ostringstream to compute the full payload because computing
   // the size upfront is more complicated than it is worth.
   std::ostringstream writer;
-
-  nlohmann::json metadata = nlohmann::json::object();
-  if (request.HasOption<WithObjectMetadata>()) {
-    metadata = ObjectMetadataJsonForInsert(
-        request.GetOption<WithObjectMetadata>().value());
-  }
 
   auto const settings =
       storage::internal::GetUploadChecksumSettings(request, options);
@@ -653,25 +719,25 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaMultipart(
 
   // 5. Format the second part, which includes all the contents and a final
   //    separator.
-  if (request.HasOption<ContentType>()) {
-    writer << "content-type: " << request.GetOption<ContentType>().value()
-           << crlf;
-  } else if (metadata.count("contentType") != 0) {
-    writer << "content-type: "
-           << metadata.value("contentType", "application/octet-stream") << crlf;
-  } else {
-    writer << "content-type: application/octet-stream" << crlf;
-  }
+  writer << "content-type: " << content_type << crlf;
 
   writer << crlf;
   auto header = std::move(writer).str();
   auto trailer = crlf + marker + "--" + crlf;
 
   // 6. Return the results as usual.
-  return CheckedFromString<ObjectMetadataParser>(storage_rest_client_->Post(
-      context, std::move(builder).BuildRequest(),
-      {absl::MakeConstSpan(header), absl::MakeConstSpan(request.payload()),
-       absl::MakeConstSpan(trailer)}));
+  StatusOr<ObjectMetadata> result =
+      CheckedFromString<ObjectMetadataParser>(storage_rest_client_->Post(
+          context, std::move(builder).BuildRequest(),
+          {absl::MakeConstSpan(header), absl::MakeConstSpan(request.payload()),
+           absl::MakeConstSpan(trailer)}));
+  if (!result.ok()) {
+    MaybeRecordHttpStall(debug_metrics_, result.status(),
+                         options.get<rest::TransferStallTimeoutOption>(),
+                         "WriteObject",
+                         "google.storage.v2.Storage/WriteObject");
+  }
+  return result;
 }
 
 StatusOr<ObjectMetadata> RestStub::InsertObjectMediaSimple(
@@ -682,6 +748,11 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaSimple(
   RestRequestBuilder builder(std::move(*path));
   auto headers = AddHeaders(options, builder);
   if (!headers.ok()) return headers;
+  if (request.HasOption<ContentType>()) {
+    Status status =
+        ValidateContentType(request.GetOption<ContentType>().value());
+    if (!status.ok()) return status;
+  }
   request.AddOptionsToHttpRequest(builder);
   if (request.HasOption<UserIp>()) {
     builder.AddQueryParameter(UserIp::name(),
@@ -695,9 +766,16 @@ StatusOr<ObjectMetadata> RestStub::InsertObjectMediaSimple(
   }
   builder.AddQueryParameter("uploadType", "media");
   builder.AddQueryParameter("name", request.object_name());
-  return CheckedFromString<ObjectMetadataParser>(
+  StatusOr<ObjectMetadata> result = CheckedFromString<ObjectMetadataParser>(
       storage_rest_client_->Post(context, std::move(builder).BuildRequest(),
                                  {absl::MakeConstSpan(request.payload())}));
+  if (!result.ok()) {
+    MaybeRecordHttpStall(debug_metrics_, result.status(),
+                         options.get<rest::TransferStallTimeoutOption>(),
+                         "WriteObject",
+                         "google.storage.v2.Storage/WriteObject");
+  }
+  return result;
 }
 
 StatusOr<ObjectMetadata> RestStub::InsertObjectMedia(
@@ -795,12 +873,29 @@ StatusOr<std::unique_ptr<ObjectReadSource>> RestStub::ReadObject(
     builder.AddHeader("Cache-Control", "no-transform");
   }
 
+  std::chrono::seconds const timeout =
+      options.get<rest::DownloadStallTimeoutOption>();
   auto response =
       storage_rest_client_->Get(context, std::move(builder).BuildRequest());
-  if (!response.ok()) return response.status();
+  if (!response.ok()) {
+    MaybeRecordHttpStall(debug_metrics_, response.status(), timeout,
+                         "ReadObject", "google.storage.v2.Storage/ReadObject");
+    return response.status();
+  }
   if (IsHttpError(**response)) return rest::AsStatus(std::move(**response));
+  std::function<void()> on_stall;
+  if (debug_metrics_ && timeout > std::chrono::seconds::zero()) {
+    on_stall = [metrics = debug_metrics_, timeout,
+                otel_ctx =
+                    opentelemetry::context::RuntimeContext::GetCurrent()]() {
+      metrics->RecordHttpStallDuration(
+          {"ReadObject", "google.storage.v2.Storage/ReadObject", "cloudpath"},
+          timeout, otel_ctx);
+    };
+  }
   return std::unique_ptr<ObjectReadSource>(
-      new RestObjectReadSource(*std::move(response)));
+      std::make_unique<RestObjectReadSource>(*std::move(response),
+                                             std::move(on_stall)));
 }
 
 StatusOr<ListObjectsResponse> RestStub::ListObjects(
@@ -1003,7 +1098,13 @@ StatusOr<CreateResumableUploadResponse> RestStub::CreateResumableUpload(
       ParseFromRestResponse<CreateResumableUploadResponse>(
           storage_rest_client_->Post(context, std::move(builder).BuildRequest(),
                                      {absl::MakeConstSpan(request_payload)}));
-  if (!response.ok()) return response;
+  if (!response.ok()) {
+    MaybeRecordHttpStall(debug_metrics_, response.status(),
+                         options.get<rest::TransferStallTimeoutOption>(),
+                         "WriteObject",
+                         "google.storage.v2.Storage/StartResumableWrite");
+    return response;
+  }
   Status valid = ValidateUploadSessionUrl(response->upload_id);
   if (!valid.ok()) {
     return google::cloud::internal::UnknownError(
@@ -1032,9 +1133,18 @@ StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
             code >= rest::HttpStatusCode::kMinNotSuccess);
   };
 
-  return ParseFromRestResponse<QueryResumableUploadResponse>(
-      storage_rest_client_->Put(context, std::move(builder).BuildRequest(), {}),
-      failure_predicate);
+  StatusOr<QueryResumableUploadResponse> result =
+      ParseFromRestResponse<QueryResumableUploadResponse>(
+          storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
+                                    {}),
+          failure_predicate);
+  if (!result.ok()) {
+    MaybeRecordHttpStall(debug_metrics_, result.status(),
+                         options.get<rest::TransferStallTimeoutOption>(),
+                         "WriteObject",
+                         "google.storage.v2.Storage/QueryWriteStatus");
+  }
+  return result;
 }
 
 StatusOr<EmptyResponse> RestStub::DeleteResumableUpload(
@@ -1095,10 +1205,18 @@ StatusOr<QueryResumableUploadResponse> RestStub::UploadChunk(
             code >= rest::HttpStatusCode::kMinNotSuccess);
   };
 
-  return ParseFromRestResponse<QueryResumableUploadResponse>(
-      storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
-                                request.payload()),
-      failure_predicate);
+  StatusOr<QueryResumableUploadResponse> result =
+      ParseFromRestResponse<QueryResumableUploadResponse>(
+          storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
+                                    request.payload()),
+          failure_predicate);
+  if (!result.ok()) {
+    MaybeRecordHttpStall(debug_metrics_, result.status(),
+                         options.get<rest::TransferStallTimeoutOption>(),
+                         "WriteObject",
+                         "google.storage.v2.Storage/WriteObject");
+  }
+  return result;
 }
 
 StatusOr<ListBucketAclResponse> RestStub::ListBucketAcl(
@@ -1524,8 +1642,10 @@ StatusOr<SignBlobResponse> RestStub::SignBlob(
   }
   builder.AddHeader("Content-Type", "application/json");
   auto payload = json_payload.dump();
+  rest_internal::RestContext iam_context(WithoutHttpLogging(context.options()),
+                                         context.headers());
   return ParseFromRestResponse<SignBlobResponse>(
-      iam_rest_client_->Post(context, std::move(builder).BuildRequest(),
+      iam_rest_client_->Post(iam_context, std::move(builder).BuildRequest(),
                              {absl::MakeConstSpan(payload)}));
 }
 
