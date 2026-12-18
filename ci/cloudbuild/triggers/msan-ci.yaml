@@ -17,7 +17,7 @@ github:
   name: google-cloud-cpp
   owner: googleapis
   push:
-    branch: main
+    branch: ^main$
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 name: msan-ci
 substitutions:
