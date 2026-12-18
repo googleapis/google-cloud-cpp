@@ -26,6 +26,7 @@
 #include <gmock/gmock.h>
 #include <grpcpp/generic/async_generic_service.h>
 #include <grpcpp/grpcpp.h>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -183,11 +184,11 @@ class MockStreamListenerForTest : public SessionStreamListener {
     {
       std::lock_guard<std::mutex> l(mu_);
       closed_calls_++;
-      last_status_ = std::move(status);
+      last_status_ = status;
       hook = on_closed_;
       cv_.notify_all();
     }
-    if (hook != nullptr) hook(last_status_);
+    if (hook != nullptr) hook(status);
   }
 
   void WaitForInitialMetadata(int expected) {
@@ -592,6 +593,7 @@ TEST_F(SessionStreamTest,
 
   promise<bool> open_write;
   promise<std::optional<SessionResponse>> read1;
+  promise<std::optional<SessionResponse>> read2;
   EXPECT_CALL(*raw, Start).WillOnce(Return(make_ready_future(true)));
   EXPECT_CALL(*raw, GetRequestMetadata).Times(0);
   EXPECT_CALL(*raw, Write)
@@ -606,7 +608,7 @@ TEST_F(SessionStreamTest,
       });
   EXPECT_CALL(*raw, Read).WillOnce(Return(read1.get_future())).WillOnce([&]() {
     events.emplace_back("read2");
-    return make_ready_future(std::optional<SessionResponse>{});
+    return read2.get_future();
   });
   EXPECT_CALL(*raw, Finish).WillOnce(Return(make_ready_future(Status{})));
 
@@ -625,9 +627,59 @@ TEST_F(SessionStreamTest,
   stream()->Close(CloseSessionRequest::CLOSE_SESSION_REASON_USER);
 
   open_write.set_value(true);
+  EXPECT_THAT(events, ElementsAre("write_done:true", "read2", "close_write",
+                                  "write_done:false"));
+  read2.set_value(std::nullopt);
   listener_->WaitForClosed(1);
   EXPECT_THAT(events, ElementsAre("write_done:true", "read2", "close_write",
                                   "write_done:false", "closed"));
+}
+
+TEST_F(SessionStreamTest,
+       OnWriteDoneSkipsQueuedCloseWriteWhenResumedReadHitsEof) {
+  auto mock_rpc = std::make_unique<MockAsyncBidiStream>();
+  MockAsyncBidiStream* raw = mock_rpc.get();
+
+  std::vector<std::string> events;
+  listener_->on_write_done_ = [&events](bool ok) {
+    events.emplace_back(ok ? "write_done:true" : "write_done:false");
+  };
+  listener_->on_closed_ = [&events](Status const&) {
+    events.emplace_back("closed");
+  };
+
+  promise<bool> open_write;
+  promise<std::optional<SessionResponse>> read1;
+  EXPECT_CALL(*raw, Start).WillOnce(Return(make_ready_future(true)));
+  EXPECT_CALL(*raw, GetRequestMetadata).Times(0);
+  EXPECT_CALL(*raw, Write).WillOnce(Return(open_write.get_future()));
+  EXPECT_CALL(*raw, Read).WillOnce(Return(read1.get_future())).WillOnce([&]() {
+    events.emplace_back("read2");
+    return make_ready_future(std::optional<SessionResponse>{});
+  });
+  EXPECT_CALL(*raw, Cancel).Times(0);
+  EXPECT_CALL(*raw, Finish)
+      .WillOnce(Return(make_ready_future(
+          google::cloud::internal::UnavailableError("server closed"))));
+
+  auto rpc_holder = std::make_shared<std::unique_ptr<MockAsyncBidiStream>>(
+      std::move(mock_rpc));
+  peer_->OpenWithFactory(
+      [this, rpc_holder](google::cloud::CompletionQueue const&,
+                         std::shared_ptr<grpc::ClientContext> const& ctx) {
+        metadata_fixture_.SetServerMetadata(*ctx, RpcMetadata{});
+        return std::move(*rpc_holder);
+      });
+
+  SessionResponse open_resp;
+  open_resp.mutable_open_session();
+  read1.set_value(open_resp);
+  stream()->Close(CloseSessionRequest::CLOSE_SESSION_REASON_USER);
+
+  open_write.set_value(true);
+  listener_->WaitForClosed(1);
+  EXPECT_THAT(events, ElementsAre("write_done:true", "read2", "closed"));
+  EXPECT_THAT(listener_->last_status_, StatusIs(StatusCode::kUnavailable));
 }
 
 TEST_F(SessionStreamTest, StartFailureTransitionsDirectlyToFinish) {
@@ -760,6 +812,9 @@ TEST_F(SessionStreamTest,
   SessionRefreshConfig::Metadata* req_params_md = cfg.add_metadata();
   req_params_md->set_key("X-Goog-Request-Params");
   req_params_md->set_value("custom_refresh_params=1");
+  SessionRefreshConfig::Metadata* features_md = cfg.add_metadata();
+  features_md->set_key("Bigtable-Features");
+  features_md->set_value("ignored-override");
   SessionRefreshConfig::Metadata* mixed_md = cfg.add_metadata();
   mixed_md->set_key("X-Custom-Refresh");
   mixed_md->set_value("value1");
@@ -783,6 +838,7 @@ TEST_F(SessionStreamTest,
   EXPECT_THAT(headers, Contains(Pair("x-custom-hook", "enabled")));
   EXPECT_EQ(headers.count("x-goog-request-params"), 1U);
   ASSERT_TRUE(req.has_open_session());
+  EXPECT_EQ(headers.count("bigtable-features"), 1U);
   EXPECT_THAT(
       headers,
       Contains(Pair("bigtable-features",
@@ -911,7 +967,6 @@ TEST_F(SessionStreamTest, SetOpenConfigAndSetFeatureFlagsApplyAtStartOpen) {
       google::bigtable::v2::Bigtable::NewStub(channel);
 
   CompletionQueue cq;
-  std::thread cq_thread([cq]() mutable { cq.Run(); });
 
   SessionStream::OpenConfig initial_cfg;
   FeatureFlags initial_flags;
@@ -934,6 +989,27 @@ TEST_F(SessionStreamTest, SetOpenConfigAndSetFeatureFlagsApplyAtStartOpen) {
 
   grpc::GenericServerContext server_ctx;
   grpc::GenericServerAsyncReaderWriter server_stream(&server_ctx);
+  std::thread cq_thread([cq]() mutable { cq.Run(); });
+  class ScopedCleanup {
+   public:
+    explicit ScopedCleanup(std::function<void()> fn) : fn_(std::move(fn)) {}
+    ~ScopedCleanup() { fn_(); }
+    ScopedCleanup(ScopedCleanup const&) = delete;
+    ScopedCleanup& operator=(ScopedCleanup const&) = delete;
+
+   private:
+    std::function<void()> fn_;
+  } cleanup([&] {
+    raw_stream->Cancel();
+    cq.Shutdown();
+    server->Shutdown(std::chrono::system_clock::now());
+    if (cq_thread.joinable()) cq_thread.join();
+    server_cq->Shutdown();
+    void* drain_tag = nullptr;
+    bool drain_ok = false;
+    while (server_cq->Next(&drain_tag, &drain_ok)) {
+    }
+  });
   void* const request_tag = reinterpret_cast<void*>(1);
   void* const finish_tag = reinterpret_cast<void*>(2);
   service.RequestCall(&server_ctx, &server_stream, server_cq.get(),
@@ -964,13 +1040,6 @@ TEST_F(SessionStreamTest, SetOpenConfigAndSetFeatureFlagsApplyAtStartOpen) {
 
   listener_->WaitForClosed(1);
   EXPECT_THAT(listener_->last_status_, StatusIs(StatusCode::kPermissionDenied));
-
-  cq.Shutdown();
-  cq_thread.join();
-  server->Shutdown();
-  server_cq->Shutdown();
-  while (server_cq->Next(&tag, &ok)) {
-  }
 }
 
 TEST_F(SessionStreamTest, FactoryCreateOverloadsConstructStreams) {

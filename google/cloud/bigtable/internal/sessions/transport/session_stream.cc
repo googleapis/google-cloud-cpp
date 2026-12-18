@@ -97,9 +97,9 @@ std::multimap<std::string, std::string> ExtractServerInitialMetadata(
     grpc::ClientContext const& context) {
   std::multimap<std::string, std::string> metadata;
   auto hint = metadata.end();
-  for (auto const& kv : context.GetServerInitialMetadata()) {
-    std::string key(kv.first.data(), kv.first.size());
-    std::string value(kv.second.data(), kv.second.size());
+  for (auto const& [k, v] : context.GetServerInitialMetadata()) {
+    std::string key(k.data(), k.size());
+    std::string value(v.data(), v.size());
     hint = std::next(
         metadata.emplace_hint(hint, std::move(key), std::move(value)));
   }
@@ -178,6 +178,7 @@ void AttachOpenMetadata(
          refresh_config->metadata()) {
       if (meta.key().empty()) continue;
       std::string key = absl::AsciiStrToLower(meta.key());
+      if (key == "bigtable-features") continue;
       if (key == "x-goog-request-params") {
         has_request_params_override = true;
       }
@@ -771,16 +772,16 @@ void SessionStream::OnWriteDone(bool ok) {
     StartNextRead();
   }
   if (actions.close_self != nullptr) {
-    bool cancelled = false;
+    bool skip_close_write = false;
     {
       std::lock_guard<std::mutex> l(grpc_mutex_);
-      if (cancel_requested_) {
-        cancelled = true;
+      if (cancel_requested_ || stream_eof_ || terminated_) {
+        skip_close_write = true;
         write_pending_ = false;
         write_in_flight_.store(false, std::memory_order_release);
       }
     }
-    if (!cancelled) {
+    if (!skip_close_write) {
       rpc_->Write(actions.close_request,
                   grpc::WriteOptions{}.set_last_message())
           .then([self = std::move(actions.close_self)](future<bool> f) {
