@@ -135,6 +135,9 @@ INSTANTIATE_TEST_SUITE_P(
         HashTestCase{Options{}.set<storage::UploadChecksumValidationOption>(
                          storage::ChecksumAlgorithm::kCrc32c),
                      kQuickFoxCrc32cChecksum, ""},
+        HashTestCase{Options{}.set<storage::UploadChecksumValidationOption>(
+                         storage::ChecksumAlgorithm::kCrc32cAndMD5),
+                     kQuickFoxCrc32cChecksum, kQuickFoxMD5Hash},
         // Legacy options
         HashTestCase{Options{}
                          .set<storage::EnableCrc32cValidationOption>(true)

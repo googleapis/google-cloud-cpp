@@ -150,6 +150,10 @@ INSTANTIATE_TEST_SUITE_P(
             kQuickFoxCrc32cChecksum, ""},
         // Make sure things work when both hashes are validated too.
         HashTestCase{StatusCode::kOk,
+                     Options{}.set<storage::DownloadChecksumValidationOption>(
+                         storage::ChecksumAlgorithm::kCrc32cAndMD5),
+                     kQuickFoxCrc32cChecksum, kQuickFoxMD5Hash},
+        HashTestCase{StatusCode::kOk,
                      Options{}
                          .set<storage::EnableCrc32cValidationOption>(true)
                          .set<storage::EnableMD5ValidationOption>(true),
@@ -206,6 +210,14 @@ INSTANTIATE_TEST_SUITE_P(
                      Options{}.set<storage::DownloadChecksumValidationOption>(
                          storage::ChecksumAlgorithm::kCrc32c),
                      kQuickFoxCrc32cChecksumBad, kQuickFoxMD5HashBad},
+        HashTestCase{StatusCode::kInvalidArgument,
+                     Options{}.set<storage::DownloadChecksumValidationOption>(
+                         storage::ChecksumAlgorithm::kCrc32cAndMD5),
+                     kQuickFoxCrc32cChecksumBad, kQuickFoxMD5Hash},
+        HashTestCase{StatusCode::kInvalidArgument,
+                     Options{}.set<storage::DownloadChecksumValidationOption>(
+                         storage::ChecksumAlgorithm::kCrc32cAndMD5),
+                     kQuickFoxCrc32cChecksum, kQuickFoxMD5HashBad},
         HashTestCase{StatusCode::kInvalidArgument,
                      Options{}
                          .set<storage::EnableCrc32cValidationOption>(true)
