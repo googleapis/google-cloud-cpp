@@ -9628,8 +9628,10 @@ TEST(ObjectDescriptorImpl, ChunkCrcErrorTracksDrainingAndMatchesBidiError) {
 
   ParkedReads reads2;
   int stream2_cancel_count = 0;
-  std::unique_ptr<MockStream> stream2 =
-      MakeParkedMockStream(reads2, nullptr, &stream2_cancel_count, nullptr);
+  std::unique_ptr<MockStream> stream2 = MakeParkedMockStream(reads2);
+  EXPECT_CALL(*stream2, Cancel).WillRepeatedly([&stream2_cancel_count] {
+    ++stream2_cancel_count;
+  });
 
   Request resume_request;
   MockFactory factory;
