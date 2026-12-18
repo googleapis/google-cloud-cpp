@@ -16,10 +16,14 @@
 #include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/sign_blob_requests.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/rest_options.h"
+#include "google/cloud/options.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/mock_http_payload.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/mock_rest_client.h"
@@ -69,6 +73,7 @@ using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
 using ::testing::Matcher;
 using ::testing::Not;
 using ::testing::Pair;
@@ -157,6 +162,30 @@ TEST(RestStubTest, ResolveIamAuthorityOptionSpecified) {
           .set<AuthorityOption>("auth_option_set");
   auto result_options = RestStub::ResolveIamAuthority(options);
   EXPECT_THAT(result_options.get<AuthorityOption>(), Eq("auth_option_set"));
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsPreservesOtherComponents) {
+  Options const options =
+      Options{}
+          .set<IamEndpointOption>("https://iamcredentials.googleapis.com")
+          .set<LoggingComponentsOption>({"http", "raw-client"});
+  Options const result = RestStub::MakeIamRestClientOptions(options);
+  EXPECT_THAT(result.get<AuthorityOption>(),
+              Eq("iamcredentials.googleapis.com"));
+  EXPECT_TRUE(result.has<LoggingComponentsOption>());
+  EXPECT_THAT(result.get<LoggingComponentsOption>(), ElementsAre("raw-client"));
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsRetainsPresentEmptySet) {
+  Options const options = Options{}.set<LoggingComponentsOption>({"http"});
+  Options const result = RestStub::MakeIamRestClientOptions(options);
+  EXPECT_TRUE(result.has<LoggingComponentsOption>());
+  EXPECT_THAT(result.get<LoggingComponentsOption>(), IsEmpty());
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsLeavesUnsetLoggingComponentsAbsent) {
+  Options const result = RestStub::MakeIamRestClientOptions(Options{});
+  EXPECT_FALSE(result.has<LoggingComponentsOption>());
 }
 
 Options TestOptions() {
@@ -1168,12 +1197,45 @@ TEST(RestStubTest, UpdateHmacKey) {
 
 TEST(RestStubTest, SignBlob) {
   auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Post(ExpectedContext(), _, ExpectedPayload()))
+  EXPECT_CALL(
+      *mock,
+      Post(AllOf(ExpectedContext(),
+                 ResultOf(
+                     "context leaves unset LoggingComponentsOption absent",
+                     [](RestContext& context) {
+                       return context.options().has<LoggingComponentsOption>();
+                     },
+                     Eq(false))),
+           _, ExpectedPayload()))
       .WillOnce(Return(PermanentError()));
   auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
   auto context = TestContext();
   auto status = tested->SignBlob(context, TestOptions(), SignBlobRequest());
   EXPECT_THAT(status,
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+TEST(RestStubTest, SignBlobFiltersLoggingComponents) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(
+      *mock,
+      Post(AllOf(ExpectedContext(),
+                 ResultOf(
+                     "context removes http from LoggingComponentsOption",
+                     [](RestContext& context) {
+                       return context.options().get<LoggingComponentsOption>();
+                     },
+                     ElementsAre("raw-client"))),
+           _, ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+  Options const options =
+      TestOptions().set<LoggingComponentsOption>({"http", "raw-client"});
+  RestContext context =
+      RestContext(options).AddHeader("test-header", "test-value");
+  StatusOr<SignBlobResponse> const response =
+      tested->SignBlob(context, TestOptions(), SignBlobRequest());
+  EXPECT_THAT(response,
               StatusIs(PermanentError().code(), PermanentError().message()));
 }
 
