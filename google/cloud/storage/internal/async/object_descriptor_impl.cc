@@ -857,9 +857,8 @@ void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
       ++i;
       continue;
     }
-    if (i->second->HasError() &&
-        std::find(ended_ids.begin(), ended_ids.end(), i->first) ==
-            ended_ids.end()) {
+    if (i->second->HasError() && std::find(ended_ids.begin(), ended_ids.end(),
+                                           i->first) == ended_ids.end()) {
       it->stream->cancelled_read_ids.insert(i->first);
     }
     i = active_ranges.erase(i);

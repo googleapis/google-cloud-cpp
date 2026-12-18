@@ -10276,7 +10276,8 @@ TEST(ObjectDescriptorImpl,
   EXPECT_TRUE(tested->IsOpen());
   future<storage::AsyncReaderConnection::ReadResponse> err = reader2->Read();
   ASSERT_TRUE(err.is_ready());
-  EXPECT_THAT(err.get(), VariantWith<Status>(StatusIs(PermanentError().code())));
+  EXPECT_THAT(err.get(),
+              VariantWith<Status>(StatusIs(PermanentError().code())));
   tested->Cancel();
 }
 
@@ -10382,11 +10383,11 @@ TEST_P(ReaderDropDuringOnReadTest, HandlesRangeEndAndInProgressRanges) {
   }
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    ObjectDescriptorImpl, ReaderDropDuringOnReadTest, ::testing::Bool(),
-    [](::testing::TestParamInfo<bool> const& info) {
-      return info.param ? "RangeEnd" : "InProgress";
-    });
+INSTANTIATE_TEST_SUITE_P(ObjectDescriptorImpl, ReaderDropDuringOnReadTest,
+                         ::testing::Bool(),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "RangeEnd" : "InProgress";
+                         });
 
 TEST(ObjectDescriptorImpl,
      CancelWhileFinishPendingDoesNotSwallowRealStreamError) {
