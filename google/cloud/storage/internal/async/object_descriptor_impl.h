@@ -77,10 +77,11 @@ struct ReadStream : public storage_internal::StreamBase {
   // failure has been retried, not how many times the download has ever hiccuped
   // since it started.
   int resume_count = 0;
-  // `read_id`s that finished locally (e.g. cancelled) and were swept from
-  // `active_ranges` while the server may still have them in flight. Cleared on
-  // `range_end`, when dropped unsent in `Flush()`, or when `OnResume()` creates
-  // a new `ReadStream`. Guarded by the descriptor's `mu_`.
+  // `read_id`s that finished locally with an error (e.g. cancelled, evicted,
+  // or failed checksum validation) and were swept from `active_ranges` while
+  // the server may still have them in flight. Cleared on `range_end`, when
+  // dropped unsent in `Flush()`, or when `OnResume()` creates a new
+  // `ReadStream`. Guarded by the descriptor's `mu_`.
   std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 
@@ -98,21 +99,22 @@ class ObjectDescriptorImpl
                        std::function<bool()> transport_ok = {});
 
   /**
-   * As above, but re-opens that follow a clean close or self-cancellation of
-   * a draining stream use a separate factory.
+   * As above, but idle re-opens (carrying no live ranges) that follow a clean
+   * close or self-cancellation of a draining stream use a separate factory.
    *
    * `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, so a
    * stream that ends cleanly is re-opened too. That re-open routinely races
    * with descriptor teardown and fails with an internal "stream closed
    * successfully" error, which the retry policy counts as transient. Similarly,
-   * replacing a stream self-cancelled to stop draining abandoned ranges is not
-   * a transport failure. Handing those re-opens a factory that does not report
-   * its retries keeps a download that succeeded or cleanly cancelled from
-   * emitting warnings.
+   * replacing an idle stream self-cancelled to stop draining abandoned ranges
+   * is not a transport failure. Handing those idle re-opens a factory that does
+   * not report its retries keeps a download that succeeded or cleanly cancelled
+   * from emitting warnings.
    *
    * Every other re-open -- a resume after a stream failure, a resume after a
-   * per-range error, and the streams `MakeSubsequentStream()` opens -- uses
-   * @p make_stream, so a genuine stall while reconnecting is still reported.
+   * per-range error, a re-open carrying live ranges, and the streams
+   * `MakeSubsequentStream()` opens -- uses @p make_stream, so a genuine stall
+   * while reconnecting is still reported.
    *
    * @p make_clean_resume_stream may be empty, in which case @p make_stream is
    * used for those re-opens as well.
@@ -265,9 +267,10 @@ class ObjectDescriptorImpl
   CompletionQueue cq_;
   std::unique_ptr<storage::ResumePolicy> resume_policy_prototype_;
   OpenStreamFactory make_stream_;
-  // Used only to re-open a stream that ended cleanly or was self-cancelled to
-  // stop draining abandoned ranges. See the constructor. May be empty, in which
-  // case `make_stream_` is used for those re-opens too.
+  // Used only for idle re-opens (no live ranges) of a stream that ended cleanly
+  // or was self-cancelled to stop draining abandoned ranges. See the
+  // constructor. May be empty, in which case `make_stream_` is used for those
+  // re-opens too.
   OpenStreamFactory make_clean_resume_stream_;
 
   mutable std::mutex mu_;

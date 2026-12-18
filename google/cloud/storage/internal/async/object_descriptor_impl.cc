@@ -857,7 +857,7 @@ void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
       ++i;
       continue;
     }
-    if (i->second->IsCancelled() &&
+    if (i->second->HasError() &&
         std::find(ended_ids.begin(), ended_ids.end(), i->first) ==
             ended_ids.end()) {
       it->stream->cancelled_read_ids.insert(i->first);
@@ -995,14 +995,17 @@ void ObjectDescriptorImpl::OnFinish(
     if (it->stream->self_cancelled) {
       it->stream->self_cancelled = false;
       stream_manager_->CleanupDoneRanges(it);
-      // Only drop an idle excess stream if another stream remains that is not
-      // in `DoFinish()` about to fail and leave the descriptor closed.
+      // Only drop an idle excess stream if another stream remains that is live
+      // or self-cancelling (so it will re-open if it becomes the last stream).
+      // A sibling in `DoFinish()` or reconnecting after a failure may fail and
+      // leave the descriptor closed.
       bool const has_other_live_stream =
           stream_manager_->GetLeastBusyStream(
               [&read_stream](StreamManager::Stream const& s) {
                 auto const* rs = s.stream.get();
                 return rs != nullptr && s.stream != read_stream &&
-                       (!rs->finish_pending || rs->resuming);
+                       ((!rs->finish_pending && !rs->resuming) ||
+                        rs->self_cancelled);
               }) != stream_manager_->End();
       if (has_other_live_stream && it->active_ranges.empty()) {
         it->stream->next_request.Clear();
@@ -1093,13 +1096,14 @@ void ObjectDescriptorImpl::Resume(
   // this reconnection has been attempted. A successful re-open installs a new
   // `ReadStream` and the next failure starts again at one.
   int const attempt = report ? ++it->stream->resume_count : 0;
-  // Re-opens that follow a clean close or a self-cancelled draining stream are
-  // silent when the descriptor was given a separate factory for them; see the
-  // constructor. Everything else -- this failure, a per-range error, a
-  // subsequent stream -- reports the retries it makes while reconnecting.
+  // Idle re-opens (no live ranges) that follow a clean close or a
+  // self-cancelled draining stream are silent when the descriptor was given a
+  // separate factory for them; see the constructor. Everything else -- this
+  // failure, a per-range error, a subsequent stream, or a re-open carrying
+  // queued ranges -- reports the retries it makes while reconnecting.
   OpenStreamFactory const* factory = &make_stream_;
   if ((status.ok() || kind == ResumeKind::kSelfCancelled) &&
-      make_clean_resume_stream_) {
+      request.read_ranges().empty() && make_clean_resume_stream_) {
     factory = &make_clean_resume_stream_;
   }
   lk.unlock();

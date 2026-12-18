@@ -82,6 +82,7 @@ class ReadRange {
 
   bool IsDone() const;
   bool IsCancelled() const;
+  bool HasError() const;
 
   std::optional<google::storage::v2::ReadRange> RangeForResume(
       std::int64_t read_id) const;
