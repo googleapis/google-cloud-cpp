@@ -46,6 +46,7 @@ using ::google::cloud::testing_util::InstallSpanCatcher;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::OTelAttribute;
 using ::google::cloud::testing_util::SpanEventAttributesAre;
+using ::google::cloud::testing_util::SpanHasAttributes;
 using ::google::cloud::testing_util::SpanHasEvents;
 using ::google::cloud::testing_util::SpanHasInstrumentationScope;
 using ::google::cloud::testing_util::SpanKindIsClient;
@@ -626,6 +627,51 @@ TEST(WriterConnectionTracing, WriteErrorWhileFlushInFlight) {
                                  PermanentError().message()),
                   SpanHasInstrumentationScope(), SpanKindIsClient(),
                   SpanHasEvents(ExpectFlush(1, 2048), ExpectWrite(2, 1024)))));
+}
+
+TEST(WriterConnectionTracing, FirstErrorWinsWhenMultipleOpsFail) {
+  auto span_catcher = InstallSpanCatcher();
+  promise<Status> flush_promise;
+  Status const write_error(StatusCode::kPermissionDenied, "write-failed");
+  Status const flush_error(StatusCode::kUnavailable, "flush-failed");
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Write).WillOnce([write_error](WritePayload const&) {
+    return make_ready_future(write_error);
+  });
+  EXPECT_CALL(*mock, Flush).WillOnce([&](WritePayload const&) {
+    return flush_promise.get_future();
+  });
+
+  std::unique_ptr<storage::AsyncWriterConnection> actual =
+      MakeTracingWriterConnection(internal::MakeSpan("test-span-name"),
+                                  std::move(mock));
+
+  future<Status> flush_future =
+      actual->Flush(WritePayload{std::string(2048, 'B')});
+  future<Status> write_future =
+      actual->Write(WritePayload{std::string(1024, 'A')});
+  ASSERT_TRUE(write_future.is_ready());
+  EXPECT_THAT(write_future.get(),
+              StatusIs(write_error.code(), write_error.message()));
+  EXPECT_THAT(span_catcher->GetSpans(), testing::IsEmpty());
+
+  flush_promise.set_value(flush_error);
+  ASSERT_TRUE(flush_future.is_ready());
+  EXPECT_THAT(flush_future.get(),
+              StatusIs(flush_error.code(), flush_error.message()));
+
+  std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
+  EXPECT_THAT(
+      spans,
+      ElementsAre(AllOf(
+          SpanNamed("test-span-name"),
+          SpanWithStatus(opentelemetry::trace::StatusCode::kError,
+                         write_error.message()),
+          SpanHasAttributes(OTelAttribute<std::string>(
+              "gl-cpp.status_code", StatusCodeToString(write_error.code()))),
+          SpanHasInstrumentationScope(), SpanKindIsClient(),
+          SpanHasEvents(ExpectFlush(1, 2048), ExpectWrite(2, 1024)))));
 }
 
 TEST(WriterConnectionTracing, ReentrantFinalizeInWrite) {
