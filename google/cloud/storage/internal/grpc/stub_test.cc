@@ -14,17 +14,35 @@
 
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/tracked_features.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
+#include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/mock_minimal_iam_credentials_stub.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <grpcpp/generic/async_generic_service.h>
+#include <grpcpp/generic/generic_stub.h>
+#include <grpcpp/grpcpp.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <thread>
+#include <vector>
 
 // Must be included last.
 #include "google/cloud/ports_def.inc"
@@ -1053,6 +1071,319 @@ TEST_F(GrpcClientTest, UnaryRpcAppliesTransferStallTimeoutAndGrpcSetupOption) {
   (void)client->SignBlob(
       context, options_with_setup,
       storage::internal::SignBlobRequest("sa@example.com", "blob", {}));
+}
+
+TEST(GrpcStubTest, ResumableUploadUnaryRpcsRecordStallDurationOnDeadlineOnly) {
+  using ::google::cloud::storage::testing::ExtractContextMarker;
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::StrictMock;
+  using ::testing::UnorderedElementsAre;
+
+  std::map<std::string, std::string> start_attrs;
+  std::map<std::string, std::string> query_attrs;
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(30.0, 1e-9), _, _))
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractContextMarker(ctx), std::int64_t{71});
+        start_attrs = ExtractStringMetricAttrs(kv);
+      })
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractContextMarker(ctx), std::int64_t{72});
+        query_attrs = ExtractStringMetricAttrs(kv);
+      });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "storage.googleapis.com");
+
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, StartResumableWrite)
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "timed out")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "try-again")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "zero-timeout")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "overridden")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "cleared")));
+  EXPECT_CALL(*mock, QueryWriteStatus)
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "timed out")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "try-again")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "zero-timeout")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "overridden")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "cleared")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "null-metrics")));
+
+  auto mock_iam = std::make_shared<
+      google::cloud::testing_util::MockMinimalIamCredentialsStub>();
+  auto client =
+      std::make_unique<GrpcStub>(mock, mock_iam, TestOptions(), debug_metrics);
+  rest_internal::RestContext context = TestContext();
+  Options const opts_30s =
+      TestOptions().set<storage::TransferStallTimeoutOption>(
+          std::chrono::seconds(30));
+  Options const opts_0s =
+      TestOptions().set<storage::TransferStallTimeoutOption>(
+          std::chrono::seconds(0));
+  Options const opts_overridden =
+      Options(opts_30s).set<google::cloud::internal::GrpcSetupOption>(
+          [](grpc::ClientContext& c) {
+            c.set_deadline(std::chrono::system_clock::now() +
+                           std::chrono::seconds(5));
+          });
+  Options const opts_cleared =
+      Options(opts_30s).set<google::cloud::internal::GrpcSetupOption>(
+          [](grpc::ClientContext& c) {
+            c.set_deadline(std::chrono::system_clock::time_point::max());
+          });
+
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{71});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(
+        client->CreateResumableUpload(
+            context, opts_30s,
+            storage::internal::ResumableUploadRequest("test-bucket", "obj")),
+        StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  EXPECT_THAT(
+      client->CreateResumableUpload(
+          context, opts_30s,
+          storage::internal::ResumableUploadRequest("test-bucket", "obj")),
+      StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(
+      client->CreateResumableUpload(
+          context, opts_0s,
+          storage::internal::ResumableUploadRequest("test-bucket", "obj")),
+      StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(
+      client->CreateResumableUpload(
+          context, opts_overridden,
+          storage::internal::ResumableUploadRequest("test-bucket", "obj")),
+      StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(
+      client->CreateResumableUpload(
+          context, opts_cleared,
+          storage::internal::ResumableUploadRequest("test-bucket", "obj")),
+      StatusIs(StatusCode::kDeadlineExceeded));
+
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{72});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(
+        client->QueryResumableUpload(
+            context, opts_30s,
+            storage::internal::QueryResumableUploadRequest("upload-id")),
+        StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  EXPECT_THAT(client->QueryResumableUpload(
+                  context, opts_30s,
+                  storage::internal::QueryResumableUploadRequest("upload-id")),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(client->QueryResumableUpload(
+                  context, opts_0s,
+                  storage::internal::QueryResumableUploadRequest("upload-id")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(client->QueryResumableUpload(
+                  context, opts_overridden,
+                  storage::internal::QueryResumableUploadRequest("upload-id")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(client->QueryResumableUpload(
+                  context, opts_cleared,
+                  storage::internal::QueryResumableUploadRequest("upload-id")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+
+  // Null debug_metrics must safely ignore kDeadlineExceeded.
+  auto null_client = std::make_unique<GrpcStub>(mock, mock_iam, TestOptions());
+  EXPECT_THAT(null_client->QueryResumableUpload(
+                  context, opts_30s,
+                  storage::internal::QueryResumableUploadRequest("upload-id")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+
+  EXPECT_THAT(
+      start_attrs,
+      UnorderedElementsAre(
+          Pair("gcp.client.version", SemanticVersionString()),
+          Pair("gcp.client.artifact", "google-cloud-cpp"),
+          Pair("gcp.client.service", "storage"),
+          Pair("server.address", "storage.googleapis.com"),
+          Pair("rpc.system.name", "grpc"),
+          Pair("gcp.storage.operation", "WriteObject"),
+          Pair("rpc.method", "google.storage.v2.Storage/StartResumableWrite"),
+          Pair("network.path", "unknown")));
+  EXPECT_THAT(
+      query_attrs,
+      UnorderedElementsAre(
+          Pair("gcp.client.version", SemanticVersionString()),
+          Pair("gcp.client.artifact", "google-cloud-cpp"),
+          Pair("gcp.client.service", "storage"),
+          Pair("server.address", "storage.googleapis.com"),
+          Pair("rpc.system.name", "grpc"),
+          Pair("gcp.storage.operation", "WriteObject"),
+          Pair("rpc.method", "google.storage.v2.Storage/QueryWriteStatus"),
+          Pair("network.path", "unknown")));
+}
+
+TEST(GrpcStubTest, LoopbackPeerRecordsCloudpathNetworkPath) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::storage::testing::MockObjectMediaStream;
+  using ::google::cloud::testing_util::MockCompletionQueueImpl;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::StrictMock;
+
+  grpc::ServerBuilder builder;
+  grpc::AsyncGenericService generic_service;
+  builder.RegisterAsyncGenericService(&generic_service);
+  int selected_port = 0;
+  builder.AddListeningPort("localhost:0", grpc::InsecureServerCredentials(),
+                           &selected_port);
+  std::unique_ptr<grpc::ServerCompletionQueue> srv_cq =
+      builder.AddCompletionQueue();
+  std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
+  ASSERT_NE(server, nullptr);
+
+  struct ServerCall {
+    grpc::GenericServerContext ctx;
+    grpc::GenericServerAsyncReaderWriter stream{&ctx};
+    int finish_tag = 0;
+  };
+  std::array<ServerCall, 3> calls;
+  for (auto& call : calls) {
+    generic_service.RequestCall(&call.ctx, &call.stream, srv_cq.get(),
+                                srv_cq.get(), &call);
+  }
+  std::thread srv_thread([&] {
+    void* tag = nullptr;
+    bool ok = false;
+    while (srv_cq->Next(&tag, &ok)) {
+      if (!ok) continue;
+      for (auto& call : calls) {
+        if (tag == &call) {
+          call.stream.Finish(grpc::Status(grpc::StatusCode::DEADLINE_EXCEEDED,
+                                          "server deadline"),
+                             &call.finish_tag);
+          break;
+        }
+      }
+    }
+  });
+  struct ServerGuard {
+    grpc::Server* server;
+    grpc::ServerCompletionQueue* cq;
+    std::thread* thread;
+    ~ServerGuard() {
+      server->Shutdown();
+      cq->Shutdown();
+      if (thread->joinable()) thread->join();
+    }
+  } const server_guard{server.get(), srv_cq.get(), &srv_thread};
+
+  std::string const endpoint = "localhost:" + std::to_string(selected_port);
+  std::shared_ptr<grpc::Channel> channel =
+      grpc::CreateChannel(endpoint, grpc::InsecureChannelCredentials());
+  if (!channel->WaitForConnected(std::chrono::system_clock::now() +
+                                 std::chrono::seconds(10))) {
+    GTEST_SKIP();
+  }
+
+  std::vector<std::string> recorded_paths;
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(30.0, 1e-9), _, _))
+      .Times(3)
+      .WillRepeatedly([&](double,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
+        recorded_paths.push_back(ExtractStringMetricAttrs(kv)["network.path"]);
+      });
+  auto debug_metrics = MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                                    "storage.googleapis.com");
+  auto populate_peer = [&channel](grpc::ClientContext& ctx) {
+    grpc::GenericStub generic(channel);
+    grpc::ByteBuffer req;
+    grpc::ByteBuffer resp;
+    grpc::CompletionQueue cli_cq;
+    auto call = generic.PrepareUnaryCall(&ctx, "/test/Call", req, &cli_cq);
+    call->StartCall();
+    grpc::Status status;
+    int finish_tag = 0;
+    call->Finish(&resp, &status, &finish_tag);
+    void* tag = nullptr;
+    bool ok = false;
+    cli_cq.Next(&tag, &ok);
+    call.reset();
+    cli_cq.Shutdown();
+    while (cli_cq.Next(&tag, &ok)) {
+    }
+  };
+
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, QueryWriteStatus)
+      .WillOnce([&](grpc::ClientContext& ctx, Options const&,
+                    google::storage::v2::QueryWriteStatusRequest const&) {
+        populate_peer(ctx);
+        return Status(StatusCode::kDeadlineExceeded, "timed out");
+      });
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce([&](std::shared_ptr<grpc::ClientContext> const& ctx,
+                    Options const&,
+                    google::storage::v2::ReadObjectRequest const&) {
+        populate_peer(*ctx);
+        auto stream = std::make_unique<MockObjectMediaStream>();
+        EXPECT_CALL(*stream, Cancel).Times(1);
+        EXPECT_CALL(*stream, Read).WillOnce(Return(Status{}));
+        return stream;
+      });
+  EXPECT_CALL(*mock, WriteObject)
+      .WillOnce(
+          [&](std::shared_ptr<grpc::ClientContext> const& ctx, Options const&) {
+            populate_peer(*ctx);
+            auto stream = std::make_unique<MockInsertStream>();
+            EXPECT_CALL(*stream, Cancel).Times(1);
+            EXPECT_CALL(*stream, Write).WillOnce(Return(false));
+            EXPECT_CALL(*stream, Close)
+                .WillOnce(Return(google::storage::v2::WriteObjectResponse{}));
+            return stream;
+          });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).Times(2).WillRepeatedly([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  CompletionQueue cq(mock_cq);
+  auto mock_iam = std::make_shared<
+      google::cloud::testing_util::MockMinimalIamCredentialsStub>();
+  Options const opts =
+      TestOptions()
+          .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(30))
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(30))
+          .set<storage::DownloadStallMinimumRateOption>(0)
+          .set<GrpcCompletionQueueOption>(cq);
+  GrpcStub client(mock, mock_iam, opts, debug_metrics);
+  rest_internal::RestContext context = TestContext();
+  EXPECT_THAT(client.QueryResumableUpload(
+                  context, opts,
+                  storage::internal::QueryResumableUploadRequest("upload-id")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> read_src =
+      client.ReadObject(context, opts,
+                        storage::internal::ReadObjectRangeRequest(
+                            "test-bucket", "test-object"));
+  ASSERT_STATUS_OK(read_src);
+  std::vector<char> buf(64);
+  EXPECT_THAT((*read_src)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(
+      client.InsertObjectMedia(context, opts,
+                               storage::internal::InsertObjectMediaRequest(
+                                   "test-bucket", "test-object", "payload")),
+      StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(recorded_paths,
+              testing::ElementsAre("cloudpath", "cloudpath", "cloudpath"));
 }
 
 }  // namespace

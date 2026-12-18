@@ -33,6 +33,7 @@ using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::MockHttpPayload;
 using ::google::cloud::testing_util::MockRestResponse;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::ByMove;
 using ::testing::Eq;
 using ::testing::IsEmpty;
 using ::testing::Return;
@@ -243,6 +244,106 @@ INSTANTIATE_TEST_SUITE_P(
                                    456}),
     [](testing::TestParamInfo<RestObjectReadSourceHeadersTest::ParamType> const&
            info) { return info.param.name; });
+
+TEST(RestObjectReadSourceTest, ClearsOnStallCallbackOnTerminalBranches) {
+  auto make_source = [](std::unique_ptr<MockRestResponse> resp,
+                        std::weak_ptr<int>& sentinel, int& calls) {
+    auto token = std::make_shared<int>(1);
+    sentinel = token;
+    return RestObjectReadSource(
+        std::move(resp), [token = std::move(token), &calls] { ++calls; });
+  };
+
+  int calls = 0;
+  std::vector<char> buffer(64);
+  // 1. HTTP error status clears on_stall_.
+  {
+    auto resp = std::make_unique<MockRestResponse>();
+    EXPECT_CALL(*resp, StatusCode).WillOnce(Return(HttpStatusCode::kNotFound));
+    EXPECT_CALL(*resp, Headers)
+        .WillOnce(Return(std::multimap<std::string, std::string>{}));
+    EXPECT_CALL(std::move(*resp), ExtractPayload)
+        .WillOnce(Return(ByMove(std::make_unique<MockHttpPayload>())));
+    std::weak_ptr<int> sentinel;
+    auto src = make_source(std::move(resp), sentinel, calls);
+    ASSERT_STATUS_OK(src.Read(buffer.data(), buffer.size()));
+    EXPECT_TRUE(sentinel.expired());
+  }
+  // 2. Non-deadline payload error clears on_stall_ without firing it.
+  {
+    auto resp = std::make_unique<MockRestResponse>();
+    EXPECT_CALL(*resp, StatusCode).WillOnce(Return(HttpStatusCode::kOk));
+    EXPECT_CALL(*resp, Headers)
+        .WillOnce(Return(std::multimap<std::string, std::string>{}));
+    EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+      auto payload = std::make_unique<MockHttpPayload>();
+      EXPECT_CALL(*payload, Read)
+          .WillOnce(Return(Status(StatusCode::kUnavailable, "reset")));
+      return payload;
+    });
+    std::weak_ptr<int> sentinel;
+    auto src = make_source(std::move(resp), sentinel, calls);
+    EXPECT_THAT(src.Read(buffer.data(), buffer.size()),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_TRUE(sentinel.expired());
+  }
+  // 3. EOF clears on_stall_.
+  {
+    auto resp = std::make_unique<MockRestResponse>();
+    EXPECT_CALL(*resp, StatusCode).WillOnce(Return(HttpStatusCode::kOk));
+    EXPECT_CALL(*resp, Headers)
+        .WillOnce(Return(std::multimap<std::string, std::string>{}));
+    EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+      auto payload = std::make_unique<MockHttpPayload>();
+      EXPECT_CALL(*payload, Read).WillOnce(Return(std::size_t{0}));
+      EXPECT_CALL(*payload, HasUnreadData).WillOnce(Return(false));
+      return payload;
+    });
+    std::weak_ptr<int> sentinel;
+    auto src = make_source(std::move(resp), sentinel, calls);
+    ASSERT_STATUS_OK(src.Read(buffer.data(), buffer.size()));
+    EXPECT_TRUE(sentinel.expired());
+  }
+  // 4. Close() clears on_stall_.
+  {
+    auto resp = std::make_unique<MockRestResponse>();
+    EXPECT_CALL(*resp, StatusCode).WillOnce(Return(HttpStatusCode::kOk));
+    EXPECT_CALL(*resp, Headers)
+        .WillOnce(Return(std::multimap<std::string, std::string>{}));
+    EXPECT_CALL(std::move(*resp), ExtractPayload)
+        .WillOnce(Return(ByMove(std::make_unique<MockHttpPayload>())));
+    std::weak_ptr<int> sentinel;
+    auto src = make_source(std::move(resp), sentinel, calls);
+    ASSERT_STATUS_OK(src.Close());
+    EXPECT_TRUE(sentinel.expired());
+  }
+  EXPECT_EQ(calls, 0);
+  // 5. Two-chunk read: HasUnreadData() == true keeps on_stall_ alive until the
+  // second Read() times out.
+  {
+    auto resp = std::make_unique<MockRestResponse>();
+    EXPECT_CALL(*resp, StatusCode).WillOnce(Return(HttpStatusCode::kOk));
+    EXPECT_CALL(*resp, Headers)
+        .WillOnce(Return(std::multimap<std::string, std::string>{}));
+    EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+      auto payload = std::make_unique<MockHttpPayload>();
+      EXPECT_CALL(*payload, Read)
+          .WillOnce(Return(std::size_t{4}))
+          .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "stall")));
+      EXPECT_CALL(*payload, HasUnreadData).WillOnce(Return(true));
+      return payload;
+    });
+    std::weak_ptr<int> sentinel;
+    auto src = make_source(std::move(resp), sentinel, calls);
+    ASSERT_STATUS_OK(src.Read(buffer.data(), buffer.size()));
+    EXPECT_FALSE(sentinel.expired());
+    EXPECT_EQ(calls, 0);
+    EXPECT_THAT(src.Read(buffer.data(), buffer.size()),
+                StatusIs(StatusCode::kDeadlineExceeded));
+    EXPECT_TRUE(sentinel.expired());
+    EXPECT_EQ(calls, 1);
+  }
+}
 
 }  // namespace
 }  // namespace internal
