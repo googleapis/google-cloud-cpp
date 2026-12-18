@@ -16,6 +16,7 @@
 #include "google/cloud/storage/internal/http_response.h"
 #include "google/cloud/storage/internal/object_read_source.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
+#include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/storage/object_read_stream.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_client.h"
@@ -72,6 +73,8 @@ using CounterPtr = opentelemetry::nostd::unique_ptr<
     opentelemetry::metrics::Counter<std::uint64_t>>;
 using HistPtr =
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>;
+using UInt64HistPtr = opentelemetry::nostd::unique_ptr<
+    opentelemetry::metrics::Histogram<std::uint64_t>>;
 
 std::int64_t ExtractMarker(opentelemetry::context::Context const& ctx) {
   opentelemetry::context::ContextValue const val = ctx.GetValue("trace_marker");
@@ -870,6 +873,320 @@ TEST(MetricsConnectionTest, NullMetricsIsSafeAndFactoryUnwraps) {
       storage::internal::GetObjectMetadataRequest("bucket", "obj")));
   ASSERT_STATUS_OK(direct.ReadObject(
       storage::internal::ReadObjectRangeRequest("bucket", "obj")));
+}
+
+TEST(MetricsConnectionTest, RecordsPayloadMetricsAndHandlesNullSource) {
+  auto mock = std::make_shared<MockClient>();
+  std::unique_ptr<MetricsHarness> harness =
+      MakeHarness("storage.googleapis.com", "http");
+  EXPECT_EQ(MakeMetricsConnection(nullptr, nullptr, nullptr), nullptr);
+  EXPECT_EQ(MakeMetricsConnection(nullptr, harness->metrics), nullptr);
+  EXPECT_EQ(MakeMetricsConnection(nullptr, harness->metrics, nullptr), nullptr);
+  EXPECT_EQ(MakeMetricsConnection(mock, nullptr, nullptr), mock);
+
+  struct RecordedPayload {
+    std::uint64_t bytes;
+    std::map<std::string, std::string> attrs;
+    std::int64_t marker;
+  };
+  std::vector<RecordedPayload> req_payloads;
+  std::vector<RecordedPayload> resp_payloads;
+  auto req_hist = std::make_unique<MockHistogram<std::uint64_t>>();
+  EXPECT_CALL(*req_hist, Record(_, _, _))
+      .WillRepeatedly([&](std::uint64_t v,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        req_payloads.push_back(
+            {v, ExtractStringMetricAttrs(kv), ExtractMarker(ctx)});
+      });
+  auto resp_hist = std::make_unique<MockHistogram<std::uint64_t>>();
+  EXPECT_CALL(*resp_hist, Record(_, _, _))
+      .WillRepeatedly([&](std::uint64_t v,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        resp_payloads.push_back(
+            {v, ExtractStringMetricAttrs(kv), ExtractMarker(ctx)});
+      });
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter,
+              CreateUInt64Histogram(Eq("gcp.storage.client.request.body.size"),
+                                    _, Eq("By")))
+      .WillOnce(Return(ByMove(UInt64HistPtr(req_hist.release()))));
+  EXPECT_CALL(*meter,
+              CreateUInt64Histogram(Eq("gcp.storage.client.response.body.size"),
+                                    _, Eq("By")))
+      .WillOnce(Return(ByMove(UInt64HistPtr(resp_hist.release()))));
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  auto payload_metrics = std::make_shared<PayloadMetrics>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          provider),
+      "storage.googleapis.com", "http");
+  EXPECT_EQ(MakeMetricsConnection(nullptr, nullptr, payload_metrics), nullptr);
+
+  auto make_read_src = []() {
+    auto s = std::make_unique<MockObjectReadSource>();
+    EXPECT_CALL(*s, IsOpen).WillRepeatedly(Return(false));
+    EXPECT_CALL(*s, Read).WillOnce(
+        Return(storage::internal::ReadSourceResult{5, {}}));
+    return std::unique_ptr<storage::internal::ObjectReadSource>(std::move(s));
+  };
+  EXPECT_CALL(*mock, InsertObjectMedia)
+      .WillOnce(Return(storage::ObjectMetadata{}))
+      .WillOnce(Return(storage::ObjectMetadata{}))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "retry")))
+      .WillOnce(Return(storage::ObjectMetadata{}));
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(make_read_src())))
+      .WillOnce(Return(ByMove(
+          std::unique_ptr<storage::internal::ObjectReadSource>(nullptr))))
+      .WillOnce(Return(Status(StatusCode::kNotFound, "missing")))
+      .WillOnce(Return(ByMove(make_read_src())))
+      .WillOnce(Return(ByMove(
+          std::unique_ptr<storage::internal::ObjectReadSource>(nullptr))))
+      .WillOnce(Return(Status(StatusCode::kNotFound, "missing")))
+      .WillOnce(Return(ByMove(
+          std::unique_ptr<storage::internal::ObjectReadSource>(nullptr))));
+
+  std::shared_ptr<storage::internal::StorageConnection> conn =
+      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{77}));
+    ASSERT_STATUS_OK(conn->InsertObjectMedia(
+        storage::internal::InsertObjectMediaRequest("b", "o", "hello")));
+    ASSERT_STATUS_OK(conn->InsertObjectMedia(
+        storage::internal::InsertObjectMediaRequest("b", "o", "")));
+  }
+  EXPECT_THAT(conn->InsertObjectMedia(
+                  storage::internal::InsertObjectMediaRequest("b", "o", "x")),
+              StatusIs(StatusCode::kUnavailable));
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{88}));
+    StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
+        conn->ReadObject(storage::internal::ReadObjectRangeRequest("b", "o"));
+    ASSERT_STATUS_OK(r);
+    char buf[8];
+    ASSERT_STATUS_OK((*r)->Read(buf, sizeof(buf)));
+  }
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{89}));
+    StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
+        conn->ReadObject(storage::internal::ReadObjectRangeRequest("b", "o"));
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(*r, nullptr);
+  }
+  EXPECT_THAT(
+      conn->ReadObject(storage::internal::ReadObjectRangeRequest("b", "o")),
+      StatusIs(StatusCode::kNotFound));
+
+  // Payload-only connection (metrics == nullptr) exercises all null guards.
+  std::shared_ptr<storage::internal::StorageConnection> payload_only =
+      MakeMetricsConnection(mock, nullptr, payload_metrics);
+  ASSERT_NE(payload_only, mock);
+  ASSERT_STATUS_OK(payload_only->InsertObjectMedia(
+      storage::internal::InsertObjectMediaRequest("b", "o", "abc")));
+  {
+    StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
+        payload_only->ReadObject(
+            storage::internal::ReadObjectRangeRequest("b", "o"));
+    ASSERT_STATUS_OK(r);
+    char buf[8];
+    ASSERT_STATUS_OK((*r)->Read(buf, sizeof(buf)));
+  }
+  {
+    StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
+        payload_only->ReadObject(
+            storage::internal::ReadObjectRangeRequest("b", "o"));
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(*r, nullptr);
+  }
+  EXPECT_THAT(payload_only->ReadObject(
+                  storage::internal::ReadObjectRangeRequest("b", "o")),
+              StatusIs(StatusCode::kNotFound));
+
+  // Operation-only connection (payload_metrics == nullptr) with OK nullptr.
+  std::shared_ptr<storage::internal::StorageConnection> op_only =
+      MakeMetricsConnection(mock, harness->metrics, nullptr);
+  {
+    StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
+        op_only->ReadObject(
+            storage::internal::ReadObjectRangeRequest("b", "o"));
+    ASSERT_STATUS_OK(r);
+    EXPECT_EQ(*r, nullptr);
+  }
+
+  ASSERT_EQ(harness->ops.size(), 7U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[2].op_attrs["error.type"], "UNAVAILABLE");
+  EXPECT_EQ(harness->ops[3].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[4].op_attrs["error.type"], "OK");
+  EXPECT_EQ(harness->ops[4].op_ctx_marker, 89);
+  EXPECT_EQ(harness->ops[5].op_attrs["error.type"], "NOT_FOUND");
+  EXPECT_EQ(harness->ops[6].op_attrs["error.type"], "OK");
+
+  ASSERT_EQ(req_payloads.size(), 3U);
+  EXPECT_EQ(req_payloads[0].bytes, 5U);
+  EXPECT_EQ(req_payloads[0].attrs["gcp.client.method"], "Client::InsertObject");
+  EXPECT_EQ(req_payloads[0].marker, 77);
+  EXPECT_EQ(req_payloads[1].bytes, 0U);
+  EXPECT_EQ(req_payloads[2].bytes, 3U);
+
+  ASSERT_EQ(resp_payloads.size(), 4U);
+  EXPECT_EQ(resp_payloads[0].bytes, 5U);
+  EXPECT_EQ(resp_payloads[0].attrs["gcp.storage.operation"], "ReadObject");
+  EXPECT_EQ(resp_payloads[0].attrs["gcp.client.method"], "Client::ReadObject");
+  EXPECT_EQ(resp_payloads[0].marker, 88);
+  EXPECT_EQ(resp_payloads[1].bytes, 0U);
+  EXPECT_EQ(resp_payloads[1].attrs["gcp.storage.operation"], "ReadObject");
+  EXPECT_EQ(resp_payloads[1].attrs["gcp.client.method"], "Client::ReadObject");
+  EXPECT_EQ(resp_payloads[1].marker, 89);
+  EXPECT_EQ(resp_payloads[2].bytes, 5U);
+  EXPECT_EQ(resp_payloads[3].bytes, 0U);
+}
+
+TEST(MetricsConnectionTest, SuppressOperationMetricsOptionSkipsRecording) {
+  auto mock = std::make_shared<MockClient>();
+  std::unique_ptr<MetricsHarness> harness =
+      MakeHarness("storage.googleapis.com", "http");
+  auto req_hist = std::make_unique<MockHistogram<std::uint64_t>>();
+  EXPECT_CALL(*req_hist, Record(_, _, _)).Times(0);
+  auto resp_hist = std::make_unique<MockHistogram<std::uint64_t>>();
+  EXPECT_CALL(*resp_hist, Record(_, _, _)).Times(0);
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter,
+              CreateUInt64Histogram(Eq("gcp.storage.client.request.body.size"),
+                                    _, Eq("By")))
+      .WillOnce(Return(ByMove(UInt64HistPtr(req_hist.release()))));
+  EXPECT_CALL(*meter,
+              CreateUInt64Histogram(Eq("gcp.storage.client.response.body.size"),
+                                    _, Eq("By")))
+      .WillOnce(Return(ByMove(UInt64HistPtr(resp_hist.release()))));
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  auto payload_metrics = std::make_shared<PayloadMetrics>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          provider),
+      "storage.googleapis.com", "http");
+
+  EXPECT_CALL(*mock, GetBucketMetadata)
+      .WillOnce(Return(Status(StatusCode::kPermissionDenied, "denied")));
+  EXPECT_CALL(*mock, InsertObjectMedia)
+      .WillOnce(Return(storage::ObjectMetadata{}));
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce(Return(ByMove(
+          std::unique_ptr<storage::internal::ObjectReadSource>(nullptr))));
+
+  std::shared_ptr<storage::internal::StorageConnection> conn =
+      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
+  google::cloud::internal::OptionsSpan span(
+      Options{}.set<SuppressOperationMetricsOption>(true));
+  EXPECT_THAT(
+      conn->GetBucketMetadata(storage::internal::GetBucketMetadataRequest("b")),
+      StatusIs(StatusCode::kPermissionDenied));
+  ASSERT_STATUS_OK(conn->InsertObjectMedia(
+      storage::internal::InsertObjectMediaRequest("b", "o", "abc")));
+  ASSERT_STATUS_OK(
+      conn->ReadObject(storage::internal::ReadObjectRangeRequest("b", "o")));
+  EXPECT_TRUE(harness->ops.empty());
+}
+
+TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
+  auto mock = std::make_shared<MockClient>();
+  std::unique_ptr<MetricsHarness> harness =
+      MakeHarness("storage.googleapis.com", "http");
+  std::vector<std::uint64_t> req_bytes;
+  std::vector<std::uint64_t> resp_bytes;
+  auto req_hist = std::make_unique<MockHistogram<std::uint64_t>>();
+  EXPECT_CALL(*req_hist, Record(_, _, _))
+      .WillRepeatedly([&](std::uint64_t v,
+                          opentelemetry::common::KeyValueIterable const&,
+                          opentelemetry::context::Context const&) {
+        req_bytes.push_back(v);
+      });
+  auto resp_hist = std::make_unique<MockHistogram<std::uint64_t>>();
+  EXPECT_CALL(*resp_hist, Record(_, _, _))
+      .WillRepeatedly([&](std::uint64_t v,
+                          opentelemetry::common::KeyValueIterable const&,
+                          opentelemetry::context::Context const&) {
+        resp_bytes.push_back(v);
+      });
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter,
+              CreateUInt64Histogram(Eq("gcp.storage.client.request.body.size"),
+                                    _, Eq("By")))
+      .WillOnce(Return(ByMove(UInt64HistPtr(req_hist.release()))));
+  EXPECT_CALL(*meter,
+              CreateUInt64Histogram(Eq("gcp.storage.client.response.body.size"),
+                                    _, Eq("By")))
+      .WillOnce(Return(ByMove(UInt64HistPtr(resp_hist.release()))));
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  auto payload_metrics = std::make_shared<PayloadMetrics>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          provider),
+      "storage.googleapis.com", "http");
+
+  std::shared_ptr<storage::internal::StorageConnection> ephemeral_insert =
+      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
+  EXPECT_CALL(*mock, InsertObjectMedia).WillOnce([&] {
+    ephemeral_insert.reset();
+    return storage::ObjectMetadata{};
+  });
+  ASSERT_STATUS_OK(ephemeral_insert->InsertObjectMedia(
+      storage::internal::InsertObjectMediaRequest("b", "o", "z")));
+  EXPECT_EQ(harness->ops.size(), 1U);
+  EXPECT_THAT(req_bytes, ElementsAre(1U));
+
+  std::shared_ptr<storage::internal::StorageConnection> ephemeral_read_null =
+      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
+  EXPECT_CALL(*mock, ReadObject).WillOnce([&] {
+    ephemeral_read_null.reset();
+    return std::unique_ptr<storage::internal::ObjectReadSource>(nullptr);
+  });
+  ASSERT_STATUS_OK(ephemeral_read_null->ReadObject(
+      storage::internal::ReadObjectRangeRequest("b", "o")));
+  EXPECT_EQ(harness->ops.size(), 2U);
+  EXPECT_THAT(resp_bytes, ElementsAre(0U));
+
+  std::shared_ptr<storage::internal::StorageConnection> ephemeral_read_src =
+      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
+  auto src = std::make_unique<MockObjectReadSource>();
+  EXPECT_CALL(*src, IsOpen).WillRepeatedly(Return(false));
+  EXPECT_CALL(*src, Read)
+      .WillOnce(Return(storage::internal::ReadSourceResult{4, {}}));
+  EXPECT_CALL(*mock, ReadObject).WillOnce([&] {
+    ephemeral_read_src.reset();
+    return std::unique_ptr<storage::internal::ObjectReadSource>(std::move(src));
+  });
+  {
+    StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
+        ephemeral_read_src->ReadObject(
+            storage::internal::ReadObjectRangeRequest("b", "o"));
+    ASSERT_STATUS_OK(r);
+    char buf[8];
+    ASSERT_STATUS_OK((*r)->Read(buf, sizeof(buf)));
+  }
+  EXPECT_EQ(harness->ops.size(), 3U);
+  EXPECT_THAT(resp_bytes, ElementsAre(0U, 4U));
 }
 
 }  // namespace

@@ -13,8 +13,10 @@
 // limitations under the License.
 
 #include "google/cloud/storage/client.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/retry_policy.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_client.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -27,15 +29,28 @@
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/testing_util/credentials.h"
 #include "google/cloud/testing_util/mock_backoff_policy.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/setenv.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
+#include <opentelemetry/metrics/meter.h>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/metrics/sync_instruments.h>
+#include <opentelemetry/nostd/shared_ptr.h>
+#include <opentelemetry/nostd/unique_ptr.h>
+#include <opentelemetry/nostd/variant.h>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -128,6 +143,8 @@ class ClientTest : public ::testing::Test {
  public:
   ClientTest()
       : enable_tracing_("CLOUD_STORAGE_ENABLE_TRACING", {}),
+        otel_tracing_("GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING", {}),
+        otel_metrics_("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", {}),
         endpoint_("CLOUD_STORAGE_EMULATOR_ENDPOINT", {}),
         old_endpoint_("CLOUD_STORAGE_TESTBENCH_ENDPOINT", {}),
         generator_(std::random_device{}()) {}
@@ -146,6 +163,8 @@ class ClientTest : public ::testing::Test {
 
   std::shared_ptr<testing::MockClient> mock_;
   ScopedEnvironment enable_tracing_;
+  ScopedEnvironment otel_tracing_;
+  ScopedEnvironment otel_metrics_;
   ScopedEnvironment endpoint_;
   ScopedEnvironment old_endpoint_;
   google::cloud::internal::DefaultPRNG generator_;
@@ -291,6 +310,275 @@ TEST_F(ClientTest, OTelDisableTracing) {
 
   EXPECT_THAT(impl->InspectStackStructure(),
               ElementsAre("RestStub", "LoggingStub", "StorageConnectionImpl"));
+}
+
+TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
+  using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::storage_internal::StandardOperationMetrics;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::google::cloud::testing_util::MockMeter;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::NiceMock;
+
+  auto provider = std::make_shared<MockMeterProvider>();
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<NiceMock<MockMeter>>();
+  EXPECT_CALL(*provider, GetMeter)
+      .Times(6)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> mp(
+      provider);
+
+  // Enabled with tracing: MetricsConnection sits inside TracingConnection.
+  Client enabled(EnableTracing(
+      Options{}
+          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+          .set<LoggingComponentsOption>({})
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(mp)));
+  std::shared_ptr<internal::StorageConnection> enabled_impl =
+      ClientImplDetails::GetConnection(enabled);
+  ASSERT_THAT(enabled_impl, NotNull());
+  EXPECT_THAT(enabled_impl->InspectStackStructure(),
+              ElementsAre("RestStub", "StorageConnectionImpl",
+                          "MetricsConnection", "TracingConnection"));
+  EXPECT_TRUE(enabled_impl->options().has<StandardOperationMetricsOption>());
+
+  StandardOperationMetrics const preset =
+      enabled_impl->options().get<StandardOperationMetricsOption>();
+
+  // Unset OTelMeterProviderOption falls back to the global MeterProvider.
+  Client global_provider(
+      Options{}
+          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+          .set<LoggingComponentsOption>({})
+          .set<storage_experimental::EnableOTelMetricsOption>(true));
+  std::shared_ptr<internal::StorageConnection> global_impl =
+      ClientImplDetails::GetConnection(global_provider);
+  EXPECT_THAT(
+      global_impl->InspectStackStructure(),
+      ElementsAre("RestStub", "StorageConnectionImpl", "MetricsConnection"));
+  EXPECT_TRUE(global_impl->options().has<OTelMeterProviderOption>());
+
+  // Pre-set StandardOperationMetricsOption is reused verbatim when enabled.
+  Client reused(Options{}
+                    .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+                    .set<LoggingComponentsOption>({})
+                    .set<storage_experimental::EnableOTelMetricsOption>(true)
+                    .set<OTelMeterProviderOption>({})
+                    .set<StandardOperationMetricsOption>(preset));
+  std::shared_ptr<internal::StorageConnection> reused_impl =
+      ClientImplDetails::GetConnection(reused);
+  EXPECT_THAT(
+      reused_impl->InspectStackStructure(),
+      ElementsAre("RestStub", "StorageConnectionImpl", "MetricsConnection"));
+  EXPECT_EQ(reused_impl->options()
+                .get<StandardOperationMetricsOption>()
+                .operation_metrics,
+            preset.operation_metrics);
+  EXPECT_EQ(reused_impl->options()
+                .get<StandardOperationMetricsOption>()
+                .payload_metrics,
+            preset.payload_metrics);
+
+  // Disabled or explicit null provider: MetricsConnection is not inserted
+  // (even when StandardOperationMetricsOption is pre-populated).
+  Client disabled(Options{}
+                      .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+                      .set<LoggingComponentsOption>({})
+                      .set<storage_experimental::EnableOTelMetricsOption>(false)
+                      .set<OTelMeterProviderOption>(mp)
+                      .set<StandardOperationMetricsOption>(preset));
+  EXPECT_THAT(
+      ClientImplDetails::GetConnection(disabled)->InspectStackStructure(),
+      ElementsAre("RestStub", "StorageConnectionImpl"));
+
+  Client null_provider(
+      Options{}
+          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+          .set<LoggingComponentsOption>({})
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>({}));
+  EXPECT_THAT(
+      ClientImplDetails::GetConnection(null_provider)->InspectStackStructure(),
+      ElementsAre("RestStub", "StorageConnectionImpl"));
+}
+
+TEST_F(ClientTest, OTelWriteObjectRecordsSuccessAndCreateFailure) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MockClient;
+  using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::storage_internal::StandardOperationMetrics;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::google::cloud::testing_util::MockCounter;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::google::cloud::testing_util::MockMeter;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::_;
+  using ::testing::ByMove;
+  using ::testing::Eq;
+  using ::testing::Ge;
+
+  auto extract_marker = [](opentelemetry::context::Context const& ctx) {
+    opentelemetry::context::ContextValue const val =
+        ctx.GetValue("trace_marker");
+    auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
+    return marker ? *marker : std::int64_t{0};
+  };
+  struct RecordedOp {
+    std::map<std::string, std::string> attrs;
+    std::int64_t marker;
+  };
+  struct RecordedDur {
+    double seconds;
+    std::map<std::string, std::string> attrs;
+    std::int64_t marker;
+  };
+  struct RecordedPayload {
+    std::uint64_t bytes;
+    std::map<std::string, std::string> attrs;
+  };
+  std::vector<RecordedOp> ops;
+  std::vector<RecordedDur> durs;
+  std::vector<RecordedPayload> req_payloads;
+  auto ops_counter = std::make_unique<MockCounter<std::uint64_t>>();
+  EXPECT_CALL(*ops_counter, Add(std::uint64_t{1}, _, _))
+      .WillRepeatedly([&](std::uint64_t,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        ops.push_back({ExtractStringMetricAttrs(kv), extract_marker(ctx)});
+      });
+  auto dur_hist = std::make_unique<MockHistogram<double>>();
+  EXPECT_CALL(*dur_hist, Record(_, _, _))
+      .WillRepeatedly([&](double v,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        durs.push_back({v, ExtractStringMetricAttrs(kv), extract_marker(ctx)});
+      });
+  auto req_hist = std::make_unique<MockHistogram<std::uint64_t>>();
+  EXPECT_CALL(*req_hist, Record(_, _, _))
+      .WillRepeatedly([&](std::uint64_t v,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
+        req_payloads.push_back({v, ExtractStringMetricAttrs(kv)});
+      });
+
+  opentelemetry::nostd::shared_ptr<MockMeter> op_meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*op_meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.operations"), _, _))
+      .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                              opentelemetry::metrics::Counter<std::uint64_t>>(
+          ops_counter.release()))));
+  EXPECT_CALL(*op_meter,
+              CreateDoubleHistogram(Eq("gcp.client.request.duration"), _, _))
+      .WillOnce(Return(ByMove(
+          opentelemetry::nostd::unique_ptr<
+              opentelemetry::metrics::Histogram<double>>(dur_hist.release()))));
+  opentelemetry::nostd::shared_ptr<MockMeter> payload_meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(
+      *payload_meter,
+      CreateUInt64Histogram(Eq("gcp.storage.client.request.body.size"), _, _))
+      .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                              opentelemetry::metrics::Histogram<std::uint64_t>>(
+          req_hist.release()))));
+  EXPECT_CALL(
+      *payload_meter,
+      CreateUInt64Histogram(Eq("gcp.storage.client.response.body.size"), _, _))
+      .WillOnce(
+          Return(ByMove(opentelemetry::nostd::unique_ptr<
+                        opentelemetry::metrics::Histogram<std::uint64_t>>{})));
+
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              op_meter)))
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              payload_meter)));
+  Options opts = internal::DefaultOptions()
+                     .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+                     .set<storage_experimental::EnableOTelMetricsOption>(true)
+                     .set<OTelMeterProviderOption>(
+                         opentelemetry::nostd::shared_ptr<
+                             opentelemetry::metrics::MeterProvider>(provider));
+  StandardOperationMetrics metrics =
+      storage_internal::MakeStandardOperationMetrics(
+          opts, "http", "https://storage.googleapis.com");
+  opts.set<StandardOperationMetricsOption>(std::move(metrics));
+
+  auto mock = std::make_shared<MockClient>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(opts));
+  EXPECT_CALL(*mock, CreateResumableUpload)
+      .WillOnce(Return(internal::CreateResumableUploadResponse{"upload-id"}))
+      .WillOnce(Return(Status(StatusCode::kPermissionDenied, "denied")));
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::nullopt, ObjectMetadata{}, {}}));
+
+  Client client = ClientImplDetails::CreateWithoutDecorations(mock);
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{91}));
+    ObjectWriteStream os = client.WriteObject("bucket", "obj");
+    os << "hello";
+    os.Close();
+    EXPECT_STATUS_OK(os.last_status());
+  }
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{92}));
+    ObjectWriteStream os = client.WriteObject("bucket", "obj");
+    EXPECT_TRUE(os.bad());
+  }
+
+  // EnableOTelMetricsOption(false) suppresses recording even with option set.
+  Options const disabled_opts =
+      Options(opts).set<storage_experimental::EnableOTelMetricsOption>(false);
+  auto disabled_mock = std::make_shared<MockClient>();
+  EXPECT_CALL(*disabled_mock, options).WillRepeatedly(Return(disabled_opts));
+  EXPECT_CALL(*disabled_mock, CreateResumableUpload)
+      .WillOnce(Return(Status(StatusCode::kPermissionDenied, "denied")));
+  Client disabled_client =
+      ClientImplDetails::CreateWithoutDecorations(disabled_mock);
+  {
+    ObjectWriteStream os = disabled_client.WriteObject("bucket", "obj");
+    EXPECT_TRUE(os.bad());
+  }
+
+  ASSERT_EQ(ops.size(), 2U);
+  for (std::size_t i = 0; i < 2U; ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(ops[i].attrs["gcp.storage.operation"], "WriteObject");
+    EXPECT_EQ(ops[i].attrs["gcp.client.method"], "Client::WriteObject");
+    EXPECT_EQ(ops[i].attrs["server.address"], "storage.googleapis.com");
+    EXPECT_EQ(ops[i].attrs["rpc.system.name"], "http");
+  }
+  EXPECT_EQ(ops[0].attrs["error.type"], "OK");
+  EXPECT_EQ(ops[0].marker, 91);
+  EXPECT_EQ(ops[1].attrs["error.type"], "PERMISSION_DENIED");
+  EXPECT_EQ(ops[1].marker, 92);
+
+  ASSERT_EQ(durs.size(), 2U);
+  EXPECT_THAT(durs[0].seconds, Ge(0.0));
+  EXPECT_EQ(durs[0].attrs["rpc.method"],
+            "google.storage.v2.Storage/WriteObject");
+  EXPECT_EQ(durs[0].marker, 91);
+  EXPECT_THAT(durs[1].seconds, Ge(0.0));
+  EXPECT_EQ(durs[1].attrs["rpc.method"],
+            "google.storage.v2.Storage/WriteObject");
+  EXPECT_EQ(durs[1].attrs["error.type"], "PERMISSION_DENIED");
+  EXPECT_EQ(durs[1].marker, 92);
+
+  ASSERT_EQ(req_payloads.size(), 1U);
+  EXPECT_EQ(req_payloads[0].bytes, 5U);
+  EXPECT_EQ(req_payloads[0].attrs["gcp.client.method"], "Client::WriteObject");
 }
 
 TEST_F(ClientTest, EndpointsDefault) {
