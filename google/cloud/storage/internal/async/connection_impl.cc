@@ -150,6 +150,45 @@ std::unique_ptr<storage::internal::HashValidator> CreateHashValidator(
 /// Whether the retry loop opening a bidi read stream reports its retries.
 enum class OpenLogging { kEnabled, kDisabled };
 
+// Cap retries on subsequent multi-stream opens so a range parked on an
+// `opening` placeholder fails over to an existing established stream within a
+// few seconds instead of waiting through the default 15-minute retry budget.
+// Two retries (three attempts total) leave room for a
+// `BidiReadObjectRedirectedError` redirect plus one transient failure.
+int constexpr kMaxSubsequentOpenRetries = 2;
+
+class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
+ public:
+  BoundedAsyncRetryPolicy(std::unique_ptr<storage::AsyncRetryPolicy> primary,
+                          std::unique_ptr<storage::AsyncRetryPolicy> cap)
+      : primary_(std::move(primary)), cap_(std::move(cap)) {}
+
+  bool OnFailure(Status const& status) override {
+    // Advance both policies without short-circuiting so `IsExhausted()`
+    // reflects whichever budget runs out first.
+    bool const primary_ok = primary_->OnFailure(status);
+    bool const cap_ok = cap_->OnFailure(status);
+    return primary_ok && cap_ok;
+  }
+
+  bool IsExhausted() const override {
+    return primary_->IsExhausted() || cap_->IsExhausted();
+  }
+
+  bool IsPermanentFailure(Status const& status) const override {
+    return primary_->IsPermanentFailure(status);
+  }
+
+  std::unique_ptr<storage::AsyncRetryPolicy> clone() const override {
+    return std::make_unique<BoundedAsyncRetryPolicy>(primary_->clone(),
+                                                     cap_->clone());
+  }
+
+ private:
+  std::unique_ptr<storage::AsyncRetryPolicy> primary_;
+  std::unique_ptr<storage::AsyncRetryPolicy> cap_;
+};
+
 /**
  * Creates the factory that opens a bidi read stream.
  *
@@ -336,6 +375,16 @@ AsyncConnectionImpl::Open(OpenParams p) {
   // are the descriptor's, with one exception below.
   auto factory = MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
                                        function_name, OpenLogging::kEnabled);
+  // Subsequent multi-stream opens intersect the user's retry policy with a
+  // small error-count cap so a range parked on an opening placeholder fails
+  // over to an established stream promptly on transient open errors.
+  auto subsequent_retry = std::make_shared<BoundedAsyncRetryPolicy>(
+      retry->clone(),
+      storage::LimitedErrorCountAsyncRetryPolicy(kMaxSubsequentOpenRetries)
+          .clone());
+  OpenStreamFactory subsequent_factory =
+      MakeOpenStreamFactory(stub_, cq_, std::move(subsequent_retry), backoff,
+                            current, function_name, OpenLogging::kEnabled);
   // Used only when the descriptor re-opens a stream that ended cleanly: see
   // `MakeOpenStreamFactory()` and `ObjectDescriptorImpl`.
   auto clean_resume_factory = MakeOpenStreamFactory(
@@ -346,7 +395,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
   return pending.then(
       [cq = cq_, rp = std::move(resume_policy), fa = std::move(factory),
-       qfa = std::move(clean_resume_factory), rs = std::move(p.read_spec),
+       qfa = std::move(clean_resume_factory),
+       sfa = std::move(subsequent_factory), rs = std::move(p.read_spec),
        options = std::move(p.options),
        refresh = refresh_](auto f) mutable -> StatusOr<ReturnType> {
         auto result = f.get();
@@ -369,8 +419,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
         };
         auto impl = std::make_shared<ObjectDescriptorImpl>(
             std::move(cq), std::move(rp), std::move(fa), std::move(qfa),
-            std::move(rs), std::move(result->stream), std::move(options),
-            std::move(transport_ok));
+            std::move(sfa), std::move(rs), std::move(result->stream),
+            std::move(options), std::move(transport_ok));
         impl->Start(std::move(result->first_response));
         return ReturnType(impl);
       });
