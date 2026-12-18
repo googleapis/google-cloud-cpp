@@ -30,6 +30,15 @@ class HttpAttemptTimingMetrics;
 class NetworkMetrics;
 class ServerUnreachedMetrics;
 
+/// Internal option set via `OptionsSpan` by `RestStub` resumable upload session
+/// RPCs (`QueryResumableUpload`, `UploadChunk`, `DeleteResumableUpload`) so
+/// `MakeMetricsRestClient()` recognizes `PUT` 308 and `DELETE` 499 as `"OK"`
+/// (and classifies the operation and upload-TTFB gating) even when the session
+/// URL is a relative path that does not match the canonical upload template.
+struct ResumableUploadSessionRequestOption {
+  using Type = bool;
+};
+
 /// Recorders used by `MakeMetricsRestClient()` to emit per-attempt HTTP
 /// OpenTelemetry Storage metrics (`gcp.storage.client.attempts`,
 /// `gcp.storage.client.errors`, `gcp.storage.client.retries`,

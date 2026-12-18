@@ -23,6 +23,7 @@
 #include "google/cloud/internal/rest_context.h"
 #include "google/cloud/internal/rest_request.h"
 #include "google/cloud/internal/rest_response.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/mock_http_payload.h"
@@ -566,6 +567,78 @@ TEST(MetricsRestClientTest, Upload308Delete499AndUploadTtfbGating) {
             "CancelResumableWrite");
   EXPECT_EQ(h->attempts[9].strings["error.type"], "OK");
   EXPECT_EQ(h->attempts[9].ints["http.response.status_code"], 499);
+  EXPECT_EQ(h->errors.size(), 2U);
+}
+
+TEST(MetricsRestClientTest, ResumableSessionOptionAllowsRelativeSessionStatus) {
+  std::unique_ptr<MetricsHarness> h = MakeHarness();
+  auto mock_client = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock_client, Delete)
+      .WillOnce(Return(
+          ByMove(MakeMockResponse(HttpStatusCode::kClientClosedRequest))))
+      .WillOnce(Return(
+          ByMove(MakeMockResponse(HttpStatusCode::kClientClosedRequest))));
+  EXPECT_CALL(*mock_client, Put)
+      .WillOnce(
+          Return(ByMove(MakeMockResponse(HttpStatusCode::kResumeIncomplete))))
+      .WillOnce(
+          Return(ByMove(MakeMockResponse(HttpStatusCode::kResumeIncomplete))))
+      .WillOnce(
+          Return(ByMove(MakeMockResponse(HttpStatusCode::kResumeIncomplete))));
+
+  std::shared_ptr<RestClient> client =
+      MakeMetricsRestClient(mock_client, h->config);
+  RestContext ctx;
+  RestRequest relative_req("test-url");
+  std::string const body = "chunk-bytes";
+
+  {
+    google::cloud::internal::OptionsSpan const span(
+        Options{}.set<ResumableUploadSessionRequestOption>(true));
+    ASSERT_STATUS_OK(client->Delete(ctx, relative_req));
+  }
+  {
+    google::cloud::internal::OptionsSpan const span(
+        Options{}.set<ResumableUploadSessionRequestOption>(true));
+    ASSERT_STATUS_OK(
+        client->Put(ctx, relative_req, {absl::MakeConstSpan(body)}));
+  }
+  {
+    google::cloud::internal::OptionsSpan const span(
+        Options{}.set<ResumableUploadSessionRequestOption>(true));
+    ASSERT_STATUS_OK(client->Put(ctx, relative_req, {}));
+  }
+  {
+    StatusOr<std::unique_ptr<RestResponse>> r =
+        client->Delete(ctx, relative_req);
+    ASSERT_STATUS_OK(r);
+  }
+  {
+    StatusOr<std::unique_ptr<RestResponse>> r =
+        client->Put(ctx, relative_req, {absl::MakeConstSpan(body)});
+    ASSERT_STATUS_OK(r);
+  }
+
+  // Both DELETE requests, the flagged empty PUT, and the unflagged non-empty
+  // PUT (not matching an upload template) record TTFB; only the flagged
+  // non-empty chunk PUT skips upload TTFB.
+  ASSERT_EQ(h->ttfbs.size(), 4U);
+  EXPECT_EQ(h->ttfbs[0]["gcp.storage.operation"], "CancelResumableWrite");
+  EXPECT_EQ(h->ttfbs[1]["gcp.storage.operation"], "WriteObject");
+  EXPECT_EQ(h->ttfbs[2]["gcp.storage.operation"], "Unknown");
+  EXPECT_EQ(h->ttfbs[3]["gcp.storage.operation"], "Unknown");
+  ASSERT_EQ(h->attempts.size(), 5U);
+  EXPECT_EQ(h->attempts[0].strings["gcp.storage.operation"],
+            "CancelResumableWrite");
+  EXPECT_EQ(h->attempts[0].strings["error.type"], "OK");
+  EXPECT_EQ(h->attempts[1].strings["gcp.storage.operation"], "WriteObject");
+  EXPECT_EQ(h->attempts[1].strings["error.type"], "OK");
+  EXPECT_EQ(h->attempts[2].strings["gcp.storage.operation"], "WriteObject");
+  EXPECT_EQ(h->attempts[2].strings["error.type"], "OK");
+  EXPECT_EQ(h->attempts[3].strings["gcp.storage.operation"], "Unknown");
+  EXPECT_EQ(h->attempts[3].strings["error.type"], "INVALID_ARGUMENT");
+  EXPECT_EQ(h->attempts[4].strings["gcp.storage.operation"], "Unknown");
+  EXPECT_EQ(h->attempts[4].strings["error.type"], "FAILED_PRECONDITION");
   EXPECT_EQ(h->errors.size(), 2U);
 }
 
