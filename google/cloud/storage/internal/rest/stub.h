@@ -29,6 +29,11 @@
 
 namespace google {
 namespace cloud {
+namespace storage_internal {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+class DebugRequestMetrics;
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage_internal
 namespace storage {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
@@ -47,9 +52,16 @@ class RestStub : public storage_internal::GenericStub {
                         storage_rest_client,
                     std::shared_ptr<google::cloud::rest_internal::RestClient>
                         iam_rest_client);
+  explicit RestStub(
+      Options options,
+      std::shared_ptr<google::cloud::rest_internal::RestClient>
+          storage_rest_client,
+      std::shared_ptr<google::cloud::rest_internal::RestClient> iam_rest_client,
+      std::shared_ptr<storage_internal::DebugRequestMetrics> debug_metrics);
 
   static Options ResolveStorageAuthority(Options const& options);
   static Options ResolveIamAuthority(Options const& options);
+  static Options MakeIamRestClientOptions(Options const& options);
 
   RestStub(RestStub const& rhs) = delete;
   RestStub(RestStub&& rhs) = delete;
@@ -251,6 +263,7 @@ class RestStub : public storage_internal::GenericStub {
       storage_rest_client_;
   std::shared_ptr<google::cloud::rest_internal::RestClient> iam_rest_client_;
   std::vector<std::string> allowed_upload_origins_;
+  std::shared_ptr<storage_internal::DebugRequestMetrics> debug_metrics_;
   std::mutex mu_;
   google::cloud::internal::DefaultPRNG generator_;  // GUARDED_BY(mu_);
 };
