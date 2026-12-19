@@ -105,6 +105,19 @@ TEST(ApplyWriteRedirectErrors, Success) {
   EXPECT_EQ(spec.generation(), 1234);
 }
 
+TEST(ApplyWriteRedirectErrors, PreservesWriteHandleWhenOmitted) {
+  google::storage::v2::AppendObjectSpec spec;
+  spec.mutable_write_handle()->set_handle("existing-handle");
+  google::rpc::Status rpc_status;
+  google::storage::v2::BidiWriteObjectRedirectedError redirect;
+  redirect.set_routing_token("test-token");
+  (void)rpc_status.add_details()->PackFrom(redirect);
+
+  ApplyWriteRedirectErrors(spec, rpc_status);
+  EXPECT_EQ(spec.write_handle().handle(), "existing-handle");
+  EXPECT_EQ(spec.routing_token(), "test-token");
+}
+
 TEST(HandleBidiWriteRedirect, NoRedirect) {
   google::storage::v2::BidiWriteObjectRequest request;
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
