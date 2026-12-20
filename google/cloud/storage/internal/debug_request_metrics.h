@@ -83,10 +83,10 @@ class DebugRequestMetrics {
   /// (`rpc.system.name = "grpc"`). Callers must only invoke this on
   /// stall-timeout aborts (`TransferStallTimeoutOption` /
   /// `DownloadStallTimeoutOption`). Intentionally scoped to data-transfer and
-  /// resumable-upload control RPCs (`ReadObject`, `WriteObject`,
-  /// `StartResumableWrite`, `QueryWriteStatus`); `DeleteResumableUpload` and
-  /// other unary metadata RPCs are excluded. Negative durations are clamped to
-  /// `0.0`.
+  /// resumable-upload control RPCs (`ReadObject`, `BidiReadObject`,
+  /// `WriteObject`, `BidiWriteObject`, `StartResumableWrite`,
+  /// `QueryWriteStatus`); `DeleteResumableUpload` and other unary metadata RPCs
+  /// are excluded. Negative durations are clamped to `0.0`.
   void RecordGrpcStallDuration(
       StallDurationLabels const& labels,
       std::chrono::steady_clock::duration stall_timeout,

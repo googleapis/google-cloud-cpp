@@ -26,17 +26,33 @@
 #include "google/storage/v2/storage.pb.h"
 #include <grpcpp/grpcpp.h>
 #include <atomic>
+#include <chrono>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
+class DebugRequestMetrics;
+
 /// Computes the `x-goog-request-params` for a bidi streaming read.
 std::string RequestParams(
     google::storage::v2::BidiReadObjectRequest const& request);
+
+/// Returns an at-most-once callback (the fired guard is shared across copies)
+/// recording `gcp.storage.client.stall.duration` when @p debug_metrics is
+/// non-null,
+/// @p ctx is non-null, and @p stall_timeout is positive. Captures the current
+/// OpenTelemetry `Context` at creation time and reads `ctx->peer()` when
+/// invoked (callers should invoke it only after stream completion).
+std::function<void()> MakeAsyncGrpcStallCallback(
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    std::shared_ptr<grpc::ClientContext> const& ctx, std::string_view operation,
+    std::string_view rpc_method, std::chrono::milliseconds stall_timeout);
 
 /**
  * Performs a single attempt to open a bidi-streaming read RPC.
@@ -85,6 +101,11 @@ class OpenObject : public std::enable_shared_from_this<OpenObject> {
              std::shared_ptr<grpc::ClientContext> context,
              google::cloud::internal::ImmutableOptions options,
              google::storage::v2::BidiReadObjectRequest request);
+  OpenObject(storage_internal::StorageStub& stub, CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::storage::v2::BidiReadObjectRequest request,
+             std::shared_ptr<DebugRequestMetrics> const& debug_metrics);
 
   /// Start the coroutine.
   future<StatusOr<OpenStreamResult>> Call();
@@ -98,7 +119,8 @@ class OpenObject : public std::enable_shared_from_this<OpenObject> {
       storage_internal::StorageStub& stub, CompletionQueue& cq,
       std::shared_ptr<grpc::ClientContext> context,
       google::cloud::internal::ImmutableOptions options,
-      google::storage::v2::BidiReadObjectRequest const& request);
+      google::storage::v2::BidiReadObjectRequest const& request,
+      std::shared_ptr<DebugRequestMetrics> const& debug_metrics);
 
   void OnStart(bool ok);
   void OnWrite(bool ok);

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/open_stream.h"
+#include "google/cloud/internal/make_status.h"
 #include <utility>
 
 namespace google {
@@ -25,7 +26,15 @@ OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc)
 
 OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
                        std::chrono::milliseconds read_timeout)
-    : cq_(std::move(cq)), read_timeout_(read_timeout), rpc_(std::move(rpc)) {}
+    : OpenStream(std::move(rpc), std::move(cq), read_timeout, {}) {}
+
+OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
+                       std::chrono::milliseconds read_timeout,
+                       std::function<void()> on_stall)
+    : cq_(std::move(cq)),
+      read_timeout_(read_timeout),
+      on_stall_(std::move(on_stall)),
+      rpc_(std::move(rpc)) {}
 
 void OpenStream::Cancel() { Cancel(std::unique_lock<std::mutex>(mu_)); }
 
@@ -33,6 +42,8 @@ void OpenStream::Cancel(std::unique_lock<std::mutex> lk) {
   std::shared_ptr<OpenStream> self = shared_from_this();
   if (cancel_) return;
   cancel_ = true;
+  std::function<void()> dropped;
+  if (!stalled_) dropped = std::exchange(on_stall_, nullptr);
   ++pending_ops_;
   if (!finish_issued_) {
     finish_issued_ = true;
@@ -78,11 +89,12 @@ future<OpenStream::ReadType> OpenStream::Read() {
   ArmReadTimer(std::move(lk));
   return rpc_->Read().then([s = std::move(self)](future<ReadType> f) mutable {
     std::shared_ptr<OpenStream> self = std::move(s);
+    ReadType result = f.get();
     std::unique_lock<std::mutex> lk(self->mu_);
     self->read_pending_ = false;
+    if (self->stalled_ && result.has_value()) self->discarded_read_ = true;
     self->DisarmReadTimer(std::move(lk));
     bool const cancelled = self->EndOp();
-    ReadType result = f.get();
     if (cancelled) return ReadType(std::nullopt);
     return result;
   });
@@ -100,7 +112,7 @@ void OpenStream::SetReadActive(bool active, std::uint64_t sequence) {
 
 void OpenStream::ArmReadTimer(std::unique_lock<std::mutex> lk) {
   if (cancel_ || !read_pending_ || !read_active_ || !cq_ ||
-      read_timeout_ == std::chrono::milliseconds(0)) {
+      read_timeout_ <= std::chrono::milliseconds(0)) {
     return;
   }
   std::uint64_t const timer_id = ++read_timer_id_;
@@ -135,7 +147,26 @@ void OpenStream::OnReadTimeout(std::uint64_t timer_id) {
   // Check and cancel without releasing `mu_`, so a `Read()` that completes
   // first is never cancelled.
   if (timer_id != read_timer_id_) return;
+  stalled_ = true;
   Cancel(std::move(lk));
+}
+
+Status OpenStream::OnFinish(Status status) {
+  std::function<void()> cb;
+  bool invoke = false;
+  bool discarded = false;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    cb = std::exchange(on_stall_, nullptr);
+    invoke = stalled_;
+    discarded = discarded_read_;
+  }
+  if (invoke && cb) cb();
+  if (status.ok() && discarded) {
+    return internal::DeadlineExceededError(
+        "read timed out before response was delivered", GCP_ERROR_INFO());
+  }
+  return status;
 }
 
 future<Status> OpenStream::Finish() {
@@ -149,11 +180,13 @@ future<Status> OpenStream::Finish() {
       return finish_promise_.get_future();
     }
   }
-  return rpc_->Finish().then(
-      [s = shared_from_this()](future<Status> f) mutable {
-        s.reset();
-        return f.get();
-      });
+  std::shared_ptr<OpenStream> pinned = shared_from_this();
+  return rpc_->Finish().then([s = std::move(pinned)](future<Status> f) mutable {
+    std::shared_ptr<OpenStream> self = std::move(s);
+    Status status = self->OnFinish(f.get());
+    self.reset();
+    return status;
+  });
 }
 
 bool OpenStream::BeginOp() {
@@ -182,13 +215,15 @@ bool OpenStream::EndOp() {
     }
   }
   if (issue_finish) {
-    rpc_->Finish().then(
-        [s = shared_from_this(),
-         p = std::move(deferred_finish)](future<Status> f) mutable {
-          promise<Status> out = std::move(p);
-          s.reset();
-          out.set_value(f.get());
-        });
+    std::shared_ptr<OpenStream> pinned = shared_from_this();
+    rpc_->Finish().then([s = std::move(pinned), p = std::move(deferred_finish)](
+                            future<Status> f) mutable {
+      std::shared_ptr<OpenStream> self = std::move(s);
+      promise<Status> out = std::move(p);
+      Status status = self->OnFinish(f.get());
+      self.reset();
+      out.set_value(std::move(status));
+    });
   }
   return cancelled;
 }

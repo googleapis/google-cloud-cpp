@@ -14,22 +14,36 @@
 
 #include "google/cloud/storage/internal/async/open_object.h"
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
+#include "google/cloud/version.h"
+#include "absl/strings/str_cat.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <thread>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -651,6 +665,182 @@ TEST(OpenImpl, ConcurrentCancelAndReadCompletion) {
       EXPECT_EQ(finish_calls.load(), 1);
     }
   }
+}
+
+TEST(OpenImpl, MakeAsyncGrpcStallCallbackValidationAndAtMostOnce) {
+  using ::google::cloud::storage::testing::ExtractContextMarker;
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::StrictMock;
+
+  auto ctx = std::make_shared<grpc::ClientContext>();
+  EXPECT_FALSE(MakeAsyncGrpcStallCallback(
+      nullptr, ctx, "ReadObject", "google.storage.v2.Storage/ReadObject",
+      std::chrono::seconds(5)));
+
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  std::map<std::string, std::string> recorded_attrs;
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(2.5, 1e-9), _, _))
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& otel_ctx) {
+        EXPECT_EQ(ExtractContextMarker(otel_ctx), std::int64_t{99});
+        recorded_attrs = ExtractStringMetricAttrs(kv);
+      });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "private.googleapis.com");
+
+  EXPECT_FALSE(MakeAsyncGrpcStallCallback(
+      debug_metrics, nullptr, "ReadObject",
+      "google.storage.v2.Storage/ReadObject", std::chrono::seconds(5)));
+  EXPECT_FALSE(MakeAsyncGrpcStallCallback(
+      debug_metrics, ctx, "ReadObject", "google.storage.v2.Storage/ReadObject",
+      std::chrono::milliseconds(0)));
+  EXPECT_FALSE(MakeAsyncGrpcStallCallback(
+      debug_metrics, ctx, "ReadObject", "google.storage.v2.Storage/ReadObject",
+      std::chrono::milliseconds(-1)));
+
+  std::function<void()> cb;
+  {
+    auto token = opentelemetry::context::RuntimeContext::Attach(
+        opentelemetry::context::Context("trace_marker", std::int64_t{99}));
+    cb = MakeAsyncGrpcStallCallback(debug_metrics, ctx, "ReadObject",
+                                    "google.storage.v2.Storage/ReadObject",
+                                    std::chrono::milliseconds(2500));
+  }
+  ASSERT_TRUE(cb);
+  std::function<void()> cb_copy = cb;
+  cb();
+  cb();
+  cb_copy();
+  EXPECT_THAT(recorded_attrs,
+              ::testing::UnorderedElementsAre(
+                  Pair("gcp.client.version",
+                       absl::StrCat(version_major(), ".", version_minor(), ".",
+                                    version_patch())),
+                  Pair("gcp.client.artifact", "google-cloud-cpp"),
+                  Pair("gcp.client.service", "storage"),
+                  Pair("server.address", "private.googleapis.com"),
+                  Pair("rpc.system.name", "grpc"),
+                  Pair("gcp.storage.operation", "ReadObject"),
+                  Pair("rpc.method", "google.storage.v2.Storage/ReadObject"),
+                  Pair("network.path", "unknown")));
+}
+
+TEST(OpenImpl, ReadAndStartTimeoutsRecordStallDurationOnce) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::StrictMock;
+
+  auto run_case = [](bool stall_on_start) {
+    SCOPED_TRACE(stall_on_start ? "stall_on_start" : "stall_on_read");
+    AsyncSequencer<bool> sequencer;
+    auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+    std::map<std::string, std::string> recorded_attrs;
+    int recorded = 0;
+    EXPECT_CALL(*stall_hist, Record(DoubleNear(4.0, 1e-9), _, _))
+        .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                      opentelemetry::context::Context const&) {
+          ++recorded;
+          recorded_attrs = ExtractStringMetricAttrs(kv);
+        });
+    std::shared_ptr<DebugRequestMetrics> debug_metrics =
+        MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                     "private.googleapis.com");
+
+    MockStorageStub mock;
+    EXPECT_CALL(mock, AsyncBidiReadObject)
+        .WillOnce([&sequencer, stall_on_start]() {
+          auto stream = std::make_unique<MockStream>();
+          EXPECT_CALL(*stream, Start).WillOnce([&sequencer]() {
+            return sequencer.PushBack("Start");
+          });
+          if (!stall_on_start) {
+            EXPECT_CALL(*stream, Write).WillOnce([&sequencer]() {
+              return sequencer.PushBack("Write");
+            });
+            EXPECT_CALL(*stream, Read).WillOnce([&sequencer]() {
+              return sequencer.PushBack("Read").then([](auto) {
+                return std::optional<
+                    google::storage::v2::BidiReadObjectResponse>();
+              });
+            });
+          }
+          EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(1));
+          EXPECT_CALL(*stream, Finish).WillOnce([&sequencer]() {
+            return sequencer.PushBack("Finish").then(
+                [](auto) { return Status(StatusCode::kCancelled, "stalled"); });
+          });
+          return std::unique_ptr<OpenStream::StreamingRpc>(std::move(stream));
+        });
+
+    auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+    EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([&sequencer](auto) {
+      return sequencer.PushBack("MakeRelativeTimer").then(MakeTimerStatus);
+    });
+
+    CompletionQueue cq(mock_cq);
+    Options options;
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(4));
+    options.set<storage::DownloadStallMinimumRateOption>(0);
+    auto coro = std::make_shared<OpenObject>(
+        mock, cq, std::make_shared<grpc::ClientContext>(),
+        internal::MakeImmutableOptions(std::move(options)),
+        google::storage::v2::BidiReadObjectRequest{}, debug_metrics);
+    future<StatusOr<OpenStreamResult>> pending = coro->Call();
+
+    auto timer1 = sequencer.PopFrontWithName();
+    ASSERT_EQ(timer1.second, "MakeRelativeTimer");
+    auto start = sequencer.PopFrontWithName();
+    ASSERT_EQ(start.second, "Start");
+    if (stall_on_start) {
+      timer1.first.set_value(true);
+      start.first.set_value(true);
+    } else {
+      start.first.set_value(true);
+      timer1.first.set_value(false);
+      auto timer2 = sequencer.PopFrontWithName();
+      ASSERT_EQ(timer2.second, "MakeRelativeTimer");
+      auto write = sequencer.PopFrontWithName();
+      ASSERT_EQ(write.second, "Write");
+      write.first.set_value(true);
+      timer2.first.set_value(false);
+      auto timer3 = sequencer.PopFrontWithName();
+      ASSERT_EQ(timer3.second, "MakeRelativeTimer");
+      auto read = sequencer.PopFrontWithName();
+      ASSERT_EQ(read.second, "Read");
+      timer3.first.set_value(true);
+      read.first.set_value(true);
+    }
+    EXPECT_EQ(recorded, 0);
+    auto finish = sequencer.PopFrontWithName();
+    ASSERT_EQ(finish.second, "Finish");
+    finish.first.set_value(true);
+    EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+    EXPECT_EQ(recorded, 1);
+    EXPECT_THAT(
+        recorded_attrs,
+        ::testing::UnorderedElementsAre(
+            Pair("gcp.client.version",
+                 absl::StrCat(version_major(), ".", version_minor(), ".",
+                              version_patch())),
+            Pair("gcp.client.artifact", "google-cloud-cpp"),
+            Pair("gcp.client.service", "storage"),
+            Pair("server.address", "private.googleapis.com"),
+            Pair("rpc.system.name", "grpc"),
+            Pair("gcp.storage.operation", "ReadObject"),
+            Pair("rpc.method", "google.storage.v2.Storage/BidiReadObject"),
+            Pair("network.path", "unknown")));
+  };
+
+  run_case(/*stall_on_start=*/true);
+  run_case(/*stall_on_start=*/false);
 }
 
 }  // namespace

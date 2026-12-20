@@ -22,6 +22,8 @@
 #include <gmock/gmock.h>
 #include <chrono>
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -187,12 +189,14 @@ TEST(OpenStream, CancelDuringReadDropsResponseAndReleasesRetainedPromise) {
   future<ReadType> read = actual->Read();
 
   actual->Cancel();
+  future<Status> finish = actual->Finish();
   actual.reset();
   EXPECT_FALSE(weak.expired());
 
   retained_read->set_value(
       ReadType(google::storage::v2::BidiReadObjectResponse{}));
   EXPECT_FALSE(read.get().has_value());
+  EXPECT_STATUS_OK(finish.get());
   EXPECT_TRUE(weak.expired());
 }
 
@@ -702,6 +706,253 @@ TEST(OpenStream, SetReadActivePinsSelfWhenInlineTimeoutDropsLastRef) {
   done.get();
   EXPECT_EQ(holder, nullptr);
   EXPECT_TRUE(weak.expired());
+}
+
+TEST(OpenStream, OnStallFiresOnceAfterDeferredFinish) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read").then(
+        [](auto) { return ReadType(std::nullopt); });
+  });
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+    return sequencer.PushBack("Finish").then([](auto) {
+      return internal::CancelledError("stalled", GCP_ERROR_INFO());
+    });
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([&sequencer](auto) {
+    return sequencer.PushBack("Timer").then(MakeTimerResult);
+  });
+
+  int stall_calls = 0;
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1), [&stall_calls] { ++stall_calls; });
+
+  future<ReadType> read = actual->Read();
+  auto next1 = sequencer.PopFrontWithName();
+  auto next2 = sequencer.PopFrontWithName();
+  promise<bool> timer_promise =
+      std::move(next1.second == "Timer" ? next1.first : next2.first);
+  promise<bool> read_promise =
+      std::move(next1.second == "Read" ? next1.first : next2.first);
+
+  timer_promise.set_value(true);
+  EXPECT_EQ(stall_calls, 0);
+  read_promise.set_value(true);
+  EXPECT_FALSE(read.get().has_value());
+  EXPECT_EQ(stall_calls, 0);
+
+  auto finish = sequencer.PopFrontWithName();
+  ASSERT_EQ(finish.second, "Finish");
+  future<Status> finished = actual->Finish();
+  actual.reset();
+  finish.first.set_value(true);
+  EXPECT_THAT(finished.get(), StatusIs(StatusCode::kCancelled));
+  EXPECT_EQ(stall_calls, 1);
+}
+
+TEST(OpenStream, OnStallSuppressedByCancelWithArmedTimer) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read").then(
+        [](auto) { return ReadType(std::nullopt); });
+  });
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+    return sequencer.PushBack("Finish").then([](auto) {
+      return internal::CancelledError("caller", GCP_ERROR_INFO());
+    });
+  });
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([&sequencer](auto) {
+    return sequencer.PushBack("Timer").then(MakeTimerResult);
+  });
+
+  auto sentinel = std::make_shared<int>(1);
+  std::weak_ptr<int> weak_sentinel = sentinel;
+  int stall_calls = 0;
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1), [s = std::move(sentinel), &stall_calls] {
+        (void)s;
+        ++stall_calls;
+      });
+  future<ReadType> read = actual->Read();
+  auto next1 = sequencer.PopFrontWithName();
+  auto next2 = sequencer.PopFrontWithName();
+  promise<bool> timer_promise =
+      std::move(next1.second == "Timer" ? next1.first : next2.first);
+  promise<bool> read_promise =
+      std::move(next1.second == "Read" ? next1.first : next2.first);
+
+  actual->Cancel();
+  EXPECT_TRUE(weak_sentinel.expired());
+  // Even if the timer resolves as expired after Cancel(), on_stall is not run.
+  timer_promise.set_value(true);
+  read_promise.set_value(true);
+  EXPECT_FALSE(read.get().has_value());
+  auto finish = sequencer.PopFrontWithName();
+  ASSERT_EQ(finish.second, "Finish");
+  finish.first.set_value(true);
+  EXPECT_THAT(actual->Finish().get(), StatusIs(StatusCode::kCancelled));
+  EXPECT_EQ(stall_calls, 0);
+}
+
+TEST(OpenStream, OnStallClearedOnDirectFinishWithoutCancel) {
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(Status{});
+  });
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+
+  auto sentinel = std::make_shared<int>(1);
+  std::weak_ptr<int> weak_sentinel = sentinel;
+  int stall_calls = 0;
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1), [s = std::move(sentinel), &stall_calls] {
+        (void)s;
+        ++stall_calls;
+      });
+  EXPECT_STATUS_OK(actual->Finish().get());
+  EXPECT_EQ(stall_calls, 0);
+  EXPECT_TRUE(weak_sentinel.expired());
+}
+
+TEST(OpenStream, NegativeReadTimeoutDisablesTimer) {
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([] {
+    return make_ready_future(
+        ReadType(google::storage::v2::BidiReadObjectResponse{}));
+  });
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).Times(0);
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::milliseconds(-1));
+  EXPECT_TRUE(actual->Read().get().has_value());
+}
+
+TEST(OpenStream, OnStallPreservedAcrossSuccessfulFirstRead) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read)
+      .WillOnce([] {
+        return make_ready_future(
+            ReadType(google::storage::v2::BidiReadObjectResponse{}));
+      })
+      .WillOnce([&sequencer] {
+        return sequencer.PushBack("Read2").then(
+            [](auto) { return ReadType(std::nullopt); });
+      });
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Finish).WillOnce([&sequencer] {
+    return sequencer.PushBack("Finish").then([](auto) {
+      return internal::CancelledError("stalled", GCP_ERROR_INFO());
+    });
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([&sequencer](auto) {
+    return sequencer.PushBack("Timer").then(MakeTimerResult);
+  });
+
+  int stall_calls = 0;
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1), [&stall_calls] { ++stall_calls; });
+
+  EXPECT_TRUE(actual->Read().get().has_value());
+  auto timer1 = sequencer.PopFrontWithName();
+  ASSERT_EQ(timer1.second, "Timer");
+  timer1.first.set_value(false);
+  EXPECT_EQ(stall_calls, 0);
+
+  future<ReadType> read2 = actual->Read();
+  auto timer2 = sequencer.PopFrontWithName();
+  ASSERT_EQ(timer2.second, "Timer");
+  auto r2 = sequencer.PopFrontWithName();
+  ASSERT_EQ(r2.second, "Read2");
+  timer2.first.set_value(true);
+  r2.first.set_value(true);
+  EXPECT_FALSE(read2.get().has_value());
+  EXPECT_EQ(stall_calls, 0);
+
+  auto finish = sequencer.PopFrontWithName();
+  ASSERT_EQ(finish.second, "Finish");
+  finish.first.set_value(true);
+  EXPECT_THAT(actual->Finish().get(), StatusIs(StatusCode::kCancelled));
+  EXPECT_EQ(stall_calls, 1);
+}
+
+TEST(OpenStream, ReadTimeoutFinishStatusHandling) {
+  struct Case {
+    char const* name;
+    bool has_response;
+    Status finish_status;
+    StatusCode expected_code;
+  };
+  for (Case const& tc : {
+           Case{"discarded_ok_inline", true, Status{},
+                StatusCode::kDeadlineExceeded},
+           Case{"empty_ok_inline", false, Status{}, StatusCode::kOk},
+           Case{"discarded_data_loss", true,
+                Status(StatusCode::kDataLoss, "corrupt"),
+                StatusCode::kDataLoss},
+       }) {
+    for (bool const with_callback : {false, true}) {
+      SCOPED_TRACE(std::string(tc.name) +
+                   (with_callback ? "_with_cb" : "_no_cb"));
+      AsyncSequencer<bool> sequencer;
+      auto mock = std::make_unique<MockStream>();
+      ExpectRead(sequencer, *mock);
+      EXPECT_CALL(*mock, Cancel).Times(1);
+      EXPECT_CALL(*mock, Finish).WillOnce([s = tc.finish_status] {
+        return make_ready_future(s);
+      });
+      auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+      EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([&sequencer](auto) {
+        return sequencer.PushBack("Timer").then(MakeTimerResult);
+      });
+
+      int stall_calls = 0;
+      std::shared_ptr<OpenStream> actual =
+          with_callback
+              ? std::make_shared<OpenStream>(
+                    std::move(mock), CompletionQueue(std::move(mock_cq)),
+                    std::chrono::seconds(1), [&stall_calls] { ++stall_calls; })
+              : std::make_shared<OpenStream>(
+                    std::move(mock), CompletionQueue(std::move(mock_cq)),
+                    std::chrono::seconds(1));
+
+      future<ReadType> read = actual->Read();
+      auto timer = sequencer.PopFrontWithName();
+      ASSERT_EQ(timer.second, "Timer");
+      auto rs = sequencer.PopFrontWithName();
+      ASSERT_EQ(rs.second, "Read");
+      timer.first.set_value(true);
+      rs.first.set_value(tc.has_response);
+      EXPECT_FALSE(read.get().has_value());
+      Status const actual_status = actual->Finish().get();
+      if (tc.expected_code == StatusCode::kOk) {
+        EXPECT_STATUS_OK(actual_status);
+      } else if (tc.expected_code == StatusCode::kDeadlineExceeded) {
+        EXPECT_THAT(actual_status,
+                    StatusIs(StatusCode::kDeadlineExceeded,
+                             ::testing::HasSubstr("read timed out")));
+      } else {
+        EXPECT_THAT(actual_status, StatusIs(StatusCode::kDataLoss,
+                                            ::testing::HasSubstr("corrupt")));
+      }
+      EXPECT_EQ(stall_calls, with_callback ? 1 : 0);
+    }
+  }
 }
 
 }  // namespace
