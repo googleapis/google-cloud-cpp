@@ -19,8 +19,10 @@
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/async/write_payload_impl.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -30,13 +32,30 @@
 #include "google/cloud/testing_util/chrono_output.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
+#include "google/cloud/version.h"
+#include "absl/strings/str_cat.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <grpcpp/generic/async_generic_service.h>
+#include <grpcpp/generic/generic_stub.h>
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -499,6 +518,801 @@ TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionWithGrpcCredentialOption) {
   Options const options = connection->options();
   EXPECT_FALSE(options.has<UnifiedCredentialsOption>());
   EXPECT_TRUE(options.has<GrpcCredentialOption>());
+}
+
+template <typename StreamMock, typename FinishResult>
+std::unique_ptr<StreamMock> MakeStalledStream(FinishResult finish_result) {
+  auto stream = std::make_unique<StreamMock>();
+  EXPECT_CALL(*stream, Start).WillOnce([] { return make_ready_future(false); });
+  EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(1));
+  EXPECT_CALL(*stream, Finish)
+      .WillOnce([r = std::move(finish_result)]() mutable {
+        return make_ready_future(std::move(r));
+      });
+  return stream;
+}
+
+TEST_F(AsyncConnectionImplTest, StallDurationRecordedForStreamingRpcs) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::storage::testing::MockAsyncBidiReadObjectStream;
+  using ::google::cloud::storage::testing::MockAsyncBidiWriteObjectStream;
+  using ::google::cloud::storage::testing::MockAsyncInsertStream;
+  using ::google::cloud::storage::testing::MockAsyncObjectMediaStream;
+  using ::google::cloud::testing_util::MockCompletionQueueImpl;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::Pair;
+  using ::testing::StrictMock;
+  using ::testing::UnorderedElementsAre;
+
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  std::vector<std::pair<double, std::map<std::string, std::string>>> recorded;
+  EXPECT_CALL(*stall_hist, Record(_, _, _))
+      .Times(5)
+      .WillRepeatedly([&](double value,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
+        recorded.emplace_back(value, ExtractStringMetricAttrs(kv));
+      });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "private.googleapis.com");
+
+  auto mock = std::make_shared<MockStorageStub>();
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  CompletionQueue cq(mock_cq);
+  // Use distinct timeouts and 2x chunk-size minimum rates to verify both
+  // option separation and `ScaleStallTimeout()` (6s/2 = 3s, 10s/2 = 5s).
+  Options const opts = TestOptions(
+      Options{}
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(6))
+          .set<storage::DownloadStallMinimumRateOption>(
+              2 * google::storage::v2::ServiceConstants::MAX_READ_CHUNK_BYTES)
+          .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(10))
+          .set<storage::TransferStallMinimumRateOption>(
+              2 *
+              google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES));
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeAsyncConnection(cq, mock, opts, debug_metrics);
+  Status const cancelled(StatusCode::kCancelled, "stalled");
+
+  // 1. ReadObject
+  EXPECT_CALL(*mock, AsyncReadObject).WillOnce([&] {
+    return MakeStalledStream<MockAsyncObjectMediaStream>(cancelled);
+  });
+  EXPECT_THAT(
+      conn->ReadObjectRange({google::storage::v2::ReadObjectRequest{}, opts})
+          .get(),
+      StatusIs(StatusCode::kCancelled));
+
+  // 2. InsertObject
+  EXPECT_CALL(*mock, AsyncWriteObject).WillOnce([&] {
+    return MakeStalledStream<MockAsyncInsertStream>(
+        StatusOr<google::storage::v2::WriteObjectResponse>(cancelled));
+  });
+  EXPECT_THAT(conn->InsertObject({google::storage::v2::WriteObjectRequest{},
+                                  storage::WritePayload("data"), opts})
+                  .get(),
+              StatusIs(StatusCode::kCancelled));
+
+  // 3. StartUnbufferedUpload (BidiWriteObject)
+  EXPECT_CALL(*mock, AsyncStartResumableWrite).WillOnce([] {
+    google::storage::v2::StartResumableWriteResponse resp;
+    resp.set_upload_id("upload-1");
+    return make_ready_future(make_status_or(std::move(resp)));
+  });
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&] {
+    return MakeStalledStream<MockAsyncBidiWriteObjectStream>(cancelled);
+  });
+  EXPECT_THAT(conn->StartUnbufferedUpload(
+                      {google::storage::v2::StartResumableWriteRequest{}, opts})
+                  .get(),
+              StatusIs(StatusCode::kCancelled));
+
+  // 4. StartAppendableObjectUpload (BidiWriteObject)
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&] {
+    return MakeStalledStream<MockAsyncBidiWriteObjectStream>(cancelled);
+  });
+  EXPECT_THAT(conn->StartAppendableObjectUpload(
+                      {google::storage::v2::BidiWriteObjectRequest{}, opts})
+                  .get(),
+              StatusIs(StatusCode::kCancelled));
+
+  // 5. Open (BidiReadObject)
+  EXPECT_CALL(*mock, AsyncBidiReadObject).WillOnce([&] {
+    return MakeStalledStream<MockAsyncBidiReadObjectStream>(cancelled);
+  });
+  EXPECT_THAT(
+      conn->Open({google::storage::v2::BidiReadObjectSpec{}, opts}).get(),
+      StatusIs(StatusCode::kCancelled));
+
+  std::string const expected_version =
+      absl::StrCat(version_major(), ".", version_minor(), ".", version_patch());
+  auto expect_entry =
+      [&expected_version](
+          std::pair<double, std::map<std::string, std::string>> const& entry,
+          double expected_seconds, std::string const& operation,
+          std::string const& method) {
+        SCOPED_TRACE(method);
+        EXPECT_THAT(entry.first, DoubleNear(expected_seconds, 1e-9));
+        EXPECT_THAT(
+            entry.second,
+            UnorderedElementsAre(
+                Pair("gcp.client.version", expected_version),
+                Pair("gcp.client.artifact", "google-cloud-cpp"),
+                Pair("gcp.client.service", "storage"),
+                Pair("server.address", "private.googleapis.com"),
+                Pair("rpc.system.name", "grpc"),
+                Pair("gcp.storage.operation", operation),
+                Pair("rpc.method", method), Pair("network.path", "unknown")));
+      };
+  ASSERT_EQ(recorded.size(), 5);
+  expect_entry(recorded[0], 3.0, "ReadObject",
+               "google.storage.v2.Storage/ReadObject");
+  expect_entry(recorded[1], 5.0, "WriteObject",
+               "google.storage.v2.Storage/WriteObject");
+  expect_entry(recorded[2], 5.0, "WriteObject",
+               "google.storage.v2.Storage/BidiWriteObject");
+  expect_entry(recorded[3], 5.0, "WriteObject",
+               "google.storage.v2.Storage/BidiWriteObject");
+  expect_entry(recorded[4], 3.0, "ReadObject",
+               "google.storage.v2.Storage/BidiReadObject");
+}
+
+TEST_F(AsyncConnectionImplTest,
+       StallDurationStartMaskedWithOkFinishReturnsInternal) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::storage::testing::MockAsyncBidiWriteObjectStream;
+  using ::google::cloud::storage::testing::MockAsyncObjectMediaStream;
+  using ::google::cloud::testing_util::MockCompletionQueueImpl;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::HasSubstr;
+  using ::testing::StrictMock;
+
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  std::vector<std::pair<double, std::map<std::string, std::string>>> recorded;
+  EXPECT_CALL(*stall_hist, Record(_, _, _))
+      .Times(2)
+      .WillRepeatedly(
+          [&recorded](double v,
+                      opentelemetry::common::KeyValueIterable const& kv,
+                      opentelemetry::context::Context const&) {
+            recorded.emplace_back(v, ExtractStringMetricAttrs(kv));
+          });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "private.googleapis.com");
+
+  auto mock = std::make_shared<MockStorageStub>();
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  CompletionQueue cq(mock_cq);
+  Options const opts = TestOptions(
+      Options{}
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(6))
+          .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(10)));
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeAsyncConnection(cq, mock, opts, debug_metrics);
+
+  auto make_masked_ok = [](auto* tag) {
+    using StreamMock = std::remove_pointer_t<decltype(tag)>;
+    auto stream = std::make_unique<StreamMock>();
+    EXPECT_CALL(*stream, Start).WillOnce([] {
+      return make_ready_future(true);
+    });
+    EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(1));
+    EXPECT_CALL(*stream, Finish).WillOnce([] {
+      return make_ready_future(Status{});
+    });
+    return stream;
+  };
+
+  EXPECT_CALL(*mock, AsyncReadObject).WillOnce([&] {
+    return make_masked_ok(static_cast<MockAsyncObjectMediaStream*>(nullptr));
+  });
+  EXPECT_THAT(
+      conn->ReadObjectRange({google::storage::v2::ReadObjectRequest{}, opts})
+          .get(),
+      StatusIs(StatusCode::kInternal, HasSubstr("could not open stream")));
+
+  EXPECT_CALL(*mock, AsyncStartResumableWrite).WillOnce([] {
+    google::storage::v2::StartResumableWriteResponse resp;
+    resp.set_upload_id("upload-masked-ok");
+    return make_ready_future(make_status_or(std::move(resp)));
+  });
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&] {
+    return make_masked_ok(
+        static_cast<MockAsyncBidiWriteObjectStream*>(nullptr));
+  });
+  EXPECT_THAT(
+      conn->StartUnbufferedUpload(
+              {google::storage::v2::StartResumableWriteRequest{}, opts})
+          .get(),
+      StatusIs(StatusCode::kInternal, HasSubstr("could not open stream")));
+  ASSERT_EQ(recorded.size(), 2U);
+  EXPECT_THAT(recorded[0].first, DoubleNear(6.0, 1e-9));
+  EXPECT_EQ(recorded[0].second.at("gcp.storage.operation"), "ReadObject");
+  EXPECT_EQ(recorded[0].second.at("rpc.method"),
+            "google.storage.v2.Storage/ReadObject");
+  EXPECT_THAT(recorded[1].first, DoubleNear(10.0, 1e-9));
+  EXPECT_EQ(recorded[1].second.at("gcp.storage.operation"), "WriteObject");
+  EXPECT_EQ(recorded[1].second.at("rpc.method"),
+            "google.storage.v2.Storage/BidiWriteObject");
+}
+
+TEST_F(AsyncConnectionImplTest,
+       InsertObjectStartMaskedWithOkFinishReturnsDeadlineExceeded) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::storage::testing::MockAsyncInsertStream;
+  using ::google::cloud::testing_util::MockCompletionQueueImpl;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::StrictMock;
+
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  std::vector<std::pair<double, std::map<std::string, std::string>>> recorded;
+  EXPECT_CALL(*stall_hist, Record(_, _, _))
+      .WillOnce([&recorded](double v,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const&) {
+        recorded.emplace_back(v, ExtractStringMetricAttrs(kv));
+      });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "private.googleapis.com");
+
+  auto mock = std::make_shared<MockStorageStub>();
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  CompletionQueue cq(mock_cq);
+  Options const opts = TestOptions(
+      Options{}
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+          .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(10)));
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeAsyncConnection(cq, mock, opts, debug_metrics);
+
+  EXPECT_CALL(*mock, AsyncWriteObject).WillOnce([] {
+    auto stream = std::make_unique<MockAsyncInsertStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([] {
+      return make_ready_future(true);
+    });
+    EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(1));
+    EXPECT_CALL(*stream, Finish).WillOnce([] {
+      return make_ready_future(
+          make_status_or(google::storage::v2::WriteObjectResponse{}));
+    });
+    return stream;
+  });
+
+  EXPECT_THAT(conn->InsertObject({google::storage::v2::WriteObjectRequest{},
+                                  storage::WritePayload("data"), opts})
+                  .get(),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  ASSERT_EQ(recorded.size(), 1U);
+  EXPECT_THAT(recorded[0].first, DoubleNear(10.0, 1e-9));
+  EXPECT_EQ(recorded[0].second.at("gcp.storage.operation"), "WriteObject");
+  EXPECT_EQ(recorded[0].second.at("rpc.method"),
+            "google.storage.v2.Storage/WriteObject");
+}
+
+TEST_F(AsyncConnectionImplTest, StallDurationRecordedAcrossRetries) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::storage::testing::MockAsyncObjectMediaStream;
+  using ::google::cloud::testing_util::MockCompletionQueueImpl;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::StrictMock;
+
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(6.0, 1e-9), _, _))
+      .Times(2)
+      .WillRepeatedly([](double,
+                         opentelemetry::common::KeyValueIterable const& kv,
+                         opentelemetry::context::Context const&) {
+        std::map<std::string, std::string> const attrs =
+            ExtractStringMetricAttrs(kv);
+        EXPECT_EQ(attrs.at("gcp.storage.operation"), "ReadObject");
+        EXPECT_EQ(attrs.at("rpc.method"),
+                  "google.storage.v2.Storage/ReadObject");
+      });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "private.googleapis.com");
+
+  auto mock = std::make_shared<MockStorageStub>();
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  CompletionQueue cq(mock_cq);
+  Options const opts = TestOptions(
+      Options{}
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(1).clone())
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(6)));
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeAsyncConnection(cq, mock, opts, debug_metrics);
+
+  EXPECT_CALL(*mock, AsyncReadObject).Times(2).WillRepeatedly([] {
+    return MakeStalledStream<MockAsyncObjectMediaStream>(
+        Status(StatusCode::kUnavailable, "stalled"));
+  });
+  EXPECT_THAT(
+      conn->ReadObjectRange({google::storage::v2::ReadObjectRequest{}, opts})
+          .get(),
+      StatusIs(StatusCode::kUnavailable));
+
+  // StartResumableWrite runs GrpcSetupOption once per attempt across retries
+  // and passes unstripped options (retaining GrpcSetupOption) to the stub.
+  auto retry_stub = std::make_shared<MockStorageStub>();
+  int seen_options_with_setup = 0;
+  EXPECT_CALL(*retry_stub, AsyncStartResumableWrite)
+      .Times(2)
+      .WillRepeatedly(
+          [&seen_options_with_setup](
+              CompletionQueue&, std::shared_ptr<grpc::ClientContext> const&,
+              google::cloud::internal::ImmutableOptions const& call_opts,
+              google::storage::v2::StartResumableWriteRequest const&) {
+            if (call_opts->has<google::cloud::internal::GrpcSetupOption>()) {
+              ++seen_options_with_setup;
+            }
+            return make_ready_future(
+                StatusOr<google::storage::v2::StartResumableWriteResponse>(
+                    Status(StatusCode::kUnavailable, "retry")));
+          });
+  std::shared_ptr<storage::AsyncConnection> retry_conn =
+      MakeAsyncConnection(cq, retry_stub, opts, debug_metrics);
+  int setup_calls = 0;
+  EXPECT_THAT(
+      retry_conn
+          ->StartUnbufferedUpload(
+              {google::storage::v2::StartResumableWriteRequest{},
+               Options(opts).set<google::cloud::internal::GrpcSetupOption>(
+                   [&setup_calls](grpc::ClientContext&) { ++setup_calls; })})
+          .get(),
+      StatusIs(StatusCode::kUnavailable));
+  EXPECT_EQ(setup_calls, 2);
+  EXPECT_EQ(seen_options_with_setup, 2);
+}
+
+TEST_F(AsyncConnectionImplTest, StallDurationRecordedForUnaryControlRpcs) {
+  using ::google::cloud::storage::testing::ExtractContextMarker;
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::testing_util::MockCompletionQueueImpl;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::Pair;
+  using ::testing::StrictMock;
+  using ::testing::UnorderedElementsAre;
+
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  std::map<std::string, std::string> start_attrs;
+  std::map<std::string, std::string> query_attrs;
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(30.0, 1e-9), _, _))
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractContextMarker(ctx), std::int64_t{81});
+        start_attrs = ExtractStringMetricAttrs(kv);
+      })
+      .WillOnce([](double, opentelemetry::common::KeyValueIterable const&,
+                   opentelemetry::context::Context const&) {})
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractContextMarker(ctx), std::int64_t{82});
+        query_attrs = ExtractStringMetricAttrs(kv);
+      })
+      .WillOnce([](double, opentelemetry::common::KeyValueIterable const&,
+                   opentelemetry::context::Context const&) {});
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "private.googleapis.com");
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<MockStorageStub>();
+  using StartResp = StatusOr<google::storage::v2::StartResumableWriteResponse>;
+  using QueryResp = StatusOr<google::storage::v2::QueryWriteStatusResponse>;
+  EXPECT_CALL(*mock, AsyncStartResumableWrite)
+      .WillOnce([&sequencer] {
+        return sequencer.PushBack("StartResumableWrite").then([](auto) {
+          return StartResp(Status(StatusCode::kDeadlineExceeded, "timed out"));
+        });
+      })
+      .WillOnce([] {
+        return make_ready_future(
+            StartResp(Status(StatusCode::kDeadlineExceeded, "unchanged")));
+      })
+      .WillOnce([] {
+        return make_ready_future(
+            StartResp(Status(StatusCode::kUnavailable, "try-again")));
+      })
+      .WillRepeatedly([] {
+        return make_ready_future(
+            StartResp(Status(StatusCode::kDeadlineExceeded, "skipped")));
+      });
+  std::chrono::system_clock::time_point observed_query_deadline;
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus)
+      .WillOnce([&sequencer] {
+        return sequencer.PushBack("QueryWriteStatus").then([](auto) {
+          return QueryResp(Status(StatusCode::kDeadlineExceeded, "timed out"));
+        });
+      })
+      .WillOnce([] {
+        return make_ready_future(
+            QueryResp(Status(StatusCode::kDeadlineExceeded, "unchanged")));
+      })
+      .WillOnce([] {
+        return make_ready_future(
+            QueryResp(Status(StatusCode::kUnavailable, "try-again")));
+      })
+      .WillRepeatedly([&observed_query_deadline](
+                          CompletionQueue&,
+                          std::shared_ptr<grpc::ClientContext> const& context,
+                          google::cloud::internal::ImmutableOptions const&,
+                          google::storage::v2::QueryWriteStatusRequest const&) {
+        observed_query_deadline = context->deadline();
+        return make_ready_future(
+            QueryResp(Status(StatusCode::kDeadlineExceeded, "skipped")));
+      });
+
+  Options const base = TestOptions(
+      Options{}
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+          .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(30)));
+  CompletionQueue cq(std::make_shared<MockCompletionQueueImpl>());
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeAsyncConnection(cq, mock, base, debug_metrics);
+
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+      pending_start;
+  {
+    auto token = opentelemetry::context::RuntimeContext::Attach(
+        opentelemetry::context::Context("trace_marker", std::int64_t{81}));
+    pending_start = conn->StartUnbufferedUpload(
+        {google::storage::v2::StartResumableWriteRequest{}, base});
+  }
+  auto start_step = sequencer.PopFrontWithName();
+  ASSERT_EQ(start_step.second, "StartResumableWrite");
+  start_step.first.set_value(true);
+  EXPECT_THAT(pending_start.get(), StatusIs(StatusCode::kDeadlineExceeded));
+
+  // Metadata-only callback leaves deadline unchanged -> still records 30.0s,
+  // and `GrpcSetupOption` runs only once per attempt (not once in
+  // `AsyncRetryLoop` and again in `ApplyUnaryStallDeadline`).
+  int setup_calls = 0;
+  EXPECT_THAT(
+      conn->StartUnbufferedUpload(
+              {google::storage::v2::StartResumableWriteRequest{},
+               Options(base).set<google::cloud::internal::GrpcSetupOption>(
+                   [&setup_calls](grpc::ClientContext& c) {
+                     ++setup_calls;
+                     c.AddMetadata("x-test", "1");
+                   })})
+          .get(),
+      StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_EQ(setup_calls, 1);
+  EXPECT_THAT(conn->StartUnbufferedUpload(
+                      {google::storage::v2::StartResumableWriteRequest{}, base})
+                  .get(),
+              StatusIs(StatusCode::kUnavailable));
+  for (std::chrono::seconds timeout :
+       {std::chrono::seconds(0), std::chrono::seconds(-1)}) {
+    EXPECT_THAT(conn->StartUnbufferedUpload(
+                        {google::storage::v2::StartResumableWriteRequest{},
+                         Options(base).set<storage::TransferStallTimeoutOption>(
+                             timeout)})
+                    .get(),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  for (std::chrono::system_clock::time_point deadline :
+       {std::chrono::system_clock::now() + std::chrono::hours(1),
+        std::chrono::system_clock::now() + std::chrono::seconds(1),
+        std::chrono::system_clock::time_point::max()}) {
+    EXPECT_THAT(
+        conn->StartUnbufferedUpload(
+                {google::storage::v2::StartResumableWriteRequest{},
+                 Options(base).set<google::cloud::internal::GrpcSetupOption>(
+                     [deadline](grpc::ClientContext& c) {
+                       c.set_deadline(deadline);
+                     })})
+            .get(),
+        StatusIs(StatusCode::kDeadlineExceeded));
+  }
+
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+      pending_query;
+  {
+    auto token = opentelemetry::context::RuntimeContext::Attach(
+        opentelemetry::context::Context("trace_marker", std::int64_t{82}));
+    pending_query = conn->ResumeUnbufferedUpload(
+        {google::storage::v2::QueryWriteStatusRequest{}, base});
+  }
+  auto query_step = sequencer.PopFrontWithName();
+  ASSERT_EQ(query_step.second, "QueryWriteStatus");
+  query_step.first.set_value(true);
+  EXPECT_THAT(pending_query.get(), StatusIs(StatusCode::kDeadlineExceeded));
+
+  // Metadata-only poll callback leaves deadline unchanged -> still records.
+  EXPECT_THAT(
+      conn->ResumeUnbufferedUpload(
+              {google::storage::v2::QueryWriteStatusRequest{},
+               Options(base).set<google::cloud::internal::GrpcSetupPollOption>(
+                   [](grpc::ClientContext& c) {
+                     c.AddMetadata("x-test", "1");
+                   })})
+          .get(),
+      StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(conn->ResumeUnbufferedUpload(
+                      {google::storage::v2::QueryWriteStatusRequest{}, base})
+                  .get(),
+              StatusIs(StatusCode::kUnavailable));
+  for (std::chrono::seconds timeout :
+       {std::chrono::seconds(0), std::chrono::seconds(-1)}) {
+    EXPECT_THAT(conn->ResumeUnbufferedUpload(
+                        {google::storage::v2::QueryWriteStatusRequest{},
+                         Options(base).set<storage::TransferStallTimeoutOption>(
+                             timeout)})
+                    .get(),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  for (std::chrono::system_clock::time_point deadline :
+       {std::chrono::system_clock::now() + std::chrono::hours(1),
+        std::chrono::system_clock::now() + std::chrono::seconds(1),
+        std::chrono::system_clock::time_point::max()}) {
+    EXPECT_THAT(conn->ResumeUnbufferedUpload(
+                        {google::storage::v2::QueryWriteStatusRequest{},
+                         Options(base)
+                             .set<google::cloud::internal::GrpcSetupPollOption>(
+                                 [deadline](grpc::ClientContext& c) {
+                                   c.set_deadline(deadline);
+                                 })})
+                    .get(),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // Finite deadline set earlier via `GrpcSetupOption` (in `AsyncRetryLoop`) is
+  // preserved unchanged by `ApplyUnaryRpcDeadline` and records no stall.
+  for (std::chrono::system_clock::time_point deadline :
+       {std::chrono::system_clock::now() + std::chrono::seconds(5),
+        std::chrono::system_clock::now() + std::chrono::hours(1)}) {
+    observed_query_deadline = std::chrono::system_clock::time_point{};
+    EXPECT_THAT(
+        conn->ResumeUnbufferedUpload(
+                {google::storage::v2::QueryWriteStatusRequest{},
+                 Options(base).set<google::cloud::internal::GrpcSetupOption>(
+                     [deadline](grpc::ClientContext& c) {
+                       c.set_deadline(deadline);
+                     })})
+            .get(),
+        StatusIs(StatusCode::kDeadlineExceeded));
+    EXPECT_EQ(observed_query_deadline, deadline);
+  }
+
+  // Null debug_metrics ignores kDeadlineExceeded on both unary RPCs.
+  std::shared_ptr<storage::AsyncConnection> null_conn =
+      MakeAsyncConnection(cq, mock, base);
+  EXPECT_THAT(null_conn
+                  ->StartUnbufferedUpload(
+                      {google::storage::v2::StartResumableWriteRequest{}, base})
+                  .get(),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(null_conn
+                  ->ResumeUnbufferedUpload(
+                      {google::storage::v2::QueryWriteStatusRequest{}, base})
+                  .get(),
+              StatusIs(StatusCode::kDeadlineExceeded));
+
+  std::string const expected_version =
+      absl::StrCat(version_major(), ".", version_minor(), ".", version_patch());
+  EXPECT_THAT(
+      start_attrs,
+      UnorderedElementsAre(
+          Pair("gcp.client.version", expected_version),
+          Pair("gcp.client.artifact", "google-cloud-cpp"),
+          Pair("gcp.client.service", "storage"),
+          Pair("server.address", "private.googleapis.com"),
+          Pair("rpc.system.name", "grpc"),
+          Pair("gcp.storage.operation", "WriteObject"),
+          Pair("rpc.method", "google.storage.v2.Storage/StartResumableWrite"),
+          Pair("network.path", "unknown")));
+  EXPECT_THAT(
+      query_attrs,
+      UnorderedElementsAre(
+          Pair("gcp.client.version", expected_version),
+          Pair("gcp.client.artifact", "google-cloud-cpp"),
+          Pair("gcp.client.service", "storage"),
+          Pair("server.address", "private.googleapis.com"),
+          Pair("rpc.system.name", "grpc"),
+          Pair("gcp.storage.operation", "WriteObject"),
+          Pair("rpc.method", "google.storage.v2.Storage/QueryWriteStatus"),
+          Pair("network.path", "unknown")));
+}
+
+TEST_F(AsyncConnectionImplTest, LoopbackPeerRecordsCloudpathNetworkPath) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::storage::testing::MockAsyncObjectMediaStream;
+  using ::google::cloud::testing_util::MockCompletionQueueImpl;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::testing::_;
+  using ::testing::DoubleNear;
+  using ::testing::StrictMock;
+
+  grpc::ServerBuilder builder;
+  grpc::AsyncGenericService generic_service;
+  builder.RegisterAsyncGenericService(&generic_service);
+  int selected_port = 0;
+  builder.AddListeningPort("localhost:0", grpc::InsecureServerCredentials(),
+                           &selected_port);
+  std::unique_ptr<grpc::ServerCompletionQueue> srv_cq =
+      builder.AddCompletionQueue();
+  std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
+  ASSERT_NE(server, nullptr);
+
+  struct ServerCall {
+    grpc::GenericServerContext ctx;
+    grpc::GenericServerAsyncReaderWriter stream{&ctx};
+    int finish_tag = 0;
+  };
+  std::array<ServerCall, 2> calls;
+  for (ServerCall& call : calls) {
+    generic_service.RequestCall(&call.ctx, &call.stream, srv_cq.get(),
+                                srv_cq.get(), &call);
+  }
+  std::thread srv_thread([&] {
+    void* tag = nullptr;
+    bool ok = false;
+    while (srv_cq->Next(&tag, &ok)) {
+      if (!ok) continue;
+      for (ServerCall& call : calls) {
+        if (tag == &call) {
+          call.stream.Finish(grpc::Status(grpc::StatusCode::DEADLINE_EXCEEDED,
+                                          "server deadline"),
+                             &call.finish_tag);
+          break;
+        }
+      }
+    }
+  });
+  struct ServerGuard {
+    grpc::Server* server;
+    grpc::ServerCompletionQueue* cq;
+    std::thread* thread;
+    ~ServerGuard() {
+      server->Shutdown();
+      cq->Shutdown();
+      if (thread->joinable()) thread->join();
+    }
+  } const server_guard{server.get(), srv_cq.get(), &srv_thread};
+
+  std::shared_ptr<grpc::Channel> channel =
+      grpc::CreateChannel("localhost:" + std::to_string(selected_port),
+                          grpc::InsecureChannelCredentials());
+  if (!channel->WaitForConnected(std::chrono::system_clock::now() +
+                                 std::chrono::seconds(10))) {
+    GTEST_SKIP();
+  }
+
+  auto populate_peer = [&channel](grpc::ClientContext& ctx) {
+    grpc::GenericStub generic(channel);
+    grpc::ByteBuffer req;
+    grpc::ByteBuffer resp;
+    grpc::CompletionQueue cli_cq;
+    auto call = generic.PrepareUnaryCall(&ctx, "/test/Call", req, &cli_cq);
+    call->StartCall();
+    grpc::Status status;
+    int finish_tag = 0;
+    call->Finish(&resp, &status, &finish_tag);
+    void* tag = nullptr;
+    bool ok = false;
+    cli_cq.Next(&tag, &ok);
+    call.reset();
+    cli_cq.Shutdown();
+    while (cli_cq.Next(&tag, &ok)) {
+    }
+  };
+
+  std::vector<std::string> recorded_paths;
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(30.0, 1e-9), _, _))
+      .Times(2)
+      .WillRepeatedly([&](double,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
+        recorded_paths.push_back(ExtractStringMetricAttrs(kv)["network.path"]);
+      });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "private.googleapis.com");
+
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus)
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& ctx,
+                    google::cloud::internal::ImmutableOptions const&,
+                    google::storage::v2::QueryWriteStatusRequest const&) {
+        populate_peer(*ctx);
+        return make_ready_future(
+            StatusOr<google::storage::v2::QueryWriteStatusResponse>(
+                Status(StatusCode::kDeadlineExceeded, "timed out")));
+      });
+  EXPECT_CALL(*mock, AsyncReadObject)
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& ctx,
+                    google::cloud::internal::ImmutableOptions const&,
+                    google::storage::v2::ReadObjectRequest const&) {
+        populate_peer(*ctx);
+        return MakeStalledStream<MockAsyncObjectMediaStream>(
+            Status(StatusCode::kCancelled, "stalled"));
+      });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([] {
+    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
+  });
+  CompletionQueue cq(mock_cq);
+  Options const opts = TestOptions(
+      Options{}
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+          .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(30))
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(30))
+          .set<storage::DownloadStallMinimumRateOption>(0));
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeAsyncConnection(cq, mock, opts, debug_metrics);
+  EXPECT_THAT(conn->ResumeUnbufferedUpload(
+                      {google::storage::v2::QueryWriteStatusRequest{}, opts})
+                  .get(),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(
+      conn->ReadObjectRange({google::storage::v2::ReadObjectRequest{}, opts})
+          .get(),
+      StatusIs(StatusCode::kCancelled));
+  EXPECT_THAT(recorded_paths, ::testing::ElementsAre("cloudpath", "cloudpath"));
+
+  // Negative stall timeout with large min rate must clamp to 0 (no wraparound).
+  EXPECT_CALL(*mock, AsyncReadObject).WillOnce([] {
+    auto stream = std::make_unique<MockAsyncObjectMediaStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([] {
+      return make_ready_future(false);
+    });
+    EXPECT_CALL(*stream, Finish).WillOnce([] {
+      return make_ready_future(Status(StatusCode::kCancelled, "done"));
+    });
+    return stream;
+  });
+  Options const neg_opts =
+      Options(opts)
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(-1))
+          .set<storage::DownloadStallMinimumRateOption>(
+              2 * google::storage::v2::ServiceConstants::MAX_READ_CHUNK_BYTES);
+  EXPECT_THAT(conn->ReadObjectRange(
+                      {google::storage::v2::ReadObjectRequest{}, neg_opts})
+                  .get(),
+              StatusIs(StatusCode::kCancelled));
 }
 
 }  // namespace

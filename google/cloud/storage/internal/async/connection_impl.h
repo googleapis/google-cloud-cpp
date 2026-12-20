@@ -50,6 +50,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+class DebugRequestMetrics;
 class GrpcChannelRefresh;
 class StorageStub;
 
@@ -61,6 +62,10 @@ class AsyncConnectionImpl
                                std::shared_ptr<GrpcChannelRefresh> refresh,
                                std::shared_ptr<StorageStub> stub,
                                Options options);
+  AsyncConnectionImpl(CompletionQueue cq,
+                      std::shared_ptr<GrpcChannelRefresh> refresh,
+                      std::shared_ptr<StorageStub> stub, Options options,
+                      std::shared_ptr<DebugRequestMetrics> debug_metrics);
   ~AsyncConnectionImpl() override = default;
 
   Options options() const override { return options_; }
@@ -159,6 +164,7 @@ class AsyncConnectionImpl
   Options options_;
   std::shared_ptr<storage::internal::HedgeLimiter> hedge_limiter_;
   std::shared_ptr<storage::internal::HedgedReadMetrics> hedged_read_metrics_;
+  std::shared_ptr<DebugRequestMetrics> debug_metrics_;
   google::cloud::internal::InvocationIdGenerator invocation_id_generator_;
 };
 
@@ -169,6 +175,11 @@ std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
 /// Create a connection with a custom stub (usually a mock).
 std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
     CompletionQueue cq, std::shared_ptr<StorageStub> stub, Options options);
+
+/// Create a connection with a custom stub and optional debug request metrics.
+std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
+    CompletionQueue cq, std::shared_ptr<StorageStub> stub, Options options,
+    std::shared_ptr<DebugRequestMetrics> debug_metrics);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

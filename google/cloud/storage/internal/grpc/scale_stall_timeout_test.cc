@@ -29,6 +29,13 @@ TEST(ScaleStallTimeout, WithDisabledTimeout) {
   EXPECT_EQ(ScaleStallTimeout(0s, 1'000, 1'000), 0ms);
   EXPECT_EQ(ScaleStallTimeout(0s, 1'000'000, 1'000), 0ms);
   EXPECT_EQ(ScaleStallTimeout(0s, 10'000'000, 1'000), 0ms);
+  EXPECT_EQ(ScaleStallTimeout(-1s, 0, 1'000), 0ms);
+  EXPECT_EQ(ScaleStallTimeout(-1s, 1'000, 1'000), 0ms);
+  EXPECT_EQ(ScaleStallTimeout(-1s, 10'000'000, 1'000), 0ms);
+  EXPECT_EQ(ScaleStallTimeout(std::chrono::seconds::min(), 0, 1'000), 0ms);
+  EXPECT_EQ(ScaleStallTimeout(std::chrono::seconds::min(), 1'000, 1'000), 0ms);
+  EXPECT_EQ(ScaleStallTimeout(std::chrono::seconds::min(), 10'000'000, 1'000),
+            0ms);
 }
 
 TEST(ScaleStallTimeout, Simple) {
