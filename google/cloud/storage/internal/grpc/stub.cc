@@ -876,7 +876,8 @@ StatusOr<storage::BucketAccessControl> GrpcStub::PatchBucketAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_multiple_options(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater = [&request](BucketAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
   };
@@ -907,7 +908,8 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::CreateObjectAcl(
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
@@ -924,7 +926,8 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteObjectAcl(
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater =
       [&request](
           ObjectAccessControlList acl) -> StatusOr<ObjectAccessControlList> {
@@ -966,7 +969,8 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::UpdateObjectAcl(
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
@@ -983,7 +987,8 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchObjectAcl(
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
   };
@@ -1015,7 +1020,8 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::CreateDefaultObjectAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
@@ -1030,7 +1036,8 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteDefaultObjectAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater =
       [&request](
           ObjectAccessControlList acl) -> StatusOr<ObjectAccessControlList> {
@@ -1069,7 +1076,8 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::UpdateDefaultObjectAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
@@ -1084,7 +1092,8 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchDefaultObjectAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
   };
