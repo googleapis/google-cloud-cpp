@@ -198,6 +198,8 @@ add_library(
     internal/grpc/metrics_histograms.h
     internal/grpc/metrics_meter_provider.cc
     internal/grpc/metrics_meter_provider.h
+    internal/grpc/metrics_stub.cc
+    internal/grpc/metrics_stub.h
     internal/grpc/monitoring_project.cc
     internal/grpc/monitoring_project.h
     internal/grpc/object_access_control_parser.cc
@@ -444,6 +446,7 @@ set(storage_client_grpc_unit_tests
     internal/async/operation_metrics_state_test.cc
     internal/async/partial_upload_test.cc
     internal/async/read_payload_impl_test.cc
+    internal/async/read_range_multi_threaded_test.cc
     internal/async/read_range_test.cc
     internal/async/reader_connection_factory_test.cc
     internal/async/reader_connection_impl_test.cc
@@ -472,6 +475,7 @@ set(storage_client_grpc_unit_tests
     internal/grpc/metrics_exporter_options_test.cc
     internal/grpc/metrics_histograms_test.cc
     internal/grpc/metrics_meter_provider_test.cc
+    internal/grpc/metrics_stub_test.cc
     internal/grpc/monitoring_project_test.cc
     internal/grpc/object_access_control_parser_test.cc
     internal/grpc/object_metadata_parser_test.cc

@@ -53,7 +53,7 @@ inline constexpr std::array<std::string_view, 10>
         kTtfbMetric,
         kRpcCallDurationMetric,
         kStallDurationMetric,
-        "gcp.storage.client.server.duration",
+        kServerDurationMetric,
         kNetworkTlsHandshakeDurationMetric,
         kNetworkDnsLookupDurationMetric,
         kNetworkTcpConnectDurationMetric,

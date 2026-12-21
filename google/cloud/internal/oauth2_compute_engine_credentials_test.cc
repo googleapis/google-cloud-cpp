@@ -592,7 +592,7 @@ TEST(ComputeEngineCredentialsTest,
         EXPECT_CALL(*response, StatusCode)
             .WillRepeatedly(Return(HttpStatusCode::kOk));
         EXPECT_CALL(std::move(*response), ExtractPayload).WillOnce([] {
-          return MakeMockHttpPayloadSuccess(std::string{"TPC-A.NET"});
+          return MakeMockHttpPayloadSuccess(std::string{"TEST-UD-A.NET"});
         });
         return std::unique_ptr<RestResponse>(std::move(response));
       });
@@ -600,17 +600,17 @@ TEST(ComputeEngineCredentialsTest,
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).WillOnce(Return(ByMove(std::move(client))));
   ComputeEngineCredentials credentials(
-      Options{}.set<internal::UniverseDomainOption>("tpc-a.net"),
+      Options{}.set<internal::UniverseDomainOption>("test-ud-a.net"),
       client_factory.AsStdFunction());
-  EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("TPC-A.NET")));
+  EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("TEST-UD-A.NET")));
   // Subsequent call uses the cached value and still validates cleanly.
-  EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("TPC-A.NET")));
+  EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("TEST-UD-A.NET")));
 }
 
 TEST(ComputeEngineCredentialsTest,
      UniverseDomainConfiguredOptionMismatchFailsClosed) {
   ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
-  // MDS returns a different TPC universe domain.
+  // MDS returns a different non-default universe domain.
   {
     auto client = std::make_unique<MockRestClient>();
     EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
@@ -619,7 +619,7 @@ TEST(ComputeEngineCredentialsTest,
           EXPECT_CALL(*response, StatusCode)
               .WillRepeatedly(Return(HttpStatusCode::kOk));
           EXPECT_CALL(std::move(*response), ExtractPayload).WillOnce([] {
-            return MakeMockHttpPayloadSuccess(std::string{"tpc-b.net"});
+            return MakeMockHttpPayloadSuccess(std::string{"test-ud-b.net"});
           });
           return std::unique_ptr<RestResponse>(std::move(response));
         });
@@ -628,22 +628,23 @@ TEST(ComputeEngineCredentialsTest,
     EXPECT_CALL(client_factory, Call)
         .WillOnce(Return(ByMove(std::move(client))));
     ComputeEngineCredentials credentials(
-        Options{}.set<internal::UniverseDomainOption>("tpc-a.net"),
+        Options{}.set<internal::UniverseDomainOption>("test-ud-a.net"),
         client_factory.AsStdFunction());
-    EXPECT_THAT(
-        credentials.universe_domain(),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(credentials.universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
     // Subsequent call uses cached MDS response and still fails closed.
-    EXPECT_THAT(
-        credentials.universe_domain(),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-b.net"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(credentials.universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-b.net"),
+                               HasSubstr("test-ud-a.net"))));
   }
 
-  // MDS returns 404 (GDU) while credential option specifies a TPC universe.
+  // MDS returns 404 (GDU) while credential option specifies a non-default
+  // universe.
   {
     auto client = std::make_unique<MockRestClient>();
     EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
@@ -658,13 +659,13 @@ TEST(ComputeEngineCredentialsTest,
     EXPECT_CALL(client_factory, Call)
         .WillOnce(Return(ByMove(std::move(client))));
     ComputeEngineCredentials credentials(
-        Options{}.set<internal::UniverseDomainOption>("tpc-a.net"),
+        Options{}.set<internal::UniverseDomainOption>("test-ud-a.net"),
         client_factory.AsStdFunction());
-    EXPECT_THAT(
-        credentials.universe_domain(),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("googleapis.com"), HasSubstr("tpc-a.net"))));
+    EXPECT_THAT(credentials.universe_domain(),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("googleapis.com"),
+                               HasSubstr("test-ud-a.net"))));
   }
 }
 
@@ -697,20 +698,21 @@ TEST(ComputeEngineCredentialsTest,
   // Conflicting credential vs. call-time UniverseDomainOption fails closed.
   {
     ComputeEngineCredentials credentials(
-        Options{}.set<internal::UniverseDomainOption>("tpc-a.net"),
+        Options{}.set<internal::UniverseDomainOption>("test-ud-a.net"),
         client_factory.AsStdFunction());
     EXPECT_THAT(
         credentials.universe_domain(
-            Options{}.set<internal::UniverseDomainOption>("tpc-b.net")),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-a.net"), HasSubstr("tpc-b.net"))));
+            Options{}.set<internal::UniverseDomainOption>("test-ud-b.net")),
+        StatusIs(
+            StatusCode::kInvalidArgument,
+            AllOf(HasSubstr("Universe domain mismatch"),
+                  HasSubstr("test-ud-a.net"), HasSubstr("test-ud-b.net"))));
   }
 }
 
 TEST(ComputeEngineCredentialsTest,
      UniverseDomainEnvVarOverridesConflictingOptions) {
-  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-tpc.net");
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
   auto client = std::make_unique<MockRestClient>();
   EXPECT_CALL(*client, Get(_, expected_universe_domain_request()))
       .WillOnce([](RestContext&, RestRequest const&) {
@@ -718,7 +720,7 @@ TEST(ComputeEngineCredentialsTest,
         EXPECT_CALL(*response, StatusCode)
             .WillRepeatedly(Return(HttpStatusCode::kOk));
         EXPECT_CALL(std::move(*response), ExtractPayload).WillOnce([] {
-          return MakeMockHttpPayloadSuccess(std::string{"env-tpc.net"});
+          return MakeMockHttpPayloadSuccess(std::string{"env-ud.net"});
         });
         return std::unique_ptr<RestResponse>(std::move(response));
       });
@@ -726,11 +728,12 @@ TEST(ComputeEngineCredentialsTest,
   MockHttpClientFactory client_factory;
   EXPECT_CALL(client_factory, Call).WillOnce(Return(ByMove(std::move(client))));
   ComputeEngineCredentials credentials(
-      Options{}.set<internal::UniverseDomainOption>("tpc-a.net"),
+      Options{}.set<internal::UniverseDomainOption>("test-ud-a.net"),
       client_factory.AsStdFunction());
-  EXPECT_THAT(credentials.universe_domain(
-                  Options{}.set<internal::UniverseDomainOption>("tpc-b.net")),
-              IsOkAndHolds(Eq("env-tpc.net")));
+  EXPECT_THAT(
+      credentials.universe_domain(
+          Options{}.set<internal::UniverseDomainOption>("test-ud-b.net")),
+      IsOkAndHolds(Eq("env-ud.net")));
 }
 
 struct TestUniverseDomainRetryTraits {
@@ -834,14 +837,14 @@ TEST(ComputeEngineCredentialsTest,
     MockHttpClientFactory client_factory;
     EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
       EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
-      return make_mds_client("my-tpc.net");
+      return make_mds_client("test-ud.net");
     });
     ComputeEngineCredentials credentials(Options{},
                                          client_factory.AsStdFunction());
     EXPECT_THAT(
         credentials.universe_domain(Options{}.set<UnifiedCredentialsOption>(
             MakeComputeEngineCredentials())),
-        IsOkAndHolds(Eq("my-tpc.net")));
+        IsOkAndHolds(Eq("test-ud.net")));
   }
 
   // UnifiedCredentialsOption set in credential options is also stripped.
@@ -849,12 +852,12 @@ TEST(ComputeEngineCredentialsTest,
     MockHttpClientFactory client_factory;
     EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
       EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
-      return make_mds_client("my-tpc.net");
+      return make_mds_client("test-ud.net");
     });
     ComputeEngineCredentials credentials(
         Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
         client_factory.AsStdFunction());
-    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("my-tpc.net")));
+    EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("test-ud.net")));
   }
 }
 

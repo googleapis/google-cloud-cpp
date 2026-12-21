@@ -25,6 +25,7 @@
 #include "google/cloud/internal/grpc_service_account_authentication.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/service_endpoint.h"
+#include "google/cloud/log.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
 #include <grpcpp/security/credentials.h>
@@ -203,6 +204,73 @@ Status ValidateJsonCredentialMatchesConfiguredOrDefaultUniverseDomain(
                                   *configured_ud, "configured universe_domain");
 }
 
+Status ValidateExternalAccountJsonUrls(nlohmann::json const& json,
+                                       std::string_view cred_ud,
+                                       std::string_view source) {
+  if (!IsGoogleDefaultUniverseDomain(cred_ud)) {
+    auto const token_url_it = json.find("token_url");
+    if (token_url_it == json.end()) {
+      return InvalidArgumentError(
+          absl::StrCat("Invalid ExternalAccountCredentials, the token_url "
+                       "field is missing for non-default universe_domain (",
+                       cred_ud, ") on data loaded from ", source),
+          GCP_ERROR_INFO());
+    }
+    if (!token_url_it->is_string()) {
+      return InvalidArgumentError(
+          absl::StrCat("Invalid ExternalAccountCredentials, the token_url "
+                       "field is not a string on data loaded from ",
+                       source),
+          GCP_ERROR_INFO());
+    }
+    Status token_url_status = ValidateTokenUriForUniverseDomain(
+        token_url_it->get<std::string>(), cred_ud, "ExternalAccountCredentials",
+        "token_url", source);
+    if (!token_url_status.ok()) return token_url_status;
+  }
+
+  auto const imp_url_it = json.find("service_account_impersonation_url");
+  if (imp_url_it != json.end()) {
+    if (!imp_url_it->is_string()) {
+      return InvalidArgumentError(
+          absl::StrCat("Malformed `service_account_impersonation_url` field is "
+                       "not a string on data from ",
+                       source),
+          GCP_ERROR_INFO());
+    }
+    StatusOr<ParsedIamImpersonationUrl> parsed =
+        ParseIamImpersonationUrl(imp_url_it->get<std::string>(), source);
+    if (!parsed) return std::move(parsed).status();
+    Status match = CheckUniverseDomainMatch(
+        parsed->universe_domain, "service_account_impersonation_url host",
+        cred_ud, "credentials universe_domain");
+    if (!match.ok()) return match;
+  }
+  return Status{};
+}
+
+Status ValidateExternalAccountJsonMatchesConfiguredOrDefaultUniverseDomain(
+    std::string const& contents, std::string_view source,
+    Options const& cred_options, Options const& caller_options) {
+  nlohmann::json const json = nlohmann::json::parse(contents, nullptr, false);
+  if (json.is_discarded() || !json.is_object()) {
+    return InvalidArgumentError(
+        absl::StrCat("Cannot parse credentials from ", source,
+                     ", it does not contain a JSON object."),
+        GCP_ERROR_INFO());
+  }
+  StatusOr<std::string> cred_ud = ExtractUniverseDomainFromJson(json);
+  if (!cred_ud) return std::move(cred_ud).status();
+  StatusOr<std::string> configured_ud =
+      ResolveClientAndCredentialUniverseDomain(cred_options, caller_options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  Status match =
+      CheckUniverseDomainMatch(*cred_ud, "credentials universe_domain",
+                               *configured_ud, "configured universe_domain");
+  if (!match.ok()) return match;
+  return ValidateExternalAccountJsonUrls(json, *cred_ud, source);
+}
+
 Status ValidateAccessTokenMatchesConfiguredOrDefaultUniverseDomain(
     AccessTokenConfig const& cfg, Options const& caller_options) {
   StatusOr<std::optional<std::string>> token_ud_opt =
@@ -248,8 +316,10 @@ Status ValidateAdcLookupUniverseDomain(
       return std::move(ud).status();
     }
     case AdcSource::kServiceAccount:
-    case AdcSource::kExternalAccount:
       return ValidateJsonCredentialMatchesConfiguredOrDefaultUniverseDomain(
+          *adc.contents, *adc.path, cfg.options(), options);
+    case AdcSource::kExternalAccount:
+      return ValidateExternalAccountJsonMatchesConfiguredOrDefaultUniverseDomain(
           *adc.contents, *adc.path, cfg.options(), options);
     case AdcSource::kNone:
     case AdcSource::kNotJsonObject:
@@ -396,7 +466,7 @@ std::shared_ptr<GrpcAuthenticationStrategy> MakeTlsGoogleDefaultStrategy(
     }
     case AdcSource::kExternalAccount: {
       Status status =
-          ValidateJsonCredentialMatchesConfiguredOrDefaultUniverseDomain(
+          ValidateExternalAccountJsonMatchesConfiguredOrDefaultUniverseDomain(
               *adc->contents, *adc->path, cfg.options(), options);
       if (!status.ok()) return ErrorStrategy(std::move(status));
       return TlsWithCallCredentials(
@@ -419,6 +489,47 @@ std::shared_ptr<GrpcAuthenticationStrategy> MakeTlsGoogleDefaultStrategy(
                    ") when reading Application Default Credentials file from ",
                    *adc->path, "."),
       GCP_ERROR_INFO()));
+}
+
+// Returns a diagnostic reason if gRPC's Google Default credentials may load
+// an Application Default Credentials file instead of using the metadata
+// server, or `std::nullopt` if no such file can be loaded.
+std::optional<std::string> AmbientGrpcAdcFileReason() {
+  // gRPC skips a `GOOGLE_APPLICATION_CREDENTIALS` file it cannot load. Treat
+  // any value as a file anyway, so the result does not depend on how gRPC
+  // validates the file.
+  if (!AdcFilePathFromEnvVarOrEmpty().empty()) {
+    return "GOOGLE_APPLICATION_CREDENTIALS is set";
+  }
+  std::string const path = AdcFilePathFromWellKnownPathOrEmpty();
+  if (path.empty()) return std::nullopt;
+  std::error_code ec;
+  file_status const gcloud_file_status = status(path, ec);
+  // A home directory that is not a directory, such as `HOME=/dev/null`, cannot
+  // hold the file. After any other error the file may still be there.
+  if (ec) {
+    if (ec == std::errc::not_a_directory) return std::nullopt;
+    return absl::StrCat(
+        "cannot inspect the well-known gcloud Application Default Credentials "
+        "path (",
+        ec.message(), ")");
+  }
+  // `status()` reports a path under a directory the process cannot search as
+  // `file_type::unknown`, which `exists()` counts as present.
+  if (gcloud_file_status.type() == file_type::unknown) {
+    return "cannot determine whether the well-known gcloud Application "
+           "Default Credentials file exists";
+  }
+  if (exists(gcloud_file_status)) {
+#ifdef _WIN32
+    return "the well-known gcloud Application Default Credentials file exists "
+           "under %APPDATA%/gcloud";
+#else
+    return "the well-known gcloud Application Default Credentials file exists "
+           "under $HOME/.config/gcloud";
+#endif
+  }
+  return std::nullopt;
 }
 
 }  // namespace
@@ -479,6 +590,81 @@ StatusOr<std::string> ResolveAuthorizedUserAdcUniverseDomain(
         GCP_ERROR_INFO());
   }
   return ud;
+}
+
+StatusOr<std::string> ResolveExternalAccountJsonUniverseDomain(
+    std::string const& contents, std::string_view source,
+    Options const& cred_options, Options const& caller_options) {
+  nlohmann::json const json = nlohmann::json::parse(contents, nullptr, false);
+  if (json.is_discarded() || !json.is_object()) {
+    return InvalidArgumentError(
+        absl::StrCat("Cannot parse credentials from ", source,
+                     ", it does not contain a JSON object."),
+        GCP_ERROR_INFO());
+  }
+  StatusOr<std::string> cred_ud = ExtractUniverseDomainFromJson(json);
+  if (!cred_ud) return std::move(cred_ud).status();
+  StatusOr<std::optional<std::string>> configured_ud =
+      ResolveExplicitConfiguredUniverseDomain(cred_options, caller_options);
+  if (!configured_ud) return std::move(configured_ud).status();
+  if (configured_ud->has_value()) {
+    Status match =
+        CheckUniverseDomainMatch(*cred_ud, "credentials universe_domain",
+                                 **configured_ud, "configured universe_domain");
+    if (!match.ok()) return match;
+  }
+  Status url_status = ValidateExternalAccountJsonUrls(json, *cred_ud, source);
+  if (!url_status.ok()) return url_status;
+  return cred_ud;
+}
+
+std::optional<std::string> ComputeEngineGoogleDefaultFallbackReason(
+    Options const& options) {
+  if (options.get<GrpcGoogleDefaultTlsOnlyOption>()) {
+    return "GrpcGoogleDefaultTlsOnlyOption is enabled";
+  }
+  // Like `LoadCAInfo()`, treat any `CARootsFilePathOption` as a request for
+  // custom roots.
+  if (options.has<CARootsFilePathOption>()) {
+    return "CARootsFilePathOption is set";
+  }
+  // Check the filesystem last because it is the only guard that does I/O.
+  return AmbientGrpcAdcFileReason();
+}
+
+std::shared_ptr<GrpcAuthenticationStrategy>
+MakeComputeEngineAuthenticationStrategy(
+    Options const& options,
+    std::function<std::shared_ptr<grpc::ChannelCredentials>()> const&
+        google_default_credentials_factory) {
+  if (!options.get<GrpcComputeEngineUseGoogleDefaultOption>()) {
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  if (std::optional<std::string> const reason =
+          ComputeEngineGoogleDefaultFallbackReason(options)) {
+    GCP_LOG(WARNING) << "Compute Engine credentials cannot use "
+                        "grpc::GoogleDefaultCredentials() for ALTS; falling "
+                        "back to TLS-only: "
+                     << *reason;
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  // gRPC returns null when it finds no credentials, for example on a host
+  // without a metadata server. Keep the default strategy then: a channel
+  // created with null credentials fails every RPC.
+  std::shared_ptr<grpc::ChannelCredentials> credentials =
+      google_default_credentials_factory();
+  if (!credentials) {
+    GCP_LOG(WARNING)
+        << "Compute Engine credentials cannot use "
+           "grpc::GoogleDefaultCredentials() for ALTS; falling back to "
+           "TLS-only: grpc::GoogleDefaultCredentials() returned null";
+    return std::make_shared<GrpcComputeEngineAuthentication>(options);
+  }
+  GCP_LOG(INFO) << "Compute Engine credentials using "
+                   "grpc::GoogleDefaultCredentials() for ALTS-capable channel "
+                   "credentials";
+  return std::make_shared<GrpcChannelCredentialsAuthentication>(
+      std::move(credentials));
 }
 
 std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
@@ -575,7 +761,7 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
     }
     void visit(ExternalAccountConfig const& cfg) override {
       Status status =
-          ValidateJsonCredentialMatchesConfiguredOrDefaultUniverseDomain(
+          ValidateExternalAccountJsonMatchesConfiguredOrDefaultUniverseDomain(
               cfg.json_object(), "ExternalAccountCredentials", cfg.options(),
               options);
       if (!status.ok()) {
@@ -604,7 +790,10 @@ std::shared_ptr<GrpcAuthenticationStrategy> CreateAuthenticationStrategy(
         result = ErrorStrategy(std::move(ud).status());
         return;
       }
-      result = std::make_unique<GrpcComputeEngineAuthentication>(options);
+      // A lambda, not the function: some gRPC versions declare it with a
+      // defaulted parameter.
+      result = MakeComputeEngineAuthenticationStrategy(
+          options, [] { return grpc::GoogleDefaultCredentials(); });
     }
     void visit(AuthorizedUserConfig const&) override {
       result = std::make_unique<GrpcErrorCredentialsAuthentication>(

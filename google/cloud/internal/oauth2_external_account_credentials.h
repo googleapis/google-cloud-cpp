@@ -26,6 +26,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -99,7 +100,8 @@ struct ExternalAccountInfo {
 
 StatusOr<std::optional<ExternalAccountImpersonationConfig>>
 GetExternalAccountImpersonationConfiguration(
-    nlohmann::json const& configuration, internal::ErrorContext const& ec);
+    nlohmann::json const& configuration, std::string_view universe_domain,
+    internal::ErrorContext const& ec);
 
 /// Parse a JSON string with an external account configuration.
 StatusOr<ExternalAccountInfo> ParseExternalAccountConfiguration(

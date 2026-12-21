@@ -122,19 +122,20 @@ class CurlImpl {
   std::size_t WriteCallback(absl::Span<char> response);
   std::size_t HeaderCallback(absl::Span<char> response);
 
-  // Traverses the accrued headers added via SetHeader(s), merges the values of
-  // headers with like keys and writes them via the write_fn.
+  // Validates and traverses the accrued headers added via SetHeader(s), merges
+  // the values of headers with like keys and writes them via the write_fn.
   // The write_fn is provided for testing purposes. When used internally, the
   // write_fn writes to libcurl buffers.
-  void MergeAndWriteHeaders(
+  Status MergeAndWriteHeaders(
       std::function<void(HttpHeader const&)> const& write_fn);
 
  private:
   class ReadFunctionAbortGuard;
+  Status ValidateRequestHeaders() const;
   Status MakeRequestImpl(RestContext& context);
   StatusOr<std::size_t> ReadImpl(RestContext& context, absl::Span<char> output);
 
-  void WriteHeader(std::string const& header);
+  Status WriteHeader(std::string const& header);
 
   // Sets the connection timeout, using `HttpConnectTimeoutOption` when the
   // application configured one and @p fallback (the relevant stall timeout)

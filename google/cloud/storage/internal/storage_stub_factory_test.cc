@@ -24,6 +24,7 @@
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/minimal_iam_credentials_stub.h"
+#include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
@@ -436,6 +437,8 @@ INSTANTIATE_TEST_SUITE_P(
                             "iamcredentials.googleapis.com"},
         IamEndpointTestCase{"https://private.googleapis.com./v1",
                             "iamcredentials.googleapis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com.:443/v1",
+                            "iamcredentials.googleapis.com"},
         IamEndpointTestCase{"https://googleapis.com/v1",
                             "iamcredentials.googleapis.com"},
         IamEndpointTestCase{"GOOGLEAPIS.COM", "iamcredentials.googleapis.com"},
@@ -447,7 +450,8 @@ INSTANTIATE_TEST_SUITE_P(
                             "iamcredentials.googleapis.com"},
         IamEndpointTestCase{"private.googleapis.com:443",
                             "iamcredentials.googleapis.com"},
-        // Only a whole domain suffix of the host counts.
+        // Only a whole domain suffix of `googleapis.com` counts; other Google
+        // domains such as `accounts.google.com` are left unchanged.
         IamEndpointTestCase{
             "https://iamcredentials.googleapis.com.example.com/v1",
             "iamcredentials.googleapis.com.example.com"},
@@ -455,9 +459,16 @@ INSTANTIATE_TEST_SUITE_P(
                             "notgoogleapis.com"},
         IamEndpointTestCase{"https://googleapis.com.example.com/v1",
                             "googleapis.com.example.com"},
-        // The `googleapis.com` rule does not apply to a gRPC URI, a value with
-        // a non-numeric port, a schemeless value with a path, query, or
-        // fragment, or a URL with user info.
+        IamEndpointTestCase{"https://accounts.google.com/o/oauth2/token",
+                            "accounts.google.com"},
+        IamEndpointTestCase{"https://sub.accounts.google.com/v1",
+                            "sub.accounts.google.com"},
+        IamEndpointTestCase{"accounts.google.com:443",
+                            "accounts.google.com:443"},
+        // The `googleapis.com` rule does not apply to a gRPC URI, an empty or
+        // non-numeric port, an invalid DNS hostname, a schemeless value with a
+        // path, query, or fragment, or an authority with user info, `%`, `\`,
+        // whitespace, or control characters.
         IamEndpointTestCase{"dns:///private.googleapis.com",
                             "dns:///private.googleapis.com"},
         IamEndpointTestCase{"dns:///private.googleapis.com:443",
@@ -466,6 +477,31 @@ INSTANTIATE_TEST_SUITE_P(
                             "dns:private.googleapis.com:443"},
         IamEndpointTestCase{"private.googleapis.com:notaport",
                             "private.googleapis.com:notaport"},
+        IamEndpointTestCase{"private.googleapis.com:",
+                            "private.googleapis.com:"},
+        IamEndpointTestCase{"https://private.googleapis.com:/v1",
+                            "private.googleapis.com:"},
+        IamEndpointTestCase{"https://private.googleapis.com../v1",
+                            "private.googleapis.com.."},
+        IamEndpointTestCase{"https://.googleapis.com/v1", ".googleapis.com"},
+        IamEndpointTestCase{"https://-bad.googleapis.com/v1",
+                            "-bad.googleapis.com"},
+        IamEndpointTestCase{"https://foo..googleapis.com/v1",
+                            "foo..googleapis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com\\evil/v1",
+                            "private.googleapis.com\\evil"},
+        IamEndpointTestCase{"https://evil\\private.googleapis.com/v1",
+                            "evil\\private.googleapis.com"},
+        IamEndpointTestCase{"https://private.google%61pis.com/v1",
+                            "private.google%61pis.com"},
+        IamEndpointTestCase{"https://foo%20.googleapis.com/v1",
+                            "foo%20.googleapis.com"},
+        IamEndpointTestCase{"https://private.googleapis.com /v1",
+                            "private.googleapis.com "},
+        IamEndpointTestCase{"https://private.googleapis.com\t/v1",
+                            "private.googleapis.com\t"},
+        IamEndpointTestCase{" private.googleapis.com",
+                            " private.googleapis.com"},
         IamEndpointTestCase{"private.googleapis.com/v1",
                             "private.googleapis.com/v1"},
         IamEndpointTestCase{"private.googleapis.com:443/v1",
@@ -517,6 +553,37 @@ TEST(MakeStorageIamCredentialsOptions, KeepsUnrelatedOptions) {
           .set<storage::IamEndpointOption>("https://iam.example.com/v1"));
   EXPECT_EQ(options.get<EndpointOption>(), "iam.example.com");
   EXPECT_THAT(options.get<LoggingComponentsOption>(), Contains("rpc"));
+}
+
+/// @test Verify `MakeStorageIamCredentialsOptions()` drops
+/// `GrpcComputeEngineUseGoogleDefaultOption` whether or not
+/// `IamEndpointOption` is set, and keeps other credential options.
+TEST(MakeStorageIamCredentialsOptions, UnsetsComputeEngineUseGoogleDefault) {
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  Options const without_iam_endpoint = MakeStorageIamCredentialsOptions(
+      Options{}
+          .set<EndpointOption>("google-c2p:///storage.googleapis.com")
+          .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<internal::GrpcGoogleDefaultTlsOnlyOption>(true));
+  EXPECT_EQ(without_iam_endpoint.get<EndpointOption>(),
+            "iamcredentials.googleapis.com");
+  EXPECT_FALSE(without_iam_endpoint
+                   .has<internal::GrpcComputeEngineUseGoogleDefaultOption>());
+  EXPECT_TRUE(
+      without_iam_endpoint.get<internal::GrpcGoogleDefaultTlsOnlyOption>());
+
+  Options const with_iam_endpoint = MakeStorageIamCredentialsOptions(
+      Options{}
+          .set<EndpointOption>("google-c2p:///storage.googleapis.com")
+          .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<internal::GrpcGoogleDefaultTlsOnlyOption>(true)
+          .set<storage::IamEndpointOption>("https://iam.example.com/v1"));
+  EXPECT_EQ(with_iam_endpoint.get<EndpointOption>(), "iam.example.com");
+  EXPECT_FALSE(with_iam_endpoint
+                   .has<internal::GrpcComputeEngineUseGoogleDefaultOption>());
+  EXPECT_TRUE(
+      with_iam_endpoint.get<internal::GrpcGoogleDefaultTlsOnlyOption>());
 }
 
 struct EmptyIamEndpointTestCase {
@@ -572,6 +639,73 @@ INSTANTIATE_TEST_SUITE_P(
     [](::testing::TestParamInfo<EmptyIamEndpointTestCase> const& info) {
       return info.param.test_name;
     });
+
+struct IamStubComputeEngineOptionTestCase {
+  std::string test_name;
+  std::optional<std::string> iam_endpoint;
+};
+
+class IamStubComputeEngineOptionTest
+    : public ::testing::TestWithParam<IamStubComputeEngineOptionTestCase> {};
+
+/// @test Verify `CreateStorageIamStub()` creates its authentication strategy
+/// from the options for the IAM Credentials channel, which drop
+/// `GrpcComputeEngineUseGoogleDefaultOption` whether or not
+/// `IamEndpointOption` is set. With the option the strategy for Compute Engine
+/// credentials logs a line naming `grpc::GoogleDefaultCredentials()` whatever
+/// gRPC returns, so the absence of that line shows on any host that the option
+/// did not reach the strategy. The strategy then attaches per-call credentials
+/// to the IAM RPC, as it does without the option; on a Compute Engine host the
+/// option would select channel credentials instead, which leave the context
+/// without credentials. A direct call to the strategy with the option confirms
+/// the line the test looks for is still what the strategy logs. The RPC is
+/// canceled before it starts, and its endpoint cannot resolve, so the test
+/// needs no network.
+TEST_P(IamStubComputeEngineOptionTest,
+       IgnoresComputeEngineUseGoogleDefaultOption) {
+  ScopedEnvironment adc("GOOGLE_APPLICATION_CREDENTIALS", std::nullopt);
+  ScopedEnvironment home("HOME", std::nullopt);
+  ScopedEnvironment appdata("APPDATA", std::nullopt);
+  ScopedEnvironment universe_domain("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                    std::nullopt);
+  ScopedNoGrpcProxy no_proxy;
+  internal::AutomaticallyCreatedBackgroundThreads pool;
+  Options options =
+      Options{}
+          .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+          .set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<internal::UniverseDomainOption>("test-only.invalid");
+  if (GetParam().iam_endpoint.has_value()) {
+    options.set<storage::IamEndpointOption>(*GetParam().iam_endpoint);
+  }
+  ScopedLog log;
+  std::shared_ptr<internal::MinimalIamCredentialsStub> const stub =
+      CreateStorageIamStub(pool.cq(), options);
+  ASSERT_THAT(stub, NotNull());
+  EXPECT_THAT(log.ExtractLines(),
+              Not(Contains(HasSubstr("grpc::GoogleDefaultCredentials()"))));
+  (void)internal::MakeComputeEngineAuthenticationStrategy(
+      Options{}.set<internal::GrpcComputeEngineUseGoogleDefaultOption>(true),
+      [] { return std::shared_ptr<grpc::ChannelCredentials>{}; });
+  EXPECT_THAT(log.ExtractLines(),
+              Contains(HasSubstr("grpc::GoogleDefaultCredentials()")));
+
+  grpc::ClientContext context;
+  context.TryCancel();
+  StatusOr<google::iam::credentials::v1::SignBlobResponse> const response =
+      stub->SignBlob(context, google::iam::credentials::v1::SignBlobRequest{});
+  EXPECT_THAT(response, StatusIs(StatusCode::kCancelled));
+  EXPECT_THAT(context.credentials(), NotNull());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    StorageStubFactory, IamStubComputeEngineOptionTest,
+    ::testing::Values(
+        IamStubComputeEngineOptionTestCase{"WithoutIamEndpoint", std::nullopt},
+        IamStubComputeEngineOptionTestCase{"WithIamEndpoint",
+                                           "https://iam.test-only.invalid/v1"}),
+    [](::testing::TestParamInfo<IamStubComputeEngineOptionTestCase> const&
+           info) { return info.param.test_name; });
 
 using ::google::cloud::testing_util::DisableTracing;
 using ::google::cloud::testing_util::EnableTracing;

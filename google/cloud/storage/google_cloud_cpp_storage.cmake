@@ -152,6 +152,8 @@ add_library(
     internal/metrics_connection.cc
     internal/metrics_connection.h
     internal/metrics_constants.h
+    internal/metrics_credentials.cc
+    internal/metrics_credentials.h
     internal/metrics_error_type.cc
     internal/metrics_error_type.h
     internal/network_metrics.cc
@@ -188,6 +190,8 @@ add_library(
     internal/policy_document_request.h
     internal/request_project_id.cc
     internal/request_project_id.h
+    internal/rest/metrics_rest_client.cc
+    internal/rest/metrics_rest_client.h
     internal/rest/object_read_source.cc
     internal/rest/object_read_source.h
     internal/rest/request_builder.cc
@@ -198,6 +202,8 @@ add_library(
     internal/retry_logging.h
     internal/retry_object_read_source.cc
     internal/retry_object_read_source.h
+    internal/server_duration_metrics.cc
+    internal/server_duration_metrics.h
     internal/server_unreached_metrics.cc
     internal/server_unreached_metrics.h
     internal/service_account_parser.cc
@@ -498,6 +504,7 @@ if (BUILD_TESTING)
         internal/metadata_parser_test.cc
         internal/metrics_attributes_test.cc
         internal/metrics_connection_test.cc
+        internal/metrics_credentials_test.cc
         internal/metrics_error_type_test.cc
         internal/network_metrics_test.cc
         internal/notification_requests_test.cc
@@ -511,11 +518,13 @@ if (BUILD_TESTING)
         internal/payload_object_read_source_test.cc
         internal/policy_document_request_test.cc
         internal/request_project_id_test.cc
+        internal/rest/metrics_rest_client_test.cc
         internal/rest/object_read_source_test.cc
         internal/rest/request_builder_test.cc
         internal/rest/stub_test.cc
         internal/retry_logging_test.cc
         internal/retry_object_read_source_test.cc
+        internal/server_duration_metrics_test.cc
         internal/server_unreached_metrics_test.cc
         internal/service_account_requests_test.cc
         internal/sign_blob_requests_test.cc

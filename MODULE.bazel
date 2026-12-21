@@ -16,7 +16,7 @@
 
 module(
     name = "google_cloud_cpp",
-    version = "3.15.0-rc",  # Updated by CMake
+    version = "3.16.0-rc",  # Updated by CMake
 )
 
 bazel_dep(name = "platforms", version = "1.1.0")
@@ -51,7 +51,7 @@ python.toolchain(
     python_version = "3.11",
 )
 
-bazel_dep(name = "grpc", version = "1.85.4")
+bazel_dep(name = "grpc", version = "1.86.0")
 bazel_dep(name = "googleapis", version = "0.0.0-20261126-fc38bc19")
 bazel_dep(name = "googleapis-cc", version = "1.1.5")
 bazel_dep(name = "googleapis-grpc-cc", version = "1.1.5")

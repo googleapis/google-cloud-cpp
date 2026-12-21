@@ -14,13 +14,17 @@
 
 #include "google/cloud/storage/internal/grpc/bucket_metadata_parser.h"
 #include "google/cloud/storage/internal/bucket_metadata_parser.h"
+#include "google/cloud/storage/storage_class.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <chrono>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -30,9 +34,12 @@ namespace {
 
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsProtoEqual;
+using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
 using ::testing::Eq;
 using ::testing::IsEmpty;
+using ::testing::Optional;
+using ::testing::SizeIs;
 
 TEST(GrpcBucketMetadataParser, BucketAllFieldsRoundtrip) {
   google::storage::v2::Bucket input;
@@ -298,6 +305,73 @@ TEST(GrpcBucketMetadataParser, BucketAutoclassRoundtrip) {
   EXPECT_EQ(middle, expected);
   auto const end = ToProto(middle);
   EXPECT_THAT(end, IsProtoEqual(start));
+}
+
+struct BucketAutoclassTerminalStorageClassTestCase {
+  std::string name;
+  storage::BucketAutoclass input;
+  std::optional<std::string> expected_terminal_storage_class;
+};
+
+class BucketAutoclassTerminalStorageClassTest
+    : public ::testing::TestWithParam<
+          BucketAutoclassTerminalStorageClassTestCase> {};
+
+TEST_P(BucketAutoclassTerminalStorageClassTest, ToProto) {
+  BucketAutoclassTerminalStorageClassTestCase const& tc = GetParam();
+  google::storage::v2::Bucket::Autoclass const actual = ToProto(tc.input);
+  EXPECT_THAT(actual.enabled(), Eq(tc.input.enabled));
+  EXPECT_THAT(actual.has_terminal_storage_class(),
+              Eq(tc.expected_terminal_storage_class.has_value()));
+  if (tc.expected_terminal_storage_class.has_value()) {
+    EXPECT_THAT(actual.terminal_storage_class(),
+                Eq(*tc.expected_terminal_storage_class));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    GrpcBucketMetadataParser, BucketAutoclassTerminalStorageClassTest,
+    ::testing::Values(
+        BucketAutoclassTerminalStorageClassTestCase{
+            "EnabledDefault", storage::BucketAutoclass{true}, std::nullopt},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "DisabledDefault", storage::BucketAutoclass{false}, std::nullopt},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "ExplicitEmpty", storage::BucketAutoclass{true, ""}, std::nullopt},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "ToggleTimeOnly",
+            storage::BucketAutoclass{true,
+                                     std::chrono::system_clock::time_point{
+                                         std::chrono::seconds{1665108184}}},
+            std::nullopt},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "SingleChar", storage::BucketAutoclass{true, "A"}, "A"},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "ExplicitArchive", storage::BucketAutoclass{true, "ARCHIVE"},
+            "ARCHIVE"},
+        BucketAutoclassTerminalStorageClassTestCase{
+            "DisabledExplicitArchive",
+            storage::BucketAutoclass{false, "ARCHIVE"}, "ARCHIVE"}),
+    [](::testing::TestParamInfo<
+        BucketAutoclassTerminalStorageClassTestCase> const& info) {
+      return info.param.name;
+    });
+
+TEST(GrpcBucketMetadataParser,
+     BucketAutoclassUnsetTerminalStorageClassRoundtrip) {
+  google::storage::v2::Bucket::Autoclass unset_proto;
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        enabled: true
+        toggle_time { seconds: 1665108184 nanos: 123456000 }
+        terminal_storage_class_update_time {}
+      )pb",
+      &unset_proto));
+  storage::BucketAutoclass const middle = FromProto(unset_proto);
+  EXPECT_THAT(middle.terminal_storage_class, IsEmpty());
+  google::storage::v2::Bucket::Autoclass const roundtrip = ToProto(middle);
+  EXPECT_FALSE(roundtrip.has_terminal_storage_class());
+  EXPECT_THAT(roundtrip, IsProtoEqual(unset_proto));
 }
 
 TEST(GrpcBucketMetadataParser, BucketBillingRoundtrip) {
@@ -669,6 +743,43 @@ TEST(GrpcBucketMetadataParser, ProjectNumberParsing) {
   EXPECT_THAT(metadata.project_number(), Eq(std::int64_t{123456789012}));
   google::storage::v2::Bucket const roundtrip = ToProto(metadata);
   EXPECT_THAT(roundtrip.project(), Eq("projects/123456789012"));
+}
+
+TEST(GrpcBucketMetadataParser, EnterpriseStorageClassRoundtrip) {
+  std::vector<std::string> const enterprise_classes = {
+      storage::storage_class::StandardEnterprise(),
+      storage::storage_class::LrStandardEnterprise(),
+      storage::storage_class::StandardFlexbackupEnterprise(),
+  };
+
+  for (std::string const& sc : enterprise_classes) {
+    SCOPED_TRACE("Testing storage class: " + sc);
+    storage::BucketMetadata input;
+    input.set_name("enterprise-bucket")
+        .set_storage_class(sc)
+        .set_lifecycle(storage::BucketLifecycle{{storage::LifecycleRule(
+            storage::LifecycleRule::ConditionConjunction(
+                storage::LifecycleRule::MaxAge(10),
+                storage::LifecycleRule::MatchesStorageClasses(
+                    {storage::storage_class::Standard(), sc})),
+            storage::LifecycleRule::SetStorageClass(sc))}});
+
+    google::storage::v2::Bucket const proto = ToProto(input);
+    EXPECT_THAT(proto.storage_class(), Eq(sc));
+    ASSERT_THAT(proto.lifecycle().rule(), SizeIs(1));
+    EXPECT_THAT(proto.lifecycle().rule(0).action().storage_class(), Eq(sc));
+    EXPECT_THAT(proto.lifecycle().rule(0).condition().matches_storage_class(),
+                ElementsAre(storage::storage_class::Standard(), sc));
+
+    storage::BucketMetadata const decoded = FromProto(proto, Options{});
+    EXPECT_THAT(decoded.storage_class(), Eq(sc));
+    ASSERT_TRUE(decoded.has_lifecycle());
+    ASSERT_THAT(decoded.lifecycle().rule, SizeIs(1));
+    storage::LifecycleRule const& rule = decoded.lifecycle().rule.front();
+    EXPECT_THAT(rule.action(), Eq(storage::LifecycleRule::SetStorageClass(sc)));
+    EXPECT_THAT(rule.condition().matches_storage_class,
+                Optional(ElementsAre(storage::storage_class::Standard(), sc)));
+  }
 }
 
 }  // namespace

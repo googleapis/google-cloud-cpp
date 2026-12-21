@@ -120,7 +120,12 @@ std::string MakeExternalAccountJson(std::optional<std::string> const& ud) {
       {"token_url", "https://sts.googleapis.com/v1/token"},
       {"credential_source", {{"file", "/var/run/secrets/token"}}},
   };
-  if (ud.has_value()) j["universe_domain"] = *ud;
+  if (ud.has_value()) {
+    j["universe_domain"] = *ud;
+    if (!ud->empty()) {
+      j["token_url"] = "https://sts." + *ud + "/v1/token";
+    }
+  }
   return j.dump();
 }
 
@@ -146,18 +151,18 @@ ImpersonateServiceAccountConfig MakeConfig(
 }
 
 TEST(GrpcImpersonateServiceAccountTest,
-     ServiceAccountJsonTpcUnderEndpointOnlyClient) {
+     ServiceAccountJsonNonDefaultUniverseUnderEndpointOnlyClient) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   ImpersonateServiceAccountConfig const config = MakeConfig(
-      MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+      MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud.net")),
       Options{});
 
   StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-      config, Options{}.set<EndpointOption>("cloudkms.my-tpc.com"));
+      config, Options{}.set<EndpointOption>("cloudkms.test-ud.net"));
   ASSERT_THAT(iam_options, IsOk());
   EXPECT_THAT(iam_options->get<EndpointOption>(),
-              Eq("iamcredentials.my-tpc.com"));
-  EXPECT_THAT(iam_options->get<UniverseDomainOption>(), Eq("my-tpc.com"));
+              Eq("iamcredentials.test-ud.net"));
+  EXPECT_THAT(iam_options->get<UniverseDomainOption>(), Eq("test-ud.net"));
 }
 
 TEST(GrpcImpersonateServiceAccountTest, ServiceAccountJsonDefaultGdu) {
@@ -177,14 +182,14 @@ TEST(GrpcImpersonateServiceAccountTest, ServiceAccountJsonDefaultGdu) {
 TEST(GrpcImpersonateServiceAccountTest, ServiceAccountJsonMatchingOptions) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   ImpersonateServiceAccountConfig const config = MakeConfig(
-      MakeServiceAccountCredentials(MakeServiceAccountJson("MY-TPC.COM")),
-      Options{}.set<UniverseDomainOption>("my-tpc.com"));
+      MakeServiceAccountCredentials(MakeServiceAccountJson("TEST-UD.NET")),
+      Options{}.set<UniverseDomainOption>("test-ud.net"));
 
   StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-      config, Options{}.set<UniverseDomainOption>("My-Tpc.Com"));
+      config, Options{}.set<UniverseDomainOption>("Test-Ud.Net"));
   ASSERT_THAT(iam_options, IsOk());
   EXPECT_THAT(iam_options->get<EndpointOption>(),
-              Eq("iamcredentials.MY-TPC.COM"));
+              Eq("iamcredentials.TEST-UD.NET"));
 }
 
 TEST(GrpcImpersonateServiceAccountTest, ServiceAccountJsonEmptyUniverseFails) {
@@ -226,29 +231,31 @@ TEST(GrpcImpersonateServiceAccountTest, ServiceAccountJsonMismatchFails) {
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                                    std::nullopt);
     ImpersonateServiceAccountConfig const config = MakeConfig(
-        MakeServiceAccountCredentials(MakeServiceAccountJson("tpc-a.com")),
-        Options{}.set<UniverseDomainOption>("tpc-b.com"));
-    EXPECT_THAT(
-        MakeImpersonateIamCredentialsOptions(config, Options{}),
-        StatusIs(StatusCode::kInvalidArgument,
-                 AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("tpc-a.com"), HasSubstr("tpc-b.com"))));
+        MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud-a.net")),
+        Options{}.set<UniverseDomainOption>("test-ud-b.net"));
+    EXPECT_THAT(MakeImpersonateIamCredentialsOptions(config, Options{}),
+                StatusIs(StatusCode::kInvalidArgument,
+                         AllOf(HasSubstr("Universe domain mismatch"),
+                               HasSubstr("test-ud-a.net"),
+                               HasSubstr("test-ud-b.net"))));
   }
   {
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                                    std::nullopt);
     ImpersonateServiceAccountConfig const config = MakeConfig(
-        MakeServiceAccountCredentials(MakeServiceAccountJson("tpc-a.com")),
+        MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud-a.net")),
         Options{});
-    EXPECT_THAT(MakeImpersonateIamCredentialsOptions(
-                    config, Options{}.set<UniverseDomainOption>("tpc-b.com")),
-                StatusIs(StatusCode::kInvalidArgument,
-                         HasSubstr("Universe domain mismatch")));
+    EXPECT_THAT(
+        MakeImpersonateIamCredentialsOptions(
+            config, Options{}.set<UniverseDomainOption>("test-ud-b.net")),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Universe domain mismatch")));
   }
   {
-    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc-b.com");
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "test-ud-b.net");
     ImpersonateServiceAccountConfig const config = MakeConfig(
-        MakeServiceAccountCredentials(MakeServiceAccountJson("tpc-a.com")),
+        MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud-a.net")),
         Options{});
     EXPECT_THAT(MakeImpersonateIamCredentialsOptions(config, Options{}),
                 StatusIs(StatusCode::kInvalidArgument,
@@ -257,23 +264,24 @@ TEST(GrpcImpersonateServiceAccountTest, ServiceAccountJsonMismatchFails) {
   {
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                                    std::nullopt);
-    // GDU service account JSON (no universe_domain field) rejected in TPC.
+    // GDU service account JSON (no universe_domain field) rejected in a
+    // non-default universe.
     ImpersonateServiceAccountConfig const config = MakeConfig(
         MakeServiceAccountCredentials(MakeServiceAccountJson(std::nullopt)),
-        Options{}.set<UniverseDomainOption>("my-tpc.com"));
+        Options{}.set<UniverseDomainOption>("test-ud.net"));
     EXPECT_THAT(
         MakeImpersonateIamCredentialsOptions(config, Options{}),
         StatusIs(StatusCode::kInvalidArgument,
                  AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+                       HasSubstr("googleapis.com"), HasSubstr("test-ud.net"))));
   }
   {
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                                    std::nullopt);
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeServiceAccountCredentials(
-                       MakeServiceAccountJson("tpc-a.com"),
-                       Options{}.set<UniverseDomainOption>("tpc-b.com")),
+                       MakeServiceAccountJson("test-ud-a.net"),
+                       Options{}.set<UniverseDomainOption>("test-ud-b.net")),
                    Options{});
     EXPECT_THAT(MakeImpersonateIamCredentialsOptions(config, Options{}),
                 StatusIs(StatusCode::kInvalidArgument,
@@ -281,17 +289,18 @@ TEST(GrpcImpersonateServiceAccountTest, ServiceAccountJsonMismatchFails) {
   }
 }
 
-TEST(GrpcImpersonateServiceAccountTest, ServiceAccountFileTpcAndFailureCases) {
+TEST(GrpcImpersonateServiceAccountTest,
+     ServiceAccountFileNonDefaultUniverseAndFailureCases) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   {
-    ScopedTempFile const file(MakeServiceAccountJson("file-tpc.com"));
+    ScopedTempFile const file(MakeServiceAccountJson("file-ud.net"));
     ImpersonateServiceAccountConfig const config = MakeConfig(
         MakeServiceAccountCredentialsFromFile(file.path()), Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.file-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.file-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.file-tpc.com"));
+                Eq("iamcredentials.file-ud.net"));
   }
   {
     ImpersonateServiceAccountConfig const config = MakeConfig(
@@ -312,17 +321,18 @@ TEST(GrpcImpersonateServiceAccountTest, ServiceAccountFileTpcAndFailureCases) {
   }
 }
 
-TEST(GrpcImpersonateServiceAccountTest, ExternalAccountTpcAndFailureCases) {
+TEST(GrpcImpersonateServiceAccountTest,
+     ExternalAccountNonDefaultUniverseAndFailureCases) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   {
     ImpersonateServiceAccountConfig const config = MakeConfig(
-        MakeExternalAccountCredentials(MakeExternalAccountJson("ea-tpc.com")),
+        MakeExternalAccountCredentials(MakeExternalAccountJson("ea-ud.net")),
         Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.ea-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.ea-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.ea-tpc.com"));
+                Eq("iamcredentials.ea-ud.net"));
   }
   {
     ImpersonateServiceAccountConfig const config = MakeConfig(
@@ -343,8 +353,8 @@ TEST(GrpcImpersonateServiceAccountTest, ExternalAccountTpcAndFailureCases) {
   }
   {
     ImpersonateServiceAccountConfig const config = MakeConfig(
-        MakeExternalAccountCredentials(MakeExternalAccountJson("ea-tpc.com")),
-        Options{}.set<UniverseDomainOption>("other-tpc.com"));
+        MakeExternalAccountCredentials(MakeExternalAccountJson("ea-ud.net")),
+        Options{}.set<UniverseDomainOption>("other-ud.net"));
     EXPECT_THAT(MakeImpersonateIamCredentialsOptions(config, Options{}),
                 StatusIs(StatusCode::kInvalidArgument,
                          HasSubstr("Universe domain mismatch")));
@@ -354,26 +364,26 @@ TEST(GrpcImpersonateServiceAccountTest, ExternalAccountTpcAndFailureCases) {
 TEST(GrpcImpersonateServiceAccountTest, GoogleDefaultCredentialsAdcFiles) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   {
-    ScopedTempFile const file(MakeServiceAccountJson("adc-sa-tpc.com"));
+    ScopedTempFile const file(MakeServiceAccountJson("adc-sa-ud.net"));
     AdcEnvironment const adc(file.path());
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeGoogleDefaultCredentials(), Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.adc-sa-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.adc-sa-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.adc-sa-tpc.com"));
+                Eq("iamcredentials.adc-sa-ud.net"));
   }
   {
-    ScopedTempFile const file(MakeExternalAccountJson("adc-ea-tpc.com"));
+    ScopedTempFile const file(MakeExternalAccountJson("adc-ea-ud.net"));
     AdcEnvironment const adc(file.path());
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeGoogleDefaultCredentials(), Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.adc-ea-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.adc-ea-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.adc-ea-tpc.com"));
+                Eq("iamcredentials.adc-ea-ud.net"));
   }
   {
     // GDU authorized_user ADC is supported (both omitted and explicit GDU).
@@ -405,38 +415,38 @@ TEST(GrpcImpersonateServiceAccountTest, GoogleDefaultCredentialsAdcFiles) {
     // token_uri is omitted or set, because gRPC refresh token credentials
     // hardcode oauth2.googleapis.com.
     ScopedTempFile const file(
-        MakeAuthorizedUserJson("adc-user-tpc.com", std::nullopt));
+        MakeAuthorizedUserJson("adc-user-ud.net", std::nullopt));
     AdcEnvironment const adc(file.path());
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeGoogleDefaultCredentials(), Options{});
     EXPECT_THAT(
         MakeImpersonateIamCredentialsOptions(
-            config, Options{}.set<EndpointOption>("cloudkms.adc-user-tpc.com")),
+            config, Options{}.set<EndpointOption>("cloudkms.adc-user-ud.net")),
         StatusIs(
             StatusCode::kInvalidArgument,
-            AllOf(HasSubstr("authorized_user"), HasSubstr("adc-user-tpc.com"),
+            AllOf(HasSubstr("authorized_user"), HasSubstr("adc-user-ud.net"),
                   HasSubstr("oauth2.googleapis.com"))));
   }
   {
     ScopedTempFile const file(MakeAuthorizedUserJson(
-        "adc-user-tpc.com", "https://oauth2.adc-user-tpc.com/token"));
+        "adc-user-ud.net", "https://oauth2.adc-user-ud.net/token"));
     AdcEnvironment const adc(file.path());
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeGoogleDefaultCredentials(), Options{});
     EXPECT_THAT(
         MakeImpersonateIamCredentialsOptions(
-            config, Options{}.set<EndpointOption>("cloudkms.adc-user-tpc.com")),
+            config, Options{}.set<EndpointOption>("cloudkms.adc-user-ud.net")),
         StatusIs(
             StatusCode::kInvalidArgument,
-            AllOf(HasSubstr("authorized_user"), HasSubstr("adc-user-tpc.com"),
+            AllOf(HasSubstr("authorized_user"), HasSubstr("adc-user-ud.net"),
                   HasSubstr("oauth2.googleapis.com"))));
   }
   {
-    ScopedTempFile const file(MakeServiceAccountJson("adc-sa-tpc.com"));
+    ScopedTempFile const file(MakeServiceAccountJson("adc-sa-ud.net"));
     AdcEnvironment const adc(file.path());
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeGoogleDefaultCredentials(),
-                   Options{}.set<UniverseDomainOption>("other-tpc.com"));
+                   Options{}.set<UniverseDomainOption>("other-ud.net"));
     EXPECT_THAT(MakeImpersonateIamCredentialsOptions(config, Options{}),
                 StatusIs(StatusCode::kInvalidArgument,
                          HasSubstr("Universe domain mismatch")));
@@ -541,25 +551,25 @@ TEST(GrpcImpersonateServiceAccountTest, ComputeEngineCredentials) {
                                    std::nullopt);
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeComputeEngineCredentials(),
-                   Options{}.set<UniverseDomainOption>("gce-tpc.com"));
+                   Options{}.set<UniverseDomainOption>("gce-ud.net"));
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.gce-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.gce-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.gce-tpc.com"));
+                Eq("iamcredentials.gce-ud.net"));
   }
   {
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                                    std::nullopt);
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeComputeEngineCredentials(
-                       Options{}.set<UniverseDomainOption>("gce-base-tpc.com")),
+                       Options{}.set<UniverseDomainOption>("gce-base-ud.net")),
                    Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.gce-base-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.gce-base-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.gce-base-tpc.com"));
+                Eq("iamcredentials.gce-base-ud.net"));
   }
   {
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
@@ -582,13 +592,13 @@ TEST(GrpcImpersonateServiceAccountTest, AccessTokenCredentials) {
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeAccessTokenCredentials(
                        "token", expiration,
-                       Options{}.set<UniverseDomainOption>("token-tpc.com")),
+                       Options{}.set<UniverseDomainOption>("token-ud.net")),
                    Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.token-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.token-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.token-tpc.com"));
+                Eq("iamcredentials.token-ud.net"));
   }
   {
     // AccessTokenCredentials captures GOOGLE_CLOUD_UNIVERSE_DOMAIN at creation
@@ -596,7 +606,7 @@ TEST(GrpcImpersonateServiceAccountTest, AccessTokenCredentials) {
     std::shared_ptr<Credentials> token_creds;
     {
       ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
-                                     "captured-tpc.com");
+                                     "captured-ud.net");
       token_creds = MakeAccessTokenCredentials("token", expiration);
     }
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
@@ -604,24 +614,25 @@ TEST(GrpcImpersonateServiceAccountTest, AccessTokenCredentials) {
     ImpersonateServiceAccountConfig const config =
         MakeConfig(std::move(token_creds), Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        config, Options{}.set<EndpointOption>("cloudkms.captured-tpc.com"));
+        config, Options{}.set<EndpointOption>("cloudkms.captured-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.captured-tpc.com"));
+                Eq("iamcredentials.captured-ud.net"));
   }
   {
     // Raw access tokens do not inherit caller UniverseDomainOption; a mismatch
-    // between the token's universe (GDU) and configured TPC fails closed.
+    // between the token's universe (GDU) and configured non-default universe
+    // fails closed.
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                                    std::nullopt);
     ImpersonateServiceAccountConfig const config =
         MakeConfig(MakeAccessTokenCredentials("token", expiration),
-                   Options{}.set<UniverseDomainOption>("my-tpc.com"));
+                   Options{}.set<UniverseDomainOption>("test-ud.net"));
     EXPECT_THAT(
         MakeImpersonateIamCredentialsOptions(config, Options{}),
         StatusIs(StatusCode::kInvalidArgument,
                  AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("googleapis.com"), HasSubstr("my-tpc.com"))));
+                       HasSubstr("googleapis.com"), HasSubstr("test-ud.net"))));
   }
   {
     ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
@@ -641,15 +652,16 @@ TEST(GrpcImpersonateServiceAccountTest, NestedImpersonation) {
   {
     std::shared_ptr<Credentials> inner =
         MakeImpersonateServiceAccountCredentials(
-            MakeServiceAccountCredentials(MakeServiceAccountJson("nest.tpc")),
+            MakeServiceAccountCredentials(
+                MakeServiceAccountJson("nest-ud.net")),
             "inner@test-project.iam.gserviceaccount.com");
     ImpersonateServiceAccountConfig const outer =
         MakeConfig(std::move(inner), Options{});
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        outer, Options{}.set<EndpointOption>("cloudkms.nest.tpc"));
+        outer, Options{}.set<EndpointOption>("cloudkms.nest-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.nest.tpc"));
+                Eq("iamcredentials.nest-ud.net"));
   }
   {
     std::shared_ptr<Credentials> inner =
@@ -657,21 +669,21 @@ TEST(GrpcImpersonateServiceAccountTest, NestedImpersonation) {
             MakeComputeEngineCredentials(),
             "inner@test-project.iam.gserviceaccount.com");
     ImpersonateServiceAccountConfig const outer = MakeConfig(
-        std::move(inner), Options{}.set<UniverseDomainOption>("outer.tpc"));
+        std::move(inner), Options{}.set<UniverseDomainOption>("outer-ud.net"));
     StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
-        outer, Options{}.set<EndpointOption>("cloudkms.outer.tpc"));
+        outer, Options{}.set<EndpointOption>("cloudkms.outer-ud.net"));
     ASSERT_THAT(iam_options, IsOk());
     EXPECT_THAT(iam_options->get<EndpointOption>(),
-                Eq("iamcredentials.outer.tpc"));
+                Eq("iamcredentials.outer-ud.net"));
   }
   {
     std::shared_ptr<Credentials> inner =
         MakeImpersonateServiceAccountCredentials(
             MakeComputeEngineCredentials(),
             "inner@test-project.iam.gserviceaccount.com",
-            Options{}.set<UniverseDomainOption>("inner.tpc"));
+            Options{}.set<UniverseDomainOption>("inner-ud.net"));
     ImpersonateServiceAccountConfig const outer = MakeConfig(
-        std::move(inner), Options{}.set<UniverseDomainOption>("outer.tpc"));
+        std::move(inner), Options{}.set<UniverseDomainOption>("outer-ud.net"));
     EXPECT_THAT(MakeImpersonateIamCredentialsOptions(outer, Options{}),
                 StatusIs(StatusCode::kInvalidArgument,
                          HasSubstr("Universe domain mismatch")));
@@ -725,7 +737,7 @@ TEST(GrpcImpersonateServiceAccountTest, OptionForwardingAndIsolation) {
   // Credential options override client options; logging components are unioned
   // so PopulateAuthOptions's default empty set does not clobber client logging.
   ImpersonateServiceAccountConfig const config = MakeConfig(
-      MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+      MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud.net")),
       Options{}
           .set<EndpointOption>("ignored-cred-endpoint.example.com")
           .set<CARootsFilePathOption>("/cred/roots.pem")
@@ -737,8 +749,8 @@ TEST(GrpcImpersonateServiceAccountTest, OptionForwardingAndIsolation) {
 
   Options const client_options =
       Options{}
-          .set<EndpointOption>("cloudkms.my-tpc.com")
-          .set<AuthorityOption>("cloudkms.my-tpc.com")
+          .set<EndpointOption>("cloudkms.test-ud.net")
+          .set<AuthorityOption>("cloudkms.test-ud.net")
           .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
           .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials())
           .set<CARootsFilePathOption>("/client/roots.pem")
@@ -752,8 +764,8 @@ TEST(GrpcImpersonateServiceAccountTest, OptionForwardingAndIsolation) {
       MakeImpersonateIamCredentialsOptions(config, client_options);
   ASSERT_THAT(iam_options, IsOk());
   EXPECT_THAT(iam_options->get<EndpointOption>(),
-              Eq("iamcredentials.my-tpc.com"));
-  EXPECT_THAT(iam_options->get<UniverseDomainOption>(), Eq("my-tpc.com"));
+              Eq("iamcredentials.test-ud.net"));
+  EXPECT_THAT(iam_options->get<UniverseDomainOption>(), Eq("test-ud.net"));
   EXPECT_THAT(iam_options->get<CARootsFilePathOption>(), Eq("/cred/roots.pem"));
   EXPECT_THAT(iam_options->get<LoggingComponentsOption>(),
               UnorderedElementsAre("auth", "rpc"));
@@ -766,7 +778,7 @@ TEST(GrpcImpersonateServiceAccountTest, OptionForwardingAndIsolation) {
 
   // When unset on config.options(), client options serve as fallback.
   ImpersonateServiceAccountConfig const default_config = MakeConfig(
-      MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+      MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud.net")),
       Options{});
   StatusOr<Options> const fallback_options =
       MakeImpersonateIamCredentialsOptions(default_config, client_options);
@@ -796,7 +808,7 @@ TEST(GrpcImpersonateServiceAccountTest, FailsClosedWithoutDialingSyncAndAsync) {
         CreateAuthenticationStrategy(*creds, cq);
     ASSERT_THAT(auth, NotNull());
     EXPECT_TRUE(auth->RequiresConfigureContext());
-    EXPECT_THAT(auth->CreateChannel("cloudkms.my-tpc.com", {}), NotNull());
+    EXPECT_THAT(auth->CreateChannel("cloudkms.test-ud.net", {}), NotNull());
 
     grpc::ClientContext context;
     EXPECT_THAT(
@@ -811,9 +823,10 @@ TEST(GrpcImpersonateServiceAccountTest, FailsClosedWithoutDialingSyncAndAsync) {
   {
     std::shared_ptr<Credentials> creds =
         MakeImpersonateServiceAccountCredentials(
-            MakeServiceAccountCredentials(MakeServiceAccountJson("tpc-a.com")),
+            MakeServiceAccountCredentials(
+                MakeServiceAccountJson("test-ud-a.net")),
             std::string(kTargetServiceAccount),
-            Options{}.set<UniverseDomainOption>("tpc-b.com"));
+            Options{}.set<UniverseDomainOption>("test-ud-b.net"));
     std::shared_ptr<GrpcAuthenticationStrategy> auth =
         CreateAuthenticationStrategy(*creds, cq);
     ASSERT_THAT(auth, NotNull());
@@ -852,7 +865,7 @@ TEST(GrpcImpersonateServiceAccountTest, FailsClosedWithoutDialingSyncAndAsync) {
 
   {
     ScopedTempFile const file(MakeAuthorizedUserJson(
-        "adc-user-tpc.com", "https://oauth2.adc-user-tpc.com/token"));
+        "adc-user-ud.net", "https://oauth2.adc-user-ud.net/token"));
     AdcEnvironment const adc(file.path());
     std::shared_ptr<Credentials> creds =
         MakeImpersonateServiceAccountCredentials(
@@ -941,10 +954,10 @@ TEST(GrpcImpersonateServiceAccountTest, FailClosedCreateChannelUsesErrorUri) {
 TEST(GrpcImpersonateServiceAccountTest,
      FileBackedServiceAccountMaterializesWithoutError) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
-  ScopedTempFile const file(MakeServiceAccountJson("file-tpc.com"));
+  ScopedTempFile const file(MakeServiceAccountJson("file-ud.net"));
   CompletionQueue cq;
   Options const client_opts =
-      Options{}.set<UniverseDomainOption>("file-tpc.com");
+      Options{}.set<UniverseDomainOption>("file-ud.net");
 
   {
     std::shared_ptr<Credentials> creds =
@@ -972,7 +985,8 @@ TEST(GrpcImpersonateServiceAccountTest,
   }
 }
 
-TEST(GrpcImpersonateServiceAccountTest, DefaultGduClientRejectsTpcBase) {
+TEST(GrpcImpersonateServiceAccountTest,
+     DefaultGduClientRejectsNonDefaultUniverseBase) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   std::chrono::system_clock::time_point const expiration =
       std::chrono::system_clock::now() + std::chrono::hours(1);
@@ -988,66 +1002,67 @@ TEST(GrpcImpersonateServiceAccountTest, DefaultGduClientRejectsTpcBase) {
         auth->ConfigureContext(context),
         StatusIs(StatusCode::kInvalidArgument,
                  AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+                       HasSubstr("test-ud.net"), HasSubstr("googleapis.com"))));
     EXPECT_THAT(
         auth->AsyncConfigureContext(std::make_shared<grpc::ClientContext>())
             .get(),
         StatusIs(StatusCode::kInvalidArgument,
                  AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+                       HasSubstr("test-ud.net"), HasSubstr("googleapis.com"))));
   };
 
-  // TPC service account JSON.
+  // Non-default universe service account JSON.
   expect_rejected(MakeImpersonateServiceAccountCredentials(
-      MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+      MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud.net")),
       std::string(kTargetServiceAccount)));
 
-  // TPC service account file.
+  // Non-default universe service account file.
   {
-    ScopedTempFile const file(MakeServiceAccountJson("my-tpc.com"));
+    ScopedTempFile const file(MakeServiceAccountJson("test-ud.net"));
     expect_rejected(MakeImpersonateServiceAccountCredentials(
         MakeServiceAccountCredentialsFromFile(file.path()),
         std::string(kTargetServiceAccount)));
   }
 
-  // TPC external account JSON.
+  // Non-default universe external account JSON.
   expect_rejected(MakeImpersonateServiceAccountCredentials(
-      MakeExternalAccountCredentials(MakeExternalAccountJson("my-tpc.com")),
+      MakeExternalAccountCredentials(MakeExternalAccountJson("test-ud.net")),
       std::string(kTargetServiceAccount)));
 
-  // TPC access token credentials.
+  // Non-default universe access token credentials.
   expect_rejected(MakeImpersonateServiceAccountCredentials(
       MakeAccessTokenCredentials(
           "token", expiration,
-          Options{}.set<UniverseDomainOption>("my-tpc.com")),
+          Options{}.set<UniverseDomainOption>("test-ud.net")),
       std::string(kTargetServiceAccount)));
 
-  // Credential-only TPC UniverseDomainOption on impersonation config.
+  // Credential-only non-default UniverseDomainOption on impersonation config.
   expect_rejected(MakeImpersonateServiceAccountCredentials(
-      MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+      MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud.net")),
       std::string(kTargetServiceAccount),
-      Options{}.set<UniverseDomainOption>("my-tpc.com")));
+      Options{}.set<UniverseDomainOption>("test-ud.net")));
 
-  // Credential-only TPC UniverseDomainOption on Compute Engine base.
+  // Credential-only non-default UniverseDomainOption on Compute Engine base.
   expect_rejected(MakeImpersonateServiceAccountCredentials(
       MakeComputeEngineCredentials(
-          Options{}.set<UniverseDomainOption>("my-tpc.com")),
+          Options{}.set<UniverseDomainOption>("test-ud.net")),
       std::string(kTargetServiceAccount)));
 
-  // TPC ADC service account and external account files.
-  for (std::string const& adc_json : {MakeServiceAccountJson("my-tpc.com"),
-                                      MakeExternalAccountJson("my-tpc.com")}) {
+  // Non-default universe ADC service account and external account files.
+  for (std::string const& adc_json : {MakeServiceAccountJson("test-ud.net"),
+                                      MakeExternalAccountJson("test-ud.net")}) {
     ScopedTempFile const file(adc_json);
     AdcEnvironment const adc(file.path());
     expect_rejected(MakeImpersonateServiceAccountCredentials(
         MakeGoogleDefaultCredentials(), std::string(kTargetServiceAccount)));
   }
 
-  // Nested impersonation with TPC base.
+  // Nested impersonation with non-default universe base.
   {
     std::shared_ptr<Credentials> inner =
         MakeImpersonateServiceAccountCredentials(
-            MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+            MakeServiceAccountCredentials(
+                MakeServiceAccountJson("test-ud.net")),
             "inner@test-project.iam.gserviceaccount.com");
     expect_rejected(MakeImpersonateServiceAccountCredentials(
         std::move(inner), std::string(kTargetServiceAccount)));
@@ -1056,7 +1071,7 @@ TEST(GrpcImpersonateServiceAccountTest, DefaultGduClientRejectsTpcBase) {
   // Direct GrpcImpersonateServiceAccount::Create() also fails closed.
   {
     ImpersonateServiceAccountConfig const config = MakeConfig(
-        MakeServiceAccountCredentials(MakeServiceAccountJson("my-tpc.com")),
+        MakeServiceAccountCredentials(MakeServiceAccountJson("test-ud.net")),
         Options{});
     std::shared_ptr<GrpcImpersonateServiceAccount> auth =
         GrpcImpersonateServiceAccount::Create(cq, config, Options{});
@@ -1066,7 +1081,7 @@ TEST(GrpcImpersonateServiceAccountTest, DefaultGduClientRejectsTpcBase) {
         auth->ConfigureContext(context),
         StatusIs(StatusCode::kInvalidArgument,
                  AllOf(HasSubstr("Universe domain mismatch"),
-                       HasSubstr("my-tpc.com"), HasSubstr("googleapis.com"))));
+                       HasSubstr("test-ud.net"), HasSubstr("googleapis.com"))));
   }
 }
 
@@ -1074,9 +1089,9 @@ TEST(GrpcImpersonateServiceAccountTest,
      ResolveGrpcCredentialsUniverseDomainDirect) {
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   std::shared_ptr<Credentials> sa =
-      MakeServiceAccountCredentials(MakeServiceAccountJson("direct-tpc.com"));
+      MakeServiceAccountCredentials(MakeServiceAccountJson("direct-ud.net"));
   EXPECT_THAT(ResolveGrpcCredentialsUniverseDomain(*sa, Options{}),
-              IsOkAndHolds(Eq("direct-tpc.com")));
+              IsOkAndHolds(Eq("direct-ud.net")));
 
   std::shared_ptr<Credentials> insecure = MakeInsecureCredentials();
   EXPECT_THAT(ResolveGrpcCredentialsUniverseDomain(*insecure, Options{}),
@@ -1084,6 +1099,87 @@ TEST(GrpcImpersonateServiceAccountTest,
   EXPECT_THAT(ResolveGrpcCredentialsUniverseDomain(
                   *insecure, Options{}.set<UniverseDomainOption>("custom.net")),
               IsOkAndHolds(Eq("custom.net")));
+}
+
+TEST(GrpcImpersonateServiceAccountTest,
+     RejectsInvalidExternalAccountUrlsUpFront) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  CompletionQueue cq;
+  std::string const sa_path =
+      "/v1/projects/-/serviceAccounts/"
+      "sa@test-project.iam.gserviceaccount.com:generateAccessToken";
+
+  auto expect_rejected = [&](std::shared_ptr<Credentials> base,
+                             std::string const& configured_ud,
+                             std::string const& expected_substr) {
+    Options const opts = Options{}.set<UniverseDomainOption>(configured_ud);
+    ImpersonateServiceAccountConfig const config =
+        MakeConfig(std::move(base), Options{});
+    EXPECT_THAT(
+        MakeImpersonateIamCredentialsOptions(config, opts),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(expected_substr)));
+
+    std::shared_ptr<GrpcImpersonateServiceAccount> auth =
+        GrpcImpersonateServiceAccount::Create(cq, config, opts);
+    ASSERT_THAT(auth, NotNull());
+    grpc::ClientContext context;
+    EXPECT_THAT(
+        auth->ConfigureContext(context),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(expected_substr)));
+  };
+
+  // Direct external account with non-default universe + GDU token_url.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["token_url"] = "https://sts.googleapis.com/v1/token";
+    expect_rejected(MakeExternalAccountCredentials(j.dump()), "my-ud.net",
+                    "token_url");
+  }
+  // Direct external account with mismatched service_account_impersonation_url.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.googleapis.com" + sa_path;
+    expect_rejected(MakeExternalAccountCredentials(j.dump()), "my-ud.net",
+                    "Universe domain mismatch");
+  }
+  // ADC external account with non-default universe + GDU token_url.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["token_url"] = "https://sts.googleapis.com/v1/token";
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    expect_rejected(MakeGoogleDefaultCredentials(), "my-ud.net", "token_url");
+  }
+  // ADC external account with malformed service_account_impersonation_url.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson(std::nullopt));
+    j["service_account_impersonation_url"] =
+        "http://iamcredentials.googleapis.com" + sa_path;
+    ScopedTempFile const file(j.dump());
+    AdcEnvironment const adc(file.path());
+    expect_rejected(MakeGoogleDefaultCredentials(), "googleapis.com",
+                    "service_account_impersonation_url");
+  }
+  // Valid non-default universe external account with matching URLs succeeds.
+  {
+    nlohmann::json j =
+        nlohmann::json::parse(MakeExternalAccountJson("my-ud.net"));
+    j["service_account_impersonation_url"] =
+        "https://iamcredentials.my-ud.net" + sa_path;
+    ImpersonateServiceAccountConfig const config =
+        MakeConfig(MakeExternalAccountCredentials(j.dump()), Options{});
+    StatusOr<Options> const iam_options = MakeImpersonateIamCredentialsOptions(
+        config, Options{}.set<UniverseDomainOption>("my-ud.net"));
+    ASSERT_THAT(iam_options, IsOk());
+    EXPECT_THAT(iam_options->get<EndpointOption>(),
+                Eq("iamcredentials.my-ud.net"));
+    EXPECT_THAT(iam_options->get<UniverseDomainOption>(), Eq("my-ud.net"));
+  }
 }
 
 }  // namespace

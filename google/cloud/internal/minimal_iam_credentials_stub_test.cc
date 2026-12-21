@@ -18,6 +18,7 @@
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/testing_util/mock_minimal_iam_credentials_stub.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/scoped_environment.h"
@@ -28,7 +29,10 @@
 #include "google/cloud/universe_domain_options.h"
 #include "google/iam/credentials/v1/iamcredentials.grpc.pb.h"
 #include <gmock/gmock.h>
+#include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -117,21 +121,69 @@ TEST_F(MinimalIamCredentialsStubTest, AsyncGenerateAccessTokenNoLogging) {
 TEST_F(MinimalIamCredentialsStubTest, SignBlobLogging) {
   auto mock = std::make_shared<MockMinimalIamCredentialsStub>();
   SignBlobResponse expected;
+  expected.set_key_id("test-only-key-id");
   expected.set_signed_blob("test-only-signed");
   EXPECT_CALL(*mock, SignBlob).WillOnce(Return(expected));
-  auto stub = DecorateMinimalIamCredentialsStub(
-      mock, Options{}
-                .set<LoggingComponentsOption>({"auth"})
-                .set<GrpcTracingOptionsOption>(
-                    TracingOptions{}.SetOptions("single_line_mode")));
+  std::shared_ptr<MinimalIamCredentialsStub> const stub =
+      DecorateMinimalIamCredentialsStub(
+          mock, Options{}
+                    .set<LoggingComponentsOption>({"auth"})
+                    .set<GrpcTracingOptionsOption>(
+                        TracingOptions{}.SetOptions("single_line_mode")));
   SignBlobRequest request;
   request.set_name("projects/-/serviceAccounts/test-only-sa@not-valid");
+  request.add_delegates("projects/-/serviceAccounts/test-only-delegate");
+  request.add_delegates("projects/-/serviceAccounts/test-only-delegate-2");
+  request.set_payload("test-only-payload");
   grpc::ClientContext context;
-  auto response = stub->SignBlob(context, request);
+  StatusOr<SignBlobResponse> response = stub->SignBlob(context, request);
   ASSERT_THAT(response, IsOk());
-  auto const lines = log_.ExtractLines();
+  EXPECT_EQ(response->key_id(), "test-only-key-id");
+  EXPECT_EQ(response->signed_blob(), "test-only-signed");
+  std::vector<std::string> const lines = log_.ExtractLines();
   EXPECT_THAT(lines, Contains(HasSubstr("SignBlob")));
-  EXPECT_THAT(lines, Contains(HasSubstr("test-only-signed")));
+  EXPECT_THAT(lines,
+              Contains(HasSubstr(
+                  "name=projects/-/serviceAccounts/test-only-sa@not-valid")));
+  EXPECT_THAT(lines,
+              Contains(HasSubstr(
+                  "delegates=[projects/-/serviceAccounts/test-only-delegate, "
+                  "projects/-/serviceAccounts/test-only-delegate-2]")));
+  EXPECT_THAT(lines, Contains(HasSubstr("payload=[censored]")));
+  EXPECT_THAT(lines, Contains(HasSubstr("key_id=test-only-key-id")));
+  EXPECT_THAT(lines, Contains(HasSubstr("signed_blob=[censored]")));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("test-only-payload"))));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("test-only-signed"))));
+}
+
+TEST_F(MinimalIamCredentialsStubTest, SignBlobLoggingError) {
+  auto mock = std::make_shared<MockMinimalIamCredentialsStub>();
+  EXPECT_CALL(*mock, SignBlob).WillOnce(Return(TransientError()));
+  std::shared_ptr<MinimalIamCredentialsStub> const stub =
+      DecorateMinimalIamCredentialsStub(
+          mock, Options{}
+                    .set<LoggingComponentsOption>({"auth"})
+                    .set<GrpcTracingOptionsOption>(
+                        TracingOptions{}.SetOptions("single_line_mode")));
+  SignBlobRequest request;
+  request.set_name("projects/-/serviceAccounts/test-only-sa@not-valid");
+  request.add_delegates("projects/-/serviceAccounts/test-only-delegate");
+  request.add_delegates("projects/-/serviceAccounts/test-only-delegate-2");
+  request.set_payload("test-only-payload");
+  grpc::ClientContext context;
+  StatusOr<SignBlobResponse> response = stub->SignBlob(context, request);
+  EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
+  std::vector<std::string> const lines = log_.ExtractLines();
+  EXPECT_THAT(lines, Contains(HasSubstr("SignBlob")));
+  EXPECT_THAT(lines,
+              Contains(HasSubstr(
+                  "delegates=[projects/-/serviceAccounts/test-only-delegate, "
+                  "projects/-/serviceAccounts/test-only-delegate-2]")));
+  EXPECT_THAT(lines, Contains(HasSubstr("payload=[censored]")));
+  EXPECT_THAT(lines, Contains(HasSubstr("status=")));
+  EXPECT_THAT(lines, Contains(HasSubstr("try-again")));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("test-only-payload"))));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("response="))));
 }
 
 TEST_F(MinimalIamCredentialsStubTest, SignBlobNoLogging) {
@@ -377,6 +429,22 @@ TEST(MakeMinimalIamCredentialsOptions, WithUniverseDomainEnvVar) {
   Options const o = MakeMinimalIamCredentialsOptions(
       Options{}.set<EndpointOption>("storage.googleapis.com."));
   EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.env-ud.net"));
+}
+
+/// @test Verify the options for the IAM Credentials channel drop
+/// `GrpcComputeEngineUseGoogleDefaultOption`, which a service sets for its own
+/// endpoint, and keep the other credential settings of the service.
+TEST(MakeMinimalIamCredentialsOptions, UnsetsComputeEngineUseGoogleDefault) {
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  Options const o = MakeMinimalIamCredentialsOptions(
+      Options{}
+          .set<EndpointOption>("google-c2p:///storage.googleapis.com")
+          .set<GrpcComputeEngineUseGoogleDefaultOption>(true)
+          .set<GrpcGoogleDefaultTlsOnlyOption>(true));
+  EXPECT_THAT(o.get<EndpointOption>(), Eq("iamcredentials.googleapis.com"));
+  EXPECT_FALSE(o.has<GrpcComputeEngineUseGoogleDefaultOption>());
+  EXPECT_TRUE(o.get<GrpcGoogleDefaultTlsOnlyOption>());
 }
 
 }  // namespace

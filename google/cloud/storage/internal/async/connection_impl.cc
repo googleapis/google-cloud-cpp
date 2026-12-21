@@ -150,6 +150,47 @@ std::unique_ptr<storage::internal::HashValidator> CreateHashValidator(
 /// Whether the retry loop opening a bidi read stream reports its retries.
 enum class OpenLogging { kEnabled, kDisabled };
 
+// Cap retries on subsequent multi-stream opens so a range parked on an
+// `opening` placeholder fails over to an existing established stream after at
+// most three attempts instead of waiting through the default 15-minute retry
+// budget. When each attempt fails fast, failover happens within seconds; an
+// attempt that hangs is still bounded per attempt by the watchdogs set in
+// `OpenObject::CreateStream()` (`DownloadStallTimeoutOption`, 120 seconds by
+// default). Two retries (three attempts total) leave room for a
+// `BidiReadObjectRedirectedError` redirect plus one transient failure.
+int constexpr kMaxSubsequentOpenRetries = 2;
+
+class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
+ public:
+  BoundedAsyncRetryPolicy(std::unique_ptr<storage::AsyncRetryPolicy> primary,
+                          int max_retries)
+      : primary_(std::move(primary)), max_retries_(max_retries) {}
+
+  bool OnFailure(Status const& status) override {
+    if (!primary_->OnFailure(status)) return false;
+    ++failure_count_;
+    return !IsExhausted();
+  }
+
+  bool IsExhausted() const override {
+    return failure_count_ > max_retries_ || primary_->IsExhausted();
+  }
+
+  bool IsPermanentFailure(Status const& status) const override {
+    return primary_->IsPermanentFailure(status);
+  }
+
+  std::unique_ptr<storage::AsyncRetryPolicy> clone() const override {
+    return std::make_unique<BoundedAsyncRetryPolicy>(primary_->clone(),
+                                                     max_retries_);
+  }
+
+ private:
+  std::unique_ptr<storage::AsyncRetryPolicy> primary_;
+  int max_retries_;
+  int failure_count_ = 0;
+};
+
 /**
  * Creates the factory that opens a bidi read stream.
  *
@@ -336,6 +377,14 @@ AsyncConnectionImpl::Open(OpenParams p) {
   // are the descriptor's, with one exception below.
   auto factory = MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
                                        function_name, OpenLogging::kEnabled);
+  // Subsequent multi-stream opens intersect the user's retry policy with a
+  // small error-count cap so a range parked on an opening placeholder fails
+  // over to an established stream promptly on transient open errors.
+  auto subsequent_retry = std::make_shared<BoundedAsyncRetryPolicy>(
+      retry->clone(), kMaxSubsequentOpenRetries);
+  OpenStreamFactory subsequent_factory =
+      MakeOpenStreamFactory(stub_, cq_, std::move(subsequent_retry), backoff,
+                            current, function_name, OpenLogging::kEnabled);
   // Used only when the descriptor re-opens a stream that ended cleanly: see
   // `MakeOpenStreamFactory()` and `ObjectDescriptorImpl`.
   auto clean_resume_factory = MakeOpenStreamFactory(
@@ -343,9 +392,13 @@ AsyncConnectionImpl::Open(OpenParams p) {
       function_name, OpenLogging::kDisabled);
 
   auto pending = factory(std::move(initial_request));
+  OpenStreamFactories factories;
+  factories.make_stream = std::move(factory);
+  factories.make_clean_resume_stream = std::move(clean_resume_factory);
+  factories.make_subsequent_stream = std::move(subsequent_factory);
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
-  return pending.then([rp = std::move(resume_policy), fa = std::move(factory),
-                       qfa = std::move(clean_resume_factory),
+  return pending.then([cq = cq_, rp = std::move(resume_policy),
+                       factories = std::move(factories),
                        rs = std::move(p.read_spec),
                        options = std::move(p.options), refresh = refresh_](
                           auto f) mutable -> StatusOr<ReturnType> {
@@ -367,7 +420,7 @@ AsyncConnectionImpl::Open(OpenParams p) {
           });
     };
     auto impl = std::make_shared<ObjectDescriptorImpl>(
-        std::move(rp), std::move(fa), std::move(qfa), std::move(rs),
+        std::move(cq), std::move(rp), std::move(factories), std::move(rs),
         std::move(result->stream), std::move(options), std::move(transport_ok));
     impl->Start(std::move(result->first_response));
     return ReturnType(impl);
