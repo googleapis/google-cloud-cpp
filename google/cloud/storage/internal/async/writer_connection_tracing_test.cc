@@ -757,7 +757,9 @@ TEST(WriterConnectionTracing, ReentrantFinalizeInQuery) {
     future<StatusOr<google::storage::v2::Object>> fin_future =
         actual->Finalize({});
     EXPECT_TRUE(fin_future.is_ready());
-    if (fin_future.is_ready()) EXPECT_STATUS_OK(fin_future.get());
+    if (fin_future.is_ready()) {
+      EXPECT_STATUS_OK(fin_future.get());
+    }
     EXPECT_THAT(span_catcher->GetSpans(), testing::IsEmpty());
     return make_ready_future(StatusOr<std::int64_t>(1024));
   });
