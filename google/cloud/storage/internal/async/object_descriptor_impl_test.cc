@@ -10577,8 +10577,8 @@ TEST(ObjectDescriptorImpl,
 
   std::unique_ptr<storage::AsyncReaderConnection> reader4;
   future<void> pending = reader1->Read().then(
-      [&tested, &reader4](
-          future<storage::AsyncReaderConnection::ReadResponse> f) {
+      [&tested,
+       &reader4](future<storage::AsyncReaderConnection::ReadResponse> f) {
         ASSERT_TRUE(f.is_ready());
         EXPECT_THAT(f.get(),
                     VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
