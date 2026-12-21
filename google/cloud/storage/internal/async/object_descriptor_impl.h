@@ -71,10 +71,12 @@ struct ReadStream : public storage_internal::StreamBase {
   // failure has been retried, not how many times the download has ever hiccuped
   // since it started.
   int resume_count = 0;
-  // `read_id`s that finished locally (e.g. cancelled) and were swept from
+  // `read_id`s that finished locally (e.g. cancelled) and were removed from
   // `active_ranges` while the server may still have them in flight. Cleared on
-  // `range_end`, when dropped unsent in `Flush()`, or when `OnResume()` creates
-  // a new `ReadStream`. Guarded by the descriptor's `mu_`.
+  // `range_end`, when dropped unsent in `Flush()`, or when `Resume()` starts a
+  // new stream request (IDs cancelled while reconnecting are transferred to the
+  // replacement `ReadStream` in `OnResume()`). Guarded by the descriptor's
+  // `mu_`.
   std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 

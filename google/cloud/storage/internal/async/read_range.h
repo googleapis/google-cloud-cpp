@@ -86,7 +86,10 @@ class ReadRange {
       std::int64_t read_id) const;
 
   future<ReadResponse> Read();
-  void OnFinish(Status status);
+  // Records the terminal @p status if the range has not finished yet,
+  // completing any pending `Read()`. Returns `true` if this call transitioned
+  // the range to finished, or `false` if it was already finished.
+  bool OnFinish(Status status);
 
   // Returns `true` if @p data was delivered or buffered, or `false` if it was
   // discarded because the range had already finished or failed chunk checksum

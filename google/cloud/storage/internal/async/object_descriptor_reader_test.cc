@@ -135,7 +135,8 @@ TEST(ObjectDescriptorReader, CancelStopsFutureChunksAndReturnsCancelled) {
 
 TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
   auto impl = std::make_shared<ReadRange>(0, 10);
-  ObjectDescriptorReader tested(impl);
+  int callback_count = 0;
+  ObjectDescriptorReader tested(impl, [&] { ++callback_count; });
 
   auto data = google::storage::v2::ObjectRangeData{};
   constexpr char const* kData = R"pb(
@@ -147,8 +148,10 @@ TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
   impl->OnRead(std::move(data), /*is_transcoded=*/false);
 
   // `~AsyncReader()` calls `Cancel()` when the final status has not yet been
-  // read; `ReadRange::OnFinish()` must keep the original OK status.
+  // read; `ReadRange::OnFinish()` must keep the original OK status and skip
+  // `on_cancel`.
   tested.Cancel();
+  EXPECT_EQ(callback_count, 0);
 
   ObjectDescriptorReader::ReadResponse first = tested.Read().get();
   EXPECT_THAT(first,
@@ -183,6 +186,16 @@ TEST(ObjectDescriptorReader, CancelInvokesCallbackAfterMarkingRangeDone) {
               VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
   EXPECT_EQ(callback_count, 1);
   EXPECT_TRUE(was_done_in_callback);
+}
+
+TEST(ObjectDescriptorReader, CancelAfterFinishSkipsCallback) {
+  auto impl = std::make_shared<ReadRange>(0, 20);
+  int callback_count = 0;
+  ObjectDescriptorReader tested(impl, [&] { ++callback_count; });
+
+  EXPECT_TRUE(impl->OnFinish(Status(StatusCode::kPermissionDenied, "denied")));
+  tested.Cancel();
+  EXPECT_EQ(callback_count, 0);
 }
 
 }  // namespace

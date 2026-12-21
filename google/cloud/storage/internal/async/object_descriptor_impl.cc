@@ -737,11 +737,11 @@ void ObjectDescriptorImpl::OnRead(
   // application code, and that code may callback on this class.
   lk.unlock();
 
-  auto& data_ranges = *response->mutable_object_data_ranges();
   std::vector<std::int64_t> touched_ids;
   std::vector<std::int64_t> ended_ids;
-  touched_ids.reserve(data_ranges.size());
-  for (auto& range_data : data_ranges) {
+  touched_ids.reserve(response->object_data_ranges_size());
+  for (google::storage::v2::ObjectRangeData& range_data :
+       *response->mutable_object_data_ranges()) {
     std::int64_t const id = range_data.read_range().read_id();
     touched_ids.push_back(id);
     if (range_data.range_end()) ended_ids.push_back(id);
@@ -969,6 +969,9 @@ void ObjectDescriptorImpl::OnFinish(
 void ObjectDescriptorImpl::Resume(
     std::shared_ptr<ReadStream> const& read_stream, Status const& status,
     google::rpc::Status const& proto_status, ResumeKind kind) {
+  // Declared before `lk` so completed ranges erased below are released after
+  // `mu_` unlocks.
+  std::vector<std::shared_ptr<ReadRange>> done_ranges;
   std::unique_lock<std::mutex> lk(mu_);
   if (cancelled_) return;
   auto it = stream_manager_->Find(read_stream);
@@ -977,16 +980,27 @@ void ObjectDescriptorImpl::Resume(
   // to the dying stream while we establish a new one.
   it->stream->resuming = true;
   it->stream->next_request.Clear();
+  // Pre-resume cancelled IDs are omitted from `request`, so they cannot appear
+  // on the replacement stream; anything inserted while `resuming` is true will
+  // be carried over in `OnResume()`.
+  it->stream->cancelled_read_ids.clear();
   auto current_stream = it->stream->stream;
   // This call needs to happen inside the lock, as it may modify
   // `read_object_spec_`.
   ApplyRedirectErrors(read_object_spec_, proto_status);
   auto request = google::storage::v2::BidiReadObjectRequest{};
   *request.mutable_read_object_spec() = read_object_spec_;
-  for (auto const& kv : it->active_ranges) {
-    auto range = kv.second->RangeForResume(kv.first);
-    if (!range) continue;
+  for (auto range_it = it->active_ranges.begin();
+       range_it != it->active_ranges.end();) {
+    std::optional<google::storage::v2::ReadRange> range =
+        range_it->second->RangeForResume(range_it->first);
+    if (!range) {
+      done_ranges.push_back(std::move(range_it->second));
+      range_it = it->active_ranges.erase(range_it);
+      continue;
+    }
     *request.add_read_ranges() = *std::move(range);
+    ++range_it;
   }
   // Only a transient stream-level failure the resume policy agreed to retry is
   // a retry. The other ways to get here are not:
@@ -1025,6 +1039,7 @@ void ObjectDescriptorImpl::Resume(
     factory = &make_clean_resume_stream_;
   }
   lk.unlock();
+  done_ranges.clear();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
   TrackPendingOpen(
       (*factory)(std::move(request)),
@@ -1068,6 +1083,8 @@ void ObjectDescriptorImpl::OnResume(
   new_read_stream->read_pending = false;
   new_read_stream->resuming = false;
   new_read_stream->next_request = std::move(queued_request);
+  new_read_stream->cancelled_read_ids =
+      std::move(it->stream->cancelled_read_ids);
 
   it->stream = new_read_stream;
   std::shared_ptr<OpenStream> new_stream = new_read_stream->stream;

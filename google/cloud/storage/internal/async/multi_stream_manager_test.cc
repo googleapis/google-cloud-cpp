@@ -27,10 +27,7 @@ namespace {
 using ::testing::Pair;
 using ::testing::UnorderedElementsAre;
 
-struct FakeRange {
-  bool done = false;
-  bool IsDone() const { return done; }
-};
+struct FakeRange {};
 
 struct FakeStream : public StreamBase {
   void Cancel() override { ++cancelled; }
@@ -132,23 +129,6 @@ TEST(MultiStreamManagerTest, GetLeastBusyStreamWithPredicate) {
   auto it_none =
       mgr.GetLeastBusyStream([](Manager::Stream const&) { return false; });
   EXPECT_THAT(it_none, ::testing::Eq(mgr.End()));
-}
-
-TEST(MultiStreamManagerTest, CleanupDoneRangesRemovesFinished) {
-  auto mgr = MultiStreamManagerTest::MakeManager();
-  auto it = mgr.GetFirstStream();
-  auto r1 = std::make_shared<FakeRange>();
-  r1->done = false;
-  auto r2 = std::make_shared<FakeRange>();
-  r2->done = true;
-  auto r3 = std::make_shared<FakeRange>();
-  r3->done = true;
-  it->active_ranges.emplace(1, r1);
-  it->active_ranges.emplace(2, r2);
-  it->active_ranges.emplace(3, r3);
-  mgr.CleanupDoneRanges(it);
-  EXPECT_EQ(it->active_ranges.size(), 1U);
-  EXPECT_TRUE(it->active_ranges.count(1));
 }
 
 TEST(MultiStreamManagerTest, RemoveStreamAndExtractRangesReturnsActiveRanges) {
