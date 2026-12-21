@@ -58,6 +58,7 @@ using ::google::cloud::storage::BucketMetadata;
 using ::google::cloud::storage::DestinationKmsKeyName;
 using ::google::cloud::storage::Fields;
 using ::google::cloud::storage::ObjectMetadata;
+using ::google::cloud::storage::Projection;
 using ::google::cloud::storage::QuotaUser;
 using ::google::cloud::storage::internal::CreateNullHashFunction;
 using ::google::cloud::storage::testing::MockInsertStream;
@@ -65,6 +66,7 @@ using ::google::cloud::storage::testing::MockStorageStub;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ValidateMetadataFixture;
 using ::testing::Contains;
+using ::testing::ElementsAre;
 using ::testing::Pair;
 using ::testing::Return;
 using ::testing::UnorderedElementsAre;
@@ -733,6 +735,34 @@ TEST_F(GrpcClientTest, ListObjects) {
       storage::internal::ListObjectsRequest("test-bucket")
           .set_multiple_options(Fields("field1,field2"),
                                 QuotaUser("test-quota-user")));
+  EXPECT_EQ(response.status(), PermanentError());
+}
+
+TEST_F(GrpcClientTest, ListObjectsProjectionFull) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, ListObjects)
+      .WillOnce([this](grpc::ClientContext& context, Options const&,
+                       v2::ListObjectsRequest const& request) {
+        std::multimap<std::string, std::string> metadata = GetMetadata(context);
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair(kIdempotencyTokenHeader, "test-token-1234"),
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(request.parent(), "projects/_/buckets/test-bucket");
+        EXPECT_TRUE(request.has_read_mask());
+        EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
+        return PermanentError();
+      });
+  auto client = CreateTestClient(mock);
+  auto context = TestContext();
+  StatusOr<storage::internal::ListObjectsResponse> response =
+      client->ListObjects(
+          context, TestOptions(),
+          storage::internal::ListObjectsRequest("test-bucket")
+              .set_multiple_options(Fields("field1,field2"),
+                                    QuotaUser("test-quota-user"),
+                                    Projection::Full()));
   EXPECT_EQ(response.status(), PermanentError());
 }
 
