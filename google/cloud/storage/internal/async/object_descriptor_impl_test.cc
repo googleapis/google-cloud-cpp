@@ -10376,14 +10376,15 @@ TEST(ObjectDescriptorImpl,
       options);
   tested->Start(Response{});
 
+  // stream1 is idle with Finish() parked (finish_pending=true, resuming=false),
+  // so MakeSubsequentStream() skips it and opens stream2.
+  reads1.Cancel();
   tested->MakeSubsequentStream();
   ASSERT_EQ(tested->StreamSize(), 2U);
   std::unique_ptr<storage::AsyncReaderConnection> reader1 =
       tested->Read({0, 10});
 
-  // stream1 is idle with Finish() parked (finish_pending=true, resuming=false).
   // stream2 fails transiently and is reconnecting (resuming=true).
-  reads1.Cancel();
   reads2.Cancel();
   finish2_p.set_value(TransientError());
 
