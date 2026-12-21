@@ -608,7 +608,10 @@ void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
   if (!IsQueuedRange(*it->stream, id)) {
     it->stream->cancelled_read_ids.insert(id);
   }
-  if (!it->active_ranges.empty() || it->stream->resuming) return;
+  if (!it->active_ranges.empty() || it->stream->resuming ||
+      !it->stream->stream) {
+    return;
+  }
   std::uint64_t const sequence = ++it->stream->read_active_sequence;
   std::shared_ptr<OpenStream> current_stream = it->stream->stream;
   lk.unlock();
