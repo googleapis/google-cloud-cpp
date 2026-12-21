@@ -132,10 +132,11 @@ bool IsFullObjectRead(google::storage::v2::Object const& metadata,
 }
 
 bool IsQueuedRange(ReadStream const& read_stream, std::int64_t id) {
-  for (auto const& range : read_stream.next_request.read_ranges()) {
-    if (range.read_id() == id) return true;
-  }
-  return false;
+  auto const& ranges = read_stream.next_request.read_ranges();
+  return std::any_of(ranges.begin(), ranges.end(),
+                     [id](google::storage::v2::ReadRange const& range) {
+                       return range.read_id() == id;
+                     });
 }
 
 struct MatchedReadRangeError {
@@ -1048,17 +1049,16 @@ void ObjectDescriptorImpl::Resume(
   TrackPendingOpen(
       (*factory)(std::move(request)),
       [read_stream, current_stream, sent_ids = std::move(sent_ids)](
-          ObjectDescriptorImpl& self,
-          StatusOr<OpenStreamResult> result) mutable {
-        self.OnResume(read_stream, current_stream, std::move(result),
-                      std::move(sent_ids));
+          ObjectDescriptorImpl& self, StatusOr<OpenStreamResult> result) {
+        self.OnResume(read_stream, current_stream, std::move(result), sent_ids);
       });
 }
 
 void ObjectDescriptorImpl::OnResume(
     std::shared_ptr<ReadStream> const& old_read_stream,
     std::shared_ptr<OpenStream> const& old_stream,
-    StatusOr<OpenStreamResult> result, std::vector<std::int64_t> sent_ids) {
+    StatusOr<OpenStreamResult> result,
+    std::vector<std::int64_t> const& sent_ids) {
   std::unique_lock<std::mutex> lk(mu_);
   // Discard resume responses if cancelled or if the stream entry was removed or
   // already replaced.

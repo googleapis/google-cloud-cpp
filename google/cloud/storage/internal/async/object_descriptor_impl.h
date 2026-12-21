@@ -215,7 +215,7 @@ class ObjectDescriptorImpl
   void OnResume(std::shared_ptr<ReadStream> const& old_read_stream,
                 std::shared_ptr<OpenStream> const& old_stream,
                 StatusOr<OpenStreamResult> result,
-                std::vector<std::int64_t> sent_ids);
+                std::vector<std::int64_t> const& sent_ids);
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             std::shared_ptr<OpenStream> const& stream,
                             Status const& status,
@@ -224,9 +224,9 @@ class ObjectDescriptorImpl
   std::unique_ptr<storage::AsyncReaderConnection> MakeReader(
       std::shared_ptr<ReadRange> range, std::string_view cache_status,
       std::function<void()> on_cancel) const;
-  void RecordAndCleanupDoneRanges(StreamIterator it,
-                                  std::vector<std::int64_t> const& ended_ids,
-                                  std::vector<std::int64_t> const& touched_ids);
+  static void RecordAndCleanupDoneRanges(
+      StreamIterator it, std::vector<std::int64_t> const& ended_ids,
+      std::vector<std::int64_t> const& touched_ids);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
   // Must be invoked while holding `mu_`.
