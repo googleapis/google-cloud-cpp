@@ -83,8 +83,11 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *
  * - Never destroy an `AsyncWriterConnection` object while any calls to
  *   `Write()`, `Flush()`, `Query()`, `Finalize()`, or `Close()` are pending.
- * - Issue at most one terminal call (`Finalize()` or `Close()`), and do not
- *   issue `Write()` or `Flush()` after it starts.
+ * - Issue at most one terminal call (`Finalize()` or `Close()`). Wait for
+ *   prior `Write()` and `Flush()` calls to return their futures before calling
+ *   `Finalize()` or `Close()` (those futures may still be pending on buffered
+ *   and appendable connections), and do not issue `Write()` or `Flush()` after
+ *   the terminal call starts.
  *
  * Connections returned by `StartBufferedUpload()`, `ResumeBufferedUpload()`,
  * `StartAppendableObjectUpload()`, and `ResumeAppendableObjectUpload()`
@@ -130,7 +133,8 @@ class AsyncWriterConnection {
     return Flush(std::move(payload));
   }
 
-  /// Wait for the result of a `Flush()` call.
+  /// Returns the last known persisted size immediately. Callers that need the
+  /// result of a `Flush()` call must wait for its future to complete first.
   virtual future<StatusOr<std::int64_t>> Query() = 0;
 
   /// Return the request metadata.

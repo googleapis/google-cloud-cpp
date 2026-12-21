@@ -554,6 +554,7 @@ TEST(WriterConnectionTracing, RepeatedConcurrentWriteAndFlush) {
   auto sync_round = [&barrier](int target) {
     barrier.fetch_add(1, std::memory_order_acq_rel);
     while (barrier.load(std::memory_order_acquire) < target) {
+      std::this_thread::yield();
     }
   };
 
@@ -702,6 +703,82 @@ TEST(WriterConnectionTracing, ReentrantFinalizeInWrite) {
                   SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
                   SpanHasInstrumentationScope(), SpanKindIsClient(),
                   SpanHasEvents(ExpectWrite(1, 1024), ExpectFinalize(2, 0)))));
+}
+
+TEST(WriterConnectionTracing, FlushErrorAfterCloseSucceeds) {
+  auto span_catcher = InstallSpanCatcher();
+  promise<Status> flush_promise;
+  Status const flush_error(StatusCode::kUnavailable, "flush-failed");
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Flush).WillOnce([&](WritePayload const&) {
+    return flush_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Close).WillOnce([](WritePayload const&) {
+    return make_ready_future(Status{});
+  });
+
+  std::unique_ptr<storage::AsyncWriterConnection> actual =
+      MakeTracingWriterConnection(internal::MakeSpan("test-span-name"),
+                                  std::move(mock));
+
+  future<Status> flush_future =
+      actual->Flush(WritePayload{std::string(2048, 'B')});
+  future<Status> close_future =
+      actual->Close(WritePayload{std::string(1024, 'A')});
+  ASSERT_TRUE(close_future.is_ready());
+  EXPECT_STATUS_OK(close_future.get());
+  EXPECT_THAT(span_catcher->GetSpans(), testing::IsEmpty());
+
+  flush_promise.set_value(flush_error);
+  ASSERT_TRUE(flush_future.is_ready());
+  EXPECT_THAT(flush_future.get(),
+              StatusIs(flush_error.code(), flush_error.message()));
+
+  std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
+  EXPECT_THAT(
+      spans,
+      ElementsAre(AllOf(
+          SpanNamed("test-span-name"),
+          SpanWithStatus(opentelemetry::trace::StatusCode::kError,
+                         flush_error.message()),
+          SpanHasAttributes(OTelAttribute<std::string>(
+              "gl-cpp.status_code", StatusCodeToString(flush_error.code()))),
+          SpanHasInstrumentationScope(), SpanKindIsClient(),
+          SpanHasEvents(ExpectFlush(1, 2048), ExpectClose(2, 1024)))));
+}
+
+TEST(WriterConnectionTracing, ReentrantFinalizeInQuery) {
+  auto span_catcher = InstallSpanCatcher();
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  std::unique_ptr<storage::AsyncWriterConnection> actual;
+  EXPECT_CALL(*mock, Query).WillOnce([&] {
+    future<StatusOr<google::storage::v2::Object>> fin_future =
+        actual->Finalize({});
+    EXPECT_TRUE(fin_future.is_ready());
+    if (fin_future.is_ready()) EXPECT_STATUS_OK(fin_future.get());
+    EXPECT_THAT(span_catcher->GetSpans(), testing::IsEmpty());
+    return make_ready_future(StatusOr<std::int64_t>(1024));
+  });
+  EXPECT_CALL(*mock, Finalize).WillOnce([](WritePayload const&) {
+    return make_ready_future(make_status_or(google::storage::v2::Object{}));
+  });
+
+  actual = MakeTracingWriterConnection(internal::MakeSpan("test-span-name"),
+                                       std::move(mock));
+
+  future<StatusOr<std::int64_t>> query_future = actual->Query();
+  ASSERT_TRUE(query_future.is_ready());
+  EXPECT_THAT(query_future.get(), IsOkAndHolds(1024));
+
+  std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
+  EXPECT_THAT(spans,
+              ElementsAre(AllOf(
+                  SpanNamed("test-span-name"),
+                  SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
+                  SpanHasInstrumentationScope(), SpanKindIsClient(),
+                  SpanHasEvents(ExpectFinalize(1, 0), ExpectQuery(1)))));
 }
 
 }  // namespace

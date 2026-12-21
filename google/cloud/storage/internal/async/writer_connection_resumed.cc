@@ -158,6 +158,7 @@ class AsyncWriterConnectionResumedState
 
   future<Status> Flush(storage::WritePayload const& p) {
     std::unique_lock<std::mutex> lk(mu_);
+    if (!resume_status_.ok()) return make_ready_future(resume_status_);
     // Create a new promise for this flush operation.
     promise<Status> current_flush_promise;
     auto f = current_flush_promise.get_future();

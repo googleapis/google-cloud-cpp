@@ -3359,6 +3359,32 @@ TEST(WriteConnectionBuffered, ResumeReplaysUnpersistedFlushedData) {
   EXPECT_STATUS_OK(f2.get());
 }
 
+TEST(WriteConnectionBuffered, FlushAfterPermanentErrorReturnsStoredError) {
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, PersistedState)
+      .WillRepeatedly(Return(MakePersistedState(0)));
+  EXPECT_CALL(*mock, Flush).WillOnce([](storage::WritePayload const&) {
+    return make_ready_future(PermanentError());
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+
+  future<Status> f1 = connection->Flush(TestPayload(1024));
+  ASSERT_TRUE(f1.is_ready());
+  EXPECT_THAT(f1.get(),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+
+  future<Status> f2 = connection->Flush(TestPayload(512));
+  ASSERT_TRUE(f2.is_ready());
+  EXPECT_THAT(f2.get(),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
 class WriterConnectionBufferedDestroyTest
     : public ::testing::TestWithParam<bool> {};
 
