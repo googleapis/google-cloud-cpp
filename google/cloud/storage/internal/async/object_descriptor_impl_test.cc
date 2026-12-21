@@ -10175,7 +10175,7 @@ TEST(ObjectDescriptorImpl, ResumeErasesRangeCompletedBeforeWriteFailure) {
   tested->MakeSubsequentStream();
   EXPECT_EQ(tested->StreamSize(), std::size_t{1});
 
-  tested->Cancel();
+  tested.reset();
   bg_reads.Cancel();
   bg_finish_p.set_value(Status{});
 }

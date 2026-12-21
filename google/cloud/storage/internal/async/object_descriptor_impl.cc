@@ -666,7 +666,7 @@ void ObjectDescriptorImpl::OnWrite(
   // replaced during reconnection or removed after an error).
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream ||
-      it->stream->stream != stream || it->stream->resuming) {
+      it->stream->stream != stream) {
     return;
   }
   if (!ok) return DoFinish(std::move(lk), read_stream, stream);
@@ -922,7 +922,7 @@ void ObjectDescriptorImpl::DoFinish(
   // Discard finish requests if the stream was already replaced or removed.
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream ||
-      it->stream->stream != stream || it->stream->resuming) {
+      it->stream->stream != stream) {
     return;
   }
   it->stream->read_pending = false;
@@ -966,7 +966,7 @@ void ObjectDescriptorImpl::OnFinish(
   if (cancelled_) return;
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream ||
-      it->stream->stream != stream || it->stream->resuming) {
+      it->stream->stream != stream) {
     return;
   }
   std::unordered_map<std::int64_t, std::shared_ptr<ReadRange>> ranges =
