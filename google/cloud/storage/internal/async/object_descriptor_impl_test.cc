@@ -10500,8 +10500,8 @@ TEST(ObjectDescriptorImpl, OldBatchSkipsDeliveryAndCleanupAfterResumeStarts) {
   finish3_p.set_value(Status{});
 }
 
-class EvictedPrewarmedRangeTrackingTest : public ::testing::TestWithParam<bool> {
-};
+class EvictedPrewarmedRangeTrackingTest
+    : public ::testing::TestWithParam<bool> {};
 
 /// @test A pre-warmed range evicted by pacing before `range_end` stays tracked
 /// in `cancelled_read_ids`; eviction on `range_end=true` clears it.
@@ -10565,8 +10565,9 @@ INSTANTIATE_TEST_SUITE_P(ObjectDescriptorImpl,
 
 /// @test A `BidiReadObjectError` carrying multiple range errors notifies each
 /// range with its own status and resumes only healthy siblings.
-TEST(ObjectDescriptorImpl,
-     BidiReadObjectErrorNotifiesMultipleRangesWithOwnStatusesAndResumesHealthy) {
+TEST(
+    ObjectDescriptorImpl,
+    BidiReadObjectErrorNotifiesMultipleRangesWithOwnStatusesAndResumesHealthy) {
   ParkedReads reads1;
   ParkedReads reads2;
   promise<Status> finish1_p;
@@ -10594,12 +10595,10 @@ TEST(ObjectDescriptorImpl,
       {2, grpc::StatusCode::OUT_OF_RANGE, "out of range"},
   }));
 
-  EXPECT_THAT(
-      ReadNow(*reader1),
-      VariantWith<Status>(StatusIs(StatusCode::kPermissionDenied, "denied")));
-  EXPECT_THAT(
-      ReadNow(*reader2),
-      VariantWith<Status>(StatusIs(StatusCode::kOutOfRange, "out of range")));
+  EXPECT_THAT(ReadNow(*reader1), VariantWith<Status>(StatusIs(
+                                     StatusCode::kPermissionDenied, "denied")));
+  EXPECT_THAT(ReadNow(*reader2), VariantWith<Status>(StatusIs(
+                                     StatusCode::kOutOfRange, "out of range")));
   ASSERT_EQ(resume_request.read_ranges_size(), 1);
   EXPECT_EQ(resume_request.read_ranges(0).read_id(), 3);
   EXPECT_EQ(resume_request.read_ranges(0).read_offset(), 20);
