@@ -25,6 +25,7 @@
 #include "google/cloud/internal/time_utils.h"
 #include "absl/strings/str_cat.h"
 #include <google/storage/v2/storage.pb.h>
+#include <cstdint>
 #include <iterator>
 
 namespace google {
@@ -427,16 +428,19 @@ google::storage::v2::GetObjectRequest ToProto(
 
 StatusOr<google::storage::v2::ReadObjectRequest> ToProto(
     storage::internal::ReadObjectRangeRequest const& request) {
-  // With the REST API this condition was detected by the server as an error.
   // Generally we prefer the server to detect errors because its answers are
   // authoritative, but in this case it cannot. With gRPC, '0' is the same as
-  // "not set" so the server would send back the full file, and that is unlikely
-  // to be the customer's intent.
-  if (request.HasOption<storage::ReadLast>() &&
-      request.GetOption<storage::ReadLast>().value() == 0) {
-    return internal::OutOfRangeError(
-        "ReadLast(0) is invalid in REST and produces incorrect output in gRPC",
-        GCP_ERROR_INFO());
+  // "not set" so the server would send back the full file, negating a negative
+  // value turns it into a forward offset, and negating INT64_MIN overflows.
+  if (request.HasOption<storage::ReadLast>()) {
+    std::int64_t const last = request.GetOption<storage::ReadLast>().value();
+    if (last <= 0) {
+      return internal::OutOfRangeError(
+          absl::StrCat("ReadLast(", last,
+                       ") must be positive; non-positive values produce "
+                       "incorrect output in gRPC"),
+          GCP_ERROR_INFO());
+    }
   }
   // We should not guess the intent in this case.
   if (request.HasOption<storage::ReadLast>() &&

@@ -22,6 +22,10 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -30,10 +34,12 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 namespace storage_proto = ::google::storage::v2;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Pair;
 using ::testing::ResultOf;
@@ -401,6 +407,29 @@ TEST(GrpcObjectRequestParser, ReadObjectRangeRequestReadLast) {
   EXPECT_THAT(actual, IsProtoEqual(expected));
 }
 
+TEST(GrpcObjectRequestParser,
+     ReadObjectRangeRequestReadLastPositiveBoundaries) {
+  std::array<std::int64_t, 2> constexpr kPositiveValues = {
+      1, std::numeric_limits<std::int64_t>::max()};
+  for (std::int64_t const last : kPositiveValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    google::storage::v2::ReadObjectRequest expected;
+    EXPECT_TRUE(TextFormat::ParseFromString(
+        "bucket: \"projects/_/buckets/test-bucket\" "
+        "object: \"test-object\" "
+        "read_offset: -" +
+            std::to_string(last),
+        &expected));
+
+    storage::internal::ReadObjectRangeRequest req("test-bucket", "test-object");
+    req.set_multiple_options(storage::ReadLast(last));
+
+    StatusOr<google::storage::v2::ReadObjectRequest> const actual =
+        ToProto(req);
+    EXPECT_THAT(actual, IsOkAndHolds(IsProtoEqual(expected)));
+  }
+}
+
 TEST(GrpcObjectRequestParser, ReadObjectRangeRequestReadLastZero) {
   google::storage::v2::ReadObjectRequest expected;
   EXPECT_TRUE(TextFormat::ParseFromString(
@@ -414,6 +443,23 @@ TEST(GrpcObjectRequestParser, ReadObjectRangeRequestReadLastZero) {
 
   auto const actual = ToProto(req);
   EXPECT_THAT(actual, StatusIs(StatusCode::kOutOfRange));
+}
+
+TEST(GrpcObjectRequestParser, ReadObjectRangeRequestReadLastNegative) {
+  std::array<std::int64_t, 4> constexpr kNegativeValues = {
+      -1, -2000, std::numeric_limits<std::int64_t>::min() + 1,
+      std::numeric_limits<std::int64_t>::min()};
+  for (std::int64_t const last : kNegativeValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    storage::internal::ReadObjectRangeRequest req("test-bucket", "test-object");
+    req.set_multiple_options(storage::ReadLast(last));
+
+    StatusOr<google::storage::v2::ReadObjectRequest> const actual =
+        ToProto(req);
+    EXPECT_THAT(actual,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
 }
 
 TEST(GrpcObjectRequestParser,
