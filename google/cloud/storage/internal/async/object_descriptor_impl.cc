@@ -378,8 +378,8 @@ ObjectDescriptorImpl::StreamIterator ObjectDescriptorImpl::SelectStreamForRead(
   });
   if (it != stream_manager_->End()) return it;
   // Fall back to a non-resuming, non-finishing draining stream, then a
-  // reconnecting stream, and finally any remaining stream (including a non-empty
-  // opening placeholder or finishing stream).
+  // reconnecting stream, and finally any remaining stream (including a
+  // non-empty opening placeholder or finishing stream).
   it = stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
     ReadStream const* rs = s.stream.get();
     return rs != nullptr && !rs->opening && !rs->resuming &&
