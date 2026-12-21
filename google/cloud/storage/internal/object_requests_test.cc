@@ -21,8 +21,10 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -391,6 +393,25 @@ TEST(ObjectRequestsTest, ReadObjectRangeRangeHeader) {
             ReadObjectRangeRequest("test-bucket", "test-object")
                 .set_multiple_options(ReadLast(0))
                 .RangeHeader());
+}
+
+TEST(ObjectRequestsTest, ValidateReadLast) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -2000, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    EXPECT_THAT(ValidateReadLast(last),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+
+  std::array<std::int64_t, 2> constexpr kValidValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const last : kValidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    EXPECT_THAT(ValidateReadLast(last), IsOk());
+  }
 }
 
 TEST(ObjectRequestsTest, Delete) {

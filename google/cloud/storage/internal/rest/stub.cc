@@ -25,6 +25,7 @@
 #include "google/cloud/storage/internal/object_access_control_parser.h"
 #include "google/cloud/storage/internal/object_metadata_parser.h"
 #include "google/cloud/storage/internal/object_read_streambuf.h"
+#include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/storage/internal/rest/object_read_source.h"
 #include "google/cloud/storage/internal/rest/request_builder.h"
 #include "google/cloud/storage/internal/service_account_parser.h"
@@ -852,6 +853,11 @@ StatusOr<std::unique_ptr<ObjectReadSource>> RestStub::ReadObject(
   request.AddOptionsToHttpRequest(builder);
 
   builder.AddQueryParameter("alt", "media");
+  if (request.HasOption<storage::ReadLast>()) {
+    Status status = storage::internal::ValidateReadLast(
+        request.GetOption<storage::ReadLast>().value());
+    if (!status.ok()) return status;
+  }
   // We should not guess the intent in this case.
   if (request.HasOption<storage::ReadLast>() &&
       request.HasOption<storage::ReadRange>()) {

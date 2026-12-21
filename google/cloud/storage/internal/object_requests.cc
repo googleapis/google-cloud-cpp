@@ -22,8 +22,10 @@
 #include "google/cloud/storage/internal/object_metadata_parser.h"
 #include "google/cloud/storage/object_metadata.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/options.h"
 #include "absl/strings/numbers.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include <algorithm>
 #include <cinttypes>
@@ -324,6 +326,15 @@ std::ostream& operator<<(std::ostream& os, ReadObjectRangeRequest const& r) {
      << ", object_name=" << r.object_name();
   r.DumpOptions(os, ", ");
   return os << "}";
+}
+
+Status ValidateReadLast(std::int64_t last) {
+  if (last > 0) return Status{};
+  return google::cloud::internal::OutOfRangeError(
+      absl::StrCat("ReadLast(", last,
+                   ") must be positive; non-positive values produce "
+                   "incorrect output"),
+      GCP_ERROR_INFO());
 }
 
 std::ostream& operator<<(std::ostream& os, DeleteObjectRequest const& r) {

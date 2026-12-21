@@ -19,13 +19,13 @@
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/metadata_parser.h"
 #include "google/cloud/storage/internal/object_access_control_parser.h"
+#include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/storage/internal/patch_builder_details.h"
 #include "google/cloud/internal/invoke_result.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/time_utils.h"
 #include "absl/strings/str_cat.h"
 #include <google/storage/v2/storage.pb.h>
-#include <cstdint>
 #include <iterator>
 
 namespace google {
@@ -433,14 +433,9 @@ StatusOr<google::storage::v2::ReadObjectRequest> ToProto(
   // "not set" so the server would send back the full file, negating a negative
   // value turns it into a forward offset, and negating INT64_MIN overflows.
   if (request.HasOption<storage::ReadLast>()) {
-    std::int64_t const last = request.GetOption<storage::ReadLast>().value();
-    if (last <= 0) {
-      return internal::OutOfRangeError(
-          absl::StrCat("ReadLast(", last,
-                       ") must be positive; non-positive values produce "
-                       "incorrect output in gRPC"),
-          GCP_ERROR_INFO());
-    }
+    Status status = storage::internal::ValidateReadLast(
+        request.GetOption<storage::ReadLast>().value());
+    if (!status.ok()) return status;
   }
   // We should not guess the intent in this case.
   if (request.HasOption<storage::ReadLast>() &&

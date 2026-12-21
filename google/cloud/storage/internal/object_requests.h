@@ -31,7 +31,9 @@
 #include "google/cloud/storage/upload_options.h"
 #include "google/cloud/storage/version.h"
 #include "google/cloud/storage/well_known_parameters.h"
+#include "google/cloud/status.h"
 #include "absl/types/span.h"
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -208,6 +210,11 @@ class ReadObjectRangeRequest
 };
 
 std::ostream& operator<<(std::ostream& os, ReadObjectRangeRequest const& r);
+
+// Validates `ReadLast(last)`. Non-positive values cannot be sent faithfully on
+// REST or gRPC (0 reads the full object, negatives flip sign, and INT64_MIN
+// overflows unary negation).
+Status ValidateReadLast(std::int64_t last);
 
 /**
  * Represents a request to the `Objects: delete` API.

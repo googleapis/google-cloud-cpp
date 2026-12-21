@@ -421,6 +421,14 @@ StatusOr<ObjectMetadata> StorageConnectionImpl::GetObjectMetadata(
 
 StatusOr<std::unique_ptr<ObjectReadSource>> StorageConnectionImpl::ReadObject(
     ReadObjectRangeRequest const& request) {
+  // Validate before returning `HedgedObjectReadSource` (which opens lazily) so
+  // `Client::ReadObjectImpl` never constructs `ObjectReadStreambuf` and negates
+  // a non-positive `ReadLast` in `InitialOffset()`. Also guards REST reads.
+  if (request.HasOption<ReadLast>()) {
+    Status status = ValidateReadLast(request.GetOption<ReadLast>().value());
+    if (!status.ok()) return status;
+  }
+
   auto current = google::cloud::internal::SaveCurrentOptions();
 
   bool const enable_hedging =
