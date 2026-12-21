@@ -10442,7 +10442,8 @@ TEST(ObjectDescriptorImpl, ReadDefersFlushWhileFinishPending) {
       options);
   tested->Start(Response{});
 
-  // Park Finish() on the only stream; Read() must queue without calling Write().
+  // Park Finish() on the only stream; Read() must queue without calling
+  // Write().
   reads1.Cancel();
   std::unique_ptr<storage::AsyncReaderConnection> reader =
       tested->Read({0, 10});
@@ -10481,8 +10482,8 @@ TEST(ObjectDescriptorImpl,
   int stream2_cancel_count = 0;
   promise<Status> finish2_p;
   finish2_p.set_value(Status(StatusCode::kCancelled, "cancelled"));
-  std::unique_ptr<MockStream> stream2 = MakeParkedMockStream(
-      reads2, &finish2_p, &stream2_cancel_count, nullptr);
+  std::unique_ptr<MockStream> stream2 =
+      MakeParkedMockStream(reads2, &finish2_p, &stream2_cancel_count, nullptr);
 
   Request reopen_request;
   promise<StatusOr<OpenStreamResult>> reopen_p;
@@ -10507,11 +10508,10 @@ TEST(ObjectDescriptorImpl,
       std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
 
-  std::unique_ptr<storage::AsyncReaderConnection> reader =
-      tested->Read({0, 0});
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
   future<void> pending = reader->Read().then(
-      [&write1_p, &reader](
-          future<storage::AsyncReaderConnection::ReadResponse> f) {
+      [&write1_p,
+       &reader](future<storage::AsyncReaderConnection::ReadResponse> f) {
         ASSERT_TRUE(f.is_ready());
         EXPECT_THAT(f.get(), VariantWith<storage::ReadPayload>(_));
         // Fail the write to enter DoFinish()/Resume() with the reopen parked,
