@@ -68,6 +68,13 @@ struct ReadStream : public storage_internal::StreamBase {
   // Orders the `OpenStream::SetReadActive()` calls, which are made without
   // holding the descriptor's `mu_`. Guarded by the descriptor's `mu_`.
   std::uint64_t read_active_sequence = 0;
+  // True for a placeholder registered by `MakeSubsequentStream()` while its
+  // open RPC is in flight. While `opening` is true: `stream == nullptr`,
+  // `resuming == false`, `write_pending == false`, no range is on the wire,
+  // and every non-done range in `active_ranges` has its original unsent entry
+  // queued in `next_request` (flushed by `OnSubsequentStream()`, where
+  // `Flush()` drops any ranges cancelled while opening). Guarded by `mu_`.
+  bool opening = false;
   // Consecutive resume attempts for *this* stream, used only for diagnostics.
   // Guarded by the descriptor's `mu_`.
   //
@@ -85,6 +92,12 @@ struct ReadStream : public storage_internal::StreamBase {
   std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 
+struct OpenStreamFactories {
+  OpenStreamFactory make_stream;
+  OpenStreamFactory make_clean_resume_stream;
+  OpenStreamFactory make_subsequent_stream;
+};
+
 class ObjectDescriptorImpl
     : public storage::ObjectDescriptorConnection,
       public std::enable_shared_from_this<ObjectDescriptorImpl> {
@@ -100,7 +113,8 @@ class ObjectDescriptorImpl
 
   /**
    * As above, but idle re-opens (carrying no live ranges) that follow a clean
-   * close or self-cancellation of a draining stream use a separate factory.
+   * close or self-cancellation of a draining stream, as well as subsequent
+   * multi-stream opens, may use separate factories.
    *
    * `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, so a
    * stream that ends cleanly is re-opened too. That re-open routinely races
@@ -113,16 +127,19 @@ class ObjectDescriptorImpl
    *
    * Every other re-open -- a resume after a stream failure, a resume after a
    * per-range error, a re-open carrying live ranges, and the streams
-   * `MakeSubsequentStream()` opens -- uses @p make_stream, so a genuine stall
-   * while reconnecting is still reported.
+   * `MakeSubsequentStream()` opens -- reports its retries so a genuine stall
+   * while reconnecting is still visible. `MakeSubsequentStream()` uses
+   * `factories.make_subsequent_stream` (typically bounded to a small retry cap
+   * so a range parked on an opening placeholder fails over promptly to an
+   * existing stream on transient open errors).
    *
-   * @p make_clean_resume_stream may be empty, in which case @p make_stream is
-   * used for those re-opens as well.
+   * Either `factories.make_clean_resume_stream` or
+   * `factories.make_subsequent_stream` may be empty, in which case
+   * `factories.make_stream` is used as fallback.
    */
   ObjectDescriptorImpl(CompletionQueue cq,
                        std::unique_ptr<storage::ResumePolicy> resume_policy,
-                       OpenStreamFactory make_stream,
-                       OpenStreamFactory make_clean_resume_stream,
+                       OpenStreamFactories factories,
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
                        std::shared_ptr<OpenStream> stream, Options options,
                        std::function<bool()> transport_ok);
@@ -166,11 +183,6 @@ class ObjectDescriptorImpl
     return shared_from_this();
   }
 
-  // Starts opening the background stream used by `MakeSubsequentStream()`,
-  // unless one is already pending, the multi-stream optimization is disabled,
-  // or the descriptor is cancelled. Must be invoked while holding `mu_`.
-  void AssurePendingStreamQueued(std::unique_lock<std::mutex> const&);
-
   // Receives the result of an open tracked by `TrackPendingOpen()`, if the
   // descriptor still exists when the open completes. It may run after, or
   // concurrently with, `Cancel()`: it must check `cancelled_` under `mu_` and
@@ -183,7 +195,17 @@ class ObjectDescriptorImpl
   // `mu_`.
   void TrackPendingOpen(future<StatusOr<OpenStreamResult>> pending,
                         OnOpen on_open);
-  void OnSubsequentStream(StatusOr<OpenStreamResult> result);
+  void OnSubsequentStream(std::shared_ptr<ReadStream> const& placeholder,
+                          StatusOr<OpenStreamResult> result);
+  void OnSubsequentStreamFailure(std::unique_lock<std::mutex> lk,
+                                 StreamIterator it, Status const& status);
+  // Selects a stream for a new range (`Read()`). Requires `stream_manager_`
+  // non-empty.
+  StreamIterator SelectStreamForRead(std::unique_lock<std::mutex> const&);
+  // Selects a stream for ranges failing over from a failed opening placeholder,
+  // preferring established streams over other opening placeholders. Requires
+  // `stream_manager_` non-empty.
+  StreamIterator SelectStreamForFailover(std::unique_lock<std::mutex> const&);
 
   void Flush(std::unique_lock<std::mutex> lk,
              std::shared_ptr<ReadStream> const& read_stream);
@@ -272,6 +294,9 @@ class ObjectDescriptorImpl
   // constructor. May be empty, in which case `make_stream_` is used for those
   // re-opens too.
   OpenStreamFactory make_clean_resume_stream_;
+  // Used only by `MakeSubsequentStream()`. May be empty, in which case
+  // `make_stream_` is used.
+  OpenStreamFactory make_subsequent_stream_;
 
   mutable std::mutex mu_;
   google::storage::v2::BidiReadObjectSpec read_object_spec_;
@@ -316,12 +341,8 @@ class ObjectDescriptorImpl
 
   Options options_;
   std::unique_ptr<StreamManager> stream_manager_;
-  // The future for the proactive background stream.
-  google::cloud::future<
-      google::cloud::StatusOr<storage_internal::OpenStreamResult>>
-      pending_stream_;
-  // Opens claimed by `MakeSubsequentStream()` or started by `Resume()` that
-  // have not completed yet. `Cancel()` cancels them.
+  // Opens started by `MakeSubsequentStream()` or `Resume()` that have not
+  // completed yet. `Cancel()` cancels them.
   std::int64_t pending_open_id_generator_ = 0;
   std::unordered_map<std::int64_t, future<void>> pending_opens_;
   bool cancelled_ = false;
