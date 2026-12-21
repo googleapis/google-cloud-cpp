@@ -65,6 +65,7 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <string>
 #include <utility>
 
 namespace google {
@@ -76,6 +77,29 @@ namespace {
 inline std::unique_ptr<storage::AsyncRetryPolicy> retry_policy(
     Options const& options) {
   return options.get<storage::AsyncRetryPolicyOption>()->clone();
+}
+
+Status MakeNegativePersistedSizeError(char const* field, std::int64_t value,
+                                      internal::ErrorInfoBuilder eib) {
+  return internal::InternalError(
+      std::string("server returned negative ") + field,
+      std::move(eib).WithMetadata("gcloud-cpp.storage.persisted_size",
+                                  std::to_string(value)));
+}
+
+future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+CloseInvalidStream(std::unique_ptr<AsyncWriterConnectionImpl::StreamingRpc> rpc,
+                   Status status) {
+  auto stream =
+      std::shared_ptr<AsyncWriterConnectionImpl::StreamingRpc>(std::move(rpc));
+  stream->Cancel();
+  return stream->Finish().then(
+      [stream, status = std::move(status)](future<Status>) mutable {
+        // Extend the lifetime until Finish() completes, but not any longer.
+        stream.reset();
+        return StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+            std::move(status));
+      });
 }
 
 inline std::unique_ptr<BackoffPolicy> backoff_policy(Options const& options) {
@@ -528,22 +552,43 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
   return pending.then(
       [current, request = std::move(p.request), hash = std::move(hash_function),
        fa = std::move(factory)](auto f) mutable
-      -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+          -> future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> {
         auto rpc = f.get();
-        if (!rpc) return std::move(rpc).status();
+        if (!rpc) {
+          return make_ready_future(
+              StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+                  std::move(rpc).status()));
+        }
         std::unique_ptr<AsyncWriterConnectionImpl> impl;
         if (rpc->first_response.has_resource()) {
+          std::int64_t const size = rpc->first_response.resource().size();
+          if (size < 0) {
+            return CloseInvalidStream(
+                std::move(rpc->stream),
+                MakeNegativePersistedSizeError("object size", size,
+                                               GCP_ERROR_INFO()));
+          }
           impl = std::make_unique<AsyncWriterConnectionImpl>(
               current, request, std::move(rpc->stream), hash,
               rpc->first_response.resource(), false);
         } else {
+          std::int64_t const persisted_size =
+              rpc->first_response.persisted_size();
+          if (persisted_size < 0) {
+            return CloseInvalidStream(
+                std::move(rpc->stream),
+                MakeNegativePersistedSizeError("persisted_size", persisted_size,
+                                               GCP_ERROR_INFO()));
+          }
           impl = std::make_unique<AsyncWriterConnectionImpl>(
-              current, request, std::move(rpc->stream), hash,
-              rpc->first_response.persisted_size(), false);
+              current, request, std::move(rpc->stream), hash, persisted_size,
+              false);
         }
-        return MakeWriterConnectionResumed(std::move(fa), std::move(impl),
-                                           std::move(request), std::move(hash),
-                                           rpc->first_response, *current);
+        return make_ready_future(
+            StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+                MakeWriterConnectionResumed(std::move(fa), std::move(impl),
+                                            std::move(request), std::move(hash),
+                                            rpc->first_response, *current)));
       });
 }
 
@@ -583,7 +628,7 @@ AsyncConnectionImpl::StartBufferedUpload(UploadParams p) {
   return StartUnbufferedUpload(std::move(p))
       .then([current = std::move(current),
              async_write_object = std::move(async_write_object)](auto f) mutable
-            -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+                -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
         auto w = f.get();
         if (!w) return std::move(w).status();
         auto factory = [upload_id = (*w)->UploadId(),
@@ -617,14 +662,15 @@ AsyncConnectionImpl::ResumeBufferedUpload(ResumeUploadParams p) {
   };
 
   auto f = make_unbuffered();
-  return f.then([current = std::move(current),
-                 make_unbuffered = std::move(make_unbuffered)](auto f) mutable
-                -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-    auto w = f.get();
-    if (!w) return std::move(w).status();
-    return MakeWriterConnectionBuffered(std::move(make_unbuffered),
-                                        *std::move(w), *current);
-  });
+  return f.then(
+      [current = std::move(current),
+       make_unbuffered = std::move(make_unbuffered)](auto f) mutable
+          -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+        auto w = f.get();
+        if (!w) return std::move(w).status();
+        return MakeWriterConnectionBuffered(std::move(make_unbuffered),
+                                            *std::move(w), *current);
+      });
 }
 
 future<StatusOr<google::storage::v2::Object>>
@@ -859,18 +905,32 @@ AsyncConnectionImpl::ResumeUnbufferedUploadImpl(
             std::move(response).status()));
   }
   if (response->has_resource()) {
+    std::int64_t const size = response->resource().size();
+    if (size < 0) {
+      return make_ready_future(
+          StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+              MakeNegativePersistedSizeError("object size", size,
+                                             GCP_ERROR_INFO())));
+    }
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
             std::make_unique<AsyncWriterConnectionFinalized>(
                 std::move(*query.mutable_upload_id()),
                 std::move(*response->mutable_resource()))));
   }
+  std::int64_t const persisted_size = response->persisted_size();
+  if (persisted_size < 0) {
+    return make_ready_future(
+        StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+            MakeNegativePersistedSizeError("persisted_size", persisted_size,
+                                           GCP_ERROR_INFO())));
+  }
 
   // In most cases computing a hash for a resumed upload is not feasible. We
   // lack the data to initialize the hash functions. The one exception is when
   // the upload resumes from the beginning of the file.
   auto hash_function = storage::internal::CreateNullHashFunction();
-  if (response->persisted_size() == 0) {
+  if (persisted_size == 0) {
     hash_function =
         CreateHashFunction(*current, GetUploadChecksumSettings(*current));
   }
@@ -885,7 +945,7 @@ AsyncConnectionImpl::ResumeUnbufferedUploadImpl(
       std::move(*query.mutable_common_object_request_params());
   return UnbufferedUploadImpl(std::move(current), std::move(configure),
                               std::move(proto), std::move(hash_function),
-                              response->persisted_size());
+                              persisted_size);
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>

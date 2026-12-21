@@ -34,6 +34,21 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+Status MakeNegativeOffsetError(std::string_view upload_id,
+                               std::int64_t resend_offset,
+                               std::int64_t persisted_size,
+                               internal::ErrorInfoBuilder eib) {
+  auto const previous = std::to_string(resend_offset);
+  auto const returned = std::to_string(persisted_size);
+  return internal::InternalError(
+      "server returned negative offset. This indicates a bug in the client"
+      " library or the service.",
+      std::move(eib)
+          .WithMetadata("gcloud-cpp.storage.upload_id", upload_id)
+          .WithMetadata("gcloud-cpp.storage.resend_offset", previous)
+          .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
+}
+
 Status MakeRewindError(std::string_view upload_id, std::int64_t resend_offset,
                        std::int64_t persisted_size,
                        internal::ErrorInfoBuilder eib) {
@@ -430,6 +445,14 @@ class AsyncWriterConnectionBufferedState
 
   void OnQuery(std::unique_lock<std::mutex> lk, std::int64_t persisted_size,
                bool is_resume = false) {
+    // Reject negative offsets before checking order or subtracting, so signed
+    // arithmetic cannot overflow and negative seeds cannot drop buffered bytes.
+    if (buffer_offset_ < 0 || persisted_size < 0) {
+      std::string id = UploadId(lk);
+      return SetError(std::move(lk), MakeNegativeOffsetError(
+                                         std::move(id), buffer_offset_,
+                                         persisted_size, GCP_ERROR_INFO()));
+    }
     if (persisted_size < buffer_offset_) {
       auto id = UploadId(lk);
       return SetError(std::move(lk),
@@ -531,10 +554,37 @@ class AsyncWriterConnectionBufferedState
 
     // Resume was *not* triggered by finalization or close failure.
     if (!impl) return SetError(std::move(lk), std::move(impl).status());
+    // Validate the resumed offset before overwriting `impl_` so an invalid
+    // response preserves the previous connection and `PersistedState()`.
+    std::variant<std::int64_t, google::storage::v2::Object> state =
+        (*impl)->PersistedState();
+    if (std::holds_alternative<google::storage::v2::Object>(state)) {
+      std::int64_t const size =
+          std::get<google::storage::v2::Object>(state).size();
+      if (size < 0) {
+        std::string id = UploadId(lk);
+        return SetError(std::move(lk),
+                        MakeNegativeOffsetError(std::move(id), buffer_offset_,
+                                                size, GCP_ERROR_INFO()));
+      }
+    } else {
+      std::int64_t const persisted_size = std::get<std::int64_t>(state);
+      if (persisted_size < 0 ||
+          (!was_finalizing && !was_closing && buffer_offset_ < 0)) {
+        std::string id = UploadId(lk);
+        return SetError(std::move(lk), MakeNegativeOffsetError(
+                                           std::move(id), buffer_offset_,
+                                           persisted_size, GCP_ERROR_INFO()));
+      }
+      if (!was_finalizing && !was_closing && persisted_size < buffer_offset_) {
+        std::string id = UploadId(lk);
+        return SetError(std::move(lk),
+                        MakeRewindError(std::move(id), buffer_offset_,
+                                        persisted_size, GCP_ERROR_INFO()));
+      }
+    }
     // On successful resume, immediately update the active connection.
     impl_ = std::move(*impl);
-
-    auto state = impl_->PersistedState();
     if (was_finalizing) {
       // If resuming due to a finalization error, we *must* complete the
       // finalized_ promise now, based on the resume attempt's outcome.
