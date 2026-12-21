@@ -443,29 +443,33 @@ class AsyncWriterConnectionBufferedState
     return !pending_flush_promises_.empty() || HasUnsentDataAtOrAboveLwm(lk);
   }
 
-  void OnQuery(std::unique_lock<std::mutex> lk, std::int64_t persisted_size,
-               bool is_resume = false) {
+  Status ValidatePersistedOffset(std::unique_lock<std::mutex> const& lk,
+                                 std::int64_t persisted_size,
+                                 internal::ErrorInfoBuilder eib) {
     // Reject negative offsets before checking order or subtracting, so signed
     // arithmetic cannot overflow and negative seeds cannot drop buffered bytes.
     if (buffer_offset_ < 0 || persisted_size < 0) {
-      std::string id = UploadId(lk);
-      return SetError(std::move(lk), MakeNegativeOffsetError(
-                                         std::move(id), buffer_offset_,
-                                         persisted_size, GCP_ERROR_INFO()));
+      return MakeNegativeOffsetError(UploadId(lk), buffer_offset_,
+                                     persisted_size, std::move(eib));
     }
     if (persisted_size < buffer_offset_) {
-      auto id = UploadId(lk);
-      return SetError(std::move(lk),
-                      MakeRewindError(std::move(id), buffer_offset_,
-                                      persisted_size, GCP_ERROR_INFO()));
+      return MakeRewindError(UploadId(lk), buffer_offset_, persisted_size,
+                             std::move(eib));
     }
+    if (persisted_size - buffer_offset_ >
+        static_cast<std::int64_t>(resend_buffer_.size())) {
+      return MakeFastForwardError(UploadId(lk), buffer_offset_, persisted_size,
+                                  std::move(eib));
+    }
+    return Status{};
+  }
+
+  void OnQuery(std::unique_lock<std::mutex> lk, std::int64_t persisted_size,
+               bool is_resume = false) {
+    Status status =
+        ValidatePersistedOffset(lk, persisted_size, GCP_ERROR_INFO());
+    if (!status.ok()) return SetError(std::move(lk), std::move(status));
     auto const n = persisted_size - buffer_offset_;
-    if (n > static_cast<std::int64_t>(resend_buffer_.size())) {
-      auto id = UploadId(lk);
-      return SetError(std::move(lk),
-                      MakeFastForwardError(std::move(id), buffer_offset_,
-                                           persisted_size, GCP_ERROR_INFO()));
-    }
     resend_buffer_.RemovePrefix(static_cast<std::size_t>(n));
     buffer_offset_ = persisted_size;
     if (is_resume) {
@@ -584,25 +588,9 @@ class AsyncWriterConnectionBufferedState
     }
 
     std::int64_t const persisted_size = std::get<std::int64_t>(state);
-    if (persisted_size < 0 || buffer_offset_ < 0) {
-      std::string id = UploadId(lk);
-      return SetError(std::move(lk), MakeNegativeOffsetError(
-                                         std::move(id), buffer_offset_,
-                                         persisted_size, GCP_ERROR_INFO()));
-    }
-    if (persisted_size < buffer_offset_) {
-      std::string id = UploadId(lk);
-      return SetError(std::move(lk),
-                      MakeRewindError(std::move(id), buffer_offset_,
-                                      persisted_size, GCP_ERROR_INFO()));
-    }
-    if (persisted_size - buffer_offset_ >
-        static_cast<std::int64_t>(resend_buffer_.size())) {
-      std::string id = UploadId(lk);
-      return SetError(std::move(lk),
-                      MakeFastForwardError(std::move(id), buffer_offset_,
-                                           persisted_size, GCP_ERROR_INFO()));
-    }
+    Status status =
+        ValidatePersistedOffset(lk, persisted_size, GCP_ERROR_INFO());
+    if (!status.ok()) return SetError(std::move(lk), std::move(status));
     if (was_finalizing) {
       // Resume succeeded, but the object is still not finalized.
       // This means the original finalization attempt failed permanently.

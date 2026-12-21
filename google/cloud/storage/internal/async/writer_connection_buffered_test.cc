@@ -760,10 +760,14 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.name;
     });
 
+enum class InvalidResumeTrigger { kFlush, kFinalize, kClose };
+
 struct ResumedInvalidStateCase {
   std::string name;
   bool finalized;
+  std::int64_t initial_offset;
   std::int64_t resumed_value;
+  InvalidResumeTrigger trigger;
 };
 
 class WriterConnectionBufferedResumedInvalidStateTest
@@ -777,11 +781,31 @@ TEST_P(WriterConnectionBufferedResumedInvalidStateTest,
   auto mock = std::make_unique<MockAsyncWriterConnection>();
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
   EXPECT_CALL(*mock, PersistedState)
-      .WillRepeatedly(Return(MakePersistedState(0)));
-  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
-    return sequencer.PushBack("Flush").then(
-        [](future<bool>) { return TransientError(); });
-  });
+      .WillRepeatedly(Return(MakePersistedState(param.initial_offset)));
+  char const* expected_op = "Flush";
+  switch (param.trigger) {
+    case InvalidResumeTrigger::kFlush:
+      EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
+        return sequencer.PushBack("Flush").then(
+            [](future<bool>) { return TransientError(); });
+      });
+      break;
+    case InvalidResumeTrigger::kFinalize:
+      expected_op = "Finalize";
+      EXPECT_CALL(*mock, Finalize).WillOnce([&](storage::WritePayload const&) {
+        return sequencer.PushBack("Finalize").then([](future<bool>) {
+          return StatusOr<google::storage::v2::Object>(TransientError());
+        });
+      });
+      break;
+    case InvalidResumeTrigger::kClose:
+      expected_op = "Close";
+      EXPECT_CALL(*mock, Close).WillOnce([&](storage::WritePayload const&) {
+        return sequencer.PushBack("Close").then(
+            [](future<bool>) { return TransientError(); });
+      });
+      break;
+  }
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&] {
@@ -804,32 +828,56 @@ TEST_P(WriterConnectionBufferedResumedInvalidStateTest,
       MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
                                    std::move(mock), TestOptions());
 
-  future<Status> flush = connection->Flush(TestPayload(16));
+  future<Status> pending;
+  switch (param.trigger) {
+    case InvalidResumeTrigger::kFlush:
+      pending = connection->Flush(TestPayload(16));
+      break;
+    case InvalidResumeTrigger::kFinalize:
+      pending = connection->Finalize(storage::WritePayload{})
+                    .then([](future<StatusOr<google::storage::v2::Object>> f) {
+                      return f.get().status();
+                    });
+      break;
+    case InvalidResumeTrigger::kClose:
+      pending = connection->Close(storage::WritePayload{});
+      break;
+  }
   std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
-  ASSERT_EQ(next.second, "Flush");
+  ASSERT_EQ(next.second, expected_op);
   next.first.set_value(true);
   next = sequencer.PopFrontWithName();
   ASSERT_EQ(next.second, "Resume");
   next.first.set_value(true);
 
-  ASSERT_TRUE(flush.is_ready());
-  Status status = flush.get();
+  ASSERT_TRUE(pending.is_ready());
+  Status status = pending.get();
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
-  EXPECT_THAT(
-      status.error_info().metadata(),
-      IsSupersetOf(
-          {Pair("gcloud-cpp.storage.upload_id", std::string("test-upload-id")),
-           Pair("gcloud-cpp.storage.resend_offset", std::string("0")),
-           Pair("gcloud-cpp.storage.persisted_size",
-                std::to_string(param.resumed_value))}));
-  EXPECT_THAT(connection->PersistedState(), VariantWith<std::int64_t>(0));
+  EXPECT_THAT(status.error_info().metadata(),
+              IsSupersetOf({Pair("gcloud-cpp.storage.upload_id",
+                                 std::string("test-upload-id")),
+                            Pair("gcloud-cpp.storage.resend_offset",
+                                 std::to_string(param.initial_offset)),
+                            Pair("gcloud-cpp.storage.persisted_size",
+                                 std::to_string(param.resumed_value))}));
+  EXPECT_THAT(connection->PersistedState(),
+              VariantWith<std::int64_t>(param.initial_offset));
 }
 
 INSTANTIATE_TEST_SUITE_P(
     InvalidResumedStates, WriterConnectionBufferedResumedInvalidStateTest,
-    ::testing::Values(ResumedInvalidStateCase{"FastForward", false, 128},
+    ::testing::Values(ResumedInvalidStateCase{"PositiveRewind", false, 16, 8,
+                                              InvalidResumeTrigger::kFlush},
+                      ResumedInvalidStateCase{"FastForward", false, 0, 128,
+                                              InvalidResumeTrigger::kFlush},
+                      ResumedInvalidStateCase{"FinalizeFastForward", false, 0,
+                                              128,
+                                              InvalidResumeTrigger::kFinalize},
+                      ResumedInvalidStateCase{"CloseFastForward", false, 0, 128,
+                                              InvalidResumeTrigger::kClose},
                       ResumedInvalidStateCase{"FinalizedObjectMinusOne", true,
-                                              -1}),
+                                              0, -1,
+                                              InvalidResumeTrigger::kFlush}),
     [](::testing::TestParamInfo<ResumedInvalidStateCase> const& info) {
       return info.param.name;
     });
