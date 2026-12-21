@@ -10170,8 +10170,6 @@ TEST(ObjectDescriptorImpl, ResumeErasesRangeCompletedBeforeWriteFailure) {
   EXPECT_THAT(ReadNow(*reader1), VariantWith<Status>(IsOk()));
   EXPECT_EQ(resume_request.read_ranges_size(), 0);
   EXPECT_EQ(timers.pending(), std::size_t{0});
-  ParkedReads bg_reads;
-  promise<Status> bg_finish_p;
   bg_open_p.set_value(
       OpenStreamResult{MakeParkedStream(bg_reads, bg_finish_p), Response{}});
   tested->MakeSubsequentStream();
