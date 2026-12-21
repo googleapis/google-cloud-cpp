@@ -166,15 +166,42 @@ TEST(MultiStreamManagerTest, RemoveStreamAndExtractRangesReturnsActiveRanges) {
   EXPECT_THAT(extracted, UnorderedElementsAre(Pair(11, r1), Pair(22, r2)));
 }
 
-TEST(MultiStreamManagerTest, CancelAllInvokesCancel) {
-  auto mgr = MultiStreamManagerTest::MakeManager();
+/// @test Verify `GetStreams()` returns every managed stream and leaves them in
+/// place.
+TEST(MultiStreamManagerTest, GetStreamsReturnsAllStreamsAndKeepsThem) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  std::shared_ptr<FakeStream> const initial = mgr.GetFirstStream()->stream;
   auto s1 = std::make_shared<FakeStream>();
   auto s2 = std::make_shared<FakeStream>();
   mgr.AddStream(s1);
   mgr.AddStream(s2);
-  mgr.CancelAll();
-  EXPECT_EQ(s1->cancelled, 1);
-  EXPECT_EQ(s2->cancelled, 1);
+
+  std::vector<std::shared_ptr<FakeStream>> const streams = mgr.GetStreams();
+
+  EXPECT_THAT(streams, UnorderedElementsAre(initial, s1, s2));
+  EXPECT_EQ(mgr.Size(), 3U);
+  EXPECT_THAT(mgr.GetStreams(), UnorderedElementsAre(initial, s1, s2));
+}
+
+/// @test Verify `GetStreams()` skips null stream entries.
+TEST(MultiStreamManagerTest, GetStreamsSkipsNullStreams) {
+  auto initial = std::make_shared<FakeStream>();
+  Manager mgr([] { return nullptr; }, initial);
+  mgr.AddStream(nullptr);
+
+  std::vector<std::shared_ptr<FakeStream>> const streams = mgr.GetStreams();
+
+  EXPECT_THAT(streams, UnorderedElementsAre(initial));
+  EXPECT_EQ(mgr.Size(), 2U);
+}
+
+/// @test Verify `GetStreams()` returns an empty vector when no streams remain.
+TEST(MultiStreamManagerTest, GetStreamsReturnsEmptyWhenNoStreamsRemain) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  mgr.RemoveStreamAndExtractRanges(mgr.GetFirstStream());
+  ASSERT_TRUE(mgr.Empty());
+
+  EXPECT_THAT(mgr.GetStreams(), ::testing::IsEmpty());
 }
 
 /// @test Verify `TakeActiveRanges()` returns the active ranges from all

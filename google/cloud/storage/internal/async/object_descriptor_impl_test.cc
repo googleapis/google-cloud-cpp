@@ -9809,6 +9809,342 @@ TEST_F(ObjectDescriptorImplCancelTest, IgnoresSecondCancelAndLateData) {
   EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
 }
 
+/// Which pending RPC operation completes inline when a stream is cancelled.
+enum class InlineStreamCompletion {
+  kRead,
+  kWrite,
+};
+
+std::ostream& operator<<(std::ostream& os, InlineStreamCompletion completion) {
+  switch (completion) {
+    case InlineStreamCompletion::kRead:
+      return os << "Read";
+    case InlineStreamCompletion::kWrite:
+      return os << "Write";
+  }
+  return os << "Unknown";
+}
+
+struct InlineStreamState {
+  std::optional<promise<std::optional<Response>>> read_promise;
+  std::optional<promise<bool>> write_promise;
+  ObjectDescriptorImpl* descriptor = nullptr;
+  bool is_open_during_cancel = true;
+  int finish_count = 0;
+};
+
+class ObjectDescriptorImplCancelInlineStreamTest
+    : public ObjectDescriptorImplCancelTest,
+      public ::testing::WithParamInterface<
+          std::tuple<CancelTrigger, InlineStreamCompletion>> {};
+
+/// @test Verify `Cancel()` and destruction release the descriptor mutex before
+/// cancelling a stream whose `Cancel()` completes a pending `Read()` or
+/// `Write()` inline.
+TEST_P(ObjectDescriptorImplCancelInlineStreamTest, CompletesWithoutDeadlock) {
+  CancelTrigger const trigger = std::get<0>(GetParam());
+  InlineStreamCompletion const completion = std::get<1>(GetParam());
+
+  // Use a retrying resume policy and a transient finish error so that if
+  // `OnFinish()` ran without observing `cancelled_`, it would attempt a resume
+  // and fail this expectation.
+  EXPECT_CALL(factory_, Call).Times(0);
+
+  auto state = std::make_shared<InlineStreamState>();
+  auto stream = std::make_unique<MockStream>();
+  if (completion == InlineStreamCompletion::kRead) {
+    EXPECT_CALL(*stream, Write)
+        .WillRepeatedly([](Request const&, grpc::WriteOptions) {
+          return make_ready_future(true);
+        });
+    EXPECT_CALL(*stream, Read).WillRepeatedly([state] {
+      state->read_promise.emplace();
+      return state->read_promise->get_future();
+    });
+    EXPECT_CALL(*stream, Cancel).WillOnce([this, state] {
+      ++stream_cancel_count_;
+      // Probe `IsOpen()` directly so `CancelTrigger::kDestroy` (where weak
+      // pointers in stream continuations have already expired) also verifies
+      // that `mu_` is unlocked before `stream->Cancel()` runs.
+      state->is_open_during_cancel = state->descriptor->IsOpen();
+      if (state->read_promise.has_value()) {
+        promise<std::optional<Response>> p = std::move(*state->read_promise);
+        state->read_promise.reset();
+        p.set_value(std::nullopt);
+      }
+    });
+  } else {
+    EXPECT_CALL(*stream, Write)
+        .WillOnce([state](Request const&, grpc::WriteOptions) {
+          state->write_promise.emplace();
+          return state->write_promise->get_future();
+        });
+    EXPECT_CALL(*stream, Read).WillRepeatedly([this] {
+      return sequencer_.PushBack("Read[1]").then(
+          [](future<bool>) -> std::optional<Response> { return std::nullopt; });
+    });
+    EXPECT_CALL(*stream, Cancel).WillOnce([this, state] {
+      ++stream_cancel_count_;
+      state->is_open_during_cancel = state->descriptor->IsOpen();
+      if (state->write_promise.has_value()) {
+        promise<bool> p = std::move(*state->write_promise);
+        state->write_promise.reset();
+        p.set_value(false);
+      }
+    });
+  }
+  EXPECT_CALL(*stream, Finish).WillOnce([state] {
+    ++state->finish_count;
+    return make_ready_future(TransientError());
+  });
+
+  StartDescriptor(CompletionQueue(cq_),
+                  storage::LimitedErrorCountResumePolicy(1)(),
+                  std::move(stream), SingleStreamOptions());
+  state->descriptor = tested_.get();
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  future<ReadResponse> pending_read = reader->Read();
+
+  TriggerCancel(trigger);
+  if (completion == InlineStreamCompletion::kWrite) {
+    PopStreamRead("Read[1]").set_value(false);
+  }
+
+  EXPECT_FALSE(state->is_open_during_cancel);
+  EXPECT_EQ(stream_cancel_count_, 1);
+  EXPECT_EQ(state->finish_count, 1);
+  EXPECT_FALSE(pending_read.is_ready());
+  RunCompletionQueue();
+  EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ObjectDescriptorImpl, ObjectDescriptorImplCancelInlineStreamTest,
+    ::testing::Combine(::testing::Values(CancelTrigger::kDestroy,
+                                         CancelTrigger::kCancel),
+                       ::testing::Values(InlineStreamCompletion::kRead,
+                                         InlineStreamCompletion::kWrite)),
+    [](::testing::TestParamInfo<
+        ObjectDescriptorImplCancelInlineStreamTest::ParamType> const& info) {
+      std::ostringstream os;
+      os << std::get<0>(info.param) << std::get<1>(info.param);
+      return std::move(os).str();
+    });
+
+/// @test Verify `Cancel()` releases the descriptor mutex before cancelling
+/// streams across a multi-stream descriptor when every stream completes its
+/// pending `Read()` inline.
+TEST_F(ObjectDescriptorImplCancelTest,
+       CancelReleasesMutexAcrossMultipleStreams) {
+  auto make_inline_read_stream =
+      [this](int stream_id, std::shared_ptr<InlineStreamState> const& state) {
+        auto stream = std::make_unique<MockStream>();
+        EXPECT_CALL(*stream, Write)
+            .WillRepeatedly(
+                [this, stream_id](Request const&, grpc::WriteOptions) {
+                  write_stream_ids_.push_back(stream_id);
+                  return make_ready_future(true);
+                });
+        EXPECT_CALL(*stream, Read).WillRepeatedly([state] {
+          state->read_promise.emplace();
+          return state->read_promise->get_future();
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([state] {
+          ++state->finish_count;
+          return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+        });
+        EXPECT_CALL(*stream, Cancel).WillOnce([this, state] {
+          ++stream_cancel_count_;
+          if (state->read_promise.has_value()) {
+            promise<std::optional<Response>> p =
+                std::move(*state->read_promise);
+            state->read_promise.reset();
+            p.set_value(std::nullopt);
+          }
+        });
+        return stream;
+      };
+
+  auto state1 = std::make_shared<InlineStreamState>();
+  auto state2 = std::make_shared<InlineStreamState>();
+  EXPECT_CALL(factory_, Call)
+      .WillOnce([make_inline_read_stream, state2](Request const&) {
+        return make_ready_future(make_status_or(OpenStreamResult{
+            std::make_shared<OpenStream>(make_inline_read_stream(2, state2)),
+            Response{}}));
+      })
+      .WillRepeatedly([](Request const&) {
+        return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+      });
+
+  StartDescriptor(
+      CompletionQueue(cq_), NoResume(), make_inline_read_stream(1, state1),
+      Options{}.set<storage::EnableMultiStreamOptimizationOption>(true));
+
+  std::unique_ptr<storage::AsyncReaderConnection> first_reader =
+      tested_->Read({0, 100});
+  tested_->MakeSubsequentStream();
+  std::unique_ptr<storage::AsyncReaderConnection> second_reader =
+      tested_->Read({200, 100});
+  EXPECT_THAT(write_stream_ids_, ElementsAre(1, 2));
+  future<ReadResponse> first_read = first_reader->Read();
+  future<ReadResponse> second_read = second_reader->Read();
+
+  tested_->Cancel();
+
+  EXPECT_EQ(stream_cancel_count_, 2);
+  EXPECT_EQ(state1->finish_count, 1);
+  EXPECT_EQ(state2->finish_count, 1);
+  RunCompletionQueue();
+  EXPECT_THAT(GetNow(std::move(first_read)), IsCancelled());
+  EXPECT_THAT(GetNow(std::move(second_read)), IsCancelled());
+}
+
+/// @test Verify stream cancellation callbacks can re-enter `IsOpen()` and
+/// `Cancel()` without deadlocking.
+TEST_F(ObjectDescriptorImplCancelTest, CancelAllowsReentryFromStreamCancel) {
+  auto is_open_during_cancel = std::make_shared<bool>(true);
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write)
+      .WillRepeatedly([](Request const&, grpc::WriteOptions) {
+        return make_ready_future(true);
+      });
+  EXPECT_CALL(*stream, Read).WillRepeatedly([this] {
+    return sequencer_.PushBack("Read[1]").then(
+        [](future<bool>) -> std::optional<Response> { return std::nullopt; });
+  });
+  EXPECT_CALL(*stream, Finish).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+  });
+  EXPECT_CALL(*stream, Cancel).WillOnce([this, is_open_during_cancel] {
+    ++stream_cancel_count_;
+    *is_open_during_cancel = tested_->IsOpen();
+    tested_->Cancel();
+  });
+
+  StartDescriptor(CompletionQueue(cq_), NoResume(), std::move(stream),
+                  SingleStreamOptions());
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  future<ReadResponse> pending_read = reader->Read();
+
+  tested_->Cancel();
+
+  EXPECT_FALSE(*is_open_during_cancel);
+  EXPECT_EQ(stream_cancel_count_, 1);
+  EXPECT_EQ(cq_->size(), 1U);
+  RunCompletionQueue();
+  EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
+}
+
+/// @test Verify `Cancel()` releases the descriptor mutex before cancelling a
+/// stream whose deferred `Finish()` completes inline and invokes `OnFinish()`.
+TEST_F(ObjectDescriptorImplCancelTest, CancelReleasesMutexBeforeInlineFinish) {
+  // If `OnFinish()` did not observe `cancelled_`, the resume policy would
+  // trigger a reconnect through `factory_`.
+  EXPECT_CALL(factory_, Call).Times(0);
+
+  auto state = std::make_shared<InlineStreamState>();
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write)
+      .WillOnce([state](Request const&, grpc::WriteOptions) {
+        state->write_promise.emplace();
+        return state->write_promise->get_future();
+      });
+  EXPECT_CALL(*stream, Read).WillRepeatedly([this] {
+    return sequencer_.PushBack("Read[1]").then(
+        [](future<bool>) -> std::optional<Response> { return std::nullopt; });
+  });
+  EXPECT_CALL(*stream, Finish).WillOnce([state] {
+    ++state->finish_count;
+    return make_ready_future(TransientError());
+  });
+  EXPECT_CALL(*stream, Cancel).WillOnce([this, state] {
+    ++stream_cancel_count_;
+    if (state->write_promise.has_value()) {
+      promise<bool> p = std::move(*state->write_promise);
+      state->write_promise.reset();
+      p.set_value(false);
+    }
+  });
+
+  StartDescriptor(CompletionQueue(cq_),
+                  storage::LimitedErrorCountResumePolicy(1)(),
+                  std::move(stream), SingleStreamOptions());
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  future<ReadResponse> pending_read = reader->Read();
+
+  // Fail `Read()` while `Write()` is still pending so `DoFinish()` calls
+  // `OpenStream::Finish()` and defers `rpc_->Finish()` with `OnFinish()`
+  // attached.
+  PopStreamRead("Read[1]").set_value(false);
+  ASSERT_EQ(state->finish_count, 0);
+
+  // `Cancel()` completes `Write()` inline, dropping `OpenStream`'s pending op
+  // count to zero and running `rpc_->Finish()` and `OnFinish()` before
+  // returning.
+  tested_->Cancel();
+
+  EXPECT_EQ(stream_cancel_count_, 1);
+  EXPECT_EQ(state->finish_count, 1);
+  RunCompletionQueue();
+  EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
+}
+
+/// @test Verify `Cancel()` stays alive through active-range notification even
+/// if a stream `Cancel()` callback drops the caller's last `shared_ptr` to the
+/// descriptor.
+TEST_F(ObjectDescriptorImplCancelTest,
+       CancelSurvivesDescriptorDestructionInStreamCancel) {
+  auto state = std::make_shared<InlineStreamState>();
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write)
+      .WillRepeatedly([](Request const&, grpc::WriteOptions) {
+        return make_ready_future(true);
+      });
+  EXPECT_CALL(*stream, Read).WillRepeatedly([state] {
+    state->read_promise.emplace();
+    return state->read_promise->get_future();
+  });
+  EXPECT_CALL(*stream, Finish).WillOnce([state] {
+    ++state->finish_count;
+    return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+  });
+  EXPECT_CALL(*stream, Cancel).WillOnce([this, state] {
+    ++stream_cancel_count_;
+    tested_.reset();
+    if (state->read_promise.has_value()) {
+      promise<std::optional<Response>> p = std::move(*state->read_promise);
+      state->read_promise.reset();
+      p.set_value(std::nullopt);
+    }
+  });
+
+  // Give the descriptor sole ownership of a shut-down completion queue so any
+  // premature destruction of `*this` during `stream->Cancel()` frees the queue
+  // before `Cancel()` calls `RunAsyncOrInline(cq_, ...)`.
+  auto local_cq = std::make_shared<FakeCompletionQueueImpl>();
+  local_cq->Shutdown();
+  std::weak_ptr<FakeCompletionQueueImpl> const weak_cq = local_cq;
+  StartDescriptor(CompletionQueue(std::move(local_cq)), NoResume(),
+                  std::move(stream), SingleStreamOptions());
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      tested_->Read({0, 100});
+  future<ReadResponse> pending_read = reader->Read();
+  std::weak_ptr<ObjectDescriptorImpl> const weak_tested = tested_;
+  ASSERT_EQ(tested_.use_count(), 1);
+
+  tested_->Cancel();
+
+  EXPECT_TRUE(weak_tested.expired());
+  EXPECT_TRUE(weak_cq.expired());
+  EXPECT_EQ(stream_cancel_count_, 1);
+  EXPECT_EQ(state->finish_count, 1);
+  EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

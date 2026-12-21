@@ -258,21 +258,32 @@ bool ObjectDescriptorImpl::IsOpen() const {
 }
 
 void ObjectDescriptorImpl::Cancel() {
-  std::unique_lock<std::mutex> lk(mu_);
-  if (cancelled_) return;
-  cancelled_ = true;
+  // Pin `*this` while cancelling without `mu_` so an inline callback that
+  // drops the caller's last reference cannot destroy `*this` before `Cancel()`
+  // finishes (for example before accessing `cq_` below). `weak_from_this()`
+  // returns an empty pointer when called from `~ObjectDescriptorImpl()`, where
+  // `*this` already outlives `Cancel()`.
+  std::shared_ptr<ObjectDescriptorImpl> const self = weak_from_this().lock();
+  std::vector<std::shared_ptr<ReadStream>> streams;
   std::vector<std::shared_ptr<ReadRange>> active_ranges;
-  if (stream_manager_) {
-    stream_manager_->CancelAll();
-    active_ranges = stream_manager_->TakeActiveRanges();
-  }
-  future<StatusOr<OpenStreamResult>> pending_stream =
-      std::move(pending_stream_);
+  future<StatusOr<OpenStreamResult>> pending_stream;
   std::unordered_map<std::int64_t, future<void>> pending_opens;
-  pending_opens.swap(pending_opens_);
-  // Cancelling a future may run its continuation inline, and the continuations
-  // acquire `mu_`.
-  lk.unlock();
+  {
+    std::scoped_lock<std::mutex> lk(mu_);
+    if (cancelled_) return;
+    cancelled_ = true;
+    if (stream_manager_) {
+      streams = stream_manager_->GetStreams();
+      active_ranges = stream_manager_->TakeActiveRanges();
+    }
+    pending_stream = std::move(pending_stream_);
+    pending_opens.swap(pending_opens_);
+  }
+  // Cancelling a stream or a pending future may run its continuation inline,
+  // and those continuations acquire `mu_`.
+  for (std::shared_ptr<ReadStream> const& stream : streams) {
+    stream->Cancel();
+  }
   CancelUnusedOpen(std::move(pending_stream));
   for (auto& [id, open] : pending_opens) {
     if (open.valid()) open.cancel();
