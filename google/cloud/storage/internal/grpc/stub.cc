@@ -16,6 +16,7 @@
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/internal/checksum_helpers.h"
 #include "google/cloud/storage/internal/crc32c.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/grpc/bucket_access_control_parser.h"
 #include "google/cloud/storage/internal/grpc/bucket_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/bucket_name.h"
@@ -32,6 +33,7 @@
 #include "google/cloud/storage/internal/grpc/split_write_object_data.h"
 #include "google/cloud/storage/internal/grpc/synthetic_self_link.h"
 #include "google/cloud/storage/internal/hash_function_impl.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/storage_stub_factory.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/internal/big_endian.h"
@@ -40,8 +42,11 @@
 #include "absl/strings/match.h"
 #include "absl/time/time.h"
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/context/runtime_context.h>
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
+#include <string_view>
 #include <utility>
 
 // Must be included last.
@@ -123,11 +128,66 @@ Status TimeoutError(std::chrono::milliseconds timeout, std::string const& op) {
       GCP_ERROR_INFO());
 }
 
+std::function<void()> MakeGrpcStallCallback(
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    std::shared_ptr<grpc::ClientContext> const& ctx,
+    std::chrono::steady_clock::duration stall_timeout) {
+  if (!debug_metrics ||
+      stall_timeout <= std::chrono::steady_clock::duration::zero()) {
+    return {};
+  }
+  return [metrics = debug_metrics, ctx, stall_timeout,
+          otel_ctx = opentelemetry::context::RuntimeContext::GetCurrent()]() {
+    metrics->RecordGrpcStallDuration(
+        {"ReadObject", "google.storage.v2.Storage/ReadObject",
+         NetworkPathOfPeer(ctx->peer())},
+        stall_timeout, otel_ctx);
+  };
+}
+
+void RecordGrpcWriteStall(
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    grpc::ClientContext const& ctx,
+    std::chrono::steady_clock::duration stall_timeout) {
+  if (!debug_metrics ||
+      stall_timeout <= std::chrono::steady_clock::duration::zero()) {
+    return;
+  }
+  debug_metrics->RecordGrpcStallDuration(
+      {"WriteObject", "google.storage.v2.Storage/WriteObject",
+       NetworkPathOfPeer(ctx.peer())},
+      stall_timeout, opentelemetry::context::RuntimeContext::GetCurrent());
+}
+
+// Note: gRPC returns `StatusCode::kDeadlineExceeded` without structured
+// metadata distinguishing an expired client stall deadline from a server-side
+// or pre-deadline timeout (such as a credential refresh timeout), and checking
+// `system_clock::now() >= ctx.deadline()` is sensitive to non-monotonic clock
+// skew and timer jitter. As in `MaybeRecordHttpStall()`, any
+// `kDeadlineExceeded` returned while a positive stall deadline was applied is
+// attributed to `stall_timeout`.
+void MaybeRecordUnaryGrpcStall(
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    Status const& status, std::chrono::seconds stall_timeout,
+    grpc::ClientContext const& ctx, std::string_view operation,
+    std::string_view rpc_method) {
+  if (!debug_metrics || status.code() != StatusCode::kDeadlineExceeded ||
+      stall_timeout <= std::chrono::seconds::zero()) {
+    return;
+  }
+  debug_metrics->RecordGrpcStallDuration(
+      {operation, rpc_method, NetworkPathOfPeer(ctx.peer())}, stall_timeout,
+      opentelemetry::context::RuntimeContext::GetCurrent());
+}
+
 StatusOr<storage::internal::QueryResumableUploadResponse>
-HandleWriteObjectError(std::chrono::milliseconds timeout,
-                       std::function<future<bool>()> const& create_watchdog,
-                       std::unique_ptr<GrpcStub::WriteObjectStream> writer,
-                       google::cloud::Options const& options) {
+HandleWriteObjectError(
+    std::chrono::milliseconds timeout,
+    std::function<future<bool>()> const& create_watchdog,
+    std::unique_ptr<GrpcStub::WriteObjectStream> writer,
+    google::cloud::Options const& options,
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    grpc::ClientContext const& ctx) {
   auto watchdog = create_watchdog().then([&writer](auto f) {
     if (!f.get()) return false;
     writer->Cancel();
@@ -135,37 +195,49 @@ HandleWriteObjectError(std::chrono::milliseconds timeout,
   });
   auto close = writer->Close();
   watchdog.cancel();
-  if (watchdog.get()) return TimeoutError(timeout, "Close()");
+  if (watchdog.get()) {
+    writer.reset();
+    RecordGrpcWriteStall(debug_metrics, ctx, timeout);
+    return TimeoutError(timeout, "Close()");
+  }
   if (!close) return std::move(close).status();
   return FromProto(*std::move(close), options, writer->GetRequestMetadata());
 }
 
 StatusOr<storage::internal::QueryResumableUploadResponse>
-HandleUploadChunkError(std::chrono::milliseconds timeout,
-                       std::function<future<bool>()> const& create_watchdog,
-                       std::unique_ptr<GrpcStub::WriteObjectStream> writer,
-                       google::cloud::Options const& options) {
+HandleUploadChunkError(
+    std::chrono::milliseconds timeout,
+    std::function<future<bool>()> const& create_watchdog,
+    std::unique_ptr<GrpcStub::WriteObjectStream> writer,
+    google::cloud::Options const& options,
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    grpc::ClientContext const& ctx) {
   return HandleWriteObjectError(timeout, create_watchdog, std::move(writer),
-                                options);
+                                options, debug_metrics, ctx);
 }
 
 StatusOr<storage::ObjectMetadata> HandleInsertObjectMediaError(
     std::chrono::milliseconds timeout,
     std::function<future<bool>()> const& create_watchdog,
     std::unique_ptr<GrpcStub::WriteObjectStream> writer,
-    google::cloud::Options const& options) {
-  auto response = HandleWriteObjectError(timeout, create_watchdog,
-                                         std::move(writer), options);
+    google::cloud::Options const& options,
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    grpc::ClientContext const& ctx) {
+  auto response = HandleWriteObjectError(
+      timeout, create_watchdog, std::move(writer), options, debug_metrics, ctx);
   if (!response) return std::move(response).status();
   if (response->payload) return std::move(*response->payload);
   return storage::ObjectMetadata{};
 }
 
 StatusOr<storage::internal::QueryResumableUploadResponse>
-CloseWriteObjectStream(std::chrono::milliseconds timeout,
-                       std::function<future<bool>()> const& create_watchdog,
-                       std::unique_ptr<GrpcStub::WriteObjectStream> writer,
-                       google::cloud::Options const& options) {
+CloseWriteObjectStream(
+    std::chrono::milliseconds timeout,
+    std::function<future<bool>()> const& create_watchdog,
+    std::unique_ptr<GrpcStub::WriteObjectStream> writer,
+    google::cloud::Options const& options,
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    grpc::ClientContext const& ctx) {
   auto watchdog = create_watchdog().then([&writer](auto f) {
     if (!f.get()) return false;
     writer->Cancel();
@@ -173,7 +245,11 @@ CloseWriteObjectStream(std::chrono::milliseconds timeout,
   });
   auto response = writer->Close();
   watchdog.cancel();
-  if (watchdog.get()) return TimeoutError(timeout, "Close()");
+  if (watchdog.get()) {
+    writer.reset();
+    RecordGrpcWriteStall(debug_metrics, ctx, timeout);
+    return TimeoutError(timeout, "Close()");
+  }
   if (!response) return std::move(response).status();
   return FromProto(*std::move(response), options, writer->GetRequestMetadata());
 }
@@ -193,10 +269,17 @@ GrpcStub::GrpcStub(
     std::shared_ptr<StorageStub> stub,
     std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> iam,
     Options opts)
+    : GrpcStub(std::move(stub), std::move(iam), std::move(opts), nullptr) {}
+
+GrpcStub::GrpcStub(
+    std::shared_ptr<StorageStub> stub,
+    std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> iam,
+    Options opts, std::shared_ptr<DebugRequestMetrics> debug_metrics)
     : options_(std::move(opts)),
       background_(MakeBackgroundThreadsFactory(options_)()),
       stub_(std::move(stub)),
-      iam_stub_(std::move(iam)) {}
+      iam_stub_(std::move(iam)),
+      debug_metrics_(std::move(debug_metrics)) {}
 
 Options GrpcStub::options() const { return options_; }
 
@@ -346,7 +429,7 @@ StatusOr<storage::ObjectMetadata> GrpcStub::InsertObjectMedia(
   ApplyQueryParameters(*ctx, options, request);
   ApplyRestContextHeaders(*ctx, context);
   ApplyRoutingHeaders(*ctx, request);
-  auto stream = stub_->WriteObject(std::move(ctx), options);
+  auto stream = stub_->WriteObject(ctx, options);
 
   auto const settings =
       storage::internal::GetUploadChecksumSettings(request, options);
@@ -385,11 +468,13 @@ StatusOr<storage::ObjectMetadata> GrpcStub::InsertObjectMedia(
       // The stream is cancelled by the watchdog. We still need to close it.
       (void)stream->Close();
       stream.reset();
+      RecordGrpcWriteStall(debug_metrics_, *ctx, timeout);
       return TimeoutError(timeout, "Write()");
     }
     if (!success) {
       return HandleInsertObjectMediaError(timeout, create_watchdog,
-                                          std::move(stream), options);
+                                          std::move(stream), options,
+                                          debug_metrics_, *ctx);
     }
     // After the first message, clear the object specification and checksums,
     // there is no need to resend it.
@@ -397,8 +482,9 @@ StatusOr<storage::ObjectMetadata> GrpcStub::InsertObjectMedia(
     proto_request.clear_upload_id();
     proto_request.clear_object_checksums();
   } while (!splitter.Done());
-  auto response = CloseWriteObjectStream(timeout, create_watchdog,
-                                         std::move(stream), options);
+  auto response =
+      CloseWriteObjectStream(timeout, create_watchdog, std::move(stream),
+                             options, debug_metrics_, *ctx);
   if (!response) return std::move(response).status();
   if (response->payload) return std::move(*response->payload);
   return storage::ObjectMetadata{};
@@ -439,7 +525,7 @@ GrpcStub::ReadObject(rest_internal::RestContext& context,
   ApplyRestContextHeaders(*ctx, context);
   auto proto_request = ToProto(request);
   if (!proto_request) return std::move(proto_request).status();
-  auto stream = stub_->ReadObject(std::move(ctx), options, *proto_request);
+  auto stream = stub_->ReadObject(ctx, options, *proto_request);
 
   // The default timer source is a no-op. It does not set a timer, and always
   // returns an indication that the timer was cancelled.  `GrpcObjectReadSource`
@@ -462,11 +548,13 @@ GrpcStub::ReadObject(rest_internal::RestContext& context,
   auto hash_function =
       std::make_shared<storage::internal::Crc32cMessageHashFunction>(
           storage::internal::CreateHashFunction(request));
+  std::function<void()> on_stall =
+      MakeGrpcStallCallback(debug_metrics_, ctx, timeout);
 
   return std::unique_ptr<storage::internal::ObjectReadSource>(
-      std::make_unique<GrpcObjectReadSource>(std::move(timer_source),
-                                             std::move(stream),
-                                             std::move(hash_function)));
+      std::make_unique<GrpcObjectReadSource>(
+          std::move(timer_source), std::move(stream), std::move(hash_function),
+          std::move(on_stall)));
 }
 
 StatusOr<storage::internal::ListObjectsResponse> GrpcStub::ListObjects(
@@ -574,10 +662,16 @@ GrpcStub::CreateResumableUpload(
   if (!proto_request) return std::move(proto_request).status();
 
   grpc::ClientContext ctx;
-  ApplyQueryParameters(ctx, options, request);
+  std::chrono::seconds const stall_timeout =
+      ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response = stub_->StartResumableWrite(ctx, options, *proto_request);
-  if (!response.ok()) return std::move(response).status();
+  if (!response.ok()) {
+    MaybeRecordUnaryGrpcStall(debug_metrics_, response.status(), stall_timeout,
+                              ctx, "WriteObject",
+                              "google.storage.v2.Storage/StartResumableWrite");
+    return std::move(response).status();
+  }
 
   return storage::internal::CreateResumableUploadResponse{
       response->upload_id()};
@@ -588,10 +682,16 @@ GrpcStub::QueryResumableUpload(
     rest_internal::RestContext& context, Options const& options,
     storage::internal::QueryResumableUploadRequest const& request) {
   grpc::ClientContext ctx;
-  ApplyQueryParameters(ctx, options, request);
+  std::chrono::seconds const stall_timeout =
+      ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response = stub_->QueryWriteStatus(ctx, options, ToProto(request));
-  if (!response) return std::move(response).status();
+  if (!response) {
+    MaybeRecordUnaryGrpcStall(debug_metrics_, response.status(), stall_timeout,
+                              ctx, "WriteObject",
+                              "google.storage.v2.Storage/QueryWriteStatus");
+    return std::move(response).status();
+  }
   return FromProto(*response, options);
 }
 
@@ -629,7 +729,7 @@ StatusOr<storage::internal::QueryResumableUploadResponse> GrpcStub::UploadChunk(
   ApplyQueryParameters(*ctx, options, request);
   ApplyRestContextHeaders(*ctx, context);
   ApplyRoutingHeaders(*ctx, request);
-  auto stream = stub_->WriteObject(std::move(ctx), options);
+  auto stream = stub_->WriteObject(ctx, options);
 
   auto splitter = SplitObjectWriteData<ContentType>(request.payload());
   auto offset = request.offset();
@@ -660,11 +760,12 @@ StatusOr<storage::internal::QueryResumableUploadResponse> GrpcStub::UploadChunk(
       // The stream is cancelled by the watchdog. We still need to close it.
       (void)stream->Close();
       stream.reset();
+      RecordGrpcWriteStall(debug_metrics_, *ctx, timeout);
       return TimeoutError(timeout, "Write()");
     }
     if (!success) {
       return HandleUploadChunkError(timeout, create_watchdog, std::move(stream),
-                                    options);
+                                    options, debug_metrics_, *ctx);
     }
     // After the first message, clear the object specification and checksums,
     // there is no need to resend it.
@@ -673,7 +774,7 @@ StatusOr<storage::internal::QueryResumableUploadResponse> GrpcStub::UploadChunk(
     proto_request.clear_object_checksums();
   } while (!splitter.Done());
   return CloseWriteObjectStream(timeout, create_watchdog, std::move(stream),
-                                options);
+                                options, debug_metrics_, *ctx);
 }
 
 StatusOr<storage::internal::ListBucketAclResponse> GrpcStub::ListBucketAcl(

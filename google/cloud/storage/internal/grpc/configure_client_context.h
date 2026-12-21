@@ -77,15 +77,18 @@ struct IsStreamingRequest<storage::internal::UploadChunkRequest>
     : std::true_type {};
 
 /// Applies the unary RPC deadline from `TransferStallTimeoutOption` to @p ctx
-/// if a deadline has not already been set on @p ctx.
-inline void ApplyUnaryRpcDeadline(grpc::ClientContext& ctx,
-                                  Options const& options) {
+/// if a deadline has not already been set on @p ctx. Returns the applied
+/// timeout, or `0s` if no deadline was applied.
+inline std::chrono::seconds ApplyUnaryRpcDeadline(grpc::ClientContext& ctx,
+                                                  Options const& options) {
   std::chrono::seconds const timeout =
       options.get<storage::TransferStallTimeoutOption>();
   if (timeout > std::chrono::seconds::zero() &&
       ctx.deadline() == std::chrono::system_clock::time_point::max()) {
     ctx.set_deadline(std::chrono::system_clock::now() + timeout);
+    return timeout;
   }
+  return std::chrono::seconds::zero();
 }
 
 template <typename Request>
@@ -128,11 +131,16 @@ void ApplyQuotaUserAndFieldMask(grpc::ClientContext&, Request const&,
  * Finally, for all requests, it applies any `GrpcSetupOption`; this runs last
  * so applications can override the deadline.
  *
+ * Returns the applied `storage::TransferStallTimeoutOption` duration if it set
+ * the deadline on @p ctx and `GrpcSetupOption` left it unchanged, or `0s`
+ * otherwise.
+ *
  * @see https://cloud.google.com/apis/docs/system-parameters
  */
 template <typename Request>
-void ApplyQueryParameters(grpc::ClientContext& ctx, Options const& options,
-                          Request const& request) {
+std::chrono::seconds ApplyQueryParameters(grpc::ClientContext& ctx,
+                                          Options const& options,
+                                          Request const& request) {
   using HasStandardParameters =
       std::integral_constant<bool,
                              storage::internal::SupportsOption<
@@ -143,9 +151,15 @@ void ApplyQueryParameters(grpc::ClientContext& ctx, Options const& options,
                                      Request, storage::Fields>::type::value>;
   ApplyQuotaUserAndFieldMask(ctx, request, HasStandardParameters{});
   if (!IsStreamingRequest<Request>::value) {
-    ApplyUnaryRpcDeadline(ctx, options);
+    std::chrono::seconds const applied = ApplyUnaryRpcDeadline(ctx, options);
+    std::chrono::system_clock::time_point const after = ctx.deadline();
+    internal::ConfigureContext(ctx, options);
+    return applied > std::chrono::seconds::zero() && ctx.deadline() == after
+               ? applied
+               : std::chrono::seconds::zero();
   }
   internal::ConfigureContext(ctx, options);
+  return std::chrono::seconds::zero();
 }
 
 /**

@@ -28,7 +28,7 @@ namespace internal {
 
 std::ostream& operator<<(std::ostream& os, SignBlobRequest const& r) {
   return os << "SignBlobRequest={service_account=" << r.service_account()
-            << ", base64_encoded_blob=" << r.base64_encoded_blob()
+            << ", base64_encoded_blob=[censored]"
             << ", delegates=" << absl::StrJoin(r.delegates(), ", ") << "}";
 }
 
@@ -49,7 +49,7 @@ StatusOr<SignBlobResponse> SignBlobResponse::FromHttpResponse(
 
 std::ostream& operator<<(std::ostream& os, SignBlobResponse const& r) {
   return os << "SignBlobResponse={key_id=" << r.key_id
-            << ", signed_blob=" << r.signed_blob << "}";
+            << ", signed_blob=[censored]}";
 }
 
 }  // namespace internal

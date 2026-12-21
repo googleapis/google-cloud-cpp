@@ -13,16 +13,31 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/rest/stub.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/hash_function.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/sign_blob_requests.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/internal/api_client_header.h"
+#include "google/cloud/internal/rest_options.h"
+#include "google/cloud/options.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/mock_http_payload.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/mock_rest_client.h"
 #include "google/cloud/testing_util/mock_rest_response.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
+#include <array>
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -30,6 +45,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -57,6 +73,7 @@ using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
 using ::testing::Matcher;
 using ::testing::Not;
 using ::testing::Pair;
@@ -145,6 +162,30 @@ TEST(RestStubTest, ResolveIamAuthorityOptionSpecified) {
           .set<AuthorityOption>("auth_option_set");
   auto result_options = RestStub::ResolveIamAuthority(options);
   EXPECT_THAT(result_options.get<AuthorityOption>(), Eq("auth_option_set"));
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsPreservesOtherComponents) {
+  Options const options =
+      Options{}
+          .set<IamEndpointOption>("https://iamcredentials.googleapis.com")
+          .set<LoggingComponentsOption>({"http", "raw-client"});
+  Options const result = RestStub::MakeIamRestClientOptions(options);
+  EXPECT_THAT(result.get<AuthorityOption>(),
+              Eq("iamcredentials.googleapis.com"));
+  EXPECT_TRUE(result.has<LoggingComponentsOption>());
+  EXPECT_THAT(result.get<LoggingComponentsOption>(), ElementsAre("raw-client"));
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsRetainsPresentEmptySet) {
+  Options const options = Options{}.set<LoggingComponentsOption>({"http"});
+  Options const result = RestStub::MakeIamRestClientOptions(options);
+  EXPECT_TRUE(result.has<LoggingComponentsOption>());
+  EXPECT_THAT(result.get<LoggingComponentsOption>(), IsEmpty());
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsLeavesUnsetLoggingComponentsAbsent) {
+  Options const result = RestStub::MakeIamRestClientOptions(Options{});
+  EXPECT_FALSE(result.has<LoggingComponentsOption>());
 }
 
 Options TestOptions() {
@@ -398,6 +439,260 @@ TEST(RestStubTest, InsertObjectMedia) {
   EXPECT_THAT(status,
               StatusIs(PermanentError().code(), PermanentError().message()));
 }
+
+struct ContentTypeSiteCase {
+  std::string name;
+  std::function<Status(RestStub&, RestContext&, std::string const&)> invoke;
+};
+
+void PrintTo(ContentTypeSiteCase const& site, std::ostream* os) {
+  *os << site.name;
+}
+
+std::vector<ContentTypeSiteCase> AllContentTypeSites() {
+  return {
+      {"MultipartContentTypeOption",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         // Default options keep checksum validation enabled, selecting
+         // multipart upload.
+         return s
+             .InsertObjectMedia(
+                 c, TestOptions(),
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(ContentType(v)))
+             .status();
+       }},
+      {"MultipartMetadataContentType",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         return s
+             .InsertObjectMedia(
+                 c, TestOptions(),
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(WithObjectMetadata(
+                         ObjectMetadata().set_content_type(v))))
+             .status();
+       }},
+      {"SimpleContentTypeOption",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         // Disabling checksum validation with no metadata selects simple
+         // upload.
+         Options const simple_options =
+             TestOptions().set<UploadChecksumValidationOption>(
+                 ChecksumAlgorithm::kNone);
+         return s
+             .InsertObjectMedia(
+                 c, simple_options,
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(ContentType(v)))
+             .status();
+       }},
+  };
+}
+
+struct ContentTypeValueCase {
+  std::string name;
+  std::string value;
+};
+
+void PrintTo(ContentTypeValueCase const& value_case, std::ostream* os) {
+  *os << value_case.name;
+}
+
+std::vector<ContentTypeValueCase> AllInvalidContentTypes() {
+  return {
+      {"CrLf", "text/plain\r\nexample"},
+      {"Cr", "text/plain\rexample"},
+      {"Lf", "text/plain\nexample"},
+      {"Nul", std::string("text/plain\0example", 18)},
+      {"Unit1f",
+       "text/plain\x1f"
+       "example"},
+      {"Del",
+       "text/plain\x7f"
+       "example"},
+  };
+}
+
+using ContentTypeRejectionParam =
+    std::tuple<ContentTypeSiteCase, ContentTypeValueCase>;
+
+std::string ContentTypeRejectionName(
+    ::testing::TestParamInfo<ContentTypeRejectionParam> const& info) {
+  return std::get<0>(info.param).name + "_" + std::get<1>(info.param).name;
+}
+
+class RestStubContentTypeTest
+    : public ::testing::TestWithParam<ContentTypeRejectionParam> {};
+
+/// @test Verify content-type values with ASCII control characters return
+/// `kInvalidArgument` without issuing an HTTP request.
+TEST_P(RestStubContentTypeTest, RejectsControlCharacters) {
+  auto const& [site, value_case] = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      site.invoke(stub, context, value_case.value),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("Content-Type")));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubContentTypeSites, RestStubContentTypeTest,
+    ::testing::Combine(::testing::ValuesIn(AllContentTypeSites()),
+                       ::testing::ValuesIn(AllInvalidContentTypes())),
+    ContentTypeRejectionName);
+
+struct ValidContentTypeCase {
+  std::string name;
+  std::optional<std::string> content_type;
+  std::optional<ObjectMetadata> metadata;
+  std::string expected_header;
+};
+
+void PrintTo(ValidContentTypeCase const& test_case, std::ostream* os) {
+  *os << test_case.name;
+}
+
+std::vector<ValidContentTypeCase> AllValidMultipartContentTypes() {
+  return {
+      {"ContentTypeOption", "text/plain", std::nullopt,
+       "\r\ncontent-type: text/plain\r\n\r\n"},
+      {"MetadataContentType", std::nullopt,
+       ObjectMetadata().set_content_type("application/json"),
+       "\r\ncontent-type: application/json\r\n\r\n"},
+      {"ContentTypeOverridesMetadata", "text/plain",
+       ObjectMetadata().set_content_type("application/json"),
+       "\r\ncontent-type: text/plain\r\n\r\n"},
+      {"DefaultFallback", std::nullopt, std::nullopt,
+       "\r\ncontent-type: application/octet-stream\r\n\r\n"},
+      {"EmptyMetadataFallback", std::nullopt, ObjectMetadata(),
+       "\r\ncontent-type: application/octet-stream\r\n\r\n"},
+      {"EmptyContentTypeOption", "", std::nullopt,
+       "\r\ncontent-type: \r\n\r\n"},
+      {"HorizontalTab", "text/plain;\tcharset=utf-8", std::nullopt,
+       "\r\ncontent-type: text/plain;\tcharset=utf-8\r\n\r\n"},
+      {"NonAscii", "text/plain; name=\x80\xff", std::nullopt,
+       "\r\ncontent-type: text/plain; name=\x80\xff\r\n\r\n"},
+  };
+}
+
+class RestStubValidContentTypeTest
+    : public ::testing::TestWithParam<ValidContentTypeCase> {};
+
+TEST_P(RestStubValidContentTypeTest, MultipartFormatsValidContentType) {
+  auto payload_has_content_type = [](std::string_view expected_header)
+      -> Matcher<std::vector<absl::Span<char const>> const&> {
+    return ResultOf(
+        "multipart header span",
+        [](std::vector<absl::Span<char const>> const& payload) {
+          return payload.empty() ? std::string{}
+                                 : std::string(payload.front().data(),
+                                               payload.front().size());
+        },
+        HasSubstr(std::string(expected_header)));
+  };
+
+  ValidContentTypeCase const& test_case = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock, Post(ExpectedContext(), ExpectedRequest(),
+                          payload_has_content_type(test_case.expected_header)))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub tested(Options{}, mock, mock);
+  RestContext context = TestContext();
+  InsertObjectMediaRequest request("test-bucket", "test-object",
+                                   "test-payload");
+  if (test_case.content_type.has_value()) {
+    request.set_option(ContentType(*test_case.content_type));
+  }
+  if (test_case.metadata.has_value()) {
+    request.set_option(WithObjectMetadata(*test_case.metadata));
+  }
+  // Default options keep checksum validation enabled, selecting multipart
+  // upload.
+  EXPECT_THAT(tested.InsertObjectMedia(context, TestOptions(), request),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubValidContentTypeCases, RestStubValidContentTypeTest,
+    ::testing::ValuesIn(AllValidMultipartContentTypes()),
+    [](::testing::TestParamInfo<ValidContentTypeCase> const& info) {
+      return info.param.name;
+    });
+
+struct ValidSimpleContentTypeCase {
+  std::string name;
+  std::optional<std::string> content_type;
+  std::string expected_header_value;
+};
+
+void PrintTo(ValidSimpleContentTypeCase const& test_case, std::ostream* os) {
+  *os << test_case.name;
+}
+
+std::vector<ValidSimpleContentTypeCase> AllValidSimpleContentTypes() {
+  return {
+      {"ContentTypeOption", "text/plain", "text/plain"},
+      {"DefaultFallback", std::nullopt, "application/octet-stream"},
+      {"EmptyContentTypeOption", "", ""},
+      {"HorizontalTab", "text/plain;\tcharset=utf-8",
+       "text/plain;\tcharset=utf-8"},
+      {"NonAscii", "text/plain; name=\x80\xff", "text/plain; name=\x80\xff"},
+  };
+}
+
+std::string ValidSimpleContentTypeName(
+    ::testing::TestParamInfo<ValidSimpleContentTypeCase> const& info) {
+  return info.param.name;
+}
+
+class RestStubValidSimpleContentTypeTest
+    : public ::testing::TestWithParam<ValidSimpleContentTypeCase> {};
+
+/// @test Verify valid content-type values are forwarded on simple uploads.
+TEST_P(RestStubValidSimpleContentTypeTest, SimpleFormatsValidContentType) {
+  ValidSimpleContentTypeCase const& test_case = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(
+      *mock,
+      Post(ExpectedContext(),
+           AllOf(ExpectedRequest(),
+                 ResultOf(
+                     "request parameters",
+                     [](RestRequest const& r) { return r.parameters(); },
+                     Contains(Pair("uploadType", "media"))),
+                 ResultOf(
+                     "request headers",
+                     [](RestRequest const& r) { return r.headers(); },
+                     Contains(
+                         Pair("content-type",
+                              ElementsAre(test_case.expected_header_value))))),
+           ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub tested(Options{}, mock, mock);
+  RestContext context = TestContext();
+  InsertObjectMediaRequest request("test-bucket", "test-object",
+                                   "test-payload");
+  if (test_case.content_type.has_value()) {
+    request.set_option(ContentType(*test_case.content_type));
+  }
+  // Disabling checksum validation with no metadata selects simple upload.
+  Options const simple_options =
+      TestOptions().set<UploadChecksumValidationOption>(
+          ChecksumAlgorithm::kNone);
+  EXPECT_THAT(tested.InsertObjectMedia(context, simple_options, request),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+INSTANTIATE_TEST_SUITE_P(RestStubValidSimpleContentTypeCases,
+                         RestStubValidSimpleContentTypeTest,
+                         ::testing::ValuesIn(AllValidSimpleContentTypes()),
+                         ValidSimpleContentTypeName);
 
 TEST(RestStubTest, GetObjectMetadata) {
   auto mock = std::make_shared<MockRestClient>();
@@ -902,12 +1197,45 @@ TEST(RestStubTest, UpdateHmacKey) {
 
 TEST(RestStubTest, SignBlob) {
   auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Post(ExpectedContext(), _, ExpectedPayload()))
+  EXPECT_CALL(
+      *mock,
+      Post(AllOf(ExpectedContext(),
+                 ResultOf(
+                     "context leaves unset LoggingComponentsOption absent",
+                     [](RestContext& context) {
+                       return context.options().has<LoggingComponentsOption>();
+                     },
+                     Eq(false))),
+           _, ExpectedPayload()))
       .WillOnce(Return(PermanentError()));
   auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
   auto context = TestContext();
   auto status = tested->SignBlob(context, TestOptions(), SignBlobRequest());
   EXPECT_THAT(status,
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+TEST(RestStubTest, SignBlobFiltersLoggingComponents) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(
+      *mock,
+      Post(AllOf(ExpectedContext(),
+                 ResultOf(
+                     "context removes http from LoggingComponentsOption",
+                     [](RestContext& context) {
+                       return context.options().get<LoggingComponentsOption>();
+                     },
+                     ElementsAre("raw-client"))),
+           _, ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+  Options const options =
+      TestOptions().set<LoggingComponentsOption>({"http", "raw-client"});
+  RestContext context =
+      RestContext(options).AddHeader("test-header", "test-value");
+  StatusOr<SignBlobResponse> const response =
+      tested->SignBlob(context, TestOptions(), SignBlobRequest());
+  EXPECT_THAT(response,
               StatusIs(PermanentError().code(), PermanentError().message()));
 }
 
@@ -2734,6 +3062,487 @@ TEST(RestStubPathEncodingTest,
                             SignBlobRequest("sa:v1#frag?a=1",
                                             std::string(kSignBlobPayload), {})),
               StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+TEST(RestStubStallDurationTest,
+     ReadObjectRecordsStallDurationOnGetAndPayloadTimeoutsOnly) {
+  using ::google::cloud::rest_internal::HttpStatusCode;
+  using ::google::cloud::storage::testing::ExtractContextMarker;
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::google::cloud::testing_util::MockHttpPayload;
+  using ::google::cloud::testing_util::MockRestResponse;
+  using ::testing::DoubleNear;
+  using ::testing::UnorderedElementsAre;
+
+  std::map<std::string, std::string> get_attrs;
+  std::map<std::string, std::string> read_attrs;
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(12.0, 1e-9), _, _))
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractContextMarker(ctx), std::int64_t{81});
+        get_attrs = ExtractStringMetricAttrs(kv);
+      })
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractContextMarker(ctx), std::int64_t{82});
+        read_attrs = ExtractStringMetricAttrs(kv);
+      });
+  std::shared_ptr<storage_internal::DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "storage.googleapis.com");
+
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock, Get)
+      // 1. Pre-header timeout -> records stall.duration.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "curl timeout")))
+      // 2. Mid-stream payload timeout -> records stall.duration with open ctx.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .Times(2)
+              .WillRepeatedly(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 3. Mid-stream non-deadline payload error -> must NOT record.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(Return(Status(StatusCode::kUnavailable, "reset")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 4. HTTP 408 server response -> must NOT record stall.duration.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kRequestTimeout));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read).WillOnce(Return(std::size_t{0}));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 5. Normal EOF read -> must NOT record stall.duration.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read).WillOnce(Return(std::size_t{0}));
+          EXPECT_CALL(*payload, HasUnreadData).WillOnce(Return(false));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 6. Non-deadline transport error -> must NOT record stall.duration.
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "connection reset")))
+      // 7. DownloadStallTimeoutOption(0s) -> must NOT record stall.duration.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "zero timeout")))
+      // 8. Mid-stream payload timeout with DownloadStallTimeoutOption(0s) ->
+      // must NOT record stall.duration.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 9. Unset DownloadStallTimeoutOption (only TransferStallTimeoutOption
+      // set) -> must NOT record stall.duration.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "unset timeout")))
+      // 10. Negative timeout -> must NOT record stall.duration.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "neg timeout")))
+      // 11. Null debug_metrics -> safely ignored.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "null metrics")))
+      // 12. Mid-stream payload timeout with negative timeout -> must NOT
+      // record.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 13. Mid-stream payload timeout with null debug_metrics -> safely
+      // ignored.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      });
+
+  RestStub stub(Options{}, mock, mock, debug_metrics);
+  RestStub null_stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Options const opts =
+      TestOptions().set<rest_internal::DownloadStallTimeoutOption>(
+          std::chrono::seconds(12));
+  Options const opts_zero =
+      TestOptions().set<rest_internal::DownloadStallTimeoutOption>(
+          std::chrono::seconds(0));
+  Options const opts_neg =
+      TestOptions().set<rest_internal::DownloadStallTimeoutOption>(
+          std::chrono::seconds(-1));
+  Options const opts_transfer_only =
+      TestOptions().set<rest_internal::TransferStallTimeoutOption>(
+          std::chrono::seconds(12));
+
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{81});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(
+        stub.ReadObject(context, opts,
+                        ReadObjectRangeRequest("my-bucket", "my-object")),
+        StatusIs(StatusCode::kDeadlineExceeded));
+  }
+
+  StatusOr<std::unique_ptr<ObjectReadSource>> stalled_source;
+  {
+    opentelemetry::context::Context open_ctx("trace_marker", std::int64_t{82});
+    auto token = opentelemetry::context::RuntimeContext::Attach(open_ctx);
+    stalled_source = stub.ReadObject(
+        context, opts, ReadObjectRangeRequest("my-bucket", "my-object"));
+  }
+  ASSERT_STATUS_OK(stalled_source);
+  {
+    opentelemetry::context::Context read_ctx("trace_marker", std::int64_t{99});
+    auto token = opentelemetry::context::RuntimeContext::Attach(read_ctx);
+    std::array<char, 64> buf{};
+    EXPECT_THAT((*stalled_source)->Read(buf.data(), buf.size()),
+                StatusIs(StatusCode::kDeadlineExceeded));
+    // A second Read() on the same stalled source must not record a duplicate
+    // stall.
+    EXPECT_THAT((*stalled_source)->Read(buf.data(), buf.size()),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+
+  // Mid-stream kUnavailable, HTTP 408, normal EOF, transport kUnavailable,
+  // zero timeout, and unset DownloadStallTimeoutOption must not trigger
+  // Record().
+  StatusOr<std::unique_ptr<ObjectReadSource>> err_source = stub.ReadObject(
+      context, opts, ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(err_source);
+  std::array<char, 64> buf{};
+  EXPECT_THAT((*err_source)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(stub.ReadObject(context, opts,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kUnavailable));
+  StatusOr<std::unique_ptr<ObjectReadSource>> ok_source = stub.ReadObject(
+      context, opts, ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(ok_source);
+  EXPECT_STATUS_OK((*ok_source)->Read(buf.data(), buf.size()));
+  EXPECT_THAT(stub.ReadObject(context, opts,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(stub.ReadObject(context, opts_zero,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  StatusOr<std::unique_ptr<ObjectReadSource>> zero_source = stub.ReadObject(
+      context, opts_zero, ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(zero_source);
+  EXPECT_THAT((*zero_source)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(stub.ReadObject(context, opts_transfer_only,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(stub.ReadObject(context, opts_neg,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(
+      null_stub.ReadObject(context, opts,
+                           ReadObjectRangeRequest("my-bucket", "my-object")),
+      StatusIs(StatusCode::kDeadlineExceeded));
+  StatusOr<std::unique_ptr<ObjectReadSource>> neg_source = stub.ReadObject(
+      context, opts_neg, ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(neg_source);
+  EXPECT_THAT((*neg_source)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  StatusOr<std::unique_ptr<ObjectReadSource>> null_source =
+      null_stub.ReadObject(context, opts,
+                           ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(null_source);
+  EXPECT_THAT((*null_source)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kDeadlineExceeded));
+
+  auto expected_attrs = UnorderedElementsAre(
+      Pair("gcp.client.version", storage_internal::SemanticVersionString()),
+      Pair("gcp.client.artifact", "google-cloud-cpp"),
+      Pair("gcp.client.service", "storage"),
+      Pair("server.address", "storage.googleapis.com"),
+      Pair("rpc.system.name", "http"),
+      Pair("gcp.storage.operation", "ReadObject"),
+      Pair("rpc.method", "google.storage.v2.Storage/ReadObject"),
+      Pair("network.path", "cloudpath"));
+  EXPECT_THAT(get_attrs, expected_attrs);
+  EXPECT_THAT(read_attrs, expected_attrs);
+}
+
+TEST(RestStubStallDurationTest,
+     WriteOperationsRecordStallDurationOnTimeoutOnly) {
+  using ::google::cloud::rest_internal::HttpStatusCode;
+  using ::google::cloud::storage::testing::ExtractContextMarker;
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::google::cloud::testing_util::MockHttpPayload;
+  using ::google::cloud::testing_util::MockRestResponse;
+  using ::testing::DoubleNear;
+  using ::testing::UnorderedElementsAre;
+
+  std::vector<std::map<std::string, std::string>> recorded;
+  std::vector<std::int64_t> markers;
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(25.0, 1e-9), _, _))
+      .Times(6)
+      .WillRepeatedly([&](double,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        markers.push_back(ExtractContextMarker(ctx));
+        recorded.push_back(ExtractStringMetricAttrs(kv));
+      });
+  std::shared_ptr<storage_internal::DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "storage.googleapis.com");
+
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock,
+              Post(_, _, An<std::vector<absl::Span<char const>> const&>()))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "simple stall")))
+      .WillOnce(
+          Return(Status(StatusCode::kDeadlineExceeded, "multipart stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "start stall")))
+      // Mid-body response ReadAll() timeout after HTTP 200 headers.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "zero timeout")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "neg timeout")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "multipart non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "multipart zero")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "simple non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "simple zero")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "null metrics")));
+  EXPECT_CALL(*mock,
+              Put(_, _, An<std::vector<absl::Span<char const>> const&>()))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "chunk stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "query stall")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "chunk non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "chunk zero")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "query non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "query zero")));
+
+  RestStub stub(Options{}, mock, mock, debug_metrics);
+  RestStub null_stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Options const opts_25s =
+      TestOptions().set<rest_internal::TransferStallTimeoutOption>(
+          std::chrono::seconds(25));
+  Options const opts_0s =
+      TestOptions().set<rest_internal::TransferStallTimeoutOption>(
+          std::chrono::seconds(0));
+  Options const opts_neg =
+      TestOptions().set<rest_internal::TransferStallTimeoutOption>(
+          std::chrono::seconds(-1));
+
+  // 1. InsertObjectMediaSimple
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{91});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    InsertObjectMediaRequest req("b", "o", "data");
+    Options const simple_opts =
+        Options(opts_25s).set<UploadChecksumValidationOption>(
+            ChecksumAlgorithm::kNone);
+    EXPECT_THAT(stub.InsertObjectMedia(context, simple_opts, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // 2. InsertObjectMediaMultipart
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{92});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    InsertObjectMediaRequest req("b", "o", "data");
+    req.set_option(WithObjectMetadata(ObjectMetadata{}));
+    EXPECT_THAT(stub.InsertObjectMedia(context, opts_25s, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // 3. CreateResumableUpload
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{93});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(stub.CreateResumableUpload(context, opts_25s,
+                                           ResumableUploadRequest("b", "o")),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // 4. InsertObjectMediaSimple mid-body response ReadAll() timeout.
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{94});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    InsertObjectMediaRequest req("b", "o", "data");
+    Options const simple_opts =
+        Options(opts_25s).set<UploadChecksumValidationOption>(
+            ChecksumAlgorithm::kNone);
+    EXPECT_THAT(stub.InsertObjectMedia(context, simple_opts, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // Non-stall error, zero/negative timeout, and null debug_metrics must NOT
+  // record.
+  EXPECT_THAT(stub.CreateResumableUpload(context, opts_25s,
+                                         ResumableUploadRequest("b", "o")),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(stub.CreateResumableUpload(context, opts_0s,
+                                         ResumableUploadRequest("b", "o")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(stub.CreateResumableUpload(context, opts_neg,
+                                         ResumableUploadRequest("b", "o")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  {
+    InsertObjectMediaRequest req("b", "o", "data");
+    req.set_option(WithObjectMetadata(ObjectMetadata{}));
+    EXPECT_THAT(stub.InsertObjectMedia(context, opts_25s, req),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_THAT(stub.InsertObjectMedia(context, opts_0s, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  {
+    InsertObjectMediaRequest req("b", "o", "data");
+    Options const simple_25s =
+        Options(opts_25s).set<UploadChecksumValidationOption>(
+            ChecksumAlgorithm::kNone);
+    Options const simple_0s =
+        Options(opts_0s).set<UploadChecksumValidationOption>(
+            ChecksumAlgorithm::kNone);
+    EXPECT_THAT(stub.InsertObjectMedia(context, simple_25s, req),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_THAT(stub.InsertObjectMedia(context, simple_0s, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  EXPECT_THAT(null_stub.CreateResumableUpload(context, opts_25s,
+                                              ResumableUploadRequest("b", "o")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+
+  // 5. UploadChunk
+  std::string const chunk(UploadChunkRequest::kChunkSizeQuantum, 'x');
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{95});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(stub.UploadChunk(context, opts_25s,
+                                 UploadChunkRequest("/upload/session", 0,
+                                                    {ConstBuffer{chunk}},
+                                                    CreateNullHashFunction())),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // 6. QueryResumableUpload
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{96});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(
+        stub.QueryResumableUpload(
+            context, opts_25s, QueryResumableUploadRequest("/upload/session")),
+        StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  EXPECT_THAT(stub.UploadChunk(
+                  context, opts_25s,
+                  UploadChunkRequest("/upload/session", 0, {ConstBuffer{chunk}},
+                                     CreateNullHashFunction())),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(stub.UploadChunk(
+                  context, opts_0s,
+                  UploadChunkRequest("/upload/session", 0, {ConstBuffer{chunk}},
+                                     CreateNullHashFunction())),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(
+      stub.QueryResumableUpload(context, opts_25s,
+                                QueryResumableUploadRequest("/upload/session")),
+      StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(
+      stub.QueryResumableUpload(context, opts_0s,
+                                QueryResumableUploadRequest("/upload/session")),
+      StatusIs(StatusCode::kDeadlineExceeded));
+
+  EXPECT_THAT(markers, ElementsAre(std::int64_t{91}, std::int64_t{92},
+                                   std::int64_t{93}, std::int64_t{94},
+                                   std::int64_t{95}, std::int64_t{96}));
+  ASSERT_EQ(recorded.size(), std::size_t{6});
+
+  auto check_attrs = [](std::map<std::string, std::string> const& attrs,
+                        std::string const& rpc_method) {
+    EXPECT_THAT(attrs, UnorderedElementsAre(
+                           Pair("gcp.client.version",
+                                storage_internal::SemanticVersionString()),
+                           Pair("gcp.client.artifact", "google-cloud-cpp"),
+                           Pair("gcp.client.service", "storage"),
+                           Pair("server.address", "storage.googleapis.com"),
+                           Pair("rpc.system.name", "http"),
+                           Pair("gcp.storage.operation", "WriteObject"),
+                           Pair("rpc.method", rpc_method),
+                           Pair("network.path", "cloudpath")));
+  };
+  check_attrs(recorded[0], "google.storage.v2.Storage/WriteObject");
+  check_attrs(recorded[1], "google.storage.v2.Storage/WriteObject");
+  check_attrs(recorded[2], "google.storage.v2.Storage/StartResumableWrite");
+  check_attrs(recorded[3], "google.storage.v2.Storage/WriteObject");
+  check_attrs(recorded[4], "google.storage.v2.Storage/WriteObject");
+  check_attrs(recorded[5], "google.storage.v2.Storage/QueryWriteStatus");
 }
 
 }  // namespace
