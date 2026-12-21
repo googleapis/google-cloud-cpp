@@ -1483,7 +1483,6 @@ TEST(AsyncConnectionImplTest, SubsequentOpenHonorsCustomRetryableCode) {
   }
 }
 
-
 // Installs a global meter provider for the lifetime of this object, and
 // restores the previous one when it goes out of scope.
 class ScopedMeterProvider {
