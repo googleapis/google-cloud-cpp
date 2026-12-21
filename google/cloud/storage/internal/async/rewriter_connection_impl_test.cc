@@ -238,6 +238,7 @@ TEST(RewriterConnectionImplTest, TooManyTransients) {
       pool.cq(), std::move(mock), TestOptions(), MakeRequest());
 
   auto r1 = connection->Iterate();
+  ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);
   EXPECT_THAT(r1.get(), StatusIs(TransientError().status().code()));
 }
 
