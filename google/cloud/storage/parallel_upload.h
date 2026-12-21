@@ -1115,31 +1115,36 @@ struct CreateParallelUploadShards {
       return state.status();
     }
 
+    // Suspend (not finalize) the resumed streams on failure: destroying an open
+    // ObjectWriteStream would finalize its session with partial data.
+    auto fail = [&state](Status status) {
+      state->Fail(status);
+      for (ObjectWriteStream& shard : state->shards()) {
+        std::move(shard).Suspend();
+      }
+      return status;
+    };
+
     if (!new_session) {
       // We need to recreate the split points of the file.
       auto maybe_split_points =
           ParallelFileUploadSplitPointsFromString(state->impl_->custom_data());
       if (!maybe_split_points) {
-        state->Fail(maybe_split_points.status());
-        return std::move(maybe_split_points).status();
+        return fail(std::move(maybe_split_points).status());
       }
       file_split_points = *std::move(maybe_split_points);
     }
 
-    auto fail = [&state](std::string message) {
-      Status err = google::cloud::internal::InternalError(std::move(message),
-                                                          GCP_ERROR_INFO());
-      state->Fail(err);
-      return err;
-    };
     // Require strictly increasing split points in (0, file_size) so shard
     // lengths cannot underflow when computing shard_end - offset.
     std::uintmax_t prev = 0;
     for (std::uintmax_t split_point : file_split_points) {
       if (split_point <= prev || split_point >= file_size) {
-        return fail("Parallel upload file state has invalid split point (" +
-                    std::to_string(split_point) + ") for file size " +
-                    std::to_string(file_size) + ".");
+        return fail(google::cloud::internal::InternalError(
+            "Parallel upload file state has invalid split point (" +
+                std::to_string(split_point) + ") for file size " +
+                std::to_string(file_size) + ".",
+            GCP_ERROR_INFO()));
       }
       prev = split_point;
     }
@@ -1154,10 +1159,12 @@ struct CreateParallelUploadShards {
 
     file_split_points.emplace_back(file_size);
     if (file_split_points.size() != state->shards().size()) {
-      return fail("Parallel upload file state split points count (" +
-                  std::to_string(file_split_points.size() - 1) +
-                  ") does not match number of shards (" +
-                  std::to_string(state->shards().size()) + ").");
+      return fail(google::cloud::internal::InternalError(
+          "Parallel upload file state split points count (" +
+              std::to_string(file_split_points.size() - 1) +
+              ") does not match number of shards (" +
+              std::to_string(state->shards().size()) + ").",
+          GCP_ERROR_INFO()));
     }
     std::vector<ParallelUploadFileShard> res;
     std::uintmax_t offset = 0;

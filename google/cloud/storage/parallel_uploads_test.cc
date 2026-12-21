@@ -1952,19 +1952,12 @@ class ParallelUploadInvalidSplitPointsTest
 
 TEST_P(ParallelUploadInvalidSplitPointsTest, ResumeRejectsInvalidSplitPoints) {
   InvalidSplitPointsCase const& param = GetParam();
-  // Register expectations in reverse order to match gmock LIFO behavior.
-  std::vector<std::string> ids(param.num_streams);
-  for (std::size_t i = param.num_streams; i > 0; --i) {
-    std::size_t const idx = i - 1;
-    ids[idx] = ExpectResumeSessionToSuspend(
-        kPrefix + ".upload_shard_" + std::to_string(idx),
-        "session-id-" + std::to_string(idx), std::nullopt);
-  }
   nlohmann::json streams = nlohmann::json::array();
   for (std::size_t idx = 0; idx < param.num_streams; ++idx) {
-    streams.push_back(
-        {{"name", kPrefix + ".upload_shard_" + std::to_string(idx)},
-         {"resumable_session_id", ids[idx]}});
+    std::string const name = kPrefix + ".upload_shard_" + std::to_string(idx);
+    std::string const id = ExpectResumeSessionToSuspend(
+        name, "session-id-" + std::to_string(idx), std::nullopt);
+    streams.push_back({{"name", name}, {"resumable_session_id", id}});
   }
   nlohmann::json state_json{{"destination", "final-object"},
                             {"expected_generation", 0},
@@ -1974,6 +1967,7 @@ TEST_P(ParallelUploadInvalidSplitPointsTest, ResumeRejectsInvalidSplitPoints) {
   EXPECT_CALL(*mock_, ReadObject)
       .WillOnce(create_state_read_expectation(
           kPersistentStateName, kPersistentStateGeneration, state_json));
+  EXPECT_CALL(*mock_, UploadChunk).Times(0);
   EXPECT_CALL(*mock_, ComposeObject).Times(0);
 
   testing::TempFile temp_file(param.file_contents);
@@ -1989,6 +1983,8 @@ TEST_P(ParallelUploadInvalidSplitPointsTest, ResumeRejectsInvalidSplitPoints) {
 INSTANTIATE_TEST_SUITE_P(
     ParallelUploadResume, ParallelUploadInvalidSplitPointsTest,
     ::testing::Values(
+        InvalidSplitPointsCase{"NotJson", 1, "abcdefghi", "not-json",
+                               "not a valid JSON"},
         InvalidSplitPointsCase{
             "MoreSplitPointsThanShards", 1, "abcdefghi", "[1,2,3]",
             "split points count (3) does not match number of shards (1)"},
