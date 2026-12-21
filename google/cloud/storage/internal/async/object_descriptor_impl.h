@@ -75,7 +75,9 @@ struct ReadStream : public storage_internal::StreamBase {
   // `read_id`s that finished locally (e.g. cancelled) and were swept from
   // `active_ranges` while the server may still have them in flight. Cleared on
   // `range_end`, when dropped unsent in `Flush()`, or when `OnResume()` creates
-  // a new `ReadStream`. Guarded by the descriptor's `mu_`.
+  // a new `ReadStream` (except IDs included in the `Resume()` open request,
+  // which `OnResume()` carries over if they completed or were removed in
+  // flight). Guarded by the descriptor's `mu_`.
   std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 

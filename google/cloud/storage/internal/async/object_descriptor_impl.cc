@@ -1059,10 +1059,6 @@ void ObjectDescriptorImpl::OnResume(
     std::shared_ptr<ReadStream> const& old_read_stream,
     std::shared_ptr<OpenStream> const& old_stream,
     StatusOr<OpenStreamResult> result, std::vector<std::int64_t> sent_ids) {
-  // `OnFinish()` discards the failure if the descriptor was cancelled.
-  if (!result) {
-    return OnFinish(old_read_stream, old_stream, std::move(result).status());
-  }
   std::unique_lock<std::mutex> lk(mu_);
   // Discard resume responses if cancelled or if the stream entry was removed or
   // already replaced.
@@ -1070,8 +1066,18 @@ void ObjectDescriptorImpl::OnResume(
   if (cancelled_ || it == stream_manager_->End() || !it->stream ||
       it->stream->stream != old_stream) {
     lk.unlock();
-    CloseUnusedStream(result);
+    if (result) CloseUnusedStream(result);
     return;
+  }
+  if (!result) {
+    for (std::int64_t id : sent_ids) {
+      auto range_it = it->active_ranges.find(id);
+      if (range_it == it->active_ranges.end() || range_it->second->IsDone()) {
+        it->stream->cancelled_read_ids.insert(id);
+      }
+    }
+    lk.unlock();
+    return OnFinish(old_read_stream, old_stream, std::move(result).status());
   }
 
   // Preserve any Read() range requests that arrived concurrently while the
@@ -1090,17 +1096,18 @@ void ObjectDescriptorImpl::OnResume(
   new_read_stream->resuming = false;
   new_read_stream->next_request = std::move(queued_request);
 
-  // Carry over cancellations of ranges that were sent in the `Resume()` open
-  // request, including the window where `ReadRange::OnFinish()` won before
-  // `OnRangeCancelled()` acquired `mu_`. Ranges cancelled before `Resume()`
-  // were excluded from `sent_ids` and are not carried over.
+  // Carry over IDs sent in the `Resume()` open request that completed or were
+  // removed while the reopen was in flight (via `OnRangeCancelled()`,
+  // `range_end: true` on the old stream, pacing eviction, or `OnFinish()`
+  // winning before `OnRangeCancelled()` acquired `mu_`). Ranges cancelled
+  // before `Resume()` were excluded from `sent_ids` and are not carried over.
   for (std::int64_t id : sent_ids) {
     if (it->stream->cancelled_read_ids.count(id) != 0) {
       new_read_stream->cancelled_read_ids.insert(id);
       continue;
     }
     auto range_it = it->active_ranges.find(id);
-    if (range_it != it->active_ranges.end() && range_it->second->IsDone()) {
+    if (range_it == it->active_ranges.end() || range_it->second->IsDone()) {
       new_read_stream->cancelled_read_ids.insert(id);
     }
   }
