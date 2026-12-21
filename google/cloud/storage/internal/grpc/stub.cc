@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cinttypes>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -75,6 +76,22 @@ StatusOr<google::protobuf::RepeatedPtrField<AccessControl>> UpsertAcl(
   entry.set_role(role);
   acl.Add(std::move(entry));
   return acl;
+}
+
+template <typename AccessControl>
+StatusOr<google::protobuf::RepeatedPtrField<AccessControl>> PatchAcl(
+    google::protobuf::RepeatedPtrField<AccessControl> acl,
+    std::string const& entity, std::optional<std::string> const& role) {
+  if (role.has_value()) return UpsertAcl(std::move(acl), entity, *role);
+  // Preserve the existing role when the patch omits "role".
+  auto i =
+      std::find_if(acl.begin(), acl.end(), [&](AccessControl const& entry) {
+        return entry.entity() == entity || entry.entity_alt() == entity;
+      });
+  if (i != acl.end()) return acl;
+  return google::cloud::internal::InvalidArgumentError(
+      "ACL patch must specify 'role' when creating entity <" + entity + ">",
+      GCP_ERROR_INFO());
 }
 
 // Used in the implementation of `*BucketAcl()`.
@@ -877,8 +894,10 @@ StatusOr<storage::BucketAccessControl> GrpcStub::PatchBucketAcl(
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
   get_request.set_multiple_options(storage::Projection("full"));
-  auto updater = [&request](BucketAccessControlList acl) {
-    return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
+  StatusOr<std::optional<std::string>> role = Role(request.patch());
+  if (!role) return std::move(role).status();
+  auto updater = [&request, &role](BucketAccessControlList acl) {
+    return PatchAcl(std::move(acl), request.entity(), *role);
   };
   auto const bucket_self_link =
       SyntheticSelfLinkBucket(options, request.bucket_name());
@@ -984,8 +1003,10 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchObjectAcl(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
   get_request.set_option(storage::Projection("full"));
-  auto updater = [&request](ObjectAccessControlList acl) {
-    return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
+  StatusOr<std::optional<std::string>> role = Role(request.patch());
+  if (!role) return std::move(role).status();
+  auto updater = [&request, &role](ObjectAccessControlList acl) {
+    return PatchAcl(std::move(acl), request.entity(), *role);
   };
   auto const object_self_link = SyntheticSelfLinkObject(
       options, request.bucket_name(), request.object_name());
@@ -1085,8 +1106,10 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchDefaultObjectAcl(
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
   get_request.set_option(storage::Projection("full"));
-  auto updater = [&request](ObjectAccessControlList acl) {
-    return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
+  StatusOr<std::optional<std::string>> role = Role(request.patch());
+  if (!role) return std::move(role).status();
+  auto updater = [&request, &role](ObjectAccessControlList acl) {
+    return PatchAcl(std::move(acl), request.entity(), *role);
   };
   return FindDefaultObjectAccessControl(
       ModifyDefaultAccessControl(options, get_request, updater),

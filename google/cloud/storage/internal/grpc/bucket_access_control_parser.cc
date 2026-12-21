@@ -16,7 +16,9 @@
 #include "google/cloud/storage/bucket_access_control.h"
 #include "google/cloud/storage/internal/patch_builder_details.h"
 #include "google/cloud/storage/version.h"
+#include "google/cloud/internal/make_status.h"
 #include "absl/strings/str_cat.h"
+#include <nlohmann/json.hpp>
 
 namespace google {
 namespace cloud {
@@ -66,9 +68,19 @@ storage::BucketAccessControl FromProto(
   return result;
 }
 
-std::string Role(storage::BucketAccessControlPatchBuilder const& patch) {
-  return storage::internal::PatchBuilderDetails::GetPatch(patch).value("role",
-                                                                       "");
+StatusOr<std::optional<std::string>> Role(
+    storage::BucketAccessControlPatchBuilder const& patch) {
+  nlohmann::json const& json =
+      storage::internal::PatchBuilderDetails::GetPatch(patch);
+  // `find()` returns `end()` for an untouched (JSON null) patch.
+  nlohmann::json::const_iterator it = json.find("role");
+  if (it == json.end()) return std::optional<std::string>{};
+  std::string const* role = it->get_ptr<std::string const*>();
+  if (role == nullptr) {
+    return google::cloud::internal::InvalidArgumentError(
+        "cannot remove 'role' field from ACL patch", GCP_ERROR_INFO());
+  }
+  return std::optional<std::string>{*role};
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
