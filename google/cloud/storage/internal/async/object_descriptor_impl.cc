@@ -481,10 +481,10 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
   }
 
   // Prioritize selecting a healthy stream that is neither undergoing
-  // reconnection nor draining cancelled/evicted ranges. Fall back to any
-  // non-resuming stream, and finally to the least busy resuming stream so that
-  // the range is queued in next_request and dispatched upon reconnection
-  // completion in OnResume().
+  // reconnection nor draining cancelled/evicted ranges. Fall back to a
+  // non-resuming, non-finishing draining stream, then a reconnecting stream,
+  // and finally any remaining stream so that the range is queued in
+  // next_request until reconnection completes in OnResume().
   auto it =
       stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
         auto const* rs = s.stream.get();
@@ -496,6 +496,13 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
         stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
           auto const* rs = s.stream.get();
           return rs != nullptr && !rs->resuming && !rs->finish_pending;
+        });
+  }
+  if (it == stream_manager_->End()) {
+    it =
+        stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
+          auto const* rs = s.stream.get();
+          return rs != nullptr && rs->resuming;
         });
   }
   if (it == stream_manager_->End()) {
@@ -616,7 +623,8 @@ ObjectDescriptorImpl::CreateHashValidator(
 void ObjectDescriptorImpl::Flush(
     std::unique_lock<std::mutex> lk,
     std::shared_ptr<ReadStream> const& read_stream) {
-  if (!read_stream || read_stream->resuming || read_stream->write_pending ||
+  if (!read_stream || read_stream->resuming || read_stream->finish_pending ||
+      read_stream->write_pending ||
       read_stream->next_request.read_ranges().empty()) {
     return;
   }
@@ -759,7 +767,7 @@ void ObjectDescriptorImpl::OnRead(
   lk.lock();
   auto it_final = stream_manager_->Find(read_stream);
   if (it_final == stream_manager_->End() || !it_final->stream ||
-      it_final->stream->stream != stream) {
+      it_final->stream->stream != stream || it_final->stream->finish_pending) {
     return;
   }
   RecordAndCleanupDoneRanges(it_final, ended_ids);
@@ -1055,17 +1063,24 @@ void ObjectDescriptorImpl::Resume(
   // to the dying stream while we establish a new one.
   it->stream->resuming = true;
   it->stream->next_request.Clear();
-  stream_manager_->CleanupDoneRanges(it);
   auto current_stream = it->stream->stream;
   // This call needs to happen inside the lock, as it may modify
   // `read_object_spec_`.
   ApplyRedirectErrors(read_object_spec_, proto_status);
   auto request = google::storage::v2::BidiReadObjectRequest{};
   *request.mutable_read_object_spec() = read_object_spec_;
-  for (auto const& kv : it->active_ranges) {
-    auto range = kv.second->RangeForResume(kv.first);
-    if (!range) continue;
+  // Remove done or satisfied ranges in the same pass that builds `request` so
+  // a concurrent `Cancel()` cannot leave a skipped ID in `active_ranges`.
+  for (auto range_it = it->active_ranges.begin();
+       range_it != it->active_ranges.end();) {
+    std::optional<google::storage::v2::ReadRange> range =
+        range_it->second->RangeForResume(range_it->first);
+    if (!range) {
+      range_it = it->active_ranges.erase(range_it);
+      continue;
+    }
     *request.add_read_ranges() = *std::move(range);
+    ++range_it;
   }
   // Only a transient stream-level failure the resume policy agreed to retry is
   // a retry. The other ways to get here are not:

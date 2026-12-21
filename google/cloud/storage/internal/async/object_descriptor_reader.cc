@@ -34,9 +34,12 @@ void ObjectDescriptorReader::Cancel() {
   std::function<void()> on_cancel = std::exchange(on_cancel_, nullptr);
   // BidiReadObject has no per-range wire cancel; terminate locally so pending
   // reads complete, subsequent chunks are dropped, and resumes skip this range.
+  // Notify the descriptor after recording cancellation (with `ReadRange::mu_`
+  // released) and before fulfilling a pending `Read()`, so an inline
+  // continuation cannot start a new range on the abandoned stream first.
   impl_->OnFinish(google::cloud::internal::CancelledError(
-      "range read cancelled", GCP_ERROR_INFO()));
-  if (on_cancel) on_cancel();
+                      "range read cancelled", GCP_ERROR_INFO()),
+                  std::move(on_cancel));
 }
 
 future<ObjectDescriptorReader::ReadResponse> ObjectDescriptorReader::Read() {

@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -1211,6 +1212,31 @@ TEST(ReadRange, OnFinishUnlocksBeforeRunningContinuation) {
   EXPECT_TRUE(callback_ran);
   EXPECT_TRUE(saw_done);
   EXPECT_TRUE(saw_no_resume);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(PermanentError().code())));
+}
+
+/// @test Verify the `OnFinish()` callback runs after recording status and
+/// before fulfilling a pending `Read()`, and is skipped if already finished.
+TEST(ReadRange, OnFinishInvokesCallbackBeforeContinuationAndSkipsWhenDone) {
+  ReadRange actual = MakeNullHashReadRange(10000, 40, {}, {});
+  std::vector<std::string> events;
+  bool saw_done = false;
+  future<ReadRange::ReadResponse> pending =
+      actual.Read().then([&](future<ReadRange::ReadResponse> f) {
+        events.emplace_back("read_done");
+        return f.get();
+      });
+
+  actual.OnFinish(PermanentError(), [&] {
+    saw_done = actual.IsDone();
+    events.emplace_back("before_notify");
+  });
+  actual.OnFinish(Status{}, [&] { events.emplace_back("second_callback"); });
+
+  EXPECT_TRUE(saw_done);
+  EXPECT_THAT(events, ElementsAre("before_notify", "read_done"));
+  ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(PermanentError().code())));
 }

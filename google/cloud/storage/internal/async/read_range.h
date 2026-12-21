@@ -24,6 +24,7 @@
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -89,6 +90,10 @@ class ReadRange {
 
   future<ReadResponse> Read();
   void OnFinish(Status status);
+  // As above, invoking @p before_notify after recording @p status (with `mu_`
+  // released) and before fulfilling any pending `Read()`. Not invoked if the
+  // range had already finished.
+  void OnFinish(Status status, std::function<void()> before_notify);
 
   // Returns `true` if @p data was delivered or buffered, or `false` if it was
   // discarded because the range had already finished or failed chunk checksum

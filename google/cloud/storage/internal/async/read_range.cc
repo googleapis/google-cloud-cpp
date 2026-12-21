@@ -90,16 +90,22 @@ future<ReadRange::ReadResponse> ReadRange::Read() {
   return make_ready_future(ReadResponse(*status_));
 }
 
-void ReadRange::OnFinish(Status status) {
+void ReadRange::OnFinish(Status status) { OnFinish(std::move(status), {}); }
+
+void ReadRange::OnFinish(Status status, std::function<void()> before_notify) {
   std::unique_lock<std::mutex> lk(mu_);
   if (status_) return;
   status_ = std::move(status);
   CheckOverrun();
-  if (!wait_) return;
-  auto p = std::move(*wait_);
-  wait_.reset();
+  Status const final_status = *status_;
+  std::optional<promise<ReadResponse>> p;
+  if (wait_) {
+    p.emplace(std::move(*wait_));
+    wait_.reset();
+  }
   lk.unlock();
-  p.set_value(*status_);
+  if (before_notify) before_notify();
+  if (p) p->set_value(final_status);
 }
 
 bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
