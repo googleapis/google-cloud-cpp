@@ -995,9 +995,8 @@ void ObjectDescriptorImpl::Resume(
   it->stream->resuming = true;
   it->stream->next_request.Clear();
   if (it->stream->active_deliveries > 0) {
-    delivery_cv_.wait(lk, [&read_stream] {
-      return read_stream->active_deliveries == 0;
-    });
+    delivery_cv_.wait(
+        lk, [&read_stream] { return read_stream->active_deliveries == 0; });
     if (cancelled_) return;
     it = stream_manager_->Find(read_stream);
     if (it == stream_manager_->End() || !it->stream) return;

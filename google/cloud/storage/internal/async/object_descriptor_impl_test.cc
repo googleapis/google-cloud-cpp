@@ -9916,8 +9916,9 @@ TEST(ObjectDescriptorImpl, ManyConcurrentRangesDeliverOutOfOrder) {
   }
   for (std::size_t i = kActiveRanges; i > 0; --i) {
     Response response = RangeData(static_cast<std::int64_t>(i));
-    SetContent(*response.mutable_object_data_ranges(0)->mutable_checksummed_data(),
-               absl::Cord(RangeIdPayload(i)));
+    SetContent(
+        *response.mutable_object_data_ranges(0)->mutable_checksummed_data(),
+        absl::Cord(RangeIdPayload(i)));
     reads.Complete(std::move(response));
   }
   for (std::size_t i = 0; i < kActiveRanges; ++i) {
@@ -10486,11 +10487,11 @@ TEST(ObjectDescriptorImpl, OldBatchSkipsDeliveryAndCleanupAfterResumeStarts) {
   EXPECT_EQ(resume2_request.read_ranges(0).read_offset(), 20);
   EXPECT_EQ(resume2_request.read_ranges(0).read_length(), 10);
 
-  Response reader3_response = RangeData(3);
+  Response r3_response = RangeData(3);
   SetContent(
-      *reader3_response.mutable_object_data_ranges(0)->mutable_checksummed_data(),
+      *r3_response.mutable_object_data_ranges(0)->mutable_checksummed_data(),
       absl::Cord("klmnopqrst"));
-  reads3.Complete(std::move(reader3_response));
+  reads3.Complete(std::move(r3_response));
   EXPECT_THAT(GetNow(std::move(pending3)), IsData("klmnopqrst"));
   EXPECT_THAT(ReadNow(*reader3), VariantWith<Status>(IsOk()));
 
@@ -10532,8 +10533,9 @@ TEST_P(EvictedPrewarmedRangeTrackingTest, TracksEvictionUntilRangeEnd) {
 
   Response response = RangeData(1);
   response.mutable_object_data_ranges(0)->set_range_end(send_range_end);
-  SetContent(*response.mutable_object_data_ranges(0)->mutable_checksummed_data(),
-             absl::Cord("0123456789abcde"));
+  SetContent(
+      *response.mutable_object_data_ranges(0)->mutable_checksummed_data(),
+      absl::Cord("0123456789abcde"));
   reads1.Complete(std::move(response));
 
   reads1.Cancel();
