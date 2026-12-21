@@ -767,6 +767,7 @@ TEST(RestStubTest, ReadObjectAcceptsPositiveReadLastBoundaries) {
       1, (std::numeric_limits<std::int64_t>::max)()};
   for (std::int64_t const last : kPositiveValues) {
     SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    std::string const expected_range = "bytes=-" + std::to_string(last);
     auto mock = std::make_shared<MockRestClient>();
     EXPECT_CALL(
         *mock,
@@ -775,9 +776,7 @@ TEST(RestStubTest, ReadObjectAcceptsPositiveReadLastBoundaries) {
                   ResultOf(
                       "request headers",
                       [](RestRequest const& r) { return r.headers(); },
-                      Contains(Pair("range",
-                                    ElementsAre("bytes=-" +
-                                                std::to_string(last))))))))
+                      Contains(Pair("range", ElementsAre(expected_range)))))))
         .WillOnce(Return(PermanentError()));
     auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
     RestContext context = TestContext();

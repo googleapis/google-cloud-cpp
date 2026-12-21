@@ -984,14 +984,12 @@ TEST(RetryClientTest, ReadObjectAcceptsPositiveReadLastBoundaries) {
     SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
     ReadObjectRangeRequest request("test-bucket", "test-object");
     request.set_option(ReadLast(last));
-    EXPECT_THAT(
-        ReadObjectWithRequest(request,
-                              [last](ReadObjectRangeRequest const& req) {
-                                EXPECT_EQ(
-                                    last,
-                                    req.GetOption<ReadLast>().value_or(0));
-                              }),
-        IsOk());
+    EXPECT_THAT(ReadObjectWithRequest(
+                    request,
+                    [last](ReadObjectRangeRequest const& req) {
+                      EXPECT_EQ(last, req.GetOption<ReadLast>().value_or(0));
+                    }),
+                IsOk());
   }
 }
 
@@ -1309,9 +1307,8 @@ TEST(RetryClientTest, ReadObjectRejectsNonPositiveReadLastWithHedging) {
   auto mock = std::make_unique<MockGenericStub>();
   EXPECT_CALL(*mock, options).Times(AtLeast(0));
   EXPECT_CALL(*mock, ReadObject).Times(0);
-  std::shared_ptr<StorageConnectionImpl> client =
-      StorageConnectionImpl::Create(std::move(mock),
-                                    HedgingConnectionOptions());
+  std::shared_ptr<StorageConnectionImpl> client = StorageConnectionImpl::Create(
+      std::move(mock), HedgingConnectionOptions());
   google::cloud::internal::OptionsSpan const span(
       google::cloud::internal::MergeOptions(HedgingCallOptions(),
                                             client->options()));
