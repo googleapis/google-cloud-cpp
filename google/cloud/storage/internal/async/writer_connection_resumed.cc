@@ -622,41 +622,15 @@ class AsyncWriterConnectionResumedState
             MakeNegativeOffsetError(buffer_offset_, finalized_object.size(),
                                     GCP_ERROR_INFO()));
       }
-      if (first_res.has_write_handle()) {
-        latest_write_handle_ = first_res.write_handle();
-      }
       if (was_closing) {
         return SetClosed(std::move(lk), Status{});
       }
       return SetFinalized(std::move(lk), std::move(finalized_object));
     }
 
-    if (persisted_offset < 0) {
-      return RejectInvalidResume(
-          std::move(lk), std::move(res->stream),
-          MakeNegativeOffsetError(buffer_offset_, persisted_offset,
-                                  GCP_ERROR_INFO()));
-    }
-
-    // Handle failure if we expected finalization/closing but didn't get it.
-    if (was_finalizing) {
-      if (first_res.has_write_handle()) {
-        latest_write_handle_ = first_res.write_handle();
-      }
-      finalizing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
-    }
-    if (was_closing) {
-      if (first_res.has_write_handle()) {
-        latest_write_handle_ = first_res.write_handle();
-      }
-      closing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
-    }
-
     // Validate before updating `latest_write_handle_` or overwriting `impl_` so
     // an invalid response preserves the previous connection and state.
-    if (buffer_offset_ < 0) {
+    if (persisted_offset < 0 || buffer_offset_ < 0) {
       return RejectInvalidResume(
           std::move(lk), std::move(res->stream),
           MakeNegativeOffsetError(buffer_offset_, persisted_offset,
@@ -676,6 +650,16 @@ class AsyncWriterConnectionResumedState
     }
     if (first_res.has_write_handle()) {
       latest_write_handle_ = first_res.write_handle();
+    }
+
+    // Handle failure if we expected finalization/closing but didn't get it.
+    if (was_finalizing) {
+      finalizing_ = false;
+      return SetError(std::move(lk), std::move(original_status));
+    }
+    if (was_closing) {
+      closing_ = false;
+      return SetError(std::move(lk), std::move(original_status));
     }
 
     impl_ = std::make_unique<AsyncWriterConnectionImpl>(

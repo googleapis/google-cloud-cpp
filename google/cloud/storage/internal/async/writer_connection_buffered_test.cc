@@ -1369,6 +1369,10 @@ TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsButNotClosed) {
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
   EXPECT_CALL(*mock, PersistedState)
       .WillRepeatedly(Return(MakePersistedState(0)));
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
+    return sequencer.PushBack("Flush").then(
+        [](future<bool>) { return Status{}; });
+  });
   EXPECT_CALL(*mock, Close).WillOnce([&](auto) {
     return sequencer.PushBack("Close").then(
         [close_error](auto) { return close_error; });
@@ -1379,7 +1383,7 @@ TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsButNotClosed) {
     return sequencer.PushBack("Resume").then([](auto) {
       auto resumed_mock = std::make_unique<MockAsyncWriterConnection>();
       EXPECT_CALL(*resumed_mock, PersistedState)
-          .WillRepeatedly(Return(MakePersistedState(0)));
+          .WillRepeatedly(Return(MakePersistedState(8)));
       return make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
           std::move(resumed_mock)));
     });
@@ -1388,10 +1392,18 @@ TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsButNotClosed) {
   auto connection = MakeWriterConnectionBuffered(
       mock_factory.AsStdFunction(), std::move(mock), TestOptions());
 
+  // Leave 16 unpersisted bytes buffered so resumed offset 8 is valid.
+  future<Status> flush = connection->Flush(TestPayload(16));
+  auto next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+  next.first.set_value(true);
+  ASSERT_TRUE(flush.is_ready());
+  ASSERT_STATUS_OK(flush.get());
+
   auto close = connection->Close({});
   ASSERT_FALSE(close.is_ready());
 
-  auto next = sequencer.PopFrontWithName();
+  next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Close");
   next.first.set_value(true);
 
@@ -1399,7 +1411,9 @@ TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsButNotClosed) {
   EXPECT_EQ(next.second, "Resume");
   next.first.set_value(true);
 
+  ASSERT_TRUE(close.is_ready());
   EXPECT_THAT(close.get(), StatusIs(close_error.code()));
+  EXPECT_THAT(connection->PersistedState(), VariantWith<std::int64_t>(0));
 }
 
 TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsAndFinalized) {
@@ -1866,6 +1880,10 @@ TEST(WriteConnectionBuffered,
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
   EXPECT_CALL(*mock, PersistedState)
       .WillRepeatedly(Return(MakePersistedState(0)));
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
+    return sequencer.PushBack("Flush").then(
+        [](future<bool>) { return Status{}; });
+  });
   EXPECT_CALL(*mock, Finalize).WillOnce([&](auto) {
     return sequencer.PushBack("Finalize").then([&](auto) {
       return StatusOr<google::storage::v2::Object>(original_finalize_error);
@@ -1879,7 +1897,7 @@ TEST(WriteConnectionBuffered,
       // object is still not finalized.
       auto resumed_mock = std::make_unique<MockAsyncWriterConnection>();
       EXPECT_CALL(*resumed_mock, PersistedState)
-          .WillRepeatedly(Return(MakePersistedState(0)));
+          .WillRepeatedly(Return(MakePersistedState(8)));
       return make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
           std::move(resumed_mock)));
     });
@@ -1888,11 +1906,19 @@ TEST(WriteConnectionBuffered,
   auto connection = MakeWriterConnectionBuffered(
       mock_factory.AsStdFunction(), std::move(mock), TestOptions());
 
+  // Leave 16 unpersisted bytes buffered so resumed offset 8 is valid.
+  future<Status> flush = connection->Flush(TestPayload(16));
+  auto next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+  next.first.set_value(true);
+  ASSERT_TRUE(flush.is_ready());
+  ASSERT_STATUS_OK(flush.get());
+
   auto finalize = connection->Finalize({});
   ASSERT_FALSE(finalize.is_ready());
 
   // Let the original finalize call fail.
-  auto next = sequencer.PopFrontWithName();
+  next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finalize");
   next.first.set_value(true);
 
@@ -1903,7 +1929,9 @@ TEST(WriteConnectionBuffered,
 
   // With the bug fixed, the logic enters the was_finalizing block and fails
   // with the original error. No retry is attempted.
+  ASSERT_TRUE(finalize.is_ready());
   EXPECT_THAT(finalize.get(), StatusIs(original_finalize_error.code()));
+  EXPECT_THAT(connection->PersistedState(), VariantWith<std::int64_t>(0));
 }
 
 TEST(WriteConnectionBuffered, SetFinalizedIsIdempotent) {

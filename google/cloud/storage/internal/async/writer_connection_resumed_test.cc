@@ -2835,8 +2835,10 @@ TEST_P(WriterConnectionResumedNegativeOffsetTest,
   AsyncSequencer<bool> sequencer;
 
   auto mock = std::make_unique<MockAsyncWriterConnection>();
+  google::storage::v2::BidiWriteHandle handle;
+  handle.set_handle("new-handle");
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
-  EXPECT_CALL(*mock, WriteHandle).WillRepeatedly(Return(std::nullopt));
+  EXPECT_CALL(*mock, WriteHandle).WillRepeatedly(Return(handle));
   EXPECT_CALL(*mock, PersistedState)
       .WillOnce(
           Return(MakeOffsetState(param.initial_offset, param.object_seed)))
@@ -2871,6 +2873,7 @@ TEST_P(WriterConnectionResumedNegativeOffsetTest,
                                    std::to_string(param.initial_offset)),
                    ::testing::Pair("gcloud-cpp.storage.persisted_size",
                                    std::to_string(param.reported_offset))}));
+  EXPECT_EQ(connection->WriteHandle(), std::nullopt);
 }
 
 TEST_P(WriterConnectionResumedNegativeOffsetTest,
@@ -3056,8 +3059,10 @@ TEST_P(WriterConnectionResumedOffsetBoundsTest, RejectsInvalidPositiveOffset) {
   auto persisted = std::make_shared<std::int64_t>(32 * 1024);
 
   auto mock = std::make_unique<MockAsyncWriterConnection>();
+  google::storage::v2::BidiWriteHandle handle;
+  handle.set_handle("new-handle");
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
-  EXPECT_CALL(*mock, WriteHandle).WillRepeatedly(Return(std::nullopt));
+  EXPECT_CALL(*mock, WriteHandle).WillRepeatedly(Return(handle));
   EXPECT_CALL(*mock, PersistedState).WillRepeatedly([persisted] {
     return MakePersistedState(*persisted);
   });
@@ -3092,6 +3097,7 @@ TEST_P(WriterConnectionResumedOffsetBoundsTest, RejectsInvalidPositiveOffset) {
                                    std::string("32768")),
                    ::testing::Pair("gcloud-cpp.storage.persisted_size",
                                    std::to_string(param.reported_offset))}));
+  EXPECT_EQ(connection->WriteHandle(), std::nullopt);
 }
 
 INSTANTIATE_TEST_SUITE_P(

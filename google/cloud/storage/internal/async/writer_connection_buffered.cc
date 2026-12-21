@@ -584,29 +584,7 @@ class AsyncWriterConnectionBufferedState
     }
 
     std::int64_t const persisted_size = std::get<std::int64_t>(state);
-    if (persisted_size < 0) {
-      std::string id = UploadId(lk);
-      return SetError(std::move(lk), MakeNegativeOffsetError(
-                                         std::move(id), buffer_offset_,
-                                         persisted_size, GCP_ERROR_INFO()));
-    }
-    if (was_finalizing) {
-      // Resume succeeded, but the object is still not finalized.
-      // This means the original finalization attempt failed permanently.
-      // Use the original status that triggered the resume. Reset finalizing_
-      // before setting the error, as the attempt is now over.
-      finalizing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
-    }
-    if (was_closing) {
-      // Resume succeeded, but the object is still not finalized/closed.
-      // This means the original close attempt failed permanently.
-      // Use the original status that triggered the resume. Reset closing_
-      // before setting the error, as the attempt is now over.
-      closing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
-    }
-    if (buffer_offset_ < 0) {
+    if (persisted_size < 0 || buffer_offset_ < 0) {
       std::string id = UploadId(lk);
       return SetError(std::move(lk), MakeNegativeOffsetError(
                                          std::move(id), buffer_offset_,
@@ -624,6 +602,22 @@ class AsyncWriterConnectionBufferedState
       return SetError(std::move(lk),
                       MakeFastForwardError(std::move(id), buffer_offset_,
                                            persisted_size, GCP_ERROR_INFO()));
+    }
+    if (was_finalizing) {
+      // Resume succeeded, but the object is still not finalized.
+      // This means the original finalization attempt failed permanently.
+      // Use the original status that triggered the resume. Reset finalizing_
+      // before setting the error, as the attempt is now over.
+      finalizing_ = false;
+      return SetError(std::move(lk), std::move(original_status));
+    }
+    if (was_closing) {
+      // Resume succeeded, but the object is still not finalized/closed.
+      // This means the original close attempt failed permanently.
+      // Use the original status that triggered the resume. Reset closing_
+      // before setting the error, as the attempt is now over.
+      closing_ = false;
+      return SetError(std::move(lk), std::move(original_status));
     }
     impl_ = std::move(*impl);
     // Regular resume succeeded, object not finalized. Continue writing.
