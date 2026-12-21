@@ -14,17 +14,24 @@
 
 #include "google/cloud/internal/minimal_iam_credentials_stub.h"
 #include "google/cloud/common_options.h"
+#include "google/cloud/grpc_error_delegate.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/algorithm.h"
 #include "google/cloud/internal/api_client_header.h"
+#include "google/cloud/internal/debug_string.h"
+#include "google/cloud/internal/debug_string_protobuf.h"
+#include "google/cloud/internal/debug_string_status.h"
 #include "google/cloud/internal/grpc_opentelemetry.h"
-#include "google/cloud/internal/log_wrapper.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/trace_propagator.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/internal/url_encode.h"
+#include "google/cloud/log.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "google/iam/credentials/v1/iamcredentials.grpc.pb.h"
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -148,12 +155,22 @@ class AsyncAccessTokenGeneratorLogging : public MinimalIamCredentialsStub {
   StatusOr<google::iam::credentials::v1::SignBlobResponse> SignBlob(
       grpc::ClientContext& context,
       google::iam::credentials::v1::SignBlobRequest const& request) override {
-    return google::cloud::internal::LogWrapper(
-        [this](grpc::ClientContext& context,
-               google::iam::credentials::v1::SignBlobRequest const& request) {
-          return child_->SignBlob(context, request);
-        },
-        context, request, __func__, tracing_options_);
+    std::string const prefix =
+        absl::StrCat(__func__, "(", RequestIdForLogging(), ")");
+    GCP_LOG(DEBUG) << prefix << " << request={name=" << request.name()
+                   << ", delegates=["
+                   << absl::StrJoin(request.delegates(), ", ")
+                   << "], payload=[censored]}";
+    StatusOr<google::iam::credentials::v1::SignBlobResponse> response =
+        child_->SignBlob(context, request);
+    if (!response) {
+      GCP_LOG(DEBUG) << prefix << " >> status="
+                     << DebugString(response.status(), tracing_options_);
+      return response;
+    }
+    GCP_LOG(DEBUG) << prefix << " >> response={key_id=" << response->key_id()
+                   << ", signed_blob=[censored]}";
+    return response;
   }
 
  private:

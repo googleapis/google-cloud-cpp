@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_logging_credentials.h"
-#include "google/cloud/internal/debug_string.h"
 #include "google/cloud/log.h"
 #include "absl/time/time.h"
 
@@ -23,11 +22,8 @@ namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 LoggingCredentials::LoggingCredentials(std::string phase,
-                                       TracingOptions tracing_options,
                                        std::shared_ptr<Credentials> impl)
-    : phase_(std::move(phase)),
-      tracing_options_(std::move(tracing_options)),
-      impl_(std::move(impl)) {}
+    : phase_(std::move(phase)), impl_(std::move(impl)) {}
 
 LoggingCredentials::~LoggingCredentials() = default;
 
@@ -59,8 +55,7 @@ StatusOr<std::vector<std::uint8_t>> LoggingCredentials::SignBlob(
     std::string const& string_to_sign) const {
   GCP_LOG(DEBUG) << __func__ << "(" << phase_ << "), signing_service_account="
                  << signing_service_account.value_or("<not set>")
-                 << ", string_to_sign="
-                 << internal::DebugString(string_to_sign, tracing_options_);
+                 << ", string_to_sign=[censored]";
   return impl_->SignBlob(signing_service_account, string_to_sign);
 }
 

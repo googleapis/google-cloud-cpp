@@ -82,7 +82,11 @@ class DebugRequestMetrics {
   /// Records the effective stall timeout threshold for a gRPC attempt
   /// (`rpc.system.name = "grpc"`). Callers must only invoke this on
   /// stall-timeout aborts (`TransferStallTimeoutOption` /
-  /// `DownloadStallTimeoutOption`). Negative durations are clamped to `0.0`.
+  /// `DownloadStallTimeoutOption`). Intentionally scoped to data-transfer and
+  /// resumable-upload control RPCs (`ReadObject`, `WriteObject`,
+  /// `StartResumableWrite`, `QueryWriteStatus`); `DeleteResumableUpload` and
+  /// other unary metadata RPCs are excluded. Negative durations are clamped to
+  /// `0.0`.
   void RecordGrpcStallDuration(
       StallDurationLabels const& labels,
       std::chrono::steady_clock::duration stall_timeout,
@@ -91,7 +95,11 @@ class DebugRequestMetrics {
   /// Records the effective stall timeout threshold for an HTTP attempt
   /// (`rpc.system.name = "http"`). Callers must only invoke this on
   /// stall-timeout aborts (`TransferStallTimeoutOption` /
-  /// `DownloadStallTimeoutOption`). Negative durations are clamped to `0.0`.
+  /// `DownloadStallTimeoutOption`). Intentionally scoped to data-transfer and
+  /// resumable-upload control RPCs (`ReadObject`, `WriteObject`,
+  /// `StartResumableWrite`, `QueryWriteStatus`); `DeleteResumableUpload` and
+  /// other unary metadata RPCs are excluded. Negative durations are clamped to
+  /// `0.0`.
   void RecordHttpStallDuration(
       StallDurationLabels const& labels,
       std::chrono::steady_clock::duration stall_timeout,

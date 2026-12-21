@@ -15,15 +15,24 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_TESTING_METRICS_TEST_UTILS_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_TESTING_METRICS_TEST_UTILS_H
 
+#include "google/cloud/storage/internal/debug_request_metrics.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/metrics/sync_instruments.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/string_view.h>
+#include <opentelemetry/nostd/unique_ptr.h>
 #include <opentelemetry/nostd/variant.h>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -85,6 +94,55 @@ inline std::map<std::string, std::string> ExtractStringMetricAttrs(
         return true;
       });
   return result;
+}
+
+/// Extracts an `int64_t` test marker stored under `"trace_marker"` in @p ctx.
+inline std::int64_t ExtractContextMarker(
+    opentelemetry::context::Context const& ctx) {
+  opentelemetry::context::ContextValue const val = ctx.GetValue("trace_marker");
+  auto const* marker = opentelemetry::nostd::get_if<std::int64_t>(&val);
+  return marker ? *marker : std::int64_t{0};
+}
+
+/// Builds a `DebugRequestMetrics` wired to @p stall_hist for
+/// `gcp.storage.client.stall.duration` and null instruments for the other debug
+/// metrics.
+inline std::shared_ptr<storage_internal::DebugRequestMetrics>
+MakeStallDebugRequestMetrics(
+    std::unique_ptr<::testing::StrictMock<testing_util::MockHistogram<double>>>
+        stall_hist,
+    std::string server_address) {
+  using DoubleHistPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::Histogram<double>>;
+  using UpDownCounterPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::UpDownCounter<std::int64_t>>;
+
+  auto meter = std::make_shared<testing_util::MockMeter>();
+  EXPECT_CALL(*meter, CreateInt64UpDownCounter(::testing::_, ::testing::_,
+                                               ::testing::_))
+      .WillOnce(::testing::Return(::testing::ByMove(UpDownCounterPtr{})));
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(opentelemetry::nostd::string_view(
+                                        "gcp.storage.client.stall.duration"),
+                                    ::testing::_, ::testing::_))
+      .WillOnce(::testing::Return(
+          ::testing::ByMove(DoubleHistPtr(stall_hist.release()))));
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(
+                  opentelemetry::nostd::string_view(
+                      "gcp.storage.client.auth.credential_refresh.duration"),
+                  ::testing::_, ::testing::_))
+      .WillOnce(::testing::Return(::testing::ByMove(DoubleHistPtr{})));
+
+  auto provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(::testing::Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  return std::make_shared<storage_internal::DebugRequestMetrics>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          provider),
+      std::move(server_address));
 }
 
 }  // namespace testing
