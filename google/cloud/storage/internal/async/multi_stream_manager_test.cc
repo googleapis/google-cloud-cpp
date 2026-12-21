@@ -321,9 +321,8 @@ TEST(MultiStreamManagerTest, FindTracksStreamMembership) {
 
 TEST(MultiStreamManagerTest, FindByRangeIdLocatesOwningStream) {
   Manager mgr = MultiStreamManagerTest::MakeManager();
-  Manager::StreamIterator const it1 = mgr.GetFirstStream();
-  Manager::StreamIterator const it2 =
-      mgr.AddStream(std::make_shared<FakeStream>());
+  auto const it1 = mgr.GetFirstStream();
+  auto const it2 = mgr.AddStream(std::make_shared<FakeStream>());
   it1->active_ranges.emplace(10, std::make_shared<FakeRange>());
   it2->active_ranges.emplace(20, std::make_shared<FakeRange>());
 
