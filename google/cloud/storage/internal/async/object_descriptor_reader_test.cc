@@ -159,6 +159,55 @@ TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
   EXPECT_THAT(second, VariantWith<Status>(StatusIs(StatusCode::kOk)));
 }
 
+TEST(ObjectDescriptorReader,
+     CancelInvokesCallbackOnceAndSurvivesInlineDestroy) {
+  auto impl = std::make_shared<ReadRange>(0, 20);
+  int cancel_count = 0;
+  auto tested = std::make_unique<ObjectDescriptorReader>(
+      impl, [&cancel_count] { ++cancel_count; });
+  future<ObjectDescriptorReader::ReadResponse> pending = tested->Read().then(
+      [&tested](future<ObjectDescriptorReader::ReadResponse> f) {
+        tested.reset();
+        return f.get();
+      });
+
+  // `Cancel()` copies `on_cancel_` before completing the pending `Read()`
+  // inline, so destroying `tested` inside the continuation must stay safe.
+  ObjectDescriptorReader* raw = tested.get();
+  raw->Cancel();
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_EQ(cancel_count, 1);
+
+  ObjectDescriptorReader repeat(impl, [&cancel_count] { ++cancel_count; });
+  repeat.Cancel();
+  EXPECT_EQ(cancel_count, 1);
+}
+
+TEST(ObjectDescriptorReader, CancelAfterRangeEndSkipsCallback) {
+  auto impl = std::make_shared<ReadRange>(0, 10);
+  int cancel_count = 0;
+  ObjectDescriptorReader tested(impl, [&cancel_count] { ++cancel_count; });
+  google::storage::v2::ObjectRangeData data;
+  static constexpr char const* kData = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kData, &data));
+  EXPECT_TRUE(impl->OnRead(std::move(data), /*is_transcoded=*/false));
+
+  tested.Cancel();
+  EXPECT_EQ(cancel_count, 0);
+  EXPECT_THAT(tested.Read().get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("0123456789"))));
+  EXPECT_THAT(tested.Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kOk)));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

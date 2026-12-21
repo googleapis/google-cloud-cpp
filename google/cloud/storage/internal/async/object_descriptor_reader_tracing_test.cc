@@ -195,6 +195,26 @@ TEST(ObjectDescriptorReaderTracing,
                   "gl-cpp.initial-read-ranges.cache-status", "TEST")))));
 }
 
+TEST(ObjectDescriptorReaderTracing, CancelOverloadInvokesCallbackOnce) {
+  auto span_catcher = InstallSpanCatcher();
+  auto parent_span = internal::MakeSpan("test-parent-span");
+  auto impl = std::make_shared<ReadRange>(10000, 30);
+  int cancel_count = 0;
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      MakeTracingObjectDescriptorReader(
+          impl, "MISS", [&cancel_count] { ++cancel_count; }, parent_span);
+  future<storage::AsyncReaderConnection::ReadResponse> pending = reader->Read();
+  EXPECT_FALSE(pending.is_ready());
+
+  reader->Cancel();
+  reader->Cancel();
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              ::testing::VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_EQ(cancel_count, 1);
+  internal::EndSpan(*parent_span);
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

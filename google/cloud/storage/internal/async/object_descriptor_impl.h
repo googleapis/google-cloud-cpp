@@ -35,6 +35,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -213,20 +214,27 @@ class ObjectDescriptorImpl
                 std::shared_ptr<OpenStream> const& old_stream,
                 StatusOr<OpenStreamResult> result);
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
+                            std::shared_ptr<OpenStream> const& stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
+  void OnRangeCancelled(std::int64_t id);
+  std::unique_ptr<storage::AsyncReaderConnection> MakeReader(
+      std::shared_ptr<ReadRange> range, std::string_view cache_status,
+      std::function<void()> on_cancel) const;
   void RecordAndCleanupDoneRanges(StreamIterator it,
-                                  std::vector<std::int64_t> const& ended_ids);
+                                  std::vector<std::int64_t> const& ended_ids,
+                                  std::vector<std::int64_t> const& touched_ids);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
   // Must be invoked while holding `mu_`.
   void EnablePendingFullObjectValidation(
       std::unique_lock<std::mutex> const& lk, bool is_transcoded,
       std::optional<std::int64_t> object_size);
-  // Acquires `mu_`, so it must be invoked without holding it.
-  void DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
+  // Acquires `mu_`, so it must be invoked without holding it. Returns `true`
+  // if the range was active on @p stream and dispatched to `ReadRange::OnRead`.
+  bool DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
+                        std::shared_ptr<OpenStream> const& stream,
                         std::int64_t id,
-                        std::shared_ptr<ReadRange> const& range,
                         google::storage::v2::ObjectRangeData range_data,
                         bool is_transcoded,
                         std::optional<std::int64_t> object_size);

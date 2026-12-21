@@ -339,6 +339,18 @@ TEST(MultiStreamManagerTest, FindTracksStreamMembership) {
   EXPECT_NE(mgr.Find(s2), mgr.End());
 }
 
+TEST(MultiStreamManagerTest, FindByRangeId) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto it1 = mgr.GetFirstStream();
+  auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
+  it1->active_ranges.emplace(11, std::make_shared<FakeRange>());
+  it2->active_ranges.emplace(22, std::make_shared<FakeRange>());
+
+  EXPECT_EQ(mgr.FindByRangeId(11), it1);
+  EXPECT_EQ(mgr.FindByRangeId(22), it2);
+  EXPECT_EQ(mgr.FindByRangeId(99), mgr.End());
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
 }  // namespace cloud

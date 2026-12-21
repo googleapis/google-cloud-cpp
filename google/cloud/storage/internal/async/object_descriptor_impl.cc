@@ -131,14 +131,22 @@ bool IsFullObjectRead(google::storage::v2::Object const& metadata,
          (length == 0 || length >= metadata.size());
 }
 
+struct MatchedReadRangeError {
+  std::int64_t id;
+  std::shared_ptr<ReadRange> range;
+  Status status;
+};
+
 bool MatchReadRangeErrors(
     MultiStreamManager<ReadStream, ReadRange>::Stream& stream_entry,
     google::storage::v2::BidiReadObjectError const& error,
-    std::vector<std::pair<std::int64_t, Status>>& notify) {
+    std::vector<MatchedReadRangeError>& notify) {
   bool matched = false;
   for (auto const& re : error.read_range_errors()) {
-    if (stream_entry.active_ranges.count(re.read_id()) != 0) {
-      notify.emplace_back(re.read_id(), MakeStatusFromRpcError(re.status()));
+    auto range_it = stream_entry.active_ranges.find(re.read_id());
+    if (range_it != stream_entry.active_ranges.end()) {
+      notify.push_back(MatchedReadRangeError{
+          re.read_id(), range_it->second, MakeStatusFromRpcError(re.status())});
       matched = true;
     } else if (stream_entry.stream->cancelled_read_ids.erase(re.read_id()) !=
                0) {
@@ -441,12 +449,13 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
       unclaimed_ranges_.erase(unclaimed_it);
     }
     lk.unlock();
-    if (!internal::TracingEnabled(options_)) {
-      return std::unique_ptr<storage::AsyncReaderConnection>(
-          std::make_unique<ObjectDescriptorReader>(std::move(prewarmed.range)));
-    }
-    return MakeTracingObjectDescriptorReader(std::move(prewarmed.range),
-                                             CacheStatusToString(cache_status));
+    return MakeReader(
+        std::move(prewarmed.range), CacheStatusToString(cache_status),
+        [w = WeakFromThis(), id = prewarmed.read_id] {
+          if (std::shared_ptr<ObjectDescriptorImpl> self = w.lock()) {
+            self->OnRangeCancelled(id);
+          }
+        });
   }
 
   // If not hit, check if it was evicted earlier due to pacing.
@@ -470,12 +479,7 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
     lk.unlock();
     range->OnFinish(Status(StatusCode::kFailedPrecondition,
                            "Cannot read object, all streams failed"));
-    if (!internal::TracingEnabled(options_)) {
-      return std::unique_ptr<storage::AsyncReaderConnection>(
-          std::make_unique<ObjectDescriptorReader>(std::move(range)));
-    }
-    return MakeTracingObjectDescriptorReader(std::move(range),
-                                             CacheStatusToString(cache_status));
+    return MakeReader(std::move(range), CacheStatusToString(cache_status), {});
   }
 
   // Prioritize selecting a healthy stream that is not undergoing reconnection.
@@ -503,12 +507,40 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
   // Any pending `Read()` on this stream now waits for data.
   current_stream->SetReadActive(true, sequence);
 
+  return MakeReader(
+      std::move(range), CacheStatusToString(cache_status),
+      [w = WeakFromThis(), id] {
+        if (std::shared_ptr<ObjectDescriptorImpl> self = w.lock()) {
+          self->OnRangeCancelled(id);
+        }
+      });
+}
+
+void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
+  std::unique_lock<std::mutex> lk(mu_);
+  if (cancelled_) return;
+  auto it = stream_manager_->FindByRangeId(id);
+  if (it == stream_manager_->End() || !it->stream) return;
+  it->active_ranges.erase(id);
+  it->stream->cancelled_read_ids.insert(id);
+  if (!it->active_ranges.empty() || it->stream->resuming) return;
+  std::uint64_t const sequence = ++it->stream->read_active_sequence;
+  std::shared_ptr<OpenStream> current_stream = it->stream->stream;
+  lk.unlock();
+  current_stream->SetReadActive(false, sequence);
+}
+
+std::unique_ptr<storage::AsyncReaderConnection>
+ObjectDescriptorImpl::MakeReader(std::shared_ptr<ReadRange> range,
+                                 std::string_view cache_status,
+                                 std::function<void()> on_cancel) const {
   if (!internal::TracingEnabled(options_)) {
-    return std::unique_ptr<storage::AsyncReaderConnection>(
-        std::make_unique<ObjectDescriptorReader>(std::move(range)));
+    return std::make_unique<ObjectDescriptorReader>(std::move(range),
+                                                    std::move(on_cancel));
   }
-  return MakeTracingObjectDescriptorReader(std::move(range),
-                                           CacheStatusToString(cache_status));
+  return MakeTracingObjectDescriptorReader(
+      std::move(range), cache_status, std::move(on_cancel),
+      opentelemetry::trace::Tracer::GetCurrentSpan());
 }
 
 std::shared_ptr<storage::internal::HashFunction>
@@ -714,24 +746,32 @@ void ObjectDescriptorImpl::OnRead(
     *read_object_spec_.mutable_read_handle() =
         std::move(*response->mutable_read_handle());
   }
-  auto copy = it->active_ranges;
-  // Release the lock while notifying the ranges. The notifications may trigger
-  // application code, and that code may callback on this class.
-  lk.unlock();
+  if (!response->object_data_ranges().empty()) {
+    // Release the lock while notifying the ranges. The notifications may
+    // trigger application code, and that code may callback on this class.
+    lk.unlock();
 
-  std::vector<std::int64_t> ended_ids;
-  for (auto& range_data : *response->mutable_object_data_ranges()) {
-    std::int64_t id = range_data.read_range().read_id();
-    if (range_data.range_end()) ended_ids.push_back(id);
-    auto const l = copy.find(id);
-    if (l == copy.end()) continue;
-    DeliverRangeData(read_stream, id, l->second, std::move(range_data),
-                     is_transcoded, object_size);
+    std::vector<std::int64_t> ended_ids;
+    std::vector<std::int64_t> touched_ids;
+    for (auto& range_data : *response->mutable_object_data_ranges()) {
+      std::int64_t const id = range_data.read_range().read_id();
+      bool const range_end = range_data.range_end();
+      if (range_end) ended_ids.push_back(id);
+      bool const delivered =
+          DeliverRangeData(read_stream, stream, id, std::move(range_data),
+                           is_transcoded, object_size);
+      if (delivered && !range_end) touched_ids.push_back(id);
+    }
+    lk.lock();
+    auto it_final = stream_manager_->Find(read_stream);
+    if (it_final == stream_manager_->End() || !it_final->stream ||
+        it_final->stream->stream != stream) {
+      return;
+    }
+    if (!ended_ids.empty() || !touched_ids.empty()) {
+      RecordAndCleanupDoneRanges(it_final, ended_ids, touched_ids);
+    }
   }
-  lk.lock();
-  auto it_final = stream_manager_->Find(read_stream);
-  if (it_final == stream_manager_->End() || !it_final->stream) return;
-  RecordAndCleanupDoneRanges(it_final, ended_ids);
   DoRead(std::move(lk), read_stream);
 }
 
@@ -741,7 +781,7 @@ void ObjectDescriptorImpl::EnablePendingFullObjectValidation(
   // Attach full-object checksum validation to any qualifying pre-warmed
   // ranges before dispatching chunks from this or subsequent responses.
   // Lock order is `ObjectDescriptorImpl::mu_` -> `ReadRange::mu_`, matching
-  // `Resume()` and `CleanupDoneRanges()`.
+  // `Resume()` and `RecordAndCleanupDoneRanges()`.
   std::vector<PendingMetadataRange> pending;
   pending.swap(pending_metadata_ranges_);
   for (PendingMetadataRange const& entry : pending) {
@@ -755,28 +795,31 @@ void ObjectDescriptorImpl::EnablePendingFullObjectValidation(
   }
 }
 
-void ObjectDescriptorImpl::DeliverRangeData(
-    std::shared_ptr<ReadStream> const& read_stream, std::int64_t id,
-    std::shared_ptr<ReadRange> const& range,
+bool ObjectDescriptorImpl::DeliverRangeData(
+    std::shared_ptr<ReadStream> const& read_stream,
+    std::shared_ptr<OpenStream> const& stream, std::int64_t id,
     google::storage::v2::ObjectRangeData range_data, bool is_transcoded,
     std::optional<std::int64_t> object_size) {
   std::size_t const chunk_size = range_data.checksummed_data().content().size();
 
   bool evict = false;
   bool charged_pacing = false;
+  std::shared_ptr<ReadRange> range;
   std::unique_lock<std::mutex> lk(mu_);
   // Verify the range is still active and unfinished under the lock. Because
   // `OnRead` processes chunks in batches, an earlier chunk in the same batch
   // could breach the pacing limit or fail validation and complete the range
-  // before `CleanupDoneRanges()` runs after the loop.
+  // before `RecordAndCleanupDoneRanges()` runs after the loop.
   auto it_curr = stream_manager_->Find(read_stream);
-  bool const active = (it_curr != stream_manager_->End()) &&
-                      (it_curr->active_ranges.count(id) != 0) &&
-                      !range->IsDone();
-  if (!active) {
-    lk.unlock();
-    return;
+  if (it_curr == stream_manager_->End() || !it_curr->stream ||
+      it_curr->stream->stream != stream) {
+    return false;
   }
+  auto range_it = it_curr->active_ranges.find(id);
+  if (range_it == it_curr->active_ranges.end() || range_it->second->IsDone()) {
+    return false;
+  }
+  range = range_it->second;
   bool const was_unclaimed = unclaimed_ranges_.count(id) != 0;
   evict = ApplyPacingAndCheckEviction(id, chunk_size, it_curr);
   charged_pacing = was_unclaimed && !evict;
@@ -786,14 +829,12 @@ void ObjectDescriptorImpl::DeliverRangeData(
     // Complete the evicted range with an error.
     range->OnFinish(Status(StatusCode::kResourceExhausted,
                            "Evicted pre-warmed range due to pacing limit"));
-    return;
+    return false;
   }
   // Deliver data to the range.
-  // TODO(#15104) - Consider returning if the range is done, and then
-  // skipping CleanupDoneRanges().
   bool const buffered =
       range->OnRead(std::move(range_data), is_transcoded, object_size);
-  if (buffered || !charged_pacing) return;
+  if (buffered || !charged_pacing) return true;
 
   // The chunk failed validation or the range finished concurrently
   // without buffering it, so refund the pacing budget if the range is
@@ -807,19 +848,31 @@ void ObjectDescriptorImpl::DeliverRangeData(
     total_prewarmed_bytes_buffered_ -= refund;
   }
   lk.unlock();
+  return true;
 }
 
 void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
-    StreamIterator it, std::vector<std::int64_t> const& ended_ids) {
-  for (auto const& [id, range] : it->active_ranges) {
-    if (!range->IsDone()) continue;
-    if (std::find(ended_ids.begin(), ended_ids.end(), id) == ended_ids.end()) {
-      it->stream->cancelled_read_ids.insert(id);
+    StreamIterator it, std::vector<std::int64_t> const& ended_ids,
+    std::vector<std::int64_t> const& touched_ids) {
+  // Process `range_end: true` entries first so duplicate chunks for the same
+  // `read_id` (one without `range_end`, one with) never leave it tracked in
+  // `cancelled_read_ids`, and erase even if the range was already removed.
+  for (std::int64_t id : ended_ids) {
+    auto range_it = it->active_ranges.find(id);
+    if (range_it != it->active_ranges.end() && range_it->second->IsDone()) {
+      it->active_ranges.erase(range_it);
+    }
+    if (!it->stream->cancelled_read_ids.empty()) {
+      it->stream->cancelled_read_ids.erase(id);
     }
   }
-  stream_manager_->CleanupDoneRanges(it);
-  for (std::int64_t id : ended_ids) {
-    it->stream->cancelled_read_ids.erase(id);
+  for (std::int64_t id : touched_ids) {
+    auto range_it = it->active_ranges.find(id);
+    if (range_it == it->active_ranges.end() || !range_it->second->IsDone()) {
+      continue;
+    }
+    it->active_ranges.erase(range_it);
+    it->stream->cancelled_read_ids.insert(id);
   }
 }
 
@@ -893,7 +946,8 @@ void ObjectDescriptorImpl::OnFinish(
   }
   auto proto_status = ExtractGrpcStatus(status);
 
-  ResumeKind const kind = ClassifyFinish(read_stream, status, proto_status);
+  ResumeKind const kind =
+      ClassifyFinish(read_stream, stream, status, proto_status);
   if (kind != ResumeKind::kNo) {
     return Resume(read_stream, status, proto_status, kind);
   }
@@ -1032,25 +1086,27 @@ void ObjectDescriptorImpl::OnResume(
 }
 
 ObjectDescriptorImpl::ResumeKind ObjectDescriptorImpl::ClassifyFinish(
-    std::shared_ptr<ReadStream> const& read_stream, Status const& status,
+    std::shared_ptr<ReadStream> const& read_stream,
+    std::shared_ptr<OpenStream> const& stream, Status const& status,
     google::rpc::Status const& proto_status) {
   std::unique_lock<std::mutex> lk(mu_);
   if (cancelled_) return ResumeKind::kNo;
   auto it = stream_manager_->Find(read_stream);
-  if (it == stream_manager_->End() || !it->stream) return ResumeKind::kNo;
+  if (it == stream_manager_->End() || !it->stream ||
+      it->stream->stream != stream) {
+    return ResumeKind::kNo;
+  }
   for (auto const& any : proto_status.details()) {
     auto error = google::storage::v2::BidiReadObjectError{};
     if (!any.UnpackTo(&error)) continue;
 
-    std::vector<std::pair<std::int64_t, Status>> notify;
+    std::vector<MatchedReadRangeError> notify;
     if (!MatchReadRangeErrors(*it, error, notify)) continue;
     if (notify.empty()) return ResumeKind::kRangeError;
 
-    auto copy = it->active_ranges;
     lk.unlock();
-    for (auto const& p : notify) {
-      auto l = copy.find(p.first);
-      if (l != copy.end()) l->second->OnFinish(p.second);
+    for (MatchedReadRangeError const& entry : notify) {
+      entry.range->OnFinish(entry.status);
     }
     lk.lock();
     // Note the resume policy is not consulted on this path: the ranges named
@@ -1058,10 +1114,17 @@ ObjectDescriptorImpl::ResumeKind ObjectDescriptorImpl::ClassifyFinish(
     // is re-opened only to carry the ones that are left.
     if (cancelled_) return ResumeKind::kRangeError;
     auto it_curr = stream_manager_->Find(read_stream);
-    if (it_curr == stream_manager_->End() || !it_curr->stream) {
+    if (it_curr == stream_manager_->End() || !it_curr->stream ||
+        it_curr->stream->stream != stream) {
       return ResumeKind::kRangeError;
     }
-    stream_manager_->CleanupDoneRanges(it_curr);
+    for (MatchedReadRangeError const& entry : notify) {
+      auto range_it = it_curr->active_ranges.find(entry.id);
+      if (range_it != it_curr->active_ranges.end() &&
+          range_it->second->IsDone()) {
+        it_curr->active_ranges.erase(range_it);
+      }
+    }
     return ResumeKind::kRangeError;
   }
   // Pass the original status directly to the resume policy without rewriting

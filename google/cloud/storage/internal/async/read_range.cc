@@ -80,16 +80,17 @@ future<ReadRange::ReadResponse> ReadRange::Read() {
   return make_ready_future(ReadResponse(*status_));
 }
 
-void ReadRange::OnFinish(Status status) {
+bool ReadRange::OnFinish(Status status) {
   std::unique_lock<std::mutex> lk(mu_);
-  if (status_) return;
+  if (status_) return false;
   status_ = std::move(status);
   CheckOverrun();
-  if (!wait_) return;
+  if (!wait_) return true;
   auto p = std::move(*wait_);
   wait_.reset();
   lk.unlock();
   p.set_value(*status_);
+  return true;
 }
 
 bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,

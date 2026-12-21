@@ -18,6 +18,7 @@
 #include "google/cloud/storage/async/reader_connection.h"
 #include "google/cloud/storage/internal/async/read_range.h"
 #include "google/cloud/version.h"
+#include <functional>
 #include <memory>
 
 namespace google {
@@ -35,6 +36,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 class ObjectDescriptorReader : public storage::AsyncReaderConnection {
  public:
   explicit ObjectDescriptorReader(std::shared_ptr<ReadRange> impl);
+  ObjectDescriptorReader(std::shared_ptr<ReadRange> impl,
+                         std::function<void()> on_cancel);
   ~ObjectDescriptorReader() override = default;
 
   void Cancel() override;
@@ -43,6 +46,7 @@ class ObjectDescriptorReader : public storage::AsyncReaderConnection {
 
  private:
   std::shared_ptr<ReadRange> impl_;
+  std::function<void()> const on_cancel_;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

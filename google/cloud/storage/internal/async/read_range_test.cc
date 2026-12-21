@@ -147,7 +147,7 @@ TEST(ReadRange, Error) {
   ReadRange actual(10000, 40);
   auto pending = actual.Read();
   EXPECT_FALSE(pending.is_ready());
-  actual.OnFinish(PermanentError());
+  EXPECT_TRUE(actual.OnFinish(PermanentError()));
 
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(PermanentError().code())));
@@ -158,8 +158,8 @@ TEST(ReadRange, Error) {
 /// overwritten with `StatusCode::kCancelled`.
 TEST(ReadRange, FinishKeepsFirstStatus) {
   ReadRange actual(10000, 40);
-  actual.OnFinish(PermanentError());
-  actual.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_TRUE(actual.OnFinish(PermanentError()));
+  EXPECT_FALSE(actual.OnFinish(Status(StatusCode::kCancelled, "cancelled")));
 
   EXPECT_THAT(actual.Read().get(),
               VariantWith<Status>(StatusIs(PermanentError().code())));
@@ -178,7 +178,7 @@ TEST(ReadRange, FinishKeepsOkAfterRangeEnd) {
   ASSERT_TRUE(TextFormat::ParseFromString(std::string(kData), &data));
   EXPECT_TRUE(actual.OnRead(std::move(data)));
 
-  actual.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_FALSE(actual.OnFinish(Status(StatusCode::kCancelled, "cancelled")));
 
   EXPECT_THAT(actual.Read().get(),
               VariantWith<ReadPayload>(ResultOf(
