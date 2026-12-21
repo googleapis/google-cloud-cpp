@@ -131,6 +131,13 @@ bool IsFullObjectRead(google::storage::v2::Object const& metadata,
          (length == 0 || length >= metadata.size());
 }
 
+bool IsQueuedRange(ReadStream const& read_stream, std::int64_t id) {
+  for (auto const& range : read_stream.next_request.read_ranges()) {
+    if (range.read_id() == id) return true;
+  }
+  return false;
+}
+
 struct MatchedReadRangeError {
   std::int64_t id;
   std::shared_ptr<ReadRange> range;
@@ -522,7 +529,11 @@ void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
   auto it = stream_manager_->FindByRangeId(id);
   if (it == stream_manager_->End() || !it->stream) return;
   it->active_ranges.erase(id);
-  it->stream->cancelled_read_ids.insert(id);
+  // Skip tracking ranges still queued in `next_request`; they have not been
+  // written on the wire yet and `Flush()` drops them if the write completes.
+  if (!IsQueuedRange(*it->stream, id)) {
+    it->stream->cancelled_read_ids.insert(id);
+  }
   if (!it->active_ranges.empty() || it->stream->resuming) return;
   std::uint64_t const sequence = ++it->stream->read_active_sequence;
   std::shared_ptr<OpenStream> current_stream = it->stream->stream;
@@ -989,9 +1000,11 @@ void ObjectDescriptorImpl::Resume(
   ApplyRedirectErrors(read_object_spec_, proto_status);
   auto request = google::storage::v2::BidiReadObjectRequest{};
   *request.mutable_read_object_spec() = read_object_spec_;
+  std::vector<std::int64_t> sent_ids;
   for (auto const& kv : it->active_ranges) {
     auto range = kv.second->RangeForResume(kv.first);
     if (!range) continue;
+    sent_ids.push_back(kv.first);
     *request.add_read_ranges() = *std::move(range);
   }
   // Only a transient stream-level failure the resume policy agreed to retry is
@@ -1034,16 +1047,18 @@ void ObjectDescriptorImpl::Resume(
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
   TrackPendingOpen(
       (*factory)(std::move(request)),
-      [read_stream, current_stream](ObjectDescriptorImpl& self,
-                                    StatusOr<OpenStreamResult> result) {
-        self.OnResume(read_stream, current_stream, std::move(result));
+      [read_stream, current_stream, sent_ids = std::move(sent_ids)](
+          ObjectDescriptorImpl& self,
+          StatusOr<OpenStreamResult> result) mutable {
+        self.OnResume(read_stream, current_stream, std::move(result),
+                      std::move(sent_ids));
       });
 }
 
 void ObjectDescriptorImpl::OnResume(
     std::shared_ptr<ReadStream> const& old_read_stream,
     std::shared_ptr<OpenStream> const& old_stream,
-    StatusOr<OpenStreamResult> result) {
+    StatusOr<OpenStreamResult> result, std::vector<std::int64_t> sent_ids) {
   // `OnFinish()` discards the failure if the descriptor was cancelled.
   if (!result) {
     return OnFinish(old_read_stream, old_stream, std::move(result).status());
@@ -1074,6 +1089,25 @@ void ObjectDescriptorImpl::OnResume(
   new_read_stream->read_pending = false;
   new_read_stream->resuming = false;
   new_read_stream->next_request = std::move(queued_request);
+
+  // Carry over cancellations of ranges that were sent in the `Resume()` open
+  // request, including the window where `ReadRange::OnFinish()` won before
+  // `OnRangeCancelled()` acquired `mu_`. Ranges cancelled before `Resume()`
+  // were excluded from `sent_ids` and are not carried over.
+  for (std::int64_t id : sent_ids) {
+    if (it->stream->cancelled_read_ids.count(id) != 0) {
+      new_read_stream->cancelled_read_ids.insert(id);
+      continue;
+    }
+    auto range_it = it->active_ranges.find(id);
+    if (range_it != it->active_ranges.end() && range_it->second->IsDone()) {
+      new_read_stream->cancelled_read_ids.insert(id);
+    }
+  }
+  // Sweep ranges that finished concurrently (e.g. on `OnRead()` during
+  // `ClassifyFinish()` or while `Resume()` was in flight) before activating
+  // the resumed stream so `DoRead()` does not arm the stall timer on them.
+  stream_manager_->CleanupDoneRanges(it);
 
   it->stream = new_read_stream;
   std::shared_ptr<OpenStream> new_stream = new_read_stream->stream;

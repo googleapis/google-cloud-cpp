@@ -162,27 +162,33 @@ TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
 TEST(ObjectDescriptorReader,
      CancelInvokesCallbackOnceAndSurvivesInlineDestroy) {
   auto impl = std::make_shared<ReadRange>(0, 20);
+  std::weak_ptr<ReadRange> weak_impl = impl;
   int cancel_count = 0;
   auto tested = std::make_unique<ObjectDescriptorReader>(
-      impl, [&cancel_count] { ++cancel_count; });
+      std::move(impl), [&cancel_count] { ++cancel_count; });
   future<ObjectDescriptorReader::ReadResponse> pending = tested->Read().then(
       [&tested](future<ObjectDescriptorReader::ReadResponse> f) {
         tested.reset();
         return f.get();
       });
 
-  // `Cancel()` copies `on_cancel_` before completing the pending `Read()`
-  // inline, so destroying `tested` inside the continuation must stay safe.
+  // `Cancel()` copies `impl_` and `on_cancel_` before completing the pending
+  // `Read()` inline, so destroying the sole owner inside the continuation must
+  // stay safe.
   ObjectDescriptorReader* raw = tested.get();
   raw->Cancel();
+  EXPECT_TRUE(weak_impl.expired());
   ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
   EXPECT_EQ(cancel_count, 1);
 
-  ObjectDescriptorReader repeat(impl, [&cancel_count] { ++cancel_count; });
+  auto second_impl = std::make_shared<ReadRange>(0, 20);
+  ObjectDescriptorReader repeat(second_impl,
+                                [&cancel_count] { ++cancel_count; });
   repeat.Cancel();
-  EXPECT_EQ(cancel_count, 1);
+  repeat.Cancel();
+  EXPECT_EQ(cancel_count, 2);
 }
 
 TEST(ObjectDescriptorReader, CancelAfterRangeEndSkipsCallback) {

@@ -212,7 +212,8 @@ class ObjectDescriptorImpl
               ResumeKind kind);
   void OnResume(std::shared_ptr<ReadStream> const& old_read_stream,
                 std::shared_ptr<OpenStream> const& old_stream,
-                StatusOr<OpenStreamResult> result);
+                StatusOr<OpenStreamResult> result,
+                std::vector<std::int64_t> sent_ids);
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             std::shared_ptr<OpenStream> const& stream,
                             Status const& status,
