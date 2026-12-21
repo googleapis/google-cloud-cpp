@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1076,6 +1077,14 @@ struct CreateParallelUploadShards {
       return google::cloud::internal::NotFoundError(size_err.message(),
                                                     GCP_ERROR_INFO());
     }
+    // ParallelUploadFileShard stores offsets and lengths as std::int64_t.
+    if (file_size > static_cast<std::uintmax_t>(
+                        (std::numeric_limits<std::int64_t>::max)())) {
+      return google::cloud::internal::InternalError(
+          "File size exceeds the maximum supported size (" +
+              std::to_string(file_size) + ").",
+          GCP_ERROR_INFO());
+    }
 
     auto const resumable_session_id_arg =
         ExtractFirstOccurrenceOfType<UseResumableUploadSession>(
@@ -1117,6 +1126,24 @@ struct CreateParallelUploadShards {
       file_split_points = *std::move(maybe_split_points);
     }
 
+    auto fail = [&state](std::string message) {
+      Status err = google::cloud::internal::InternalError(std::move(message),
+                                                          GCP_ERROR_INFO());
+      state->Fail(err);
+      return err;
+    };
+    // Require strictly increasing split points in (0, file_size) so shard
+    // lengths cannot underflow when computing shard_end - offset.
+    std::uintmax_t prev = 0;
+    for (std::uintmax_t split_point : file_split_points) {
+      if (split_point <= prev || split_point >= file_size) {
+        return fail("Parallel upload file state has invalid split point (" +
+                    std::to_string(split_point) + ") for file size " +
+                    std::to_string(file_size) + ".");
+      }
+      prev = split_point;
+    }
+
     // Everything ready - we've got the shared state and the files open, let's
     // prepare the returned objects.
     auto upload_buffer_size =
@@ -1126,7 +1153,12 @@ struct CreateParallelUploadShards {
             .get<UploadBufferSizeOption>();
 
     file_split_points.emplace_back(file_size);
-    assert(file_split_points.size() == state->shards().size());
+    if (file_split_points.size() != state->shards().size()) {
+      return fail("Parallel upload file state split points count (" +
+                  std::to_string(file_split_points.size() - 1) +
+                  ") does not match number of shards (" +
+                  std::to_string(state->shards().size()) + ").");
+    }
     std::vector<ParallelUploadFileShard> res;
     std::uintmax_t offset = 0;
     std::size_t shard_idx = 0;

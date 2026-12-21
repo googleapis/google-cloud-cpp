@@ -393,7 +393,12 @@ StatusOr<std::vector<std::uintmax_t>> ParallelFileUploadSplitPointsFromString(
           "Parallel upload file state's item is not a number.",
           GCP_ERROR_INFO());
     }
-    res.emplace_back(split_point);
+    if (!split_point.is_number_unsigned()) {
+      return google::cloud::internal::InternalError(
+          "Parallel upload file state's item is not a non-negative integer.",
+          GCP_ERROR_INFO());
+    }
+    res.emplace_back(split_point.get<std::uint64_t>());
   }
   return res;
 }

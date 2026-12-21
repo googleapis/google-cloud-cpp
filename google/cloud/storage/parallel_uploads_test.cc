@@ -25,6 +25,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -47,6 +48,7 @@ namespace {
 using ::google::cloud::storage::testing::canonical_errors::PermanentError;
 using ::google::cloud::testing_util::chrono_literals::operator""_ms;
 using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
@@ -1177,6 +1179,42 @@ TEST(ParallelFileUploadSplitPointsFromStringTest, NotNumber) {
   EXPECT_THAT(res, StatusIs(StatusCode::kInternal, HasSubstr("not a number")));
 }
 
+struct InvalidSplitPointsStringCase {
+  std::string name;
+  std::string input;
+};
+
+class ParallelFileUploadSplitPointsFromStringInvalidTest
+    : public ::testing::TestWithParam<InvalidSplitPointsStringCase> {};
+
+TEST_P(ParallelFileUploadSplitPointsFromStringInvalidTest, RejectsInvalidItem) {
+  StatusOr<std::vector<std::uintmax_t>> res =
+      ParallelFileUploadSplitPointsFromString(GetParam().input);
+  EXPECT_THAT(res, StatusIs(StatusCode::kInternal,
+                            HasSubstr("not a non-negative integer")));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ParallelFileUploadSplitPointsFromString,
+    ParallelFileUploadSplitPointsFromStringInvalidTest,
+    ::testing::Values(InvalidSplitPointsStringCase{"Negative", "[-1]"},
+                      InvalidSplitPointsStringCase{"Int64Min",
+                                                   "[-9223372036854775808]"},
+                      InvalidSplitPointsStringCase{"Float", "[1.5]"},
+                      InvalidSplitPointsStringCase{"IntegralFloat", "[1.0]"},
+                      InvalidSplitPointsStringCase{"OverflowUint64",
+                                                   "[18446744073709551616]"}),
+    [](::testing::TestParamInfo<InvalidSplitPointsStringCase> const& info) {
+      return info.param.name;
+    });
+
+TEST(ParallelFileUploadSplitPointsFromStringTest, AcceptsUnsignedBoundaries) {
+  StatusOr<std::vector<std::uintmax_t>> res =
+      ParallelFileUploadSplitPointsFromString("[0,1,18446744073709551615]");
+  EXPECT_THAT(res, IsOkAndHolds(ElementsAre(
+                       0, 1, (std::numeric_limits<std::uint64_t>::max)())));
+}
+
 TEST_F(ParallelUploadTest, ResumableSuccess) {
   int const num_shards = 3;
   // The expectations need to be reversed.
@@ -1899,6 +1937,82 @@ TEST_F(ParallelUploadTest, SuspendUploadFileResumeBadOffset) {
   EXPECT_THAT(res_future.get(), StatusIs(StatusCode::kInternal,
                                          HasSubstr("Corrupted upload state")));
 }
+
+struct InvalidSplitPointsCase {
+  std::string name;
+  std::size_t num_streams;
+  std::string file_contents;
+  std::string custom_data;
+  std::string expected_error_substr;
+};
+
+class ParallelUploadInvalidSplitPointsTest
+    : public ParallelUploadTest,
+      public ::testing::WithParamInterface<InvalidSplitPointsCase> {};
+
+TEST_P(ParallelUploadInvalidSplitPointsTest, ResumeRejectsInvalidSplitPoints) {
+  InvalidSplitPointsCase const& param = GetParam();
+  // Register expectations in reverse order to match gmock LIFO behavior.
+  std::vector<std::string> ids(param.num_streams);
+  for (std::size_t i = param.num_streams; i > 0; --i) {
+    std::size_t const idx = i - 1;
+    ids[idx] = ExpectResumeSessionToSuspend(
+        kPrefix + ".upload_shard_" + std::to_string(idx),
+        "session-id-" + std::to_string(idx), std::nullopt);
+  }
+  nlohmann::json streams = nlohmann::json::array();
+  for (std::size_t idx = 0; idx < param.num_streams; ++idx) {
+    streams.push_back(
+        {{"name", kPrefix + ".upload_shard_" + std::to_string(idx)},
+         {"resumable_session_id", ids[idx]}});
+  }
+  nlohmann::json state_json{{"destination", "final-object"},
+                            {"expected_generation", 0},
+                            {"custom_data", param.custom_data},
+                            {"streams", std::move(streams)}};
+
+  EXPECT_CALL(*mock_, ReadObject)
+      .WillOnce(create_state_read_expectation(
+          kPersistentStateName, kPersistentStateGeneration, state_json));
+  EXPECT_CALL(*mock_, ComposeObject).Times(0);
+
+  testing::TempFile temp_file(param.file_contents);
+  Client client = ClientForMock();
+  StatusOr<std::vector<ParallelUploadFileShard>> uploaders =
+      CreateParallelUploadShards::Create(
+          client, temp_file.name(), kBucketName, kDestObjectName, kPrefix,
+          MinStreamSize(3), UseResumableUploadSession(kParallelResumableId));
+  EXPECT_THAT(uploaders, StatusIs(StatusCode::kInternal,
+                                  HasSubstr(param.expected_error_substr)));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ParallelUploadResume, ParallelUploadInvalidSplitPointsTest,
+    ::testing::Values(
+        InvalidSplitPointsCase{
+            "MoreSplitPointsThanShards", 1, "abcdefghi", "[1,2,3]",
+            "split points count (3) does not match number of shards (1)"},
+        InvalidSplitPointsCase{
+            "FewerSplitPointsThanShards", 3, "abcdefghi", "[3]",
+            "split points count (1) does not match number of shards (3)"},
+        InvalidSplitPointsCase{
+            "EmptySplitPointsMultipleShards", 2, "abcdefghi", "[]",
+            "split points count (0) does not match number of shards (2)"},
+        InvalidSplitPointsCase{"Unsorted", 3, "abcdefghi", "[6,3]",
+                               "invalid split point (3) for file size 9"},
+        InvalidSplitPointsCase{"GreaterThanFileSize", 2, "abcdefghi", "[100]",
+                               "invalid split point (100) for file size 9"},
+        InvalidSplitPointsCase{"Zero", 3, "abcdefghi", "[0,3]",
+                               "invalid split point (0) for file size 9"},
+        InvalidSplitPointsCase{"Duplicate", 3, "abcdefghi", "[3,3]",
+                               "invalid split point (3) for file size 9"},
+        InvalidSplitPointsCase{"EqualToFileSize", 3, "abcdefghi", "[3,9]",
+                               "invalid split point (9) for file size 9"},
+        InvalidSplitPointsCase{"EmptyFileWithZero", 2, "", "[0]",
+                               "invalid split point (0) for file size 0"}),
+    [](::testing::TestParamInfo<InvalidSplitPointsCase> const& info) {
+      return info.param.name;
+    });
 
 }  // namespace
 }  // namespace internal
