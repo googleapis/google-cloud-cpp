@@ -3627,9 +3627,10 @@ TEST(WriteConnectionBuffered, CloseQueuedBehindFailedWriteResumesUnfinalized) {
   EXPECT_CALL(mock_factory, Call).WillOnce([&]() {
     return sequencer.PushBack("Resume").then([&](future<bool>) {
       auto resumed_mock = MakeBufferedMock(MakePersistedState(0));
-      EXPECT_CALL(*resumed_mock, Flush).WillOnce([](storage::WritePayload) {
-        return make_ready_future(Status{});
-      });
+      EXPECT_CALL(*resumed_mock, Flush)
+          .WillOnce([](storage::WritePayload const&) {
+            return make_ready_future(Status{});
+          });
       EXPECT_CALL(*resumed_mock, Close)
           .WillOnce([&](storage::WritePayload const&) {
             return sequencer.PushBack("Close").then(
