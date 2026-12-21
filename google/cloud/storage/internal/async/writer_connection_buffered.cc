@@ -63,6 +63,20 @@ Status MakeFastForwardError(std::string_view upload_id,
           .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
 }
 
+Status MakeFinalizedSizeError(std::string_view upload_id,
+                              std::int64_t expected_size,
+                              std::int64_t finalized_size,
+                              internal::ErrorInfoBuilder eib) {
+  return internal::DataLossError(
+      "upload finalized before all buffered bytes were persisted",
+      std::move(eib)
+          .WithMetadata("gcloud-cpp.storage.upload_id", upload_id)
+          .WithMetadata("gcloud-cpp.storage.expected_size",
+                        std::to_string(expected_size))
+          .WithMetadata("gcloud-cpp.storage.finalized_size",
+                        std::to_string(finalized_size)));
+}
+
 bool IsPermanentFailure(Options const& options, Status const& status) {
   if (options.has<storage::AsyncRetryPolicyOption>() &&
       options.get<storage::AsyncRetryPolicyOption>() != nullptr) {
@@ -92,8 +106,12 @@ class AsyncWriterConnectionBufferedState
       SetFinalized(std::unique_lock<std::mutex>(mu_),
                    std::get<google::storage::v2::Object>(std::move(state)));
       cancelled_ = true;
-      resume_status_ = internal::CancelledError("upload already finalized",
-                                                GCP_ERROR_INFO());
+      // Complete `closed_` too so a subsequent `Close()` returns immediately
+      // with the same error instead of waiting forever. `finalized_` already
+      // holds the object and is left intact.
+      SetError(std::unique_lock<std::mutex>(mu_),
+               internal::CancelledError("upload already finalized",
+                                        GCP_ERROR_INFO()));
       return;
     }
     buffer_offset_ = std::get<std::int64_t>(state);
@@ -552,19 +570,30 @@ class AsyncWriterConnectionBufferedState
       return SetError(std::move(lk), std::move(original_status));
     }
 
-    if (was_closing) {
-      // If resuming due to a close error, we must complete the
-      // closed_ promise now, based on the resume attempt's outcome.
+    if (was_closing || close_) {
+      // If `Close()` started before or during resume, complete `closed_` once
+      // the object is finalized, failing if buffered bytes are missing.
       if (std::holds_alternative<google::storage::v2::Object>(state)) {
-        // Resume found the object is finalized (which implies closed). Success.
+        google::storage::v2::Object const& object =
+            std::get<google::storage::v2::Object>(state);
+        std::int64_t const expected_size =
+            buffer_offset_ + static_cast<std::int64_t>(resend_buffer_.size());
+        if (object.size() < expected_size) {
+          std::string upload_id = UploadId(lk);
+          return SetError(std::move(lk), MakeFinalizedSizeError(
+                                             upload_id, expected_size,
+                                             object.size(), GCP_ERROR_INFO()));
+        }
         return SetClosed(std::move(lk), Status{});
       }
-      // Resume succeeded, but the object is still not finalized/closed.
-      // This means the original close attempt failed permanently.
-      // Use the original status that triggered the resume. Reset closing_
-      // before setting the error, as the attempt is now over.
-      closing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
+      if (was_closing) {
+        // Resume succeeded, but the object is still not finalized/closed.
+        // This means the original close attempt failed permanently.
+        // Use the original status that triggered the resume. Reset closing_
+        // before setting the error, as the attempt is now over.
+        closing_ = false;
+        return SetError(std::move(lk), std::move(original_status));
+      }
     }
 
     if (std::holds_alternative<google::storage::v2::Object>(state)) {

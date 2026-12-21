@@ -59,6 +59,18 @@ Status MakeFastForwardError(std::int64_t resend_offset,
           .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
 }
 
+Status MakeFinalizedSizeError(std::int64_t expected_size,
+                              std::int64_t finalized_size,
+                              internal::ErrorInfoBuilder eib) {
+  return internal::DataLossError(
+      "upload finalized before all buffered bytes were persisted",
+      std::move(eib)
+          .WithMetadata("gcloud-cpp.storage.expected_size",
+                        std::to_string(expected_size))
+          .WithMetadata("gcloud-cpp.storage.finalized_size",
+                        std::to_string(finalized_size)));
+}
+
 bool IsPermanentFailure(Options const& options, Status const& status) {
   if (options.has<storage::AsyncRetryPolicyOption>() &&
       options.get<storage::AsyncRetryPolicyOption>() != nullptr) {
@@ -601,7 +613,15 @@ class AsyncWriterConnectionResumedState
     }
 
     if (finalized) {
-      if (was_closing) {
+      if (was_closing || close_) {
+        std::int64_t const expected_size =
+            buffer_offset_ + static_cast<std::int64_t>(resend_buffer_.size());
+        if (finalized_object.size() < expected_size) {
+          return SetError(
+              std::move(lk),
+              MakeFinalizedSizeError(expected_size, finalized_object.size(),
+                                     GCP_ERROR_INFO()));
+        }
         return SetClosed(std::move(lk), Status{});
       }
       return SetFinalized(std::move(lk), std::move(finalized_object));
