@@ -14,6 +14,7 @@
 
 #include "google/cloud/storage/internal/async/insert_object.h"
 #include "google/cloud/storage/internal/crc32c.h"
+#include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
 #include <type_traits>
 
@@ -21,6 +22,33 @@ namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+
+InsertObject::InsertObject(
+    std::unique_ptr<StreamingWriteRpc> rpc,
+    std::unique_ptr<storage::internal::HashFunction> hash_function,
+    google::storage::v2::WriteObjectRequest request, absl::Cord data,
+    google::cloud::internal::ImmutableOptions options)
+    : rpc_(std::move(rpc)),
+      hash_function_(std::move(hash_function)),
+      request_(std::move(request)),
+      data_(std::move(data)),
+      options_(std::move(options)) {
+  // Defer caller-supplied checksums to the final Write() so intermediate
+  // messages omit object_checksums. Passing them to Finalize() lets them take
+  // precedence over hash_function_ (including UseCrc32cValueOption and
+  // UseMD5ValueOption).
+  if (request_.has_object_checksums()) {
+    google::storage::v2::ObjectChecksums const& checksums =
+        request_.object_checksums();
+    if (checksums.has_crc32c()) {
+      caller_checksums_.crc32c = Crc32cFromProto(checksums.crc32c());
+    }
+    if (!checksums.md5_hash().empty()) {
+      caller_checksums_.md5 = MD5FromProto(checksums.md5_hash());
+    }
+    request_.clear_object_checksums();
+  }
+}
 
 future<StatusOr<google::storage::v2::Object>> InsertObject::Start() {
   auto future = result_.get_future();
@@ -59,7 +87,8 @@ void InsertObject::Write() {
   auto const last_message = data_.empty();
   request_.set_finish_write(last_message);
   if (last_message) {
-    auto status = Finalize(request_, wopt, *hash_function_);
+    Status status =
+        Finalize(request_, wopt, *hash_function_, std::move(caller_checksums_));
     if (!status.ok()) return OnError(std::move(status));
   }
   (void)rpc_->Write(request_, std::move(wopt))

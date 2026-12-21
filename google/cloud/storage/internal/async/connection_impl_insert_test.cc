@@ -16,6 +16,7 @@
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/async/connection_impl.h"
 #include "google/cloud/storage/internal/async/default_options.h"
+#include "google/cloud/storage/internal/crc32c.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/grpc_options.h"
@@ -336,6 +337,123 @@ TEST_F(AsyncConnectionImplTest, AsyncInsertObjectTooManyTransients) {
 
   auto response = pending.get();
   ASSERT_THAT(response, StatusIs(TransientError().code()));
+}
+
+TEST_F(AsyncConnectionImplTest, AsyncInsertObjectCallerChecksumsOnRetry) {
+  static constexpr std::size_t kChunkSize = 2 * 1024 * 1024L;
+  static constexpr std::size_t kChunks = 3;
+  std::string const data(2 * kChunkSize + 1024, 'a');
+  std::uint32_t const caller_crc32c = Crc32c(data) ^ 1U;
+  std::string const caller_md5(16, 'm');
+
+  AsyncSequencer<bool> sequencer;
+  std::size_t chunk_index = 0;
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncWriteObject)
+      .WillOnce(
+          [&] { return MakeErrorInsertStream(sequencer, TransientError()); })
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    internal::ImmutableOptions const&) {
+        auto stream = std::make_unique<MockAsyncInsertStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&] {
+          return sequencer.PushBack("Start");
+        });
+        EXPECT_CALL(*stream, Write)
+            .Times(static_cast<int>(kChunks))
+            .WillRepeatedly(
+                [&](google::storage::v2::WriteObjectRequest const& request,
+                    grpc::WriteOptions wopt) {
+                  SCOPED_TRACE("chunk_index=" + std::to_string(chunk_index));
+                  EXPECT_EQ(
+                      request.write_offset(),
+                      static_cast<std::int64_t>(chunk_index * kChunkSize));
+                  bool const is_last = (chunk_index + 1 == kChunks);
+                  EXPECT_EQ(request.finish_write(), is_last);
+                  EXPECT_EQ(wopt.is_last_message(), is_last);
+                  if (!is_last) {
+                    EXPECT_FALSE(request.has_object_checksums());
+                  } else {
+                    EXPECT_TRUE(request.has_object_checksums());
+                    EXPECT_TRUE(request.object_checksums().has_crc32c());
+                    EXPECT_EQ(request.object_checksums().crc32c(),
+                              caller_crc32c);
+                    EXPECT_EQ(request.object_checksums().md5_hash(),
+                              caller_md5);
+                  }
+                  ++chunk_index;
+                  return sequencer.PushBack("Write");
+                });
+        EXPECT_CALL(*stream, Finish).WillOnce([&] {
+          return sequencer.PushBack("Finish").then([](future<bool>) {
+            google::storage::v2::WriteObjectResponse response;
+            *response.mutable_resource() = MakeTestObject();
+            return make_status_or(response);
+          });
+        });
+        return std::unique_ptr<AsyncWriteObjectStream>(std::move(stream));
+      });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillRepeatedly([&sequencer](std::chrono::nanoseconds d) {
+        std::chrono::system_clock::time_point deadline =
+            std::chrono::system_clock::now() +
+            std::chrono::duration_cast<std::chrono::system_clock::duration>(d);
+        return sequencer.PushBack("MakeRelativeTimer")
+            .then([deadline](future<bool> f) {
+              if (f.get()) return make_status_or(deadline);
+              return StatusOr<std::chrono::system_clock::time_point>(
+                  Status(StatusCode::kCancelled, "cancelled"));
+            });
+      });
+
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(CompletionQueue(mock_cq), mock,
+                         Options{}.set<storage::TransferStallTimeoutOption>(
+                             std::chrono::seconds(0)));
+  google::storage::v2::WriteObjectRequest request;
+  request.mutable_write_object_spec()->mutable_resource()->set_bucket(
+      "projects/_/buckets/test-bucket");
+  request.mutable_write_object_spec()->mutable_resource()->set_name(
+      "test-object");
+  request.mutable_write_object_spec()->set_if_generation_match(0);
+  request.mutable_object_checksums()->set_crc32c(caller_crc32c);
+  request.mutable_object_checksums()->set_md5_hash(caller_md5);
+
+  future<StatusOr<google::storage::v2::Object>> pending =
+      connection->InsertObject({std::move(request), storage::WritePayload(data),
+                                connection->options()});
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Start");
+  next.first.set_value(false);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(false);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "MakeRelativeTimer");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Start");
+  next.first.set_value(true);
+
+  for (std::size_t i = 0; i < kChunks; ++i) {
+    next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, "Write");
+    next.first.set_value(true);
+  }
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+
+  EXPECT_EQ(chunk_index, kChunks);
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), IsOkAndHolds(IsProtoEqual(MakeTestObject())));
 }
 
 }  // namespace
