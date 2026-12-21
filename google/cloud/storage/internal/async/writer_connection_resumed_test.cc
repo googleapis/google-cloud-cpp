@@ -1444,15 +1444,16 @@ INSTANTIATE_TEST_SUITE_P(WriteConnectionResumed,
                            return info.param ? "ReconnectFailed" : "Permanent";
                          });
 
-/// @test Verify that a permanent error does not attempt a resume, and that a
-/// subsequent `Write()` fails immediately with the stored error and releases
-/// its payload while the connection is still alive.
+/// @test Verify that a permanent error does not attempt a resume, and that
+/// subsequent `Write()` and `Flush()` calls fail immediately with the stored
+/// error and release their payloads while the connection is still alive.
 TEST(WriteConnectionResumed, PermanentErrorNoResume) {
-  // Declared before `connection` so the backing storage and flag outlive any
+  // Declared before `connection` so the backing storage and flags outlive any
   // `Cord` retained by the connection. Use 64 KiB so appending to the resend
   // buffer shares the external reference rather than copying.
   std::string const payload_data(64 * 1024, 'x');
-  bool payload_released = false;
+  bool write_payload_released = false;
+  bool flush_payload_released = false;
   AsyncSequencer<bool> sequencer;
   auto initial_request = google::storage::v2::BidiWriteObjectRequest{};
   auto first_response = google::storage::v2::BidiWriteObjectResponse{};
@@ -1486,12 +1487,21 @@ TEST(WriteConnectionResumed, PermanentErrorNoResume) {
   next.first.set_value(true);
 
   EXPECT_THAT(write.get(), StatusIs(StatusCode::kFailedPrecondition));
-  future<Status> rejected_write =
-      connection->Write(storage::WritePayload(absl::MakeCordFromExternal(
-          payload_data, [&payload_released] { payload_released = true; })));
+  future<Status> rejected_write = connection->Write(storage::WritePayload(
+      absl::MakeCordFromExternal(payload_data, [&write_payload_released] {
+        write_payload_released = true;
+      })));
   ASSERT_TRUE(rejected_write.is_ready());
   EXPECT_THAT(rejected_write.get(), Eq(failed_precondition));
-  EXPECT_TRUE(payload_released);
+  EXPECT_TRUE(write_payload_released);
+
+  future<Status> rejected_flush = connection->Flush(storage::WritePayload(
+      absl::MakeCordFromExternal(payload_data, [&flush_payload_released] {
+        flush_payload_released = true;
+      })));
+  ASSERT_TRUE(rejected_flush.is_ready());
+  EXPECT_THAT(rejected_flush.get(), Eq(failed_precondition));
+  EXPECT_TRUE(flush_payload_released);
 }
 
 /// @test Verify that when a custom retry policy treats a normally retryable
