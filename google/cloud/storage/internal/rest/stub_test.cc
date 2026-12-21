@@ -753,9 +753,9 @@ TEST(RestStubTest, ReadObjectRejectsNonPositiveReadLast) {
   RestContext context = TestContext();
   for (std::int64_t const last : kInvalidValues) {
     SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
-    StatusOr<std::unique_ptr<ObjectReadSource>> status = tested->ReadObject(
-        context, TestOptions(),
-        ReadObjectRangeRequest().set_option(ReadLast(last)));
+    StatusOr<std::unique_ptr<ObjectReadSource>> status =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest().set_option(ReadLast(last)));
     EXPECT_THAT(status,
                 StatusIs(StatusCode::kOutOfRange,
                          HasSubstr("ReadLast(" + std::to_string(last) + ")")));
@@ -780,9 +780,9 @@ TEST(RestStubTest, ReadObjectAcceptsPositiveReadLastBoundaries) {
         .WillOnce(Return(PermanentError()));
     auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
     RestContext context = TestContext();
-    StatusOr<std::unique_ptr<ObjectReadSource>> status = tested->ReadObject(
-        context, TestOptions(),
-        ReadObjectRangeRequest().set_option(ReadLast(last)));
+    StatusOr<std::unique_ptr<ObjectReadSource>> status =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest().set_option(ReadLast(last)));
     EXPECT_THAT(status,
                 StatusIs(PermanentError().code(), PermanentError().message()));
   }
