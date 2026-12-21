@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cinttypes>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -254,6 +255,18 @@ CloseWriteObjectStream(
   return FromProto(*std::move(response), options, writer->GetRequestMetadata());
 }
 
+// Invokes `stub_call` with `UserProjectOption` unset when `request` sets
+// `storage::UserProject`, avoiding an `Options` copy when neither overrides.
+template <typename Request, typename StubCall>
+decltype(auto) CallWithEffectiveOptions(Options const& options,
+                                        Request const& request,
+                                        StubCall&& stub_call) {
+  std::optional<Options> const effective_options =
+      OptionsWithoutOverriddenUserProject(options, request);
+  return std::forward<StubCall>(stub_call)(
+      effective_options ? *effective_options : options);
+}
+
 }  // namespace
 
 using ::google::cloud::internal::MakeBackgroundThreadsFactory;
@@ -290,7 +303,10 @@ StatusOr<storage::internal::ListBucketsResponse> GrpcStub::ListBuckets(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->ListBuckets(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->ListBuckets(ctx, opts, proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response);
 }
@@ -302,7 +318,10 @@ StatusOr<storage::BucketMetadata> GrpcStub::CreateBucket(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->CreateBucket(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->CreateBucket(ctx, opts, proto);
+      });
   if (response) return FromProto(*response, options);
   // GCS returns kFailedPrecondition when the bucket already exists. I filed
   // a bug to change this to kAborted, for consistency with JSON.  In either
@@ -331,7 +350,10 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteBucket(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto status = stub_->DeleteBucket(ctx, options, proto);
+  auto status =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->DeleteBucket(ctx, opts, proto);
+      });
   if (!status.ok()) return status;
   return storage::internal::EmptyResponse{};
 }
@@ -343,7 +365,10 @@ StatusOr<storage::BucketMetadata> GrpcStub::UpdateBucket(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->UpdateBucket(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->UpdateBucket(ctx, opts, proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -363,7 +388,10 @@ StatusOr<storage::NativeIamPolicy> GrpcStub::GetNativeBucketIamPolicy(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->GetIamPolicy(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->GetIamPolicy(ctx, opts, proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response);
 }
@@ -375,7 +403,10 @@ StatusOr<storage::NativeIamPolicy> GrpcStub::SetNativeBucketIamPolicy(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->SetIamPolicy(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->SetIamPolicy(ctx, opts, proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response);
 }
@@ -388,7 +419,10 @@ GrpcStub::TestBucketIamPermissions(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->TestIamPermissions(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->TestIamPermissions(ctx, opts, proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response);
 }
@@ -400,7 +434,10 @@ StatusOr<storage::BucketMetadata> GrpcStub::LockBucketRetentionPolicy(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->LockBucketRetentionPolicy(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->LockBucketRetentionPolicy(ctx, opts, proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -429,7 +466,9 @@ StatusOr<storage::ObjectMetadata> GrpcStub::InsertObjectMedia(
   ApplyQueryParameters(*ctx, options, request);
   ApplyRestContextHeaders(*ctx, context);
   ApplyRoutingHeaders(*ctx, request);
-  auto stream = stub_->WriteObject(ctx, options);
+  auto stream = CallWithEffectiveOptions(
+      options, request,
+      [&](Options const& opts) { return stub_->WriteObject(ctx, opts); });
 
   auto const settings =
       storage::internal::GetUploadChecksumSettings(request, options);
@@ -498,7 +537,10 @@ StatusOr<storage::ObjectMetadata> GrpcStub::CopyObject(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->RewriteObject(ctx, options, *proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->RewriteObject(ctx, opts, *proto);
+      });
   if (!response) return std::move(response).status();
   if (!response->done()) {
     return google::cloud::internal::OutOfRangeError(
@@ -525,7 +567,10 @@ GrpcStub::ReadObject(rest_internal::RestContext& context,
   ApplyRestContextHeaders(*ctx, context);
   auto proto_request = ToProto(request);
   if (!proto_request) return std::move(proto_request).status();
-  auto stream = stub_->ReadObject(ctx, options, *proto_request);
+  auto stream =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->ReadObject(ctx, opts, *proto_request);
+      });
 
   // The default timer source is a no-op. It does not set a timer, and always
   // returns an indication that the timer was cancelled.  `GrpcObjectReadSource`
@@ -564,7 +609,10 @@ StatusOr<storage::internal::ListObjectsResponse> GrpcStub::ListObjects(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->ListObjects(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->ListObjects(ctx, opts, proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -576,7 +624,10 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteObject(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->DeleteObject(ctx, options, proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->DeleteObject(ctx, opts, proto);
+      });
   if (!response.ok()) return response;
   return storage::internal::EmptyResponse{};
 }
@@ -589,7 +640,10 @@ StatusOr<storage::ObjectMetadata> GrpcStub::UpdateObject(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->UpdateObject(ctx, options, *proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->UpdateObject(ctx, opts, *proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -623,7 +677,10 @@ StatusOr<storage::ObjectMetadata> GrpcStub::ComposeObject(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->ComposeObject(ctx, options, *proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->ComposeObject(ctx, opts, *proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -636,7 +693,10 @@ StatusOr<storage::internal::RewriteObjectResponse> GrpcStub::RewriteObject(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->RewriteObject(ctx, options, *proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->RewriteObject(ctx, opts, *proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -649,7 +709,10 @@ StatusOr<storage::ObjectMetadata> GrpcStub::RestoreObject(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->RestoreObject(ctx, options, *proto);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->RestoreObject(ctx, opts, *proto);
+      });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -665,7 +728,10 @@ GrpcStub::CreateResumableUpload(
   std::chrono::seconds const stall_timeout =
       ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->StartResumableWrite(ctx, options, *proto_request);
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->StartResumableWrite(ctx, opts, *proto_request);
+      });
   if (!response.ok()) {
     MaybeRecordUnaryGrpcStall(debug_metrics_, response.status(), stall_timeout,
                               ctx, "WriteObject",
@@ -701,7 +767,10 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteResumableUpload(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->CancelResumableWrite(ctx, options, ToProto(request));
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->CancelResumableWrite(ctx, opts, ToProto(request));
+      });
   if (!response) return std::move(response).status();
   return storage::internal::EmptyResponse{};
 }
@@ -729,7 +798,9 @@ StatusOr<storage::internal::QueryResumableUploadResponse> GrpcStub::UploadChunk(
   ApplyQueryParameters(*ctx, options, request);
   ApplyRestContextHeaders(*ctx, context);
   ApplyRoutingHeaders(*ctx, request);
-  auto stream = stub_->WriteObject(ctx, options);
+  auto stream = CallWithEffectiveOptions(
+      options, request,
+      [&](Options const& opts) { return stub_->WriteObject(ctx, opts); });
 
   auto splitter = SplitObjectWriteData<ContentType>(request.payload());
   auto offset = request.offset();
@@ -1177,7 +1248,9 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::GetBucketMetadataImpl(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  return stub_->GetBucket(ctx, options, proto);
+  return CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+    return stub_->GetBucket(ctx, opts, proto);
+  });
 }
 
 StatusOr<google::storage::v2::Bucket> GrpcStub::PatchBucketImpl(
@@ -1188,7 +1261,9 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::PatchBucketImpl(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  return stub_->UpdateBucket(ctx, options, *proto);
+  return CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+    return stub_->UpdateBucket(ctx, opts, *proto);
+  });
 }
 
 StatusOr<google::storage::v2::Object> GrpcStub::GetObjectMetadataImpl(
@@ -1198,7 +1273,9 @@ StatusOr<google::storage::v2::Object> GrpcStub::GetObjectMetadataImpl(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  return stub_->GetObject(ctx, options, proto);
+  return CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+    return stub_->GetObject(ctx, opts, proto);
+  });
 }
 
 StatusOr<google::storage::v2::Object> GrpcStub::PatchObjectImpl(
@@ -1209,7 +1286,9 @@ StatusOr<google::storage::v2::Object> GrpcStub::PatchObjectImpl(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  return stub_->UpdateObject(ctx, options, *proto);
+  return CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+    return stub_->UpdateObject(ctx, opts, *proto);
+  });
 }
 
 StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyBucketAccessControl(

@@ -17,6 +17,8 @@
 #include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/storage/internal/sign_blob_requests.h"
 #include "google/cloud/storage/internal/tracked_features.h"
+#include "google/cloud/storage/well_known_parameters.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <gmock/gmock.h>
@@ -35,6 +37,7 @@ using ::testing::IsEmpty;
 using ::testing::MockFunction;
 using ::testing::Not;
 using ::testing::Pair;
+using ::testing::UnorderedElementsAre;
 
 class GrpcConfigureClientContext : public ::testing::Test {
  protected:
@@ -171,6 +174,181 @@ TEST_F(GrpcConfigureClientContext, ApplyQueryParametersQuotaUserAndUserIp) {
     auto metadata = GetMetadata(ctx);
     EXPECT_THAT(metadata, Contains(Pair("x-goog-quota-user", test.expected)));
   }
+}
+
+TEST_F(GrpcConfigureClientContext, ApplyQueryParametersUserProject) {
+  {
+    SCOPED_TRACE("GetObjectMetadataRequest");
+    grpc::ClientContext ctx;
+    ApplyQueryParameters(
+        ctx, Options{},
+        storage::internal::GetObjectMetadataRequest("test-bucket",
+                                                    "test-object")
+            .set_option(storage::UserProject("my-billing-project")));
+    EXPECT_THAT(GetMetadata(ctx),
+                Contains(Pair("x-goog-user-project", "my-billing-project")));
+  }
+  {
+    SCOPED_TRACE("ReadObjectRangeRequest");
+    grpc::ClientContext ctx;
+    ApplyQueryParameters(
+        ctx, Options{},
+        storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")
+            .set_option(storage::UserProject("my-billing-project")));
+    EXPECT_THAT(GetMetadata(ctx),
+                Contains(Pair("x-goog-user-project", "my-billing-project")));
+  }
+  {
+    SCOPED_TRACE("InsertObjectMediaRequest");
+    grpc::ClientContext ctx;
+    ApplyQueryParameters(
+        ctx, Options{},
+        storage::internal::InsertObjectMediaRequest("test-bucket",
+                                                    "test-object", "content")
+            .set_option(storage::UserProject("my-billing-project")));
+    EXPECT_THAT(GetMetadata(ctx),
+                Contains(Pair("x-goog-user-project", "my-billing-project")));
+  }
+  {
+    SCOPED_TRACE("UploadChunkRequest");
+    grpc::ClientContext ctx;
+    ApplyQueryParameters(
+        ctx, Options{},
+        storage::internal::UploadChunkRequest(
+            "projects/_/buckets/test-bucket/upload-id", 0, {},
+            CreateNullHashFunction())
+            .set_option(storage::UserProject("my-billing-project")));
+    EXPECT_THAT(GetMetadata(ctx),
+                Contains(Pair("x-goog-user-project", "my-billing-project")));
+  }
+}
+
+TEST_F(GrpcConfigureClientContext, ApplyQueryParametersUserProjectEmpty) {
+  grpc::ClientContext ctx;
+  ApplyQueryParameters(
+      ctx, Options{},
+      storage::internal::GetObjectMetadataRequest("test-bucket", "test-object")
+          .set_option(storage::UserProject("")));
+  EXPECT_THAT(GetMetadata(ctx),
+              UnorderedElementsAre(Pair("x-goog-user-project", "")));
+}
+
+TEST_F(GrpcConfigureClientContext,
+       ApplyQueryParametersUserProjectWithStandardParameters) {
+  grpc::ClientContext ctx;
+  ApplyQueryParameters(
+      ctx, Options{},
+      storage::internal::GetObjectMetadataRequest("test-bucket", "test-object")
+          .set_multiple_options(storage::UserProject("my-billing-project"),
+                                storage::Fields("bucket,name"),
+                                storage::QuotaUser("quota-user"),
+                                storage::UserIp("1.2.3.4")));
+  EXPECT_THAT(
+      GetMetadata(ctx),
+      UnorderedElementsAre(Pair("x-goog-user-project", "my-billing-project"),
+                           Pair("x-goog-fieldmask", "bucket,name"),
+                           Pair("x-goog-quota-user", "quota-user")));
+}
+
+TEST_F(GrpcConfigureClientContext,
+       ApplyQueryParametersUnsupportedUserProjectCompiles) {
+  std::chrono::seconds const timeout(15);
+  Options const options =
+      Options{}.set<storage::TransferStallTimeoutOption>(timeout);
+  {
+    SCOPED_TRACE("MoveObjectRequest");
+    grpc::ClientContext ctx;
+    EXPECT_EQ(
+        ApplyQueryParameters(
+            ctx, options,
+            storage::internal::MoveObjectRequest("test-bucket", "src", "dst")
+                .set_multiple_options(storage::Fields("name"),
+                                      storage::QuotaUser("quota-user"))),
+        timeout);
+    EXPECT_THAT(GetMetadata(ctx),
+                UnorderedElementsAre(Pair("x-goog-fieldmask", "name"),
+                                     Pair("x-goog-quota-user", "quota-user")));
+  }
+  {
+    SCOPED_TRACE("QueryResumableUploadRequest");
+    grpc::ClientContext ctx;
+    EXPECT_EQ(ApplyQueryParameters(
+                  ctx, options,
+                  storage::internal::QueryResumableUploadRequest("upload-id")
+                      .set_multiple_options(storage::Fields("size"),
+                                            storage::QuotaUser("quota-user"))),
+              timeout);
+    EXPECT_THAT(GetMetadata(ctx),
+                UnorderedElementsAre(Pair("x-goog-fieldmask", "size"),
+                                     Pair("x-goog-quota-user", "quota-user")));
+  }
+  {
+    SCOPED_TRACE("SignBlobRequest");
+    grpc::ClientContext ctx;
+    EXPECT_EQ(ApplyQueryParameters(ctx, options,
+                                   storage::internal::SignBlobRequest(
+                                       "sa@example.com", "dGVzdA==", {})),
+              timeout);
+    EXPECT_THAT(GetMetadata(ctx), IsEmpty());
+  }
+}
+
+TEST_F(GrpcConfigureClientContext,
+       ApplyQueryParametersUserProjectBeforeGrpcSetupOption) {
+  bool setup_called = false;
+  Options const options =
+      Options{}.set<google::cloud::internal::GrpcSetupOption>(
+          [this, &setup_called](grpc::ClientContext& c) {
+            setup_called = true;
+            EXPECT_THAT(GetMetadata(c),
+                        UnorderedElementsAre(
+                            Pair("x-goog-user-project", "my-billing-project")));
+          });
+  grpc::ClientContext ctx;
+  ApplyQueryParameters(
+      ctx, options,
+      storage::internal::GetObjectMetadataRequest("test-bucket", "test-object")
+          .set_option(storage::UserProject("my-billing-project")));
+  EXPECT_TRUE(setup_called);
+}
+
+TEST_F(GrpcConfigureClientContext,
+       OptionsWithoutOverriddenUserProjectBehavior) {
+  storage::internal::GetObjectMetadataRequest const without_user_project(
+      "test-bucket", "test-object");
+  storage::internal::GetObjectMetadataRequest const with_user_project =
+      storage::internal::GetObjectMetadataRequest("test-bucket", "test-object")
+          .set_option(storage::UserProject("req-proj"));
+  storage::internal::GetObjectMetadataRequest const with_empty_user_project =
+      storage::internal::GetObjectMetadataRequest("test-bucket", "test-object")
+          .set_option(storage::UserProject(""));
+  storage::internal::MoveObjectRequest const unsupported("test-bucket", "src",
+                                                         "dst");
+  Options const with_opt = Options{}
+                               .set<UserProjectOption>("opt-proj")
+                               .set<AuthorityOption>("auth.example.com");
+
+  EXPECT_FALSE(
+      OptionsWithoutOverriddenUserProject(Options{}, without_user_project)
+          .has_value());
+  EXPECT_FALSE(
+      OptionsWithoutOverriddenUserProject(with_opt, without_user_project)
+          .has_value());
+  EXPECT_FALSE(OptionsWithoutOverriddenUserProject(Options{}, with_user_project)
+                   .has_value());
+  EXPECT_FALSE(
+      OptionsWithoutOverriddenUserProject(with_opt, unsupported).has_value());
+
+  std::optional<Options> const overridden =
+      OptionsWithoutOverriddenUserProject(with_opt, with_user_project);
+  ASSERT_TRUE(overridden.has_value());
+  EXPECT_FALSE(overridden->has<UserProjectOption>());
+  EXPECT_EQ(overridden->get<AuthorityOption>(), "auth.example.com");
+
+  std::optional<Options> const empty_override =
+      OptionsWithoutOverriddenUserProject(with_opt, with_empty_user_project);
+  ASSERT_TRUE(empty_override.has_value());
+  EXPECT_FALSE(empty_override->has<UserProjectOption>());
 }
 
 TEST_F(GrpcConfigureClientContext, ApplyQueryParametersGrpcOptions) {
