@@ -632,29 +632,57 @@ TEST(CurlRestClientTest, RejectsInvalidContextRequestHostUserAgentAndAuth) {
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::LoopbackHttpServer;
 
-/// @test A test can select the response status and headers on the wire.
+/// @test A test can configure status, headers, and body across connections.
 TEST(CurlRestClientTest, ReadsConfiguredLoopbackResponse) {
   ScopedEnvironment const http_proxy("http_proxy", std::nullopt);
   ScopedEnvironment const http_proxy_upper("HTTP_PROXY", std::nullopt);
   ScopedEnvironment const all_proxy("all_proxy", std::nullopt);
   ScopedEnvironment const all_proxy_upper("ALL_PROXY", std::nullopt);
 
-  LoopbackHttpServer server(
-      "HTTP/1.1 201 Created\r\n"
-      "ETag: \"v1\"\r\n"
-      "Content-Length: 0\r\n"
-      "Connection: close\r\n\r\n");
-  ASSERT_TRUE(server.is_valid());
+  // Build the response in an inner scope so LoopbackHttpServer must own its
+  // copy rather than retain a view into local storage.
+  std::optional<LoopbackHttpServer> server;
+  {
+    std::string const raw_response =
+        "HTTP/1.1 201 Created\r\n"
+        "ETag: \"v1\"\r\n"
+        "Content-Length: 7\r\n"
+        "Connection: close\r\n\r\n"
+        "created";
+    server.emplace(raw_response);
+  }
+  ASSERT_TRUE(server->is_valid());
   std::unique_ptr<RestClient> client =
-      MakeDefaultRestClient(server.endpoint(), Options{});
-  RestContext context;
-  StatusOr<std::unique_ptr<RestResponse>> response =
-      client->Get(context, RestRequest("/test"));
-  ASSERT_THAT(response, IsOk());
-  EXPECT_THAT((*response)->StatusCode(),
-              ::testing::Eq(HttpStatusCode::kCreated));
-  EXPECT_THAT((*response)->Headers(),
-              ::testing::Contains(::testing::Pair("etag", "\"v1\"")));
+      MakeDefaultRestClient(server->endpoint(), Options{});
+
+  {
+    RestContext context;
+    StatusOr<std::unique_ptr<RestResponse>> response =
+        client->Get(context, RestRequest("/first"));
+    ASSERT_THAT(response, IsOk());
+    EXPECT_THAT((*response)->StatusCode(),
+                ::testing::Eq(HttpStatusCode::kCreated));
+    EXPECT_THAT((*response)->Headers(),
+                ::testing::Contains(::testing::Pair("etag", "\"v1\"")));
+    EXPECT_THAT(ReadAll(std::move(**response).ExtractPayload()),
+                IsOkAndHolds("created"));
+    EXPECT_THAT(server->connection_count(), ::testing::Eq(1));
+    EXPECT_THAT(server->last_request(), HasSubstr("GET /first "));
+  }
+  {
+    RestContext context;
+    StatusOr<std::unique_ptr<RestResponse>> response =
+        client->Get(context, RestRequest("/second"));
+    ASSERT_THAT(response, IsOk());
+    EXPECT_THAT((*response)->StatusCode(),
+                ::testing::Eq(HttpStatusCode::kCreated));
+    EXPECT_THAT((*response)->Headers(),
+                ::testing::Contains(::testing::Pair("etag", "\"v1\"")));
+    EXPECT_THAT(ReadAll(std::move(**response).ExtractPayload()),
+                IsOkAndHolds("created"));
+    EXPECT_THAT(server->connection_count(), ::testing::Eq(2));
+    EXPECT_THAT(server->last_request(), HasSubstr("GET /second "));
+  }
 }
 
 TEST(CurlRestClientTest, WireLevelBlocksHeaderInjectionAndAllowsValidHeaders) {

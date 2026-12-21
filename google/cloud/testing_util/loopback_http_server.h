@@ -44,6 +44,12 @@ namespace testing_util {
  * Supply a complete HTTP/1.1 response, including headers and body. The server
  * reads through the end of the request headers and closes the connection after
  * replying. It does not parse request bodies or support persistent connections.
+ *
+ * Defined only on POSIX platforms (guarded with `#ifndef _WIN32`); callers
+ * must guard uses accordingly. The constructor starts a background thread
+ * joined in the destructor, so any single-threaded test setup (such as
+ * environment variable guards) should be constructed before this object and
+ * outlive it.
  */
 class LoopbackHttpServer {
  public:
