@@ -3510,11 +3510,19 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&]() {
     return sequencer.PushBack("Resume").then(
-        [size = param.finalized_size](future<bool>) {
+        [size = param.finalized_size,
+         after_resume =
+             param.trigger ==
+             CloseFinalizedTrigger::kAfterResumeFinalized](future<bool>) {
           google::storage::v2::Object object = TestObject();
           object.set_size(size);
+          std::unique_ptr<MockAsyncWriterConnection> resumed_mock =
+              MakeBufferedMock(std::move(object));
+          if (after_resume) {
+            EXPECT_CALL(*resumed_mock, Close).Times(0);
+          }
           return make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
-              MakeBufferedMock(std::move(object))));
+              std::move(resumed_mock)));
         });
   });
 
@@ -3555,6 +3563,9 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
   next.first.set_value(true);
 
   if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalized) {
+    future<Status> late_flush = connection->Flush({});
+    ASSERT_TRUE(late_flush.is_ready());
+    EXPECT_THAT(late_flush.get(), StatusIs(param.expected_code));
     close = connection->Close({});
   }
   ASSERT_TRUE(close.is_ready());

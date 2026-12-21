@@ -751,8 +751,7 @@ TEST(WriterConnectionResumed, ResetWriteOffsetOnResume) {
       .WillRepeatedly(Return(Status()));
 
   EXPECT_CALL(*mock_ptr, PersistedState)
-      .WillOnce(Return(MakePersistedState(0)))
-      .WillOnce(Return(MakePersistedState(1024)));
+      .WillOnce(Return(MakePersistedState(0)));
 
   auto const payload = TestPayload(2048);
 
@@ -775,6 +774,7 @@ TEST(WriterConnectionResumed, ResetWriteOffsetOnResume) {
         WriteObject::WriteResult result;
         result.stream = std::move(mock_stream);
         result.first_response.mutable_write_handle()->set_handle("new-handle");
+        result.first_response.set_persisted_size(1024);
         return sequencer.PushBack("Factory").then(
             [r = std::move(result)](auto) mutable {
               return StatusOr<WriteObject::WriteResult>(std::move(r));
@@ -869,6 +869,7 @@ TEST(WriterConnectionResumed, ResumeUsesSizeFromFirstResponse) {
         WriteObject::WriteResult result;
         result.stream = std::move(mock_stream);
         result.first_response.mutable_write_handle()->set_handle("new-handle");
+        result.first_response.set_persisted_size(1024);
         result.first_response.set_persisted_size(2048);
         return sequencer.PushBack("Factory").then(
             [r = std::move(result)](auto) mutable {
@@ -962,6 +963,7 @@ TEST(WriterConnectionResumed, ResumeUsesChecksumsFromFirstResponse) {
         WriteObject::WriteResult result;
         result.stream = std::move(mock_stream);
         result.first_response.mutable_write_handle()->set_handle("new-handle");
+        result.first_response.set_persisted_size(1024);
         result.first_response.set_persisted_size(2048);
         // Set checksums in response!
         result.first_response.mutable_persisted_data_checksums()->set_crc32c(
@@ -2922,6 +2924,9 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   next.first.set_value(true);
 
   if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalized) {
+    future<Status> late_flush = connection->Flush({});
+    ASSERT_TRUE(late_flush.is_ready());
+    EXPECT_THAT(late_flush.get(), StatusIs(param.expected_code));
     close = connection->Close({});
   }
   ASSERT_TRUE(close.is_ready());
@@ -2971,52 +2976,195 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.name;
     });
 
-TEST(WriterConnectionResumed, HandleOnlyResumeReadsAuthoritativeState) {
+enum class HandleOnlyOutcome {
+  kLiveObjectState,
+  kNumericStateRepeatedHandle,
+  kCancelPendingRead,
+  kCancelInlineRead,
+  kEofOkFinish,
+  kEofErrorFinish,
+  kMissingStream,
+};
+
+class WriterConnectionResumedHandleOnlyTest
+    : public ::testing::TestWithParam<HandleOnlyOutcome> {};
+
+TEST_P(WriterConnectionResumedHandleOnlyTest, HandlesStateAndTermination) {
+  HandleOnlyOutcome const outcome = GetParam();
+  bool const use_numeric_state =
+      outcome == HandleOnlyOutcome::kNumericStateRepeatedHandle ||
+      outcome == HandleOnlyOutcome::kMissingStream;
+  bool const is_replay =
+      outcome == HandleOnlyOutcome::kLiveObjectState ||
+      outcome == HandleOnlyOutcome::kNumericStateRepeatedHandle;
   AsyncSequencer<bool> sequencer;
   google::storage::v2::BidiWriteObjectRequest initial_request;
   google::storage::v2::BidiWriteObjectResponse first_response;
   first_response.mutable_write_handle()->set_handle("old-handle");
-  auto persisted = std::make_shared<std::int64_t>(512);
-  auto stream_calls = std::make_shared<int>(0);
-  google::storage::v2::Object live_object = TestObject();
-  live_object.set_size(512);
+  auto persisted = std::make_shared<std::int64_t>(768);
+  std::variant<std::int64_t, google::storage::v2::Object> initial_state;
+  if (use_numeric_state) {
+    initial_state = MakePersistedState(512);
+  } else {
+    google::storage::v2::Object live_object = TestObject();
+    live_object.set_size(512);
+    initial_state = live_object;
+  }
 
   auto mock = std::make_unique<MockAsyncWriterConnection>();
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
   EXPECT_CALL(*mock, WriteHandle).WillRepeatedly(Return(std::nullopt));
-  EXPECT_CALL(*mock, PersistedState).WillRepeatedly(Return(live_object));
+  EXPECT_CALL(*mock, PersistedState).WillRepeatedly(Return(initial_state));
+  if (outcome == HandleOnlyOutcome::kCancelPendingRead ||
+      outcome == HandleOnlyOutcome::kCancelInlineRead) {
+    EXPECT_CALL(*mock, Cancel).Times(1);
+  }
   EXPECT_CALL(*mock, Write).WillOnce([&](storage::WritePayload const&) {
     return sequencer.PushBack("Write").then(
         [](future<bool>) { return TransientError(); });
   });
 
+  bool finish_called = false;
+  bool read_resolved = false;
+  bool new_cancel_called = false;
+  promise<std::optional<google::storage::v2::BidiWriteObjectResponse>>
+      inline_read_promise;
+  std::int64_t replayed_offset = -1;
+  std::string replayed_content;
+
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call)
       .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&) {
         return sequencer.PushBack("Resume").then([&](future<bool>) {
-          auto stream = std::make_unique<MockStream>();
-          RecordStreamWrites(*stream, sequencer, persisted, stream_calls);
-          EXPECT_CALL(*stream, Read)
-              .WillOnce([&] {
-                return sequencer.PushBack("StateRead").then([](future<bool>) {
-                  google::storage::v2::BidiWriteObjectResponse r;
-                  r.mutable_write_handle()->set_handle("new-handle");
-                  r.mutable_resource()->set_size(512);
-                  return std::make_optional(std::move(r));
-                });
-              })
-              .WillOnce([persisted] {
-                google::storage::v2::BidiWriteObjectResponse r;
-                r.set_persisted_size(*persisted);
-                return make_ready_future(std::make_optional(std::move(r)));
-              })
-              .WillRepeatedly([] {
-                return make_ready_future(
-                    std::optional<
-                        google::storage::v2::BidiWriteObjectResponse>{});
-              });
           google::storage::v2::BidiWriteObjectResponse handle_only;
           handle_only.mutable_write_handle()->set_handle("new-handle");
+          if (outcome == HandleOnlyOutcome::kMissingStream) {
+            return StatusOr<WriteObject::WriteResult>(
+                WriteObject::WriteResult{nullptr, std::move(handle_only)});
+          }
+          auto stream = std::make_unique<MockStream>();
+          if (is_replay) {
+            EXPECT_CALL(*stream, Write)
+                .WillOnce(
+                    [&](google::storage::v2::BidiWriteObjectRequest const& r,
+                        grpc::WriteOptions) {
+                      replayed_offset = r.write_offset();
+                      replayed_content =
+                          std::string(GetContent(r.checksummed_data()));
+                      return sequencer.PushBack("StreamFlush")
+                          .then([persisted, end = r.write_offset() +
+                                                  static_cast<std::int64_t>(
+                                                      replayed_content.size())](
+                                    future<bool>) {
+                            *persisted = end;
+                            return true;
+                          });
+                    })
+                .WillOnce(
+                    [&](google::storage::v2::BidiWriteObjectRequest const&,
+                        grpc::WriteOptions) {
+                      return sequencer.PushBack("StreamFlush")
+                          .then([](future<bool>) { return true; });
+                    });
+            EXPECT_CALL(*stream, Finish).WillRepeatedly([] {
+              return make_ready_future(Status{});
+            });
+            EXPECT_CALL(*stream, Cancel).WillRepeatedly(Return());
+            if (outcome == HandleOnlyOutcome::kLiveObjectState) {
+              EXPECT_CALL(*stream, Read)
+                  .WillOnce([&] {
+                    return sequencer.PushBack("StateRead")
+                        .then([](future<bool>) {
+                          google::storage::v2::BidiWriteObjectResponse r;
+                          r.mutable_write_handle()->set_handle("new-handle");
+                          r.mutable_resource()->set_size(768);
+                          return std::make_optional(std::move(r));
+                        });
+                  })
+                  .WillOnce([persisted] {
+                    google::storage::v2::BidiWriteObjectResponse r;
+                    r.set_persisted_size(*persisted);
+                    return make_ready_future(std::make_optional(std::move(r)));
+                  })
+                  .WillRepeatedly([] {
+                    return make_ready_future(
+                        std::optional<
+                            google::storage::v2::BidiWriteObjectResponse>{});
+                  });
+            } else {
+              EXPECT_CALL(*stream, Read)
+                  .WillOnce([&] {
+                    return sequencer.PushBack("StateRead1")
+                        .then([](future<bool>) {
+                          google::storage::v2::BidiWriteObjectResponse r;
+                          r.mutable_write_handle()->set_handle("new-handle-2");
+                          return std::make_optional(std::move(r));
+                        });
+                  })
+                  .WillOnce([&] {
+                    return sequencer.PushBack("StateRead2")
+                        .then([](future<bool>) {
+                          google::storage::v2::BidiWriteObjectResponse r;
+                          r.set_persisted_size(768);
+                          return std::make_optional(std::move(r));
+                        });
+                  })
+                  .WillOnce([persisted] {
+                    google::storage::v2::BidiWriteObjectResponse r;
+                    r.set_persisted_size(*persisted);
+                    return make_ready_future(std::make_optional(std::move(r)));
+                  })
+                  .WillRepeatedly([] {
+                    return make_ready_future(
+                        std::optional<
+                            google::storage::v2::BidiWriteObjectResponse>{});
+                  });
+            }
+          } else {
+            EXPECT_CALL(*stream, Write).Times(0);
+            EXPECT_CALL(*stream, Finish).WillOnce([&] {
+              EXPECT_TRUE(read_resolved);
+              finish_called = true;
+              Status st = outcome == HandleOnlyOutcome::kEofErrorFinish
+                              ? PermanentError()
+                              : Status{};
+              return make_ready_future(st);
+            });
+            if (outcome == HandleOnlyOutcome::kCancelInlineRead) {
+              EXPECT_CALL(*stream, Cancel).WillOnce([&] {
+                new_cancel_called = true;
+                read_resolved = true;
+                google::storage::v2::BidiWriteObjectResponse r;
+                r.mutable_write_handle()->set_handle("new-handle");
+                r.mutable_resource()->set_size(768);
+                inline_read_promise.set_value(std::make_optional(std::move(r)));
+                // Finish() must stay deferred until Cancel() returns.
+                EXPECT_FALSE(finish_called);
+              });
+              EXPECT_CALL(*stream, Read).WillOnce([&] {
+                return inline_read_promise.get_future();
+              });
+            } else {
+              if (outcome == HandleOnlyOutcome::kCancelPendingRead) {
+                EXPECT_CALL(*stream, Cancel).WillOnce([&] {
+                  new_cancel_called = true;
+                });
+              }
+              EXPECT_CALL(*stream, Read).WillOnce([&] {
+                return sequencer.PushBack("StateRead")
+                    .then([&, outcome](future<bool>) {
+                      read_resolved = true;
+                      if (outcome == HandleOnlyOutcome::kCancelPendingRead) {
+                        google::storage::v2::BidiWriteObjectResponse r;
+                        r.set_persisted_size(768);
+                        return std::make_optional(std::move(r));
+                      }
+                      return std::optional<
+                          google::storage::v2::BidiWriteObjectResponse>{};
+                    });
+              });
+            }
+          }
           return StatusOr<WriteObject::WriteResult>(WriteObject::WriteResult{
               std::move(stream), std::move(handle_only)});
         });
@@ -3026,7 +3174,10 @@ TEST(WriterConnectionResumed, HandleOnlyResumeReadsAuthoritativeState) {
       MakeWriterConnectionResumed(mock_factory.AsStdFunction(), std::move(mock),
                                   initial_request, MakeMockHash(),
                                   first_response, WatermarkOptions());
-  future<Status> write = connection->Write(TestPayload(1024));
+  // Write 1024 bytes starting at offset 512 (covers [512, 1536)).
+  std::string payload(1024, 'A');
+  payload.replace(256, 768, 768, 'B');
+  future<Status> write = connection->Write(storage::WritePayload(payload));
   ASSERT_TRUE(write.is_ready());
   EXPECT_STATUS_OK(write.get());
   future<Status> close = connection->Close({});
@@ -3038,19 +3189,71 @@ TEST(WriterConnectionResumed, HandleOnlyResumeReadsAuthoritativeState) {
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Resume");
   next.first.set_value(true);
-  // Handle-only reply must not treat the pre-resume live Object as finalized.
+
+  if (outcome == HandleOnlyOutcome::kMissingStream) {
+    ASSERT_TRUE(close.is_ready());
+    EXPECT_THAT(close.get(), StatusIs(StatusCode::kInternal));
+    return;
+  }
+
   ASSERT_FALSE(close.is_ready());
   ASSERT_TRUE(connection->WriteHandle().has_value());
   EXPECT_EQ(connection->WriteHandle()->handle(), "new-handle");
 
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "StateRead");
-  next.first.set_value(true);
-  ASSERT_FALSE(close.is_ready());
+  if (outcome == HandleOnlyOutcome::kCancelInlineRead) {
+    connection->Cancel();
+    EXPECT_TRUE(new_cancel_called);
+    EXPECT_TRUE(finish_called);
+    ASSERT_TRUE(close.is_ready());
+    EXPECT_THAT(close.get(), StatusIs(StatusCode::kCancelled));
+    return;
+  }
 
+  if (outcome == HandleOnlyOutcome::kCancelPendingRead) {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, "StateRead");
+    connection->Cancel();
+    EXPECT_TRUE(new_cancel_called);
+    EXPECT_FALSE(finish_called);
+    next.first.set_value(true);
+    EXPECT_TRUE(finish_called);
+    ASSERT_TRUE(close.is_ready());
+    EXPECT_THAT(close.get(), StatusIs(StatusCode::kCancelled));
+    return;
+  }
+
+  if (!is_replay) {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, "StateRead");
+    next.first.set_value(true);
+    EXPECT_TRUE(finish_called);
+    ASSERT_TRUE(close.is_ready());
+    EXPECT_THAT(close.get(), StatusIs(outcome == HandleOnlyOutcome::kEofOkFinish
+                                          ? StatusCode::kInternal
+                                          : PermanentError().code()));
+    return;
+  }
+
+  if (outcome == HandleOnlyOutcome::kLiveObjectState) {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, "StateRead");
+    next.first.set_value(true);
+  } else {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, "StateRead1");
+    next.first.set_value(true);
+    ASSERT_FALSE(close.is_ready());
+    EXPECT_EQ(connection->WriteHandle()->handle(), "new-handle-2");
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, "StateRead2");
+    next.first.set_value(true);
+  }
+  ASSERT_FALSE(close.is_ready());
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "StreamFlush");
   next.first.set_value(true);
+  EXPECT_EQ(replayed_offset, 768);
+  EXPECT_EQ(replayed_content, std::string(768, 'B'));
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "StreamFlush");
   next.first.set_value(true);
@@ -3058,6 +3261,16 @@ TEST(WriterConnectionResumed, HandleOnlyResumeReadsAuthoritativeState) {
   ASSERT_TRUE(close.is_ready());
   EXPECT_STATUS_OK(close.get());
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    Outcomes, WriterConnectionResumedHandleOnlyTest,
+    ::testing::Values(HandleOnlyOutcome::kLiveObjectState,
+                      HandleOnlyOutcome::kNumericStateRepeatedHandle,
+                      HandleOnlyOutcome::kCancelPendingRead,
+                      HandleOnlyOutcome::kCancelInlineRead,
+                      HandleOnlyOutcome::kEofOkFinish,
+                      HandleOnlyOutcome::kEofErrorFinish,
+                      HandleOnlyOutcome::kMissingStream));
 
 TEST(WriterConnectionResumed, CloseQueuedBehindFailedWriteResumesUnfinalized) {
   AsyncSequencer<bool> sequencer;

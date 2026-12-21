@@ -187,6 +187,7 @@ class AsyncWriterConnectionBufferedState
 
   future<Status> Flush(storage::WritePayload const& p) {
     std::unique_lock<std::mutex> lk(mu_);
+    if (!resume_status_.ok()) return make_ready_future(resume_status_);
     // Create a new promise for this flush operation.
     promise<Status> current_flush_promise;
     auto f = current_flush_promise.get_future();
@@ -568,9 +569,9 @@ class AsyncWriterConnectionBufferedState
       if (was_closing || close_) {
         return SetClosed(std::move(lk), Status{});
       }
-      // Neither Finalize() nor Close() has been requested yet. Record terminal
-      // state under the same lock before notifying waiters so a later first
-      // Close() completes immediately without touching `impl_`.
+      // No finalization step is active and Close() has not been requested yet.
+      // Record terminal state under the same lock before notifying waiters so a
+      // later first Close() completes immediately without touching `impl_`.
       return SetFinalized(std::move(lk), std::move(object),
                           internal::CancelledError("upload already finalized",
                                                    GCP_ERROR_INFO()));
