@@ -30,6 +30,7 @@
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <memory>
@@ -41,17 +42,7 @@
 #include <vector>
 #ifndef _WIN32
 #include "google/cloud/internal/http_payload.h"
-#include "absl/strings/match.h"
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <atomic>
-#include <cerrno>
-#include <cstdint>
-#include <cstring>
-#include <mutex>
-#include <thread>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "google/cloud/testing_util/loopback_http_server.h"
 #endif
 
 namespace google {
@@ -639,120 +630,32 @@ TEST(CurlRestClientTest, RejectsInvalidContextRequestHostUserAgentAndAuth) {
 
 #ifndef _WIN32
 using ::google::cloud::testing_util::IsOkAndHolds;
+using ::google::cloud::testing_util::LoopbackHttpServer;
 
-class LoopbackHttpServer {
- public:
-  LoopbackHttpServer() {
-    listen_fd_ = socket(AF_INET, SOCK_STREAM, 0);
-    if (listen_fd_ < 0) return;
-    int const opt = 1;
-    setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-    struct sockaddr_in addr;
-    std::memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = 0;
-    if (bind(listen_fd_, reinterpret_cast<struct sockaddr*>(&addr),
-             sizeof(addr)) != 0 ||
-        listen(listen_fd_, 8) != 0) {
-      close(listen_fd_);
-      listen_fd_ = -1;
-      return;
-    }
-    socklen_t len = sizeof(addr);
-    if (getsockname(listen_fd_, reinterpret_cast<struct sockaddr*>(&addr),
-                    &len) != 0) {
-      close(listen_fd_);
-      listen_fd_ = -1;
-      return;
-    }
-    port_ = ntohs(addr.sin_port);
-    server_thread_ = std::thread([this] { Serve(); });
-  }
+/// @test A test can select the response status and headers on the wire.
+TEST(CurlRestClientTest, ReadsConfiguredLoopbackResponse) {
+  ScopedEnvironment const http_proxy("http_proxy", std::nullopt);
+  ScopedEnvironment const http_proxy_upper("HTTP_PROXY", std::nullopt);
+  ScopedEnvironment const all_proxy("all_proxy", std::nullopt);
+  ScopedEnvironment const all_proxy_upper("ALL_PROXY", std::nullopt);
 
-  ~LoopbackHttpServer() {
-    stop_.store(true);
-    if (port_ != 0) {
-      int const wake_fd = socket(AF_INET, SOCK_STREAM, 0);
-      if (wake_fd >= 0) {
-        struct sockaddr_in addr;
-        std::memset(&addr, 0, sizeof(addr));
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        addr.sin_port = htons(port_);
-        (void)connect(wake_fd, reinterpret_cast<struct sockaddr*>(&addr),
-                      sizeof(addr));
-        close(wake_fd);
-      }
-    }
-    if (server_thread_.joinable()) server_thread_.join();
-    if (listen_fd_ >= 0) close(listen_fd_);
-  }
-
-  bool is_valid() const { return listen_fd_ >= 0 && port_ != 0; }
-  std::string endpoint() const {
-    return "http://127.0.0.1:" + std::to_string(port_);
-  }
-  int connection_count() const { return connection_count_.load(); }
-  std::string last_request() const {
-    std::lock_guard<std::mutex> lk(mu_);
-    return last_request_;
-  }
-
- private:
-  void Serve() {
-    for (;;) {
-      int const client_fd = accept(listen_fd_, nullptr, nullptr);
-      if (client_fd < 0) {
-        if (errno == EINTR) continue;
-        break;
-      }
-      if (stop_.load()) {
-        close(client_fd);
-        break;
-      }
-      connection_count_.fetch_add(1);
-      std::string req;
-      char buf[4096];
-      while (!absl::StrContains(req, "\r\n\r\n")) {
-        ssize_t const n = read(client_fd, buf, sizeof(buf));
-        if (n < 0) {
-          if (errno == EINTR) continue;
-          break;
-        }
-        if (n == 0) break;
-        req.append(buf, static_cast<std::size_t>(n));
-      }
-      {
-        std::lock_guard<std::mutex> lk(mu_);
-        last_request_ = std::move(req);
-      }
-      std::string_view constexpr kResponse =
-          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
-          "ok";
-      std::size_t written = 0;
-      while (written < kResponse.size()) {
-        ssize_t const n = write(client_fd, kResponse.data() + written,
-                                kResponse.size() - written);
-        if (n < 0) {
-          if (errno == EINTR) continue;
-          break;
-        }
-        if (n == 0) break;
-        written += static_cast<std::size_t>(n);
-      }
-      close(client_fd);
-    }
-  }
-
-  int listen_fd_ = -1;
-  std::uint16_t port_ = 0;
-  std::atomic<bool> stop_{false};
-  std::atomic<int> connection_count_{0};
-  mutable std::mutex mu_;
-  std::string last_request_;
-  std::thread server_thread_;
-};
+  LoopbackHttpServer server(
+      "HTTP/1.1 201 Created\r\n"
+      "ETag: \"v1\"\r\n"
+      "Content-Length: 0\r\n"
+      "Connection: close\r\n\r\n");
+  ASSERT_TRUE(server.is_valid());
+  std::unique_ptr<RestClient> client =
+      MakeDefaultRestClient(server.endpoint(), Options{});
+  RestContext context;
+  StatusOr<std::unique_ptr<RestResponse>> response =
+      client->Get(context, RestRequest("/test"));
+  ASSERT_THAT(response, IsOk());
+  EXPECT_THAT((*response)->StatusCode(),
+              ::testing::Eq(HttpStatusCode::kCreated));
+  EXPECT_THAT((*response)->Headers(),
+              ::testing::Contains(::testing::Pair("etag", "\"v1\"")));
+}
 
 TEST(CurlRestClientTest, WireLevelBlocksHeaderInjectionAndAllowsValidHeaders) {
   ScopedEnvironment const http_proxy("http_proxy", std::nullopt);

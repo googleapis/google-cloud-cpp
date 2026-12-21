@@ -20,10 +20,12 @@ add_library(google_cloud_cpp_testing_rest INTERFACE)
 target_sources(
     google_cloud_cpp_testing_rest
     INTERFACE # cmake-format: sort
+              ${CMAKE_CURRENT_SOURCE_DIR}/loopback_http_server.h
               ${CMAKE_CURRENT_SOURCE_DIR}/mock_http_payload.h
               ${CMAKE_CURRENT_SOURCE_DIR}/mock_rest_client.h
               ${CMAKE_CURRENT_SOURCE_DIR}/mock_rest_response.h)
-target_link_libraries(google_cloud_cpp_testing_rest
-                      INTERFACE google-cloud-cpp::common GTest::gmock)
+target_link_libraries(
+    google_cloud_cpp_testing_rest INTERFACE google-cloud-cpp::common
+                                            absl::strings GTest::gmock)
 
 create_bazel_config(google_cloud_cpp_testing_rest YEAR 2022)
