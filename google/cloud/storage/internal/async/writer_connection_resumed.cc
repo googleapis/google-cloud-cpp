@@ -120,6 +120,11 @@ class AsyncWriterConnectionResumedState
     std::unique_lock<std::mutex> lk(mu_);
     cancelled_ = true;
     std::shared_ptr<storage::AsyncWriterConnection> impl = Impl(lk);
+    future<void> resume_future;
+    if (pending_resume_future_.valid()) {
+      resume_future = std::move(pending_resume_future_);
+      pending_resume_id_ = 0;
+    }
     std::shared_ptr<PendingResume> pending = pending_resume_;
     WriteObject::StreamingRpc* resume_stream = nullptr;
     if (pending != nullptr && !pending->cancel_called &&
@@ -130,6 +135,7 @@ class AsyncWriterConnectionResumedState
     }
     lk.unlock();
     impl->Cancel();
+    if (resume_future.valid()) resume_future.cancel();
     if (resume_stream != nullptr) {
       resume_stream->Cancel();
       lk.lock();
@@ -563,6 +569,7 @@ class AsyncWriterConnectionResumedState
     // resume.
     bool was_finalizing;
     bool was_closing;
+    std::uint64_t resume_id = 0;
     {
       std::unique_lock<std::mutex> lk(mu_);
       if (state_ == State::kResuming) return;
@@ -575,6 +582,7 @@ class AsyncWriterConnectionResumedState
         return SetError(std::move(lk), std::move(s));
       }
       state_ = State::kResuming;
+      resume_id = ++next_resume_id_;
     }
 
     auto proto_status = ExtractGrpcStatus(s);
@@ -600,18 +608,40 @@ class AsyncWriterConnectionResumedState
     // Pass the original status `s`, `was_finalizing`, and `was_closing` to the
     // callback.
     internal::ImmutableOptions opts = internal::SaveCurrentOptions();
-    factory_(std::move(request))
-        .then([s, was_finalizing, was_closing, opts = std::move(opts),
-               w = WeakFromThis()](auto f) {
-          internal::OptionsSpan span(opts);
-          if (auto self = w.lock())
-            return self->OnResume(s, was_finalizing, was_closing, f.get());
-        });
+    future<void> resume_future =
+        factory_(std::move(request))
+            .then([s, was_finalizing, was_closing, resume_id,
+                   opts = std::move(opts), w = WeakFromThis()](auto f) {
+              internal::OptionsSpan span(opts);
+              if (auto self = w.lock()) {
+                return self->OnResume(resume_id, s, was_finalizing, was_closing,
+                                      f.get());
+              }
+            });
+    std::unique_lock<std::mutex> lk(mu_);
+    if (resume_id <= last_completed_resume_id_) return;
+    if (cancelled_) {
+      lk.unlock();
+      if (resume_future.valid()) resume_future.cancel();
+      return;
+    }
+    if (state_ == State::kResuming) {
+      pending_resume_id_ = resume_id;
+      pending_resume_future_ = std::move(resume_future);
+    }
   }
 
-  void OnResume(Status const& original_status, bool was_finalizing,
-                bool was_closing, StatusOr<WriteObject::WriteResult> res) {
+  void OnResume(std::uint64_t resume_id, Status const& original_status,
+                bool was_finalizing, bool was_closing,
+                StatusOr<WriteObject::WriteResult> res) {
     std::unique_lock<std::mutex> lk(mu_);
+    if (resume_id > last_completed_resume_id_) {
+      last_completed_resume_id_ = resume_id;
+    }
+    if (pending_resume_id_ == resume_id) {
+      pending_resume_future_ = future<void>{};
+      pending_resume_id_ = 0;
+    }
     if (!res) {
       // Resume attempt failed. SetError will complete everything.
       return SetError(std::move(lk), std::move(res).status());
@@ -1101,6 +1131,10 @@ class AsyncWriterConnectionResumedState
   // to retrieve the object.
   bool finalize_called_ = false;
 
+  std::uint64_t next_resume_id_ = 0;
+  std::uint64_t last_completed_resume_id_ = 0;
+  std::uint64_t pending_resume_id_ = 0;
+  future<void> pending_resume_future_;
   std::shared_ptr<PendingResume> pending_resume_;
 
   // Tracks if the `Close()` method has been called.
