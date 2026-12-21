@@ -3456,6 +3456,7 @@ enum class CloseFinalizedTrigger {
   kQueuedBehindFlush,
   kCalledDuringResume,
   kAfterCloseFailed,
+  kAfterResumeFinalized,
 };
 
 struct BufferedCloseFinalizedCase {
@@ -3501,6 +3502,9 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
       return sequencer.PushBack("Write").then(
           [](future<bool>) { return TransientError(); });
     });
+    if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalized) {
+      EXPECT_CALL(*mock, Close).Times(0);
+    }
   }
 
   MockFactory mock_factory;
@@ -3527,7 +3531,8 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
     op = param.trigger == CloseFinalizedTrigger::kQueuedBehindFlush
              ? connection->Flush(TestPayload(1024))
              : connection->Write(TestPayload(1024));
-    if (param.trigger != CloseFinalizedTrigger::kCalledDuringResume) {
+    if (param.trigger != CloseFinalizedTrigger::kCalledDuringResume &&
+        param.trigger != CloseFinalizedTrigger::kAfterResumeFinalized) {
       close = connection->Close({});
       ASSERT_FALSE(close.is_ready());
     }
@@ -3549,6 +3554,9 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
   }
   next.first.set_value(true);
 
+  if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalized) {
+    close = connection->Close({});
+  }
   ASSERT_TRUE(close.is_ready());
   EXPECT_THAT(close.get(), StatusIs(param.expected_code));
   ASSERT_TRUE(op.is_ready());
@@ -3580,9 +3588,18 @@ INSTANTIATE_TEST_SUITE_P(
         BufferedCloseFinalizedCase{"DuringResumeCompleteSize",
                                    CloseFinalizedTrigger::kCalledDuringResume,
                                    0, 1024, StatusCode::kOk},
+        BufferedCloseFinalizedCase{"DuringResumeMissingBytes",
+                                   CloseFinalizedTrigger::kCalledDuringResume,
+                                   0, 512, StatusCode::kDataLoss},
         BufferedCloseFinalizedCase{"AfterCloseFailedMissingBytes",
                                    CloseFinalizedTrigger::kAfterCloseFailed, 0,
-                                   512, StatusCode::kDataLoss}),
+                                   512, StatusCode::kDataLoss},
+        BufferedCloseFinalizedCase{"AfterResumeCompleteSize",
+                                   CloseFinalizedTrigger::kAfterResumeFinalized,
+                                   0, 1024, StatusCode::kCancelled},
+        BufferedCloseFinalizedCase{"AfterResumeMissingBytes",
+                                   CloseFinalizedTrigger::kAfterResumeFinalized,
+                                   0, 512, StatusCode::kDataLoss}),
     [](::testing::TestParamInfo<BufferedCloseFinalizedCase> const& info) {
       return info.param.name;
     });

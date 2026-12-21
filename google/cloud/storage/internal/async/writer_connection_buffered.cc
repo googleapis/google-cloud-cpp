@@ -63,14 +63,12 @@ Status MakeFastForwardError(std::string_view upload_id,
           .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
 }
 
-Status MakeFinalizedSizeError(std::string_view upload_id,
-                              std::int64_t expected_size,
+Status MakeFinalizedSizeError(std::int64_t expected_size,
                               std::int64_t finalized_size,
                               internal::ErrorInfoBuilder eib) {
   return internal::DataLossError(
       "upload finalized before all buffered bytes were persisted",
       std::move(eib)
-          .WithMetadata("gcloud-cpp.storage.upload_id", upload_id)
           .WithMetadata("gcloud-cpp.storage.expected_size",
                         std::to_string(expected_size))
           .WithMetadata("gcloud-cpp.storage.finalized_size",
@@ -103,15 +101,13 @@ class AsyncWriterConnectionBufferedState
     closed_future_ = closed_.get_future();
     auto state = impl_->PersistedState();
     if (std::holds_alternative<google::storage::v2::Object>(state)) {
+      // Complete `closed_` under the same lock so a subsequent `Close()`
+      // returns immediately with the same error while `finalized_` keeps the
+      // object.
       SetFinalized(std::unique_lock<std::mutex>(mu_),
-                   std::get<google::storage::v2::Object>(std::move(state)));
-      cancelled_ = true;
-      // Complete `closed_` too so a subsequent `Close()` returns immediately
-      // with the same error instead of waiting forever. `finalized_` already
-      // holds the object and is left intact.
-      SetError(std::unique_lock<std::mutex>(mu_),
-               internal::CancelledError("upload already finalized",
-                                        GCP_ERROR_INFO()));
+                   std::get<google::storage::v2::Object>(std::move(state)),
+                   internal::CancelledError("upload already finalized",
+                                            GCP_ERROR_INFO()));
       return;
     }
     buffer_offset_ = std::get<std::int64_t>(state);
@@ -553,15 +549,34 @@ class AsyncWriterConnectionBufferedState
     impl_ = std::move(*impl);
 
     auto state = impl_->PersistedState();
-    if (was_finalizing) {
-      // If resuming due to a finalization error, we *must* complete the
-      // finalized_ promise now, based on the resume attempt's outcome.
-      if (std::holds_alternative<google::storage::v2::Object>(state)) {
+    if (std::holds_alternative<google::storage::v2::Object>(state)) {
+      google::storage::v2::Object object =
+          std::get<google::storage::v2::Object>(std::move(state));
+      if (was_finalizing) {
         // Resume found the object is finalized. Success.
-        return SetFinalized(
-            std::move(lk),
-            std::get<google::storage::v2::Object>(std::move(state)));
+        return SetFinalized(std::move(lk), std::move(object), std::nullopt);
       }
+      // Check buffered bytes before clearing `resend_buffer_` whether Close()
+      // already ran, is queued, or arrives after this reconnect.
+      std::int64_t const expected_size =
+          buffer_offset_ + static_cast<std::int64_t>(resend_buffer_.size());
+      if (object.size() < expected_size) {
+        return SetError(std::move(lk),
+                        MakeFinalizedSizeError(expected_size, object.size(),
+                                               GCP_ERROR_INFO()));
+      }
+      if (was_closing || close_) {
+        return SetClosed(std::move(lk), Status{});
+      }
+      // Neither Finalize() nor Close() has been requested yet. Record terminal
+      // state under the same lock before notifying waiters so a later first
+      // Close() completes immediately without touching `impl_`.
+      return SetFinalized(std::move(lk), std::move(object),
+                          internal::CancelledError("upload already finalized",
+                                                   GCP_ERROR_INFO()));
+    }
+
+    if (was_finalizing) {
       // Resume succeeded, but the object is still not finalized.
       // This means the original finalization attempt failed permanently.
       // Use the original status that triggered the resume. Reset finalizing_
@@ -570,37 +585,15 @@ class AsyncWriterConnectionBufferedState
       return SetError(std::move(lk), std::move(original_status));
     }
 
-    if (was_closing || close_) {
-      // If `Close()` started before or during resume, complete `closed_` once
-      // the object is finalized, failing if buffered bytes are missing.
-      if (std::holds_alternative<google::storage::v2::Object>(state)) {
-        google::storage::v2::Object const& object =
-            std::get<google::storage::v2::Object>(state);
-        std::int64_t const expected_size =
-            buffer_offset_ + static_cast<std::int64_t>(resend_buffer_.size());
-        if (object.size() < expected_size) {
-          std::string upload_id = UploadId(lk);
-          return SetError(std::move(lk), MakeFinalizedSizeError(
-                                             upload_id, expected_size,
-                                             object.size(), GCP_ERROR_INFO()));
-        }
-        return SetClosed(std::move(lk), Status{});
-      }
-      if (was_closing) {
-        // Resume succeeded, but the object is still not finalized/closed.
-        // This means the original close attempt failed permanently.
-        // Use the original status that triggered the resume. Reset closing_
-        // before setting the error, as the attempt is now over.
-        closing_ = false;
-        return SetError(std::move(lk), std::move(original_status));
-      }
+    if (was_closing) {
+      // Resume succeeded, but the object is still not finalized/closed.
+      // This means the original close attempt failed permanently.
+      // Use the original status that triggered the resume. Reset closing_
+      // before setting the error, as the attempt is now over.
+      closing_ = false;
+      return SetError(std::move(lk), std::move(original_status));
     }
 
-    if (std::holds_alternative<google::storage::v2::Object>(state)) {
-      // Found finalized object (maybe finalized concurrently or resumed).
-      return SetFinalized(std::move(lk), std::get<google::storage::v2::Object>(
-                                             std::move(state)));
-    }
     // Regular resume succeeded, object not finalized. Continue writing.
     OnQuery(std::move(lk), std::get<std::int64_t>(state), /*is_resume=*/true);
   }
@@ -608,20 +601,37 @@ class AsyncWriterConnectionBufferedState
   void SetFinalized(std::unique_lock<std::mutex> lk,
                     StatusOr<google::storage::v2::Object> r) {
     if (!r) return SetError(std::move(lk), std::move(r).status());
-    SetFinalized(std::move(lk), *std::move(r));
+    SetFinalized(std::move(lk), *std::move(r), std::nullopt);
   }
 
   void SetFinalized(std::unique_lock<std::mutex> lk,
-                    google::storage::v2::Object object) {
+                    google::storage::v2::Object object,
+                    std::optional<Status> terminal_close_status) {
     resend_buffer_.Clear();
     writing_ = false;
     finalize_ = false;
     finalizing_ = false;  // Reset finalizing flag
     flush_ = false;
     resuming_ = false;  // Reset resuming flag
+    Status close_status;
+    bool complete_closed = false;
+    promise<Status> closed_to_complete;
+    if (terminal_close_status) {
+      close_status = *std::move(terminal_close_status);
+      resume_status_ = close_status;
+      cancelled_ = true;
+      if (!closed_promise_completed_) {
+        closed_promise_completed_ = true;
+        closed_to_complete = std::move(closed_);
+        complete_closed = true;
+      }
+    }
     // Check if the promise has already been completed.
     if (finalized_promise_completed_) {
-      // Since the lock is passed by value, no explicit unlock is needed.
+      lk.unlock();
+      if (complete_closed) {
+        closed_to_complete.set_value(std::move(close_status));
+      }
       return;
     }
     // Mark the promise as completed *before* moving it.
@@ -631,6 +641,11 @@ class AsyncWriterConnectionBufferedState
     auto pending_flushes = std::move(pending_flush_promises_);
     auto p = std::move(finalized_);  // Move the member promise
     lk.unlock();
+    // Complete `closed_` before running callbacks so a re-entrant `Close()`
+    // sees a ready future.
+    if (complete_closed) {
+      closed_to_complete.set_value(std::move(close_status));
+    }
     // Notify handlers and pending flushes *after* releasing the lock.
     for (auto& h : handlers) h->Execute(Status{});
     for (auto& pf : pending_flushes) pf.p.set_value(Status{});  // Success
