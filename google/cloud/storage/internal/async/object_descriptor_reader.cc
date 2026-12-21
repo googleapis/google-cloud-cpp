@@ -39,7 +39,7 @@ void ObjectDescriptorReader::Cancel() {
   // continuation cannot start a new range on the abandoned stream first.
   impl_->OnFinish(google::cloud::internal::CancelledError(
                       "range read cancelled", GCP_ERROR_INFO()),
-                  std::move(on_cancel));
+                  on_cancel);
 }
 
 future<ObjectDescriptorReader::ReadResponse> ObjectDescriptorReader::Read() {

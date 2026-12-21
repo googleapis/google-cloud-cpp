@@ -92,7 +92,8 @@ future<ReadRange::ReadResponse> ReadRange::Read() {
 
 void ReadRange::OnFinish(Status status) { OnFinish(std::move(status), {}); }
 
-void ReadRange::OnFinish(Status status, std::function<void()> before_notify) {
+void ReadRange::OnFinish(Status status,
+                         std::function<void()> const& before_notify) {
   std::unique_lock<std::mutex> lk(mu_);
   if (status_) return;
   status_ = std::move(status);

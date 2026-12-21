@@ -93,7 +93,7 @@ class ReadRange {
   // As above, invoking @p before_notify after recording @p status (with `mu_`
   // released) and before fulfilling any pending `Read()`. Not invoked if the
   // range had already finished.
-  void OnFinish(Status status, std::function<void()> before_notify);
+  void OnFinish(Status status, std::function<void()> const& before_notify);
 
   // Returns `true` if @p data was delivered or buffered, or `false` if it was
   // discarded because the range had already finished or failed chunk checksum
