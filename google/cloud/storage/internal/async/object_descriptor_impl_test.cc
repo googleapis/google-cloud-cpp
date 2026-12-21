@@ -20,9 +20,11 @@
 #include "google/cloud/internal/disable_deprecation_warnings.inc"
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
 #include "google/cloud/storage/async/options.h"
+#include "google/cloud/storage/async/reader.h"
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/async/open_object.h"
+#include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
@@ -30,6 +32,7 @@
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/fake_completion_queue_impl.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
@@ -41,6 +44,7 @@
 #include <google/protobuf/text_format.h>
 #include <google/protobuf/util/message_differencer.h>
 #include <gmock/gmock.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -9063,8 +9067,8 @@ TEST(ObjectDescriptorImpl, CancelledRangeDropsLateDataAndIsOmittedFromResume) {
                   [](storage::ReadPayload const& p) { return p.contents(); },
                   ElementsAre("abcdefghij"))));
 
-  // Cancel reader3 *after* the OnRead() sweep above so it remains in
-  // active_ranges when Resume() runs and exercises RangeForResume() -> nullopt.
+  // Cancel reader3 before Resume() runs so it is removed from active_ranges
+  // and omitted from the resumed request.
   reader3->Cancel();
 
   // Fail stream1 transiently to trigger Resume().
@@ -9137,8 +9141,8 @@ TEST(ObjectDescriptorImpl,
   std::unique_ptr<storage::AsyncReaderConnection> reader2 =
       tested->Read({20, 20});
 
-  // Cancel reader1, then deliver a chunk for reader2 so OnRead() sweeps
-  // reader1 out of active_ranges into cancelled_read_ids.
+  // Cancel reader1, then deliver a chunk for reader2 while read_id=1 is
+  // tracked in cancelled_read_ids.
   reader1->Cancel();
   constexpr char const* kResponse = R"pb(
     object_data_ranges {
@@ -9807,6 +9811,479 @@ TEST_F(ObjectDescriptorImplCancelTest, IgnoresSecondCancelAndLateData) {
   RunCompletionQueue();
   EXPECT_TRUE(cq_->empty());
   EXPECT_THAT(GetNow(std::move(pending_read)), IsCancelled());
+}
+
+/// @test Verify `OnRead()` cost per response does not grow linearly with the
+/// number of concurrent active ranges on the stream.
+TEST(ObjectDescriptorImpl, OnReadScalesWithResponseSizeNotActiveRanges) {
+  static constexpr std::size_t kSmallActiveRanges = 10;
+  static constexpr std::size_t kLargeActiveRanges = 8000;
+  static constexpr std::size_t kNumResponses = 100;
+  static constexpr int kTrials = 3;
+  static constexpr std::int64_t kMaxSlowdownFactor = 20;
+
+  auto measure_delivery =
+      [](std::size_t active_ranges) -> std::chrono::nanoseconds {
+    auto stream = std::make_unique<MockStream>();
+    std::optional<promise<std::optional<Response>>> next_read;
+    EXPECT_CALL(*stream, Write).WillRepeatedly([] {
+      return make_ready_future(true);
+    });
+    EXPECT_CALL(*stream, Read).WillRepeatedly([&next_read] {
+      next_read.emplace();
+      return next_read->get_future();
+    });
+    EXPECT_CALL(*stream, Finish).WillRepeatedly([] {
+      return make_ready_future(Status{});
+    });
+    EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).Times(0);
+
+    Options options;
+    options.set<storage::EnableMultiStreamOptimizationOption>(false);
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        std::make_shared<OpenStream>(std::move(stream)), options);
+    tested->Start(Response{});
+
+    std::vector<std::unique_ptr<storage::AsyncReaderConnection>> readers;
+    readers.reserve(active_ranges);
+    readers.push_back(
+        tested->Read({0, static_cast<std::int64_t>((kNumResponses + 1) * 4)}));
+    for (std::size_t i = 1; i < active_ranges; ++i) {
+      readers.push_back(tested->Read({static_cast<std::int64_t>(i * 4), 4}));
+    }
+
+    Response chunk_response;
+    google::storage::v2::ObjectRangeData* range_data =
+        chunk_response.add_object_data_ranges();
+    range_data->set_range_end(false);
+    range_data->mutable_read_range()->set_read_id(1);
+    range_data->mutable_read_range()->set_read_length(4);
+    SetContent(*range_data->mutable_checksummed_data(), absl::Cord("abcd"));
+
+    auto const start = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < kNumResponses; ++i) {
+      if (!next_read.has_value()) {
+        ADD_FAILURE() << "Missing pending stream Read() at iteration " << i;
+        break;
+      }
+      promise<std::optional<Response>> read_p = std::move(*next_read);
+      next_read.reset();
+      read_p.set_value(chunk_response);
+    }
+    auto const elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start);
+
+    future<storage::AsyncReaderConnection::ReadResponse> pending =
+        readers[0]->Read();
+    EXPECT_TRUE(pending.is_ready());
+    if (pending.is_ready()) {
+      EXPECT_THAT(
+          pending.get(),
+          VariantWith<storage::ReadPayload>(ResultOf(
+              "size", [](storage::ReadPayload const& p) { return p.size(); },
+              Eq(kNumResponses * 4))));
+    }
+
+    tested->Cancel();
+    if (next_read.has_value()) {
+      promise<std::optional<Response>> read_p = std::move(*next_read);
+      next_read.reset();
+      read_p.set_value(std::nullopt);
+    }
+    return elapsed;
+  };
+
+  std::chrono::nanoseconds min_small = (std::chrono::nanoseconds::max)();
+  std::chrono::nanoseconds min_large = (std::chrono::nanoseconds::max)();
+  for (int trial = 0; trial < kTrials; ++trial) {
+    min_small = (std::min)(min_small, measure_delivery(kSmallActiveRanges));
+    min_large = (std::min)(min_large, measure_delivery(kLargeActiveRanges));
+  }
+
+  // With 800x more concurrent active ranges, O(1) per-chunk lookup keeps
+  // delivery time roughly constant, while copying/scanning all active ranges
+  // per response grows linearly with active_ranges.
+  EXPECT_LT(min_large.count(), min_small.count() * kMaxSlowdownFactor)
+      << "min_small=" << min_small.count()
+      << "ns, min_large=" << min_large.count() << "ns";
+}
+
+Response ParseResponse(std::string_view text) {
+  Response response;
+  EXPECT_TRUE(TextFormat::ParseFromString(text, &response));
+  return response;
+}
+
+std::shared_ptr<OpenStream> MakeParkedStream(ParkedReads& reads,
+                                             promise<Status>& finish_p) {
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream, Read).WillRepeatedly([&reads] { return reads.Park(); });
+  EXPECT_CALL(*stream, Finish).WillOnce([&finish_p] {
+    return finish_p.get_future();
+  });
+  EXPECT_CALL(*stream, Cancel).Times(AtMost(1));
+  return std::make_shared<OpenStream>(std::move(stream));
+}
+
+/// @test Cancelling ranges without further server responses disarms the stall
+/// timer only when the last active range cancels, allows idle-stream reuse, and
+/// tracks `cancelled_read_ids` for subsequent `BidiReadObjectError`s.
+TEST(ObjectDescriptorImpl,
+     CancelRangeWithoutServerResponseDisarmsTimerReusesStreamAndTracksError) {
+  FakeTimers timers;
+  ParkedReads reads;
+  CompletionQueue cq = timers.MakeQueue();
+
+  ParkedReads stream2_reads;
+  promise<Status> stream2_finish_p;
+  Request resume_request;
+  MockFactory factory;
+  // Multi-stream optimization queues a background stream on Start(); keep it
+  // pending so reuse is proven by `StreamSize() == 1` and only the resume call
+  // opens `stream2`.
+  promise<StatusOr<OpenStreamResult>> bg_open_p;
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(factory, Call).WillOnce([&bg_open_p](Request const&) {
+      return bg_open_p.get_future();
+    });
+    EXPECT_CALL(factory, Call)
+        .WillOnce([&resume_request, &stream2_reads,
+                   &stream2_finish_p](Request const& req) {
+          resume_request = req;
+          return make_ready_future(make_status_or(OpenStreamResult{
+              MakeParkedStream(stream2_reads, stream2_finish_p), Response{}}));
+        });
+  }
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::EnableMultiStreamOptimizationOption>(true);
+  auto stream1 = std::make_unique<MockStream>();
+  promise<Status> finish1_p;
+  EXPECT_CALL(*stream1, Start).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*stream1, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Read)
+      .WillOnce(
+          [] { return make_ready_future(std::make_optional(Response{})); })
+      .WillRepeatedly([&reads] { return reads.Park(); });
+  EXPECT_CALL(*stream1, Cancel).WillRepeatedly([&reads] { reads.Cancel(); });
+  EXPECT_CALL(*stream1, Finish).WillOnce([&finish1_p] {
+    return finish1_p.get_future();
+  });
+  storage::testing::MockStorageStub stub;
+  EXPECT_CALL(stub, AsyncBidiReadObject).WillOnce([&stream1] {
+    return std::unique_ptr<OpenStream::StreamingRpc>(std::move(stream1));
+  });
+  auto open = std::make_shared<OpenObject>(
+      stub, cq, std::make_shared<grpc::ClientContext>(),
+      internal::MakeImmutableOptions(options), Request{});
+  StatusOr<OpenStreamResult> opened = open->Call().get();
+  ASSERT_THAT(opened, IsOk());
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{}, std::move(opened->stream),
+      options);
+  tested->Start(Response{});
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 20});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({20, 20});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+
+  // Cancelling one of two active ranges keeps the stall timer armed.
+  reader1->Cancel();
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+
+  // Cancelling the last active range disarms the timer immediately and makes
+  // the stream reusable without opening a new stream.
+  reader2->Cancel();
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+  tested->MakeSubsequentStream();
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  // With a new range active, a `BidiReadObjectError` for previously cancelled
+  // `read_id=1` (with no intervening `OnRead`) classifies as `kRangeError` and
+  // resumes `read_id=3` despite `NoResume()`.
+  std::unique_ptr<storage::AsyncReaderConnection> reader3 =
+      tested->Read({40, 20});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  reads.Cancel();
+  finish1_p.set_value(PartialFailure(1));
+
+  ASSERT_EQ(resume_request.read_ranges_size(), 1);
+  EXPECT_EQ(resume_request.read_ranges(0).read_id(), 3);
+  EXPECT_EQ(resume_request.read_ranges(0).read_offset(), 40);
+  EXPECT_EQ(resume_request.read_ranges(0).read_length(), 20);
+
+  tested->Cancel();
+  stream2_reads.Cancel();
+  stream2_finish_p.set_value(Status{});
+  bg_open_p.set_value(Status(StatusCode::kCancelled, "cancelled"));
+}
+
+/// @test Destroying an `AsyncReader` cancels both pre-warmed and dynamic traced
+/// ranges and disarms the read stall timer immediately.
+TEST(ObjectDescriptorImpl, CancelPrewarmedAndTracedReadersDisarmsTimer) {
+  FakeTimers timers;
+  ParkedReads reads;
+  Options options = StallTimeoutOptions();
+  options.set<OpenTelemetryTracingOption>(true);
+  options.set<ReadRangesOption>({{0, 10}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options);
+  tested->Start(Response{});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+
+  // Claim the pre-warmed traced reader and let `~AsyncReader()` cancel it.
+  {
+    storage::AsyncReader prewarmed(tested->Read({0, 10}));
+    EXPECT_EQ(timers.pending(), std::size_t{1});
+  }
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  // Issue a dynamic traced reader and let `~AsyncReader()` cancel it.
+  {
+    storage::AsyncReader dynamic_reader(tested->Read({20, 10}));
+    EXPECT_EQ(timers.pending(), std::size_t{1});
+  }
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+}
+
+/// @test Cancelling a reader after normal `range_end=true` completion must not
+/// insert its `read_id` into `cancelled_read_ids`.
+TEST(ObjectDescriptorImpl, CancelAfterRangeEndDoesNotTrackCancelledReadId) {
+  ParkedReads reads;
+  promise<Status> finish_p;
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      MakeParkedStream(reads, finish_p), options);
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 10});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({20, 20});
+
+  reads.Complete(ParseResponse(kCompleteRangeResponse));
+
+  // Cancel twice after normal completion.
+  reader1->Cancel();
+  reader1->Cancel();
+  EXPECT_THAT(ReadNow(*reader1), IsData("0123456789"));
+  EXPECT_THAT(ReadNow(*reader1), VariantWith<Status>(IsOk()));
+
+  // A stray `BidiReadObjectError(1)` must not match `cancelled_read_ids`.
+  reads.Cancel();
+  finish_p.set_value(PartialFailure(1));
+  EXPECT_THAT(ReadNow(*reader2),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_FALSE(tested->IsOpen());
+}
+
+/// @test A corrupt chunk followed by `range_end=true` for the same `read_id` in
+/// one response skips the second chunk and clears `cancelled_read_ids`.
+TEST(ObjectDescriptorImpl,
+     BatchCorruptChunkFollowedByRangeEndSkipsChunkAndClearsTracking) {
+  ParkedReads reads;
+  promise<Status> finish_p;
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      MakeParkedStream(reads, finish_p), options);
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 40});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({40, 20});
+
+  static constexpr std::string_view kBatchResponse = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    }
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 15 }
+      checksummed_data {
+        content: "0123456789abcdefghijklmno"
+        crc32c: 2532168036
+      }
+    }
+  )pb";
+  reads.Complete(ParseResponse(kBatchResponse));
+  EXPECT_THAT(ReadNow(*reader1),
+              VariantWith<Status>(
+                  StatusIs(StatusCode::kInvalidArgument, HasSubstr("crc32c"))));
+
+  // `range_end=true` cleared `read_id=1`, so `PartialFailure(1)` hits NoResume.
+  reads.Cancel();
+  finish_p.set_value(PartialFailure(1));
+  EXPECT_THAT(ReadNow(*reader2),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_FALSE(tested->IsOpen());
+}
+
+class SatisfiedRangeTrackingTest : public ::testing::TestWithParam<bool> {};
+
+/// @test A range satisfied without `range_end=true` is tracked in
+/// `cancelled_read_ids` until a late `range_end=true` clears it.
+TEST_P(SatisfiedRangeTrackingTest, TracksUntilLateRangeEnd) {
+  bool const send_late_range_end = GetParam();
+  ParkedReads reads;
+  promise<Status> finish_p;
+  ParkedReads stream2_reads;
+  promise<Status> stream2_finish_p;
+  Request resume_request;
+  MockFactory factory;
+  if (send_late_range_end) {
+    EXPECT_CALL(factory, Call).Times(0);
+  } else {
+    EXPECT_CALL(factory, Call)
+        .WillOnce([&resume_request, &stream2_reads,
+                   &stream2_finish_p](Request const& req) {
+          resume_request = req;
+          return make_ready_future(make_status_or(OpenStreamResult{
+              MakeParkedStream(stream2_reads, stream2_finish_p), Response{}}));
+        });
+  }
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      MakeParkedStream(reads, finish_p), options);
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 10});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({20, 20});
+
+  static constexpr std::string_view kSatisfiedResponse = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 1 read_offset: 0 read_length: 10 }
+      checksummed_data { content: "0123456789" }
+    }
+  )pb";
+  reads.Complete(ParseResponse(kSatisfiedResponse));
+  EXPECT_THAT(ReadNow(*reader1), IsData("0123456789"));
+  EXPECT_THAT(ReadNow(*reader1), VariantWith<Status>(IsOk()));
+
+  if (send_late_range_end) {
+    static constexpr std::string_view kLateRangeEnd = R"pb(
+      object_data_ranges {
+        range_end: true
+        read_range { read_id: 1 read_offset: 10 read_length: 0 }
+        checksummed_data { content: "" }
+      }
+    )pb";
+    reads.Complete(ParseResponse(kLateRangeEnd));
+  }
+
+  reads.Cancel();
+  finish_p.set_value(PartialFailure(1));
+  if (send_late_range_end) {
+    EXPECT_THAT(ReadNow(*reader2),
+                VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+    EXPECT_FALSE(tested->IsOpen());
+    return;
+  }
+
+  ASSERT_EQ(resume_request.read_ranges_size(), 1);
+  EXPECT_EQ(resume_request.read_ranges(0).read_id(), 2);
+  tested->Cancel();
+  stream2_reads.Cancel();
+  stream2_finish_p.set_value(Status{});
+}
+
+INSTANTIATE_TEST_SUITE_P(ObjectDescriptorImpl, SatisfiedRangeTrackingTest,
+                         ::testing::Bool(),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "ClearedByLateRangeEnd"
+                                             : "TrackedWithoutRangeEnd";
+                         });
+
+/// @test Re-entrant `Read()` and `Cancel()` calls inside a `range->OnRead()`
+/// continuation do not deadlock or leak `cancelled_read_ids`.
+TEST(ObjectDescriptorImpl, ReentrantCallbackDuringOnReadCanReadAndCancel) {
+  ParkedReads reads;
+  promise<Status> finish_p;
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      MakeParkedStream(reads, finish_p), options);
+  tested->Start(Response{});
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 10});
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({10, 10});
+  std::unique_ptr<storage::AsyncReaderConnection> reader3;
+
+  future<ReadResponse> pending1 =
+      reader1->Read().then([&](future<ReadResponse> f) {
+        // Re-entrantly cancel sibling `reader2`, cancel self after `range_end`,
+        // and start a brand-new `reader3`.
+        reader2->Cancel();
+        reader1->Cancel();
+        reader3 = tested->Read({20, 10});
+        return f.get();
+      });
+
+  reads.Complete(ParseResponse(kCompleteRangeResponse));
+
+  EXPECT_THAT(GetNow(std::move(pending1)), IsData("0123456789"));
+  EXPECT_THAT(ReadNow(*reader1), VariantWith<Status>(IsOk()));
+  EXPECT_THAT(ReadNow(*reader2),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  ASSERT_THAT(reader3, NotNull());
+
+  static constexpr std::string_view kReader3Response = R"pb(
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 3 read_offset: 20 read_length: 5 }
+      checksummed_data { content: "hello" }
+    }
+  )pb";
+  reads.Complete(ParseResponse(kReader3Response));
+  EXPECT_THAT(ReadNow(*reader3), IsData("hello"));
+
+  // `reader1` ended with `range_end=true`, so `ended_ids` cleared the
+  // re-entrant cancel from `cancelled_read_ids`.
+  reads.Cancel();
+  finish_p.set_value(PartialFailure(1));
+  EXPECT_THAT(ReadNow(*reader3),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_FALSE(tested->IsOpen());
 }
 
 }  // namespace

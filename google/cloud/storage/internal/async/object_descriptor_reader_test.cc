@@ -159,6 +159,32 @@ TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
   EXPECT_THAT(second, VariantWith<Status>(StatusIs(StatusCode::kOk)));
 }
 
+TEST(ObjectDescriptorReader, CancelInvokesCallbackAfterMarkingRangeDone) {
+  auto impl = std::make_shared<ReadRange>(0, 20);
+  int callback_count = 0;
+  bool was_done_in_callback = false;
+  auto tested = std::make_unique<ObjectDescriptorReader>(impl, [&] {
+    ++callback_count;
+    was_done_in_callback = impl->IsDone();
+  });
+
+  // Destroy the reader inline from the pending read continuation to verify
+  // `Cancel()` snapshots the callback before calling `impl_->OnFinish()`.
+  future<ObjectDescriptorReader::ReadResponse> pending = tested->Read().then(
+      [&tested](future<ObjectDescriptorReader::ReadResponse> f) {
+        tested.reset();
+        return f.get();
+      });
+
+  tested->Cancel();
+
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_EQ(callback_count, 1);
+  EXPECT_TRUE(was_done_in_callback);
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
