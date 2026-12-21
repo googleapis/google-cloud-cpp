@@ -1809,6 +1809,9 @@ TEST_F(OpenHedgingWiringTest, FeatureHeaderSetOnlyOnHedgedOpenAttempts) {
   EXPECT_THAT(primary_cancel_count.load(), Eq(1));
   primary_start.set_value(true);
   PopStep("PrimaryFinish").set_value(true);
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      (*res1)->Read({0, 100});
+  (*res1)->MakeSubsequentStream();
   res1->reset();
 
   Options no_mso = conn->options();
@@ -1817,8 +1820,8 @@ TEST_F(OpenHedgingWiringTest, FeatureHeaderSetOnlyOnHedgedOpenAttempts) {
   ASSERT_THAT(res2, IsOkAndHolds(NotNull()));
   res2->reset();
 
-  // `metadata[2]` is the eager standby stream opened by
-  // `ObjectDescriptorImpl::Start()` (which #16751 makes lazy).
+  // `metadata[2]` is the lazy subsequent MSO stream opened by
+  // `MakeSubsequentStream()` while stream 1 has an active read.
   ASSERT_THAT(metadata, SizeIs(4));
   EXPECT_THAT(metadata[0], Contains(Pair(kFeaturesHeader, both_features)));
   EXPECT_THAT(metadata[1], Contains(Pair(kFeaturesHeader, both_features)));
