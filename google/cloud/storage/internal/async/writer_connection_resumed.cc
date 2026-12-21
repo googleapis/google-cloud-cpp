@@ -18,6 +18,7 @@
 #include "google/cloud/storage/internal/async/writer_connection_impl.h"
 #include "google/cloud/future.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/cord.h"
@@ -70,16 +71,6 @@ Status MakeFastForwardError(std::int64_t resend_offset,
       std::move(eib)
           .WithMetadata("gcloud-cpp.storage.resend_offset", previous)
           .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
-}
-
-void CloseInvalidStream(std::unique_ptr<WriteObject::StreamingRpc> rpc) {
-  if (!rpc) return;
-  auto stream = std::shared_ptr<WriteObject::StreamingRpc>(std::move(rpc));
-  stream->Cancel();
-  (void)stream->Finish().then([stream](future<Status>) mutable {
-    // Extend the lifetime until Finish() completes, but not any longer.
-    stream.reset();
-  });
 }
 
 bool IsPermanentFailure(Options const& options, Status const& status) {
@@ -469,11 +460,6 @@ class AsyncWriterConnectionResumedState
 
   void OnQuery(std::unique_lock<std::mutex> lk, std::int64_t persisted_size,
                bool is_resume = false) {
-    auto handle = impl_->WriteHandle();
-    if (handle) {
-      latest_write_handle_ = *std::move(handle);
-    }
-
     // Reject negative offsets before checking order or subtracting, so signed
     // arithmetic cannot overflow and negative seeds cannot drop buffered bytes.
     if (buffer_offset_ < 0 || persisted_size < 0) {
@@ -491,6 +477,10 @@ class AsyncWriterConnectionResumedState
       return SetError(std::move(lk),
                       MakeFastForwardError(buffer_offset_, persisted_size,
                                            GCP_ERROR_INFO()));
+    }
+    auto handle = impl_->WriteHandle();
+    if (handle) {
+      latest_write_handle_ = *std::move(handle);
     }
     resend_buffer_.RemovePrefix(static_cast<std::size_t>(n));
     buffer_offset_ = persisted_size;
@@ -596,11 +586,6 @@ class AsyncWriterConnectionResumedState
   void OnResume(Status const& original_status, bool was_finalizing,
                 bool was_closing, StatusOr<WriteObject::WriteResult> res) {
     std::unique_lock<std::mutex> lk(mu_);
-    // Update write_handle from any resume response that contains it.
-    if (res && res->first_response.has_write_handle()) {
-      latest_write_handle_ = res->first_response.write_handle();
-    }
-
     if (!res) {
       // Resume attempt failed. SetError will complete everything.
       return SetError(std::move(lk), std::move(res).status());
@@ -637,6 +622,9 @@ class AsyncWriterConnectionResumedState
             MakeNegativeOffsetError(buffer_offset_, finalized_object.size(),
                                     GCP_ERROR_INFO()));
       }
+      if (first_res.has_write_handle()) {
+        latest_write_handle_ = first_res.write_handle();
+      }
       if (was_closing) {
         return SetClosed(std::move(lk), Status{});
       }
@@ -652,16 +640,22 @@ class AsyncWriterConnectionResumedState
 
     // Handle failure if we expected finalization/closing but didn't get it.
     if (was_finalizing) {
+      if (first_res.has_write_handle()) {
+        latest_write_handle_ = first_res.write_handle();
+      }
       finalizing_ = false;
       return SetError(std::move(lk), std::move(original_status));
     }
     if (was_closing) {
+      if (first_res.has_write_handle()) {
+        latest_write_handle_ = first_res.write_handle();
+      }
       closing_ = false;
       return SetError(std::move(lk), std::move(original_status));
     }
 
-    // Validate before overwriting `impl_` so an invalid response preserves the
-    // previous connection and `PersistedState()`.
+    // Validate before updating `latest_write_handle_` or overwriting `impl_` so
+    // an invalid response preserves the previous connection and state.
     if (buffer_offset_ < 0) {
       return RejectInvalidResume(
           std::move(lk), std::move(res->stream),
@@ -672,6 +666,16 @@ class AsyncWriterConnectionResumedState
       return RejectInvalidResume(
           std::move(lk), std::move(res->stream),
           MakeRewindError(buffer_offset_, persisted_offset, GCP_ERROR_INFO()));
+    }
+    if (persisted_offset - buffer_offset_ >
+        static_cast<std::int64_t>(resend_buffer_.size())) {
+      return RejectInvalidResume(
+          std::move(lk), std::move(res->stream),
+          MakeFastForwardError(buffer_offset_, persisted_offset,
+                               GCP_ERROR_INFO()));
+    }
+    if (first_res.has_write_handle()) {
+      latest_write_handle_ = first_res.write_handle();
     }
 
     impl_ = std::make_unique<AsyncWriterConnectionImpl>(
@@ -765,10 +769,24 @@ class AsyncWriterConnectionResumedState
   }
 
   void RejectInvalidResume(std::unique_lock<std::mutex> lk,
-                           std::unique_ptr<WriteObject::StreamingRpc> stream,
+                           std::unique_ptr<WriteObject::StreamingRpc> rpc,
                            Status status) {
-    SetError(std::move(lk), std::move(status));
-    CloseInvalidStream(std::move(stream));
+    if (!rpc) return SetError(std::move(lk), std::move(status));
+    // Keep `state_ == State::kResuming` until `Finish()` completes so no
+    // concurrent operation starts before callers observe the error.
+    lk.unlock();
+    auto stream = std::shared_ptr<WriteObject::StreamingRpc>(std::move(rpc));
+    stream->Cancel();
+    (void)stream->Finish().then(
+        [self = shared_from_this(), stream,
+         opts = internal::SaveCurrentOptions(),
+         status = std::move(status)](future<Status>) mutable {
+          // Extend the lifetime until Finish() completes, but not any longer.
+          stream.reset();
+          internal::OptionsSpan span(opts);
+          self->SetError(std::unique_lock<std::mutex>(self->mu_),
+                         std::move(status));
+        });
   }
 
   void SetError(std::unique_lock<std::mutex> lk, Status const& status) {

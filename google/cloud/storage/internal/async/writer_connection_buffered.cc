@@ -567,33 +567,30 @@ class AsyncWriterConnectionBufferedState
                         MakeNegativeOffsetError(std::move(id), buffer_offset_,
                                                 size, GCP_ERROR_INFO()));
       }
-    } else {
-      std::int64_t const persisted_size = std::get<std::int64_t>(state);
-      if (persisted_size < 0 ||
-          (!was_finalizing && !was_closing && buffer_offset_ < 0)) {
-        std::string id = UploadId(lk);
-        return SetError(std::move(lk), MakeNegativeOffsetError(
-                                           std::move(id), buffer_offset_,
-                                           persisted_size, GCP_ERROR_INFO()));
-      }
-      if (!was_finalizing && !was_closing && persisted_size < buffer_offset_) {
-        std::string id = UploadId(lk);
-        return SetError(std::move(lk),
-                        MakeRewindError(std::move(id), buffer_offset_,
-                                        persisted_size, GCP_ERROR_INFO()));
-      }
-    }
-    // On successful resume, immediately update the active connection.
-    impl_ = std::move(*impl);
-    if (was_finalizing) {
-      // If resuming due to a finalization error, we *must* complete the
-      // finalized_ promise now, based on the resume attempt's outcome.
-      if (std::holds_alternative<google::storage::v2::Object>(state)) {
+      impl_ = std::move(*impl);
+      if (was_finalizing) {
         // Resume found the object is finalized. Success.
         return SetFinalized(
             std::move(lk),
             std::get<google::storage::v2::Object>(std::move(state)));
       }
+      if (was_closing) {
+        // Resume found the object is finalized (which implies closed). Success.
+        return SetClosed(std::move(lk), Status{});
+      }
+      // Found finalized object (maybe finalized concurrently or resumed).
+      return SetFinalized(std::move(lk), std::get<google::storage::v2::Object>(
+                                             std::move(state)));
+    }
+
+    std::int64_t const persisted_size = std::get<std::int64_t>(state);
+    if (persisted_size < 0) {
+      std::string id = UploadId(lk);
+      return SetError(std::move(lk), MakeNegativeOffsetError(
+                                         std::move(id), buffer_offset_,
+                                         persisted_size, GCP_ERROR_INFO()));
+    }
+    if (was_finalizing) {
       // Resume succeeded, but the object is still not finalized.
       // This means the original finalization attempt failed permanently.
       // Use the original status that triggered the resume. Reset finalizing_
@@ -601,14 +598,7 @@ class AsyncWriterConnectionBufferedState
       finalizing_ = false;
       return SetError(std::move(lk), std::move(original_status));
     }
-
     if (was_closing) {
-      // If resuming due to a close error, we must complete the
-      // closed_ promise now, based on the resume attempt's outcome.
-      if (std::holds_alternative<google::storage::v2::Object>(state)) {
-        // Resume found the object is finalized (which implies closed). Success.
-        return SetClosed(std::move(lk), Status{});
-      }
       // Resume succeeded, but the object is still not finalized/closed.
       // This means the original close attempt failed permanently.
       // Use the original status that triggered the resume. Reset closing_
@@ -616,14 +606,28 @@ class AsyncWriterConnectionBufferedState
       closing_ = false;
       return SetError(std::move(lk), std::move(original_status));
     }
-
-    if (std::holds_alternative<google::storage::v2::Object>(state)) {
-      // Found finalized object (maybe finalized concurrently or resumed).
-      return SetFinalized(std::move(lk), std::get<google::storage::v2::Object>(
-                                             std::move(state)));
+    if (buffer_offset_ < 0) {
+      std::string id = UploadId(lk);
+      return SetError(std::move(lk), MakeNegativeOffsetError(
+                                         std::move(id), buffer_offset_,
+                                         persisted_size, GCP_ERROR_INFO()));
     }
+    if (persisted_size < buffer_offset_) {
+      std::string id = UploadId(lk);
+      return SetError(std::move(lk),
+                      MakeRewindError(std::move(id), buffer_offset_,
+                                      persisted_size, GCP_ERROR_INFO()));
+    }
+    if (persisted_size - buffer_offset_ >
+        static_cast<std::int64_t>(resend_buffer_.size())) {
+      std::string id = UploadId(lk);
+      return SetError(std::move(lk),
+                      MakeFastForwardError(std::move(id), buffer_offset_,
+                                           persisted_size, GCP_ERROR_INFO()));
+    }
+    impl_ = std::move(*impl);
     // Regular resume succeeded, object not finalized. Continue writing.
-    OnQuery(std::move(lk), std::get<std::int64_t>(state), /*is_resume=*/true);
+    OnQuery(std::move(lk), persisted_size, /*is_resume=*/true);
   }
 
   void SetFinalized(std::unique_lock<std::mutex> lk,
