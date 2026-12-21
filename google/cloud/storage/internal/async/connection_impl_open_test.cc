@@ -97,6 +97,43 @@ std::vector<std::string> RetryRecords(ScopedLog& log) {
   return records;
 }
 
+std::unique_ptr<BidiReadStream> MakeParkedStream(
+    AsyncSequencer<bool>& sequencer, std::string read_name = "Read",
+    Status finish_status = Status{}) {
+  auto stream = std::make_unique<NiceMock<MockStream>>();
+  ON_CALL(*stream, Start).WillByDefault([] { return make_ready_future(true); });
+  ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
+    return make_ready_future(true);
+  });
+  ON_CALL(*stream, Read)
+      .WillByDefault(
+          [&sequencer, read_name = std::move(read_name), n = 0]() mutable {
+            using Response = google::storage::v2::BidiReadObjectResponse;
+            if (n++ == 0) {
+              return make_ready_future(std::optional<Response>(Response{}));
+            }
+            return sequencer.PushBack(read_name).then(
+                [](auto) { return std::optional<Response>(); });
+          });
+  ON_CALL(*stream, Finish)
+      .WillByDefault([finish_status = std::move(finish_status)] {
+        return make_ready_future(finish_status);
+      });
+  return stream;
+}
+
+std::unique_ptr<BidiReadStream> MakeFailingStream(
+    Status status = TransientError()) {
+  auto stream = std::make_unique<NiceMock<MockStream>>();
+  ON_CALL(*stream, Start).WillByDefault([] {
+    return make_ready_future(false);
+  });
+  ON_CALL(*stream, Finish).WillByDefault([status = std::move(status)] {
+    return make_ready_future(status);
+  });
+  return stream;
+}
+
 auto TestOptions(Options options = {}) {
   using ms = std::chrono::milliseconds;
   options = internal::MergeOptions(
@@ -487,45 +524,6 @@ TEST(AsyncConnectionImplTest, OpenFeatureHeaderOnEveryDescriptorStream) {
   std::vector<std::multimap<std::string, std::string>> metadata;
   AsyncSequencer<bool> sequencer;
 
-  // The stream the caller opens on. It serves one response and then stays
-  // open, as in a healthy session, until the test releases the parked read.
-  auto parked_stream = [&sequencer] {
-    auto stream = std::make_unique<NiceMock<MockStream>>();
-    ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(true);
-    }));
-    ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
-      return make_ready_future(true);
-    });
-    ON_CALL(*stream, Read)
-        .WillByDefault(InvokeWithoutArgs([&sequencer, n = 0]() mutable {
-          using Response = google::storage::v2::BidiReadObjectResponse;
-          if (n++ == 0) {
-            return make_ready_future(std::optional<Response>(Response{}));
-          }
-          return sequencer.PushBack("Read").then(
-              [](auto) { return std::optional<Response>(); });
-        }));
-    ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(Status{});
-    }));
-    return std::unique_ptr<BidiReadStream>(std::move(stream));
-  };
-
-  // The streams the descriptor opens in the background. They never start, so
-  // the open retries and eventually gives up. That is fine: only the metadata
-  // each attempt was sent with matters here.
-  auto failing_stream = [] {
-    auto stream = std::make_unique<NiceMock<MockStream>>();
-    ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(false);
-    }));
-    ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(TransientError());
-    }));
-    return std::unique_ptr<BidiReadStream>(std::move(stream));
-  };
-
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   EXPECT_CALL(*mock, AsyncBidiReadObject)
       // `AtLeast(2)` matters: with a single stream the test would pass
@@ -535,13 +533,13 @@ TEST(AsyncConnectionImplTest, OpenFeatureHeaderOnEveryDescriptorStream) {
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const&) {
         metadata.push_back(fixture.GetMetadata(*context));
-        return parked_stream();
+        return MakeParkedStream(sequencer);
       })
       .WillRepeatedly([&](CompletionQueue const&,
                           std::shared_ptr<grpc::ClientContext> const& context,
                           google::cloud::internal::ImmutableOptions const&) {
         metadata.push_back(fixture.GetMetadata(*context));
-        return failing_stream();
+        return MakeFailingStream();
       });
 
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
@@ -689,35 +687,11 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
     return std::unique_ptr<BidiReadStream>(std::move(stream));
   };
 
-  // The stream the resume settles on. It opens and then stays open.
-  //
-  // It must not end cleanly: `LimitedErrorCountResumePolicy` only counts
-  // failures, so an OK finish always answers `kContinue` and a stream that
-  // keeps closing cleanly would be resumed forever. Parking the read leaves
-  // the descriptor in the state a healthy session is normally in.
-  auto parked_stream = [&sequencer] {
-    auto stream = std::make_unique<NiceMock<MockStream>>();
-    ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(true);
-    }));
-    ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
-      return make_ready_future(true);
-    });
-    ON_CALL(*stream, Read)
-        .WillByDefault(InvokeWithoutArgs([&sequencer, n = 0]() mutable {
-          using Response = google::storage::v2::BidiReadObjectResponse;
-          if (n++ == 0) {
-            return make_ready_future(std::optional<Response>(Response{}));
-          }
-          return sequencer.PushBack("Read").then(
-              [](auto) { return std::optional<Response>(); });
-        }));
-    ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(Status{});
-    }));
-    return std::unique_ptr<BidiReadStream>(std::move(stream));
-  };
-
+  // The stream the resume settles on must not end cleanly:
+  // `LimitedErrorCountResumePolicy` only counts failures, so an OK finish
+  // always answers `kContinue` and a stream that keeps closing cleanly would
+  // be resumed forever. `MakeParkedStream()` leaves the descriptor in the
+  // state a healthy session is normally in.
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   EXPECT_CALL(*mock, AsyncBidiReadObject)
       // `AtLeast(3)` matters: without it the test would pass simply because
@@ -739,7 +713,7 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
       .WillRepeatedly([&](CompletionQueue const&,
                           std::shared_ptr<grpc::ClientContext> const&,
                           google::cloud::internal::ImmutableOptions const&) {
-        return parked_stream();
+        return MakeParkedStream(sequencer);
       });
 
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
@@ -1042,17 +1016,6 @@ TEST(AsyncConnectionImplTest, SubsequentOpenRetriesBoundedByCapAndFailsOver) {
     return std::unique_ptr<BidiReadStream>(std::move(stream));
   };
 
-  auto failing_stream = [] {
-    auto stream = std::make_unique<NiceMock<MockStream>>();
-    ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(false);
-    }));
-    ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(TransientError());
-    }));
-    return std::unique_ptr<BidiReadStream>(std::move(stream));
-  };
-
   auto gated_failing_stream = [&sequencer] {
     auto stream = std::make_unique<NiceMock<MockStream>>();
     ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([&sequencer] {
@@ -1077,12 +1040,12 @@ TEST(AsyncConnectionImplTest, SubsequentOpenRetriesBoundedByCapAndFailsOver) {
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const&,
                     google::cloud::internal::ImmutableOptions const&) {
-        return failing_stream();
+        return MakeFailingStream();
       })
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const&,
                     google::cloud::internal::ImmutableOptions const&) {
-        return failing_stream();
+        return MakeFailingStream();
       })
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const&,
@@ -1145,39 +1108,6 @@ TEST(AsyncConnectionImplTest, SubsequentOpenRespectsStricterUserRetryPolicy) {
   )pb";
 
   AsyncSequencer<bool> sequencer;
-  auto parked_stream = [&sequencer] {
-    auto stream = std::make_unique<NiceMock<MockStream>>();
-    ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(true);
-    }));
-    ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
-      return make_ready_future(true);
-    });
-    ON_CALL(*stream, Read)
-        .WillByDefault(InvokeWithoutArgs([&sequencer, n = 0]() mutable {
-          using Response = google::storage::v2::BidiReadObjectResponse;
-          if (n++ == 0) {
-            return make_ready_future(std::optional<Response>(Response{}));
-          }
-          return sequencer.PushBack("Read").then(
-              [](auto) { return std::optional<Response>(); });
-        }));
-    ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(Status{});
-    }));
-    return std::unique_ptr<BidiReadStream>(std::move(stream));
-  };
-
-  auto failing_stream = [] {
-    auto stream = std::make_unique<NiceMock<MockStream>>();
-    ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(false);
-    }));
-    ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(TransientError());
-    }));
-    return std::unique_ptr<BidiReadStream>(std::move(stream));
-  };
 
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   // 1 initial open + 1 subsequent attempt (0 retries).
@@ -1186,12 +1116,12 @@ TEST(AsyncConnectionImplTest, SubsequentOpenRespectsStricterUserRetryPolicy) {
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const&,
                     google::cloud::internal::ImmutableOptions const&) {
-        return parked_stream();
+        return MakeParkedStream(sequencer);
       })
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const&,
                     google::cloud::internal::ImmutableOptions const&) {
-        return failing_stream();
+        return MakeFailingStream();
       });
 
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
@@ -1231,30 +1161,6 @@ TEST(AsyncConnectionImplTest, SubsequentOpenFollowsRedirect) {
 
   AsyncSequencer<bool> sequencer;
   std::string observed_routing_token;
-
-  auto parked_stream = [&sequencer](std::string read_name) {
-    auto stream = std::make_unique<NiceMock<MockStream>>();
-    ON_CALL(*stream, Start).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(true);
-    }));
-    ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
-      return make_ready_future(true);
-    });
-    ON_CALL(*stream, Read)
-        .WillByDefault(InvokeWithoutArgs(
-            [&sequencer, read_name = std::move(read_name), n = 0]() mutable {
-              using Response = google::storage::v2::BidiReadObjectResponse;
-              if (n++ == 0) {
-                return make_ready_future(std::optional<Response>(Response{}));
-              }
-              return sequencer.PushBack(read_name).then(
-                  [](auto) { return std::optional<Response>(); });
-            }));
-    ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
-      return make_ready_future(Status{});
-    }));
-    return std::unique_ptr<BidiReadStream>(std::move(stream));
-  };
 
   auto redirect_stream = [] {
     auto stream = std::make_unique<NiceMock<MockStream>>();
@@ -1311,7 +1217,7 @@ TEST(AsyncConnectionImplTest, SubsequentOpenFollowsRedirect) {
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const&,
                     google::cloud::internal::ImmutableOptions const&) {
-        return parked_stream("Read[1]");
+        return MakeParkedStream(sequencer, "Read[1]");
       })
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const&,
@@ -1356,6 +1262,195 @@ TEST(AsyncConnectionImplTest, SubsequentOpenFollowsRedirect) {
   auto read2 = sequencer.PopFrontWithName();
   EXPECT_EQ(read2.second, "Read[2]");
   read2.first.set_value(false);
+}
+
+/// @test Subsequent multi-stream opens honor a custom `AsyncRetryPolicy` that
+/// retries a status code outside the default storage transient codes, both
+/// recovering within the cap and reporting exhaustion (not permanent error)
+/// when the cap is reached.
+TEST(AsyncConnectionImplTest, SubsequentOpenHonorsCustomRetryableCode) {
+  class CustomCodeRetryPolicy : public storage::AsyncRetryPolicy {
+   public:
+    explicit CustomCodeRetryPolicy(int max_failures)
+        : max_failures_(max_failures) {}
+
+    bool OnFailure(Status const& status) override {
+      if (IsPermanentFailure(status)) return false;
+      ++failures_;
+      return !IsExhausted();
+    }
+
+    bool IsExhausted() const override { return failures_ > max_failures_; }
+
+    bool IsPermanentFailure(Status const& status) const override {
+      return status.code() != StatusCode::kFailedPrecondition;
+    }
+
+    std::unique_ptr<storage::AsyncRetryPolicy> clone() const override {
+      return std::make_unique<CustomCodeRetryPolicy>(max_failures_);
+    }
+
+   private:
+    int max_failures_;
+    int failures_ = 0;
+  };
+
+  auto constexpr kExpectedRequest = R"pb(
+    bucket: "test-only-invalid"
+    object: "test-object"
+  )pb";
+  Status const custom_error(StatusCode::kFailedPrecondition,
+                            "custom-retryable");
+
+  // Case 1: two custom-code failures then success -> succeeds within the cap.
+  {
+    AsyncSequencer<bool> sequencer;
+    auto mock = std::make_shared<storage::testing::MockStorageStub>();
+    EXPECT_CALL(*mock, AsyncBidiReadObject)
+        .Times(4)
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const&,
+                      google::cloud::internal::ImmutableOptions const&) {
+          return MakeParkedStream(sequencer, "Read[1]");
+        })
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const&,
+                      google::cloud::internal::ImmutableOptions const&) {
+          return MakeFailingStream(custom_error);
+        })
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const&,
+                      google::cloud::internal::ImmutableOptions const&) {
+          return MakeFailingStream(custom_error);
+        })
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const&,
+                      google::cloud::internal::ImmutableOptions const&) {
+          return MakeParkedStream(sequencer, "Read[2]");
+        });
+
+    auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+    EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+        .WillRepeatedly([](std::chrono::nanoseconds) {
+          return make_ready_future(
+              StatusOr<std::chrono::system_clock::time_point>(
+                  std::chrono::system_clock::now()));
+        });
+    auto connection = std::make_shared<AsyncConnectionImpl>(
+        CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
+        TestOptions(Options{}
+                        .set<storage::EnableMultiStreamOptimizationOption>(true)
+                        .set<storage::AsyncRetryPolicyOption>(
+                            std::make_shared<CustomCodeRetryPolicy>(10))));
+
+    auto request = google::storage::v2::BidiReadObjectSpec{};
+    ASSERT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &request));
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> p =
+        connection->Open({std::move(request), connection->options()}).get();
+    ASSERT_THAT(p, IsOkAndHolds(NotNull()));
+    std::shared_ptr<storage::ObjectDescriptorConnection> descriptor =
+        *std::move(p);
+
+    std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+        descriptor->Read({0, 100});
+    descriptor->MakeSubsequentStream();
+    descriptor.reset();
+
+    auto read1 = sequencer.PopFrontWithName();
+    EXPECT_EQ(read1.second, "Read[1]");
+    read1.first.set_value(false);
+    auto read2 = sequencer.PopFrontWithName();
+    EXPECT_EQ(read2.second, "Read[2]");
+    read2.first.set_value(false);
+  }
+
+  // Case 2: three custom-code failures -> exhausts the 2-retry cap and reports
+  // retry-policy exhaustion rather than a permanent error.
+  {
+    AsyncSequencer<bool> sequencer;
+    auto gated_failing_stream = [&sequencer, custom_error] {
+      auto stream = std::make_unique<NiceMock<MockStream>>();
+      ON_CALL(*stream, Start).WillByDefault([&sequencer] {
+        return sequencer.PushBack("Retry[3]");
+      });
+      ON_CALL(*stream, Finish).WillByDefault([custom_error] {
+        return make_ready_future(custom_error);
+      });
+      return std::unique_ptr<BidiReadStream>(std::move(stream));
+    };
+
+    auto mock = std::make_shared<storage::testing::MockStorageStub>();
+    // 1 initial open + 3 subsequent attempts (initial + 2 retries).
+    EXPECT_CALL(*mock, AsyncBidiReadObject)
+        .Times(4)
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const&,
+                      google::cloud::internal::ImmutableOptions const&) {
+          return MakeParkedStream(sequencer, "Read[1]", PermanentError());
+        })
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const&,
+                      google::cloud::internal::ImmutableOptions const&) {
+          return MakeFailingStream(custom_error);
+        })
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const&,
+                      google::cloud::internal::ImmutableOptions const&) {
+          return MakeFailingStream(custom_error);
+        })
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const&,
+                      google::cloud::internal::ImmutableOptions const&) {
+          return gated_failing_stream();
+        });
+
+    auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+    EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+        .WillRepeatedly([](std::chrono::nanoseconds) {
+          return make_ready_future(
+              StatusOr<std::chrono::system_clock::time_point>(
+                  std::chrono::system_clock::now()));
+        });
+    auto connection = std::make_shared<AsyncConnectionImpl>(
+        CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
+        TestOptions(Options{}
+                        .set<storage::EnableMultiStreamOptimizationOption>(true)
+                        .set<storage::ResumePolicyOption>([] {
+                          return storage::LimitedErrorCountResumePolicy(0)();
+                        })
+                        .set<storage::AsyncRetryPolicyOption>(
+                            std::make_shared<CustomCodeRetryPolicy>(10))));
+
+    auto request = google::storage::v2::BidiReadObjectSpec{};
+    ASSERT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &request));
+    StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> p =
+        connection->Open({std::move(request), connection->options()}).get();
+    ASSERT_THAT(p, IsOkAndHolds(NotNull()));
+    std::shared_ptr<storage::ObjectDescriptorConnection> descriptor =
+        *std::move(p);
+
+    std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+        descriptor->Read({0, 100});
+    descriptor->MakeSubsequentStream();
+    std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+        descriptor->Read({100, 100});
+
+    auto read1 = sequencer.PopFrontWithName();
+    EXPECT_EQ(read1.second, "Read[1]");
+    auto retry3 = sequencer.PopFrontWithName();
+    EXPECT_EQ(retry3.second, "Retry[3]");
+
+    // Drop stream1 permanently so reader2 receives the subsequent open's
+    // final status directly instead of failing over to stream1.
+    read1.first.set_value(false);
+    retry3.first.set_value(false);
+
+    EXPECT_THAT(
+        reader2->Read().get(),
+        VariantWith<Status>(StatusIs(StatusCode::kFailedPrecondition,
+                                     HasSubstr("Retry policy exhausted"))));
+    descriptor.reset();
+  }
 }
 
 }  // namespace

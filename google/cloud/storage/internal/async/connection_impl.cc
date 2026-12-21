@@ -151,28 +151,29 @@ std::unique_ptr<storage::internal::HashValidator> CreateHashValidator(
 enum class OpenLogging { kEnabled, kDisabled };
 
 // Cap retries on subsequent multi-stream opens so a range parked on an
-// `opening` placeholder fails over to an existing established stream within a
-// few seconds instead of waiting through the default 15-minute retry budget.
-// Two retries (three attempts total) leave room for a
+// `opening` placeholder fails over to an existing established stream after at
+// most three attempts instead of waiting through the default 15-minute retry
+// budget. When each attempt fails fast, failover happens within seconds; an
+// attempt that hangs is still bounded per attempt by the watchdogs set in
+// `OpenObject::CreateStream()` (`DownloadStallTimeoutOption`, 120 seconds by
+// default). Two retries (three attempts total) leave room for a
 // `BidiReadObjectRedirectedError` redirect plus one transient failure.
 int constexpr kMaxSubsequentOpenRetries = 2;
 
 class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
  public:
   BoundedAsyncRetryPolicy(std::unique_ptr<storage::AsyncRetryPolicy> primary,
-                          std::unique_ptr<storage::AsyncRetryPolicy> cap)
-      : primary_(std::move(primary)), cap_(std::move(cap)) {}
+                          int max_retries)
+      : primary_(std::move(primary)), max_retries_(max_retries) {}
 
   bool OnFailure(Status const& status) override {
-    // Advance both policies without short-circuiting so `IsExhausted()`
-    // reflects whichever budget runs out first.
-    bool const primary_ok = primary_->OnFailure(status);
-    bool const cap_ok = cap_->OnFailure(status);
-    return primary_ok && cap_ok;
+    if (!primary_->OnFailure(status)) return false;
+    ++failure_count_;
+    return !IsExhausted();
   }
 
   bool IsExhausted() const override {
-    return primary_->IsExhausted() || cap_->IsExhausted();
+    return failure_count_ > max_retries_ || primary_->IsExhausted();
   }
 
   bool IsPermanentFailure(Status const& status) const override {
@@ -181,12 +182,13 @@ class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
 
   std::unique_ptr<storage::AsyncRetryPolicy> clone() const override {
     return std::make_unique<BoundedAsyncRetryPolicy>(primary_->clone(),
-                                                     cap_->clone());
+                                                     max_retries_);
   }
 
  private:
   std::unique_ptr<storage::AsyncRetryPolicy> primary_;
-  std::unique_ptr<storage::AsyncRetryPolicy> cap_;
+  int max_retries_;
+  int failure_count_ = 0;
 };
 
 /**
@@ -379,9 +381,7 @@ AsyncConnectionImpl::Open(OpenParams p) {
   // small error-count cap so a range parked on an opening placeholder fails
   // over to an established stream promptly on transient open errors.
   auto subsequent_retry = std::make_shared<BoundedAsyncRetryPolicy>(
-      retry->clone(),
-      storage::LimitedErrorCountAsyncRetryPolicy(kMaxSubsequentOpenRetries)
-          .clone());
+      retry->clone(), kMaxSubsequentOpenRetries);
   OpenStreamFactory subsequent_factory =
       MakeOpenStreamFactory(stub_, cq_, std::move(subsequent_retry), backoff,
                             current, function_name, OpenLogging::kEnabled);
@@ -392,38 +392,39 @@ AsyncConnectionImpl::Open(OpenParams p) {
       function_name, OpenLogging::kDisabled);
 
   auto pending = factory(std::move(initial_request));
+  OpenStreamFactories factories;
+  factories.make_stream = std::move(factory);
+  factories.make_clean_resume_stream = std::move(clean_resume_factory);
+  factories.make_subsequent_stream = std::move(subsequent_factory);
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
-  return pending.then(
-      [cq = cq_, rp = std::move(resume_policy), fa = std::move(factory),
-       qfa = std::move(clean_resume_factory),
-       sfa = std::move(subsequent_factory), rs = std::move(p.read_spec),
-       options = std::move(p.options),
-       refresh = refresh_](auto f) mutable -> StatusOr<ReturnType> {
-        auto result = f.get();
-        if (!result) return std::move(result).status();
+  return pending.then([cq = cq_, rp = std::move(resume_policy),
+                       factories = std::move(factories),
+                       rs = std::move(p.read_spec),
+                       options = std::move(p.options), refresh = refresh_](
+                          auto f) mutable -> StatusOr<ReturnType> {
+    auto result = f.get();
+    if (!result) return std::move(result).status();
 
-        // The descriptor remains open if at least one gRPC channel is in a
-        // functional state. We consider READY, IDLE, and CONNECTING to be
-        // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
-        // they indicate a definitive loss of connectivity or terminal closure.
-        auto transport_ok = [refresh] {
-          if (!refresh) return true;
-          auto const& channels = refresh->channels();
-          return std::any_of(channels.begin(), channels.end(),
-                             [](auto const& channel) {
-                               auto state = channel->GetState(false);
-                               return state == GRPC_CHANNEL_READY ||
-                                      state == GRPC_CHANNEL_IDLE ||
-                                      state == GRPC_CHANNEL_CONNECTING;
-                             });
-        };
-        auto impl = std::make_shared<ObjectDescriptorImpl>(
-            std::move(cq), std::move(rp), std::move(fa), std::move(qfa),
-            std::move(sfa), std::move(rs), std::move(result->stream),
-            std::move(options), std::move(transport_ok));
-        impl->Start(std::move(result->first_response));
-        return ReturnType(impl);
-      });
+    // The descriptor remains open if at least one gRPC channel is in a
+    // functional state. We consider READY, IDLE, and CONNECTING to be
+    // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
+    // they indicate a definitive loss of connectivity or terminal closure.
+    auto transport_ok = [refresh] {
+      if (!refresh) return true;
+      auto const& channels = refresh->channels();
+      return std::any_of(
+          channels.begin(), channels.end(), [](auto const& channel) {
+            auto state = channel->GetState(false);
+            return state == GRPC_CHANNEL_READY || state == GRPC_CHANNEL_IDLE ||
+                   state == GRPC_CHANNEL_CONNECTING;
+          });
+    };
+    auto impl = std::make_shared<ObjectDescriptorImpl>(
+        std::move(cq), std::move(rp), std::move(factories), std::move(rs),
+        std::move(result->stream), std::move(options), std::move(transport_ok));
+    impl->Start(std::move(result->first_response));
+    return ReturnType(impl);
+  });
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>

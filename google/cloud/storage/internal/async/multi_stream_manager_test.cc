@@ -388,14 +388,24 @@ TEST(MultiStreamManagerTest, RemoveStreamsAndExtractRangesIfPartialAndAll) {
   s2->write_pending = true;
   mgr.AddStream(s2);
 
+  // Second matching stream with an active range verifies ranges are merged
+  // across matching streams rather than overwritten.
+  auto s3 = std::make_shared<FakeStream>();
+  s3->write_pending = true;
+  auto it3 = mgr.AddStream(s3);
+  auto r3 = std::make_shared<FakeRange>();
+  it3->active_ranges.emplace(40, r3);
+
   std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> extracted =
       mgr.RemoveStreamsAndExtractRangesIf([](Manager::Stream const& s) {
         return s.stream != nullptr && s.stream->write_pending;
       });
-  EXPECT_THAT(extracted, UnorderedElementsAre(Pair(20, r1), Pair(30, r2)));
+  EXPECT_THAT(extracted,
+              UnorderedElementsAre(Pair(20, r1), Pair(30, r2), Pair(40, r3)));
   EXPECT_THAT(mgr.Size(), Eq(std::size_t{1}));
   EXPECT_EQ(mgr.Find(s1), mgr.End());
   EXPECT_EQ(mgr.Find(s2), mgr.End());
+  EXPECT_EQ(mgr.Find(s3), mgr.End());
   EXPECT_THAT(it0->active_ranges, UnorderedElementsAre(Pair(10, r0)));
 
   // Removing all remaining streams leaves the manager empty.

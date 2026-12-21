@@ -85,6 +85,12 @@ struct ReadStream : public storage_internal::StreamBase {
   std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 
+struct OpenStreamFactories {
+  OpenStreamFactory make_stream;
+  OpenStreamFactory make_clean_resume_stream;
+  OpenStreamFactory make_subsequent_stream;
+};
+
 class ObjectDescriptorImpl
     : public storage::ObjectDescriptorConnection,
       public std::enable_shared_from_this<ObjectDescriptorImpl> {
@@ -112,18 +118,18 @@ class ObjectDescriptorImpl
    * Every other re-open -- a resume after a stream failure, a resume after a
    * per-range error, and the streams `MakeSubsequentStream()` opens -- reports
    * its retries so a genuine stall while reconnecting is still visible.
-   * `MakeSubsequentStream()` uses @p make_subsequent_stream (typically bounded
-   * to a small retry cap so a range parked on an opening placeholder fails over
-   * promptly to an existing stream on transient open errors).
+   * `MakeSubsequentStream()` uses `factories.make_subsequent_stream`
+   * (typically bounded to a small retry cap so a range parked on an opening
+   * placeholder fails over promptly to an existing stream on transient open
+   * errors).
    *
-   * Either @p make_clean_resume_stream or @p make_subsequent_stream may be
-   * empty, in which case @p make_stream is used as fallback.
+   * Either `factories.make_clean_resume_stream` or
+   * `factories.make_subsequent_stream` may be empty, in which case
+   * `factories.make_stream` is used as fallback.
    */
   ObjectDescriptorImpl(CompletionQueue cq,
                        std::unique_ptr<storage::ResumePolicy> resume_policy,
-                       OpenStreamFactory make_stream,
-                       OpenStreamFactory make_clean_resume_stream,
-                       OpenStreamFactory make_subsequent_stream,
+                       OpenStreamFactories factories,
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
                        std::shared_ptr<OpenStream> stream, Options options,
                        std::function<bool()> transport_ok);

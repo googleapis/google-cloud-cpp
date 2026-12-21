@@ -166,22 +166,26 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     // Empty clean-resume and subsequent-stream factories fall back to
     // `make_stream` so every open behaves the same way.
     : ObjectDescriptorImpl(
-          std::move(cq), std::move(resume_policy), std::move(make_stream),
-          OpenStreamFactory{}, OpenStreamFactory{}, std::move(read_object_spec),
-          std::move(stream), std::move(options), std::move(transport_ok)) {}
+          std::move(cq), std::move(resume_policy),
+          [&make_stream] {
+            OpenStreamFactories factories;
+            factories.make_stream = std::move(make_stream);
+            return factories;
+          }(),
+          std::move(read_object_spec), std::move(stream), std::move(options),
+          std::move(transport_ok)) {}
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
     CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
-    OpenStreamFactory make_stream, OpenStreamFactory make_clean_resume_stream,
-    OpenStreamFactory make_subsequent_stream,
+    OpenStreamFactories factories,
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
     : cq_(std::move(cq)),
       resume_policy_prototype_(std::move(resume_policy)),
-      make_stream_(std::move(make_stream)),
-      make_clean_resume_stream_(std::move(make_clean_resume_stream)),
-      make_subsequent_stream_(std::move(make_subsequent_stream)),
+      make_stream_(std::move(factories.make_stream)),
+      make_clean_resume_stream_(std::move(factories.make_clean_resume_stream)),
+      make_subsequent_stream_(std::move(factories.make_subsequent_stream)),
       read_object_spec_(std::move(read_object_spec)),
       options_(std::move(options)),
       has_initial_read_ranges_(options_.has<ReadRangesOption>()),
