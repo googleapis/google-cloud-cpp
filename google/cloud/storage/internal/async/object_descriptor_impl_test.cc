@@ -10344,7 +10344,9 @@ TEST(ObjectDescriptorImpl,
   std::unique_ptr<MockStream> stream2 =
       MakeParkedMockStream(reads2, &finish2_p, nullptr, nullptr);
   ParkedReads reads3;
-  std::unique_ptr<MockStream> stream3 = MakeParkedMockStream(reads3);
+  std::vector<Request> stream3_writes;
+  std::unique_ptr<MockStream> stream3 =
+      MakeParkedMockStream(reads3, nullptr, nullptr, &stream3_writes);
 
   Request reopen2_request;
   promise<StatusOr<OpenStreamResult>> reopen2_p;
@@ -10366,10 +10368,22 @@ TEST(ObjectDescriptorImpl,
         });
   }
 
+  class TransientOnlyResumePolicy : public storage::ResumePolicy {
+   public:
+    std::unique_ptr<storage::ResumePolicy> clone() const override {
+      return std::make_unique<TransientOnlyResumePolicy>();
+    }
+    void OnStartSuccess() override {}
+    Action OnFinish(Status const& status) override {
+      return status.code() == TransientError().code() ? Action::kContinue
+                                                      : Action::kStop;
+    }
+  };
+
   Options options;
   options.set<storage::EnableMultiStreamOptimizationOption>(true);
   auto tested = std::make_shared<ObjectDescriptorImpl>(
-      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      IdleCompletionQueue(), std::make_unique<TransientOnlyResumePolicy>(),
       factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
       std::make_shared<OpenStream>(
           MakeParkedMockStream(reads1, &finish1_p, nullptr, &stream1_writes)),
@@ -10393,19 +10407,18 @@ TEST(ObjectDescriptorImpl,
       tested->Read({200, 10});
   EXPECT_THAT(stream1_writes, IsEmpty());
 
-  // Failing stream1 must not fail reader2.
+  // Failing stream1 permanently must remove it without failing reader2.
   finish1_p.set_value(PermanentError());
   EXPECT_EQ(tested->StreamSize(), 1U);
   EXPECT_TRUE(tested->IsOpen());
 
   reopen2_p.set_value(OpenStreamResult{
       std::make_shared<OpenStream>(std::move(stream3)), Response{}});
-  std::vector<std::int64_t> resumed_ids;
-  for (google::storage::v2::ReadRange const& r :
-       reopen2_request.read_ranges()) {
-    resumed_ids.push_back(r.read_id());
-  }
-  EXPECT_THAT(resumed_ids, ::testing::UnorderedElementsAre(1, 2));
+  ASSERT_EQ(reopen2_request.read_ranges_size(), 1);
+  EXPECT_EQ(reopen2_request.read_ranges(0).read_id(), 1);
+  ASSERT_EQ(stream3_writes.size(), 1U);
+  ASSERT_EQ(stream3_writes[0].read_ranges_size(), 1);
+  EXPECT_EQ(stream3_writes[0].read_ranges(0).read_id(), 2);
 
   reads3.Complete(RangeData(2));
   future<storage::AsyncReaderConnection::ReadResponse> f = reader2->Read();
