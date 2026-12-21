@@ -773,12 +773,11 @@ TEST(WriterConnectionTracing, ReentrantFinalizeInQuery) {
   EXPECT_THAT(query_future.get(), IsOkAndHolds(1024));
 
   std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
-  EXPECT_THAT(spans,
-              ElementsAre(AllOf(
-                  SpanNamed("test-span-name"),
-                  SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
-                  SpanHasInstrumentationScope(), SpanKindIsClient(),
-                  SpanHasEvents(ExpectFinalize(1, 0), ExpectQuery(1)))));
+  EXPECT_THAT(spans, ElementsAre(AllOf(
+                         SpanNamed("test-span-name"),
+                         SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
+                         SpanHasInstrumentationScope(), SpanKindIsClient(),
+                         SpanHasEvents(ExpectFinalize(1, 0), ExpectQuery(1)))));
 }
 
 }  // namespace
