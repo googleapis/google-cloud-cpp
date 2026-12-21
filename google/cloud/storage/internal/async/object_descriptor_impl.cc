@@ -780,7 +780,7 @@ void ObjectDescriptorImpl::OnRangeCancelled(
     std::int64_t id, std::shared_ptr<ReadRange> const& range) {
   std::unique_lock<std::mutex> lk(mu_);
   if (cancelled_) return;
-  StreamIterator const it = stream_manager_->FindByRangeId(id);
+  auto const it = stream_manager_->FindByRangeId(id);
   if (it == stream_manager_->End()) return;
   auto const range_it = it->active_ranges.find(id);
   if (range_it == it->active_ranges.end() || range_it->second != range) return;

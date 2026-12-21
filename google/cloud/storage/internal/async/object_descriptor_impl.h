@@ -221,9 +221,9 @@ class ObjectDescriptorImpl
   void OnRangeCancelled(std::int64_t id,
                         std::shared_ptr<ReadRange> const& range);
   // Must be invoked while holding `mu_`.
-  void RecordAndCleanupDoneRanges(StreamIterator it,
-                                  std::vector<std::int64_t> touched_ids,
-                                  std::vector<std::int64_t> ended_ids);
+  static void RecordAndCleanupDoneRanges(StreamIterator it,
+                                         std::vector<std::int64_t> touched_ids,
+                                         std::vector<std::int64_t> ended_ids);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
                                    StreamIterator it);
   // Must be invoked while holding `mu_`.
