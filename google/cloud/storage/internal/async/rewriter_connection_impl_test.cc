@@ -14,6 +14,7 @@
 
 #include "google/cloud/storage/internal/async/rewriter_connection_impl.h"
 #include "google/cloud/storage/async/bucket_name.h"
+#include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/retry_policy.h"
@@ -25,6 +26,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <gmock/gmock.h>
+#include <chrono>
 
 namespace google {
 namespace cloud {
@@ -46,8 +48,8 @@ internal::ImmutableOptions TestOptions(Options options = {}) {
   options = internal::MergeOptions(
       std::move(options),
       Options{}
-          .set<storage::RetryPolicyOption>(
-              storage::LimitedErrorCountRetryPolicy(2).clone())
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(2).clone())
           .set<storage::BackoffPolicyOption>(
               storage::ExponentialBackoffPolicy(ms(1), ms(2), 2.0).clone()));
   return internal::MakeImmutableOptions(
@@ -300,6 +302,62 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
           "total bytes",
           [](RewriteResponse const& v) { return v.total_bytes_rewritten(); },
           1000)));
+}
+
+TEST(RewriterConnectionImplTest,
+     IterateHonorsAsyncRetryPolicyOptionAndIgnoresSyncRetryPolicyOption) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncRewriteObject).Times(1).WillRepeatedly([] {
+    return make_ready_future(TransientError());
+  });
+
+  internal::ImmutableOptions options =
+      TestOptions(Options{}
+                      .set<storage::AsyncRetryPolicyOption>(
+                          storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+                      .set<storage::RetryPolicyOption>(
+                          storage::LimitedErrorCountRetryPolicy(5).clone()));
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  auto connection = std::make_shared<RewriterConnectionImpl>(
+      pool.cq(), std::move(mock), std::move(options), MakeRequest());
+
+  future<StatusOr<RewriteResponse>> r1 = connection->Iterate();
+  ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+  StatusOr<RewriteResponse> response = r1.get();
+  EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
+}
+
+TEST(RewriterConnectionImplTest, IterateRetriesAbortedWithAsyncRetryPolicy) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncRewriteObject)
+      .WillOnce([] {
+        return make_ready_future(StatusOr<RewriteResponse>(
+            Status(StatusCode::kAborted, "try-again")));
+      })
+      .WillOnce([] {
+        RewriteResponse response;
+        response.set_total_bytes_rewritten(1000);
+        response.set_object_size(3000);
+        response.set_rewrite_token("test-rewrite-token");
+        return make_ready_future(make_status_or(response));
+      });
+
+  internal::ImmutableOptions options =
+      TestOptions(Options{}.set<storage::RetryPolicyOption>(
+          storage::LimitedErrorCountRetryPolicy(0).clone()));
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  auto connection = std::make_shared<RewriterConnectionImpl>(
+      pool.cq(), std::move(mock), std::move(options), MakeRequest());
+
+  future<StatusOr<RewriteResponse>> r1 = connection->Iterate();
+  ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+  StatusOr<RewriteResponse> response = r1.get();
+  ASSERT_STATUS_OK(response);
+  EXPECT_EQ(response->total_bytes_rewritten(), 1000);
+  EXPECT_EQ(response->object_size(), 3000);
+  EXPECT_EQ(response->rewrite_token(), "test-rewrite-token");
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
