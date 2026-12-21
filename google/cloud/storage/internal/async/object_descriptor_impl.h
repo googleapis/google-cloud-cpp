@@ -28,6 +28,7 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -71,8 +72,13 @@ struct ReadStream : public storage_internal::StreamBase {
   // failure has been retried, not how many times the download has ever hiccuped
   // since it started.
   int resume_count = 0;
-  // `read_id`s that finished locally (e.g. cancelled) and were removed from
-  // `active_ranges` while the server may still have them in flight. Cleared on
+  // In-flight `ReadRange::ApplyReadChunk()` calls on this stream. `Resume()`
+  // waits for this to reach zero before snapshotting `RangeForResume()` so a
+  // concurrent delivery cannot advance a range after the resume request is
+  // built. Guarded by the descriptor's `mu_`.
+  std::size_t active_deliveries = 0;
+  // `read_id`s that finished locally (e.g. cancelled) or were evicted before
+  // `range_end` while the server may still have them in flight. Cleared on
   // `range_end`, when dropped unsent in `Flush()`, or when `Resume()` starts a
   // new stream request (IDs cancelled while reconnecting are transferred to the
   // replacement `ReadStream` in `OnResume()`). Guarded by the descriptor's
@@ -252,6 +258,7 @@ class ObjectDescriptorImpl
   OpenStreamFactory make_clean_resume_stream_;
 
   mutable std::mutex mu_;
+  std::condition_variable delivery_cv_;
   google::storage::v2::BidiReadObjectSpec read_object_spec_;
   std::optional<google::storage::v2::Object> metadata_;
   std::int64_t read_id_generator_ = 0;

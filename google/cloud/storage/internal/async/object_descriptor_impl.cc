@@ -666,7 +666,7 @@ void ObjectDescriptorImpl::OnWrite(
   // replaced during reconnection or removed after an error).
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream ||
-      it->stream->stream != stream) {
+      it->stream->stream != stream || it->stream->resuming) {
     return;
   }
   if (!ok) return DoFinish(std::move(lk), read_stream, stream);
@@ -709,7 +709,7 @@ void ObjectDescriptorImpl::OnRead(
   // replaced during reconnection or removed after an error).
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream ||
-      it->stream->stream != stream) {
+      it->stream->stream != stream || it->stream->resuming) {
     return;
   }
   it->stream->read_pending = false;
@@ -750,7 +750,10 @@ void ObjectDescriptorImpl::OnRead(
   }
   lk.lock();
   auto it_final = stream_manager_->Find(read_stream);
-  if (it_final == stream_manager_->End() || !it_final->stream) return;
+  if (it_final == stream_manager_->End() || !it_final->stream ||
+      it_final->stream->resuming) {
+    return;
+  }
   RecordAndCleanupDoneRanges(it_final, std::move(touched_ids),
                              std::move(ended_ids));
   DoRead(std::move(lk), read_stream);
@@ -808,12 +811,15 @@ void ObjectDescriptorImpl::DeliverRangeData(
   // Declared before `lk` so `range` is released after `mu_` unlocks.
   std::shared_ptr<ReadRange> range;
   std::unique_lock<std::mutex> lk(mu_);
-  // Verify the range is still active and unfinished under the lock. Because
-  // `OnRead` processes chunks in batches, an earlier chunk in the same batch
-  // could breach the pacing limit or fail validation and complete the range
-  // before `RecordAndCleanupDoneRanges()` runs after the loop.
+  // Verify the range is still active, unfinished, and not resuming under the
+  // lock. Because `OnRead` processes chunks in batches, an earlier chunk's
+  // callback can trigger `Resume()`, breach the pacing limit, or fail
+  // validation before the loop finishes.
   auto it_curr = stream_manager_->Find(read_stream);
-  if (it_curr == stream_manager_->End()) return;
+  if (it_curr == stream_manager_->End() || !it_curr->stream ||
+      it_curr->stream->resuming) {
+    return;
+  }
   auto const range_it = it_curr->active_ranges.find(id);
   if (range_it == it_curr->active_ranges.end()) return;
   range = range_it->second;
@@ -821,6 +827,7 @@ void ObjectDescriptorImpl::DeliverRangeData(
   bool const was_unclaimed = unclaimed_ranges_.count(id) != 0;
   evict = ApplyPacingAndCheckEviction(id, chunk_size, it_curr);
   charged_pacing = was_unclaimed && !evict;
+  if (!evict) ++read_stream->active_deliveries;
   lk.unlock();
 
   if (evict) {
@@ -829,22 +836,27 @@ void ObjectDescriptorImpl::DeliverRangeData(
                            "Evicted pre-warmed range due to pacing limit"));
     return;
   }
-  bool const buffered =
-      range->OnRead(std::move(range_data), is_transcoded, object_size);
-  if (buffered || !charged_pacing) return;
+  ReadRange::ReadChunkResult result =
+      range->ApplyReadChunk(std::move(range_data), is_transcoded, object_size);
 
-  // The chunk failed validation or the range finished concurrently
-  // without buffering it, so refund the pacing budget if the range is
-  // still unclaimed.
   lk.lock();
-  auto unclaimed_it = unclaimed_ranges_.find(id);
-  if (unclaimed_it != unclaimed_ranges_.end()) {
-    std::size_t const refund =
-        (std::min)(unclaimed_it->second.bytes_buffered, chunk_size);
-    unclaimed_it->second.bytes_buffered -= refund;
-    total_prewarmed_bytes_buffered_ -= refund;
+  bool const notify_resume =
+      --read_stream->active_deliveries == 0 && read_stream->resuming;
+  if (!result.buffered && charged_pacing) {
+    // The chunk failed validation or the range finished concurrently without
+    // buffering it, so refund the pacing budget if the range is still
+    // unclaimed.
+    auto unclaimed_it = unclaimed_ranges_.find(id);
+    if (unclaimed_it != unclaimed_ranges_.end()) {
+      std::size_t const refund =
+          (std::min)(unclaimed_it->second.bytes_buffered, chunk_size);
+      unclaimed_it->second.bytes_buffered -= refund;
+      total_prewarmed_bytes_buffered_ -= refund;
+    }
   }
   lk.unlock();
+  if (notify_resume) delivery_cv_.notify_all();
+  result.Notify();
 }
 
 void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
@@ -890,8 +902,10 @@ bool ObjectDescriptorImpl::ApplyPacingAndCheckEviction(std::int64_t id,
     unclaimed_ranges_.erase(unclaimed_it);
 
     // Erasing from active_ranges ensures we ignore any subsequent GCS chunks
-    // for this range.
+    // for this range. Track it until `range_end` (or `Resume()`) so a later
+    // `BidiReadObjectError` for this ID does not fail healthy siblings.
     it->active_ranges.erase(id);
+    if (it->stream) it->stream->cancelled_read_ids.insert(id);
     return true;
   }
 
@@ -908,7 +922,7 @@ void ObjectDescriptorImpl::DoFinish(
   // Discard finish requests if the stream was already replaced or removed.
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream ||
-      it->stream->stream != stream) {
+      it->stream->stream != stream || it->stream->resuming) {
     return;
   }
   it->stream->read_pending = false;
@@ -952,7 +966,7 @@ void ObjectDescriptorImpl::OnFinish(
   if (cancelled_) return;
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream ||
-      it->stream->stream != stream) {
+      it->stream->stream != stream || it->stream->resuming) {
     return;
   }
   std::unordered_map<std::int64_t, std::shared_ptr<ReadRange>> ranges =
@@ -980,6 +994,14 @@ void ObjectDescriptorImpl::Resume(
   // to the dying stream while we establish a new one.
   it->stream->resuming = true;
   it->stream->next_request.Clear();
+  if (it->stream->active_deliveries > 0) {
+    delivery_cv_.wait(lk, [&read_stream] {
+      return read_stream->active_deliveries == 0;
+    });
+    if (cancelled_) return;
+    it = stream_manager_->Find(read_stream);
+    if (it == stream_manager_->End() || !it->stream) return;
+  }
   // Pre-resume cancelled IDs are omitted from `request`, so they cannot appear
   // on the replacement stream; anything inserted while `resuming` is true will
   // be carried over in `OnResume()`.

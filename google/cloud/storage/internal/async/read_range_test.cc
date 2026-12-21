@@ -187,6 +187,35 @@ TEST(ReadRange, FinishKeepsOkAfterRangeEnd) {
   EXPECT_THAT(actual.Read().get(), VariantWith<Status>(IsOk()));
 }
 
+/// @test Verify `ApplyReadChunk()` updates range state before `Notify()` runs
+/// the pending `Read()` continuation.
+TEST(ReadRange, ApplyReadChunkDefersNotificationUntilNotify) {
+  ReadRange actual(10000, 40);
+  future<ReadRange::ReadResponse> pending = actual.Read();
+  google::storage::v2::ObjectRangeData data;
+  constexpr std::string_view kData = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 10000 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(std::string(kData), &data));
+
+  ReadRange::ReadChunkResult result =
+      actual.ApplyReadChunk(std::move(data), /*is_transcoded=*/false,
+                            /*object_size=*/std::nullopt);
+  EXPECT_TRUE(result.buffered);
+  EXPECT_TRUE(actual.IsDone());
+  EXPECT_FALSE(actual.RangeForResume(7).has_value());
+  EXPECT_FALSE(pending.is_ready());
+
+  result.Notify();
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("0123456789"))));
+}
+
 TEST(ReadRange, Queue) {
   ReadRange actual(10000, 40);
 
