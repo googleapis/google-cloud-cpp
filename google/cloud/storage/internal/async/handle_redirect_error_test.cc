@@ -118,6 +118,32 @@ TEST(ApplyWriteRedirectErrors, PreservesWriteHandleWhenOmitted) {
   EXPECT_EQ(spec.routing_token(), "test-token");
 }
 
+TEST(ApplyWriteRedirectErrors, ReplacesWriteHandleWhenPresent) {
+  google::storage::v2::AppendObjectSpec spec;
+  spec.mutable_write_handle()->set_handle("existing-handle");
+  google::rpc::Status rpc_status;
+  google::storage::v2::BidiWriteObjectRedirectedError redirect;
+  redirect.mutable_write_handle()->set_handle("new-handle");
+  redirect.set_routing_token("test-token");
+  (void)rpc_status.add_details()->PackFrom(redirect);
+
+  ApplyWriteRedirectErrors(spec, rpc_status);
+  EXPECT_EQ(spec.write_handle().handle(), "new-handle");
+  EXPECT_EQ(spec.routing_token(), "test-token");
+}
+
+TEST(ApplyWriteRedirectErrors, NoWriteHandleWhenOmittedOnBothSides) {
+  google::storage::v2::AppendObjectSpec spec;
+  google::rpc::Status rpc_status;
+  google::storage::v2::BidiWriteObjectRedirectedError redirect;
+  redirect.set_routing_token("test-token");
+  (void)rpc_status.add_details()->PackFrom(redirect);
+
+  ApplyWriteRedirectErrors(spec, rpc_status);
+  EXPECT_FALSE(spec.has_write_handle());
+  EXPECT_EQ(spec.routing_token(), "test-token");
+}
+
 TEST(HandleBidiWriteRedirect, NoRedirect) {
   google::storage::v2::BidiWriteObjectRequest request;
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
