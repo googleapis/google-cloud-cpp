@@ -83,6 +83,7 @@ storage_client_unit_tests = [
     "internal/metadata_parser_test.cc",
     "internal/metrics_attributes_test.cc",
     "internal/metrics_connection_test.cc",
+    "internal/metrics_credentials_test.cc",
     "internal/metrics_error_type_test.cc",
     "internal/network_metrics_test.cc",
     "internal/notification_requests_test.cc",

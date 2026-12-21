@@ -33,6 +33,7 @@ namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+class DebugRequestMetrics;
 class GrpcChannelRefresh;
 class StorageStub;
 
@@ -43,6 +44,10 @@ class GrpcStub : public GenericStub {
       std::shared_ptr<storage_internal::StorageStub> stub,
       std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> iam,
       Options opts);
+  explicit GrpcStub(
+      std::shared_ptr<storage_internal::StorageStub> stub,
+      std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> iam,
+      Options opts, std::shared_ptr<DebugRequestMetrics> debug_metrics);
 
   ~GrpcStub() override = default;
 
@@ -294,6 +299,7 @@ class GrpcStub : public GenericStub {
   std::shared_ptr<storage_internal::GrpcChannelRefresh> refresh_;
   std::shared_ptr<storage_internal::StorageStub> stub_;
   std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> iam_stub_;
+  std::shared_ptr<DebugRequestMetrics> debug_metrics_;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
