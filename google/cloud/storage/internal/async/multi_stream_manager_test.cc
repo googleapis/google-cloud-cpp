@@ -24,6 +24,8 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::testing::Eq;
+using ::testing::IsEmpty;
 using ::testing::Pair;
 using ::testing::UnorderedElementsAre;
 
@@ -332,6 +334,108 @@ TEST(MultiStreamManagerTest, FindByRangeIdLocatesOwningStream) {
 
   it1->active_ranges.erase(10);
   EXPECT_EQ(mgr.FindByRangeId(10), mgr.End());
+}
+
+/// @test Verifies RemoveStreamsAndExtractRangesIf leaves streams and ranges
+/// untouched when no stream matches (including on an empty manager).
+TEST(MultiStreamManagerTest, RemoveStreamsAndExtractRangesIfNoMatch) {
+  auto mgr = MultiStreamManagerTest::MakeManager();
+  auto it = mgr.GetFirstStream();
+  auto r1 = std::make_shared<FakeRange>();
+  it->active_ranges.emplace(1, r1);
+
+  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> extracted =
+      mgr.RemoveStreamsAndExtractRangesIf(
+          [](Manager::Stream const&) { return false; });
+  EXPECT_THAT(extracted, IsEmpty());
+  EXPECT_THAT(mgr.Size(), Eq(std::size_t{1}));
+  EXPECT_THAT(it->active_ranges, UnorderedElementsAre(Pair(1, r1)));
+
+  // Also verify empty manager returns an empty map cleanly.
+  mgr.RemoveStreamAndExtractRanges(it);
+  EXPECT_TRUE(mgr.Empty());
+  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> from_empty =
+      mgr.RemoveStreamsAndExtractRangesIf(
+          [](Manager::Stream const&) { return true; });
+  EXPECT_THAT(from_empty, IsEmpty());
+  EXPECT_TRUE(mgr.Empty());
+}
+
+/// @test Verifies RemoveStreamsAndExtractRangesIf removes only matching
+/// streams (including those with zero, one, or multiple active ranges),
+/// returns their extracted ranges, and handles removing all streams.
+TEST(MultiStreamManagerTest, RemoveStreamsAndExtractRangesIfPartialAndAll) {
+  auto mgr = MultiStreamManagerTest::MakeManager();
+  auto it0 = mgr.GetFirstStream();
+  auto r0 = std::make_shared<FakeRange>();
+  it0->active_ranges.emplace(10, r0);
+
+  auto s1 = std::make_shared<FakeStream>();
+  s1->write_pending = true;
+  auto it1 = mgr.AddStream(s1);
+  auto r1 = std::make_shared<FakeRange>();
+  auto r2 = std::make_shared<FakeRange>();
+  it1->active_ranges.emplace(20, r1);
+  it1->active_ranges.emplace(30, r2);
+
+  // Matching stream with zero active ranges is also removed cleanly.
+  auto s2 = std::make_shared<FakeStream>();
+  s2->write_pending = true;
+  mgr.AddStream(s2);
+
+  // Second matching stream with an active range verifies ranges are merged
+  // across matching streams rather than overwritten.
+  auto s3 = std::make_shared<FakeStream>();
+  s3->write_pending = true;
+  auto it3 = mgr.AddStream(s3);
+  auto r3 = std::make_shared<FakeRange>();
+  it3->active_ranges.emplace(40, r3);
+
+  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> extracted =
+      mgr.RemoveStreamsAndExtractRangesIf([](Manager::Stream const& s) {
+        return s.stream != nullptr && s.stream->write_pending;
+      });
+  EXPECT_THAT(extracted,
+              UnorderedElementsAre(Pair(20, r1), Pair(30, r2), Pair(40, r3)));
+  EXPECT_THAT(mgr.Size(), Eq(std::size_t{1}));
+  EXPECT_EQ(mgr.Find(s1), mgr.End());
+  EXPECT_EQ(mgr.Find(s2), mgr.End());
+  EXPECT_EQ(mgr.Find(s3), mgr.End());
+  EXPECT_THAT(it0->active_ranges, UnorderedElementsAre(Pair(10, r0)));
+
+  // Removing all remaining streams leaves the manager empty.
+  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> remaining =
+      mgr.RemoveStreamsAndExtractRangesIf(
+          [](Manager::Stream const&) { return true; });
+  EXPECT_THAT(remaining, UnorderedElementsAre(Pair(10, r0)));
+  EXPECT_TRUE(mgr.Empty());
+  EXPECT_THAT(mgr.Size(), Eq(std::size_t{0}));
+}
+
+/// @test Verifies CountIf counts zero, subset, and all matching streams,
+/// including on an empty manager.
+TEST(MultiStreamManagerTest, CountIf) {
+  auto mgr = MultiStreamManagerTest::MakeManager();
+  auto s1 = std::make_shared<FakeStream>();
+  s1->write_pending = true;
+  mgr.AddStream(s1);
+  auto s2 = std::make_shared<FakeStream>();
+  s2->write_pending = true;
+  mgr.AddStream(s2);
+
+  EXPECT_THAT(mgr.CountIf([](Manager::Stream const&) { return false; }),
+              Eq(std::size_t{0}));
+  EXPECT_THAT(mgr.CountIf([](Manager::Stream const& s) {
+    return s.stream != nullptr && s.stream->write_pending;
+  }),
+              Eq(std::size_t{2}));
+  EXPECT_THAT(mgr.CountIf([](Manager::Stream const&) { return true; }),
+              Eq(mgr.Size()));
+
+  mgr.RemoveStreamsAndExtractRangesIf(
+      [](Manager::Stream const&) { return true; });
+  EXPECT_THAT(mgr.CountIf([](Manager::Stream const&) { return true; }),
+              Eq(std::size_t{0}));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
