@@ -15,6 +15,7 @@
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
@@ -794,8 +795,10 @@ TEST_F(GrpcClientAclTest, PatchBucketAclPatchFails) {
 TEST_F(GrpcClientAclTest, PatchBucketAclIgnoresFieldsOnUpdate) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, GetBucket)
-      .WillOnce([this](grpc::ClientContext& context, Options const&,
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
                        v2::GetBucketRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
         std::multimap<std::string, std::string> const metadata =
             GetMetadata(context);
         EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
@@ -807,8 +810,10 @@ TEST_F(GrpcClientAclTest, PatchBucketAclIgnoresFieldsOnUpdate) {
         return response;
       });
   EXPECT_CALL(*mock, UpdateBucket)
-      .WillOnce([this](grpc::ClientContext& context, Options const&,
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
                        v2::UpdateBucketRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
         std::multimap<std::string, std::string> const metadata =
             GetMetadata(context);
         EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
@@ -834,7 +839,9 @@ TEST_F(GrpcClientAclTest, PatchBucketAclIgnoresFieldsOnUpdate) {
 
   auto client = CreateTestClient(mock);
   rest_internal::RestContext context = TestContext();
-  Options const options = TestOptions();
+  Options const options = TestOptions()
+                              .set<FieldMaskOption>("metageneration")
+                              .set<UserProjectOption>("test-user-project");
   StatusOr<BucketAccessControl> response = client->PatchBucketAcl(
       context, options,
       storage::internal::PatchBucketAclRequest(
@@ -1114,8 +1121,10 @@ TEST_F(GrpcClientAclTest, CreateObjectAclPatchFails) {
 TEST_F(GrpcClientAclTest, CreateObjectAclIgnoresFieldsOnUpdate) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, GetObject)
-      .WillOnce([this](grpc::ClientContext& context, Options const&,
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
                        v2::GetObjectRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
         std::multimap<std::string, std::string> const metadata =
             GetMetadata(context);
         EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
@@ -1128,8 +1137,10 @@ TEST_F(GrpcClientAclTest, CreateObjectAclIgnoresFieldsOnUpdate) {
         return response;
       });
   EXPECT_CALL(*mock, UpdateObject)
-      .WillOnce([this](grpc::ClientContext& context, Options const&,
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
                        v2::UpdateObjectRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
         std::multimap<std::string, std::string> const metadata =
             GetMetadata(context);
         EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
@@ -1162,7 +1173,9 @@ TEST_F(GrpcClientAclTest, CreateObjectAclIgnoresFieldsOnUpdate) {
 
   auto client = CreateTestClient(mock);
   rest_internal::RestContext context = TestContext();
-  Options const options = TestOptions();
+  Options const options = TestOptions()
+                              .set<FieldMaskOption>("metageneration")
+                              .set<UserProjectOption>("test-user-project");
   StatusOr<ObjectAccessControl> response = client->CreateObjectAcl(
       context, options,
       storage::internal::CreateObjectAclRequest(
@@ -1786,8 +1799,10 @@ TEST_F(GrpcClientAclTest, CreateDefaultObjectAclPatchFails) {
 TEST_F(GrpcClientAclTest, CreateDefaultObjectAclIgnoresFieldsOnUpdate) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, GetBucket)
-      .WillOnce([this](grpc::ClientContext& context, Options const&,
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
                        v2::GetBucketRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
         std::multimap<std::string, std::string> const metadata =
             GetMetadata(context);
         EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
@@ -1799,8 +1814,10 @@ TEST_F(GrpcClientAclTest, CreateDefaultObjectAclIgnoresFieldsOnUpdate) {
         return response;
       });
   EXPECT_CALL(*mock, UpdateBucket)
-      .WillOnce([this](grpc::ClientContext& context, Options const&,
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
                        v2::UpdateBucketRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
         std::multimap<std::string, std::string> const metadata =
             GetMetadata(context);
         EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
@@ -1832,7 +1849,9 @@ TEST_F(GrpcClientAclTest, CreateDefaultObjectAclIgnoresFieldsOnUpdate) {
 
   auto client = CreateTestClient(mock);
   rest_internal::RestContext context = TestContext();
-  Options const options = TestOptions();
+  Options const options = TestOptions()
+                              .set<FieldMaskOption>("acl,metageneration")
+                              .set<UserProjectOption>("test-user-project");
   StatusOr<ObjectAccessControl> response = client->CreateDefaultObjectAcl(
       context, options,
       storage::internal::CreateDefaultObjectAclRequest(
