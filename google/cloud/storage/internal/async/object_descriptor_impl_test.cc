@@ -10822,7 +10822,7 @@ TEST(ObjectDescriptorImpl, PacingEvictionOnRangeEndDoesNotMarkStreamDraining) {
         inline_reader = tested->Read({500, 10});
       });
   Response batch;
-  ASSERT_TRUE(TextFormat::ParseFromString(R"pb(
+  auto constexpr kBatch = R"pb(
     object_data_ranges {
       range_end: true
       read_range { read_id: 1 read_offset: 0 }
@@ -10833,7 +10833,8 @@ TEST(ObjectDescriptorImpl, PacingEvictionOnRangeEndDoesNotMarkStreamDraining) {
       read_range { read_id: 2 read_offset: 100 }
       checksummed_data { content: "abcd" }
     }
-  )pb", &batch));
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kBatch, &batch));
   reads1.Complete(std::move(batch));
   ASSERT_TRUE(pending.is_ready());
   ASSERT_EQ(writes1.size(), 2U);
