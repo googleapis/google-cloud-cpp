@@ -754,8 +754,8 @@ TEST_F(GrpcClientTest, ListObjectsProjectionFull) {
         EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
         return PermanentError();
       });
-  auto client = CreateTestClient(mock);
-  auto context = TestContext();
+  std::unique_ptr<GrpcStub> client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
   StatusOr<storage::internal::ListObjectsResponse> response =
       client->ListObjects(
           context, TestOptions(),
