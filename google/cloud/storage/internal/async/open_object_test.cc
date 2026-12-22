@@ -499,7 +499,7 @@ TEST_P(OpenObjectCancelPhaseTest, CancelsCleanlyAtHandshakePhase) {
   MockStorageStub mock;
   EXPECT_CALL(mock, AsyncBidiReadObject).WillOnce([&sequencer, phase] {
     auto stream = std::make_unique<MockStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&sequencer] {
       return sequencer.PushBack("Start").then(
           [](future<bool> f) { return f.get(); });
     });
@@ -595,7 +595,7 @@ TEST(OpenImpl, ConcurrentCancelAndReadCompletion) {
     MockStorageStub mock;
     EXPECT_CALL(mock, AsyncBidiReadObject).WillOnce([&] {
       auto stream = std::make_unique<::testing::NiceMock<MockStream>>();
-      ON_CALL(*stream, Start).WillByDefault([] {
+      ON_CALL(*stream, StartWithCorkedInitialMetadata).WillByDefault([] {
         return make_ready_future(true);
       });
       ON_CALL(*stream, Write)

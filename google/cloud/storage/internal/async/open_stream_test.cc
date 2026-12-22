@@ -130,7 +130,7 @@ TEST(OpenStream, CleanShutdown) {
 TEST(OpenStream, CancelDuringStartDefersFinishAndHandsOffFutureOnce) {
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Start).WillOnce([&sequencer] {
+  EXPECT_CALL(*mock, StartWithCorkedInitialMetadata).WillOnce([&sequencer] {
     return sequencer.PushBack("Start").then(
         [](future<bool> f) { return f.get(); });
   });
@@ -283,7 +283,7 @@ TEST(OpenStream, CancelResolvingStartInlineDefersFinishUntilCancelReturns) {
   bool in_cancel = false;
   int finish_calls = 0;
   auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Start).WillOnce([&pending_start] {
+  EXPECT_CALL(*mock, StartWithCorkedInitialMetadata).WillOnce([&pending_start] {
     return pending_start.get_future();
   });
   EXPECT_CALL(*mock, Cancel).WillOnce([&] {
@@ -313,7 +313,7 @@ TEST(OpenStream, CancelPinsSelfWhenInlineContinuationDropsLastRef) {
   promise<bool> pending_start;
   int finish_calls = 0;
   auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Start).WillOnce([&pending_start] {
+  EXPECT_CALL(*mock, StartWithCorkedInitialMetadata).WillOnce([&pending_start] {
     return pending_start.get_future();
   });
   EXPECT_CALL(*mock, Cancel).WillOnce([&pending_start] {
@@ -623,7 +623,7 @@ TEST(OpenStream, ReadTimeoutExpiringInlineCancelsStream) {
 TEST(OpenStream, ReadPinsSelfWhenInlineTimeoutDropsLastRef) {
   promise<bool> pending_start;
   auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Start).WillOnce([&pending_start] {
+  EXPECT_CALL(*mock, StartWithCorkedInitialMetadata).WillOnce([&pending_start] {
     return pending_start.get_future();
   });
   EXPECT_CALL(*mock, Cancel).WillOnce([&pending_start] {
@@ -662,7 +662,7 @@ TEST(OpenStream, SetReadActivePinsSelfWhenInlineTimeoutDropsLastRef) {
   promise<bool> pending_start;
   promise<ReadType> pending_read;
   auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Start).WillOnce([&pending_start] {
+  EXPECT_CALL(*mock, StartWithCorkedInitialMetadata).WillOnce([&pending_start] {
     return pending_start.get_future();
   });
   EXPECT_CALL(*mock, Read).WillOnce([&pending_read] {
