@@ -1216,7 +1216,7 @@ TEST(ParallelFileUploadSplitPointsFromStringTest, AcceptsUnsignedBoundaries) {
 }
 
 TEST(ValidateParallelFileUploadFileSizeTest, ChecksInt64MaxBoundary) {
-  std::uintmax_t const max_supported =
+  auto const max_supported =
       static_cast<std::uintmax_t>((std::numeric_limits<std::int64_t>::max)());
   EXPECT_THAT(ValidateParallelFileUploadFileSize(max_supported), IsOk());
   EXPECT_THAT(
