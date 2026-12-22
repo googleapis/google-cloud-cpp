@@ -39,6 +39,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -740,6 +741,78 @@ TEST(RestStubTest, ReadObjectReadLastConflictsWithReadRange) {
                                        .set_option(ReadLast(5))
                                        .set_option(ReadRange(0, 7)));
   EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST(RestStubTest, ReadObjectRejectsNonPositiveReadLast) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -512, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Get).Times(0);
+  auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+  RestContext context = TestContext();
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    StatusOr<std::unique_ptr<ObjectReadSource>> status =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest().set_option(ReadLast(last)));
+    EXPECT_THAT(status,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
+TEST(RestStubTest, ReadObjectNonPositiveReadLastPrecedesRangeConflicts) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Get).Times(0);
+  auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+  RestContext context = TestContext();
+  for (std::int64_t const last : std::array<std::int64_t, 2>{0, -1}) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    StatusOr<std::unique_ptr<ObjectReadSource>> with_range =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest()
+                               .set_option(ReadLast(last))
+                               .set_option(ReadRange(0, 7)));
+    EXPECT_THAT(with_range,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+
+    StatusOr<std::unique_ptr<ObjectReadSource>> with_offset =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest()
+                               .set_option(ReadLast(last))
+                               .set_option(ReadFromOffset(7)));
+    EXPECT_THAT(with_offset,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
+TEST(RestStubTest, ReadObjectAcceptsPositiveReadLastBoundaries) {
+  std::array<std::int64_t, 2> constexpr kPositiveValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const last : kPositiveValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    std::string const expected_range = "bytes=-" + std::to_string(last);
+    auto mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(
+        *mock,
+        Get(ExpectedContext(),
+            AllOf(ExpectedRequest(),
+                  ResultOf(
+                      "request headers",
+                      [](RestRequest const& r) { return r.headers(); },
+                      Contains(Pair("range", ElementsAre(expected_range)))))))
+        .WillOnce(Return(PermanentError()));
+    auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+    RestContext context = TestContext();
+    StatusOr<std::unique_ptr<ObjectReadSource>> status =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest().set_option(ReadLast(last)));
+    EXPECT_THAT(status,
+                StatusIs(PermanentError().code(), PermanentError().message()));
+  }
 }
 
 TEST(RestStubTest, ListObjects) {

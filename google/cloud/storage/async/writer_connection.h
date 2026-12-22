@@ -78,17 +78,28 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * We expect most applications will use this class in mocks or via the
  * `AsyncWriter` wrapper, and do not recommend its use outside mocks.
  *
- * If using this class directly keep in mind the following restrictions:
+ * If using this class directly, keep in mind the following restrictions for all
+ * connections:
  *
- * - Never destroy an `AsyncWriterConnection` object while any
- *   calls to `Write()`, `Flush()`, `Query()`, or `Finalize()` are pending.
- * - Have at most one call to `Write()` or `Flush()` pending.
- * - Do not issue a `Write()` call while a `Flush()` call is pending or
- *   vice-versa.
- * - Do not issue any `Finalize()` calls while a `Write()`, `Flush()`, or
+ * - Never destroy an `AsyncWriterConnection` object while any calls to
+ *   `Write()`, `Flush()`, `Query()`, `Finalize()`, or `Close()` are pending.
+ * - Issue at most one terminal call (`Finalize()` or `Close()`). Wait for
+ *   prior `Write()` and `Flush()` calls to return their futures before calling
+ *   `Finalize()` or `Close()` (those futures may still be pending on buffered
+ *   and appendable connections), and do not issue `Write()` or `Flush()` after
+ *   the terminal call starts.
+ *
+ * Connections returned by `StartBufferedUpload()`, `ResumeBufferedUpload()`,
+ * `StartAppendableObjectUpload()`, and `ResumeAppendableObjectUpload()`
+ * synchronize entry points and allow overlapping calls subject to the
+ * restrictions above. Connections returned by `StartUnbufferedUpload()` or
+ * `ResumeUnbufferedUpload()` have these additional restrictions:
+ *
+ * - Have at most one call to `Write()`, `Flush()`, or `Close()` pending.
+ * - Do not issue a `Write()` call while a `Flush()` or `Close()` call is
+ *   pending or vice-versa.
+ * - Do not issue `Finalize()` or `Close()` while a `Write()`, `Flush()`, or
  *   `Query()` call is pending.
- * - Only issue one `Finalize()` call.
- * - Issue exactly one `Query()` call after a `Flush()` call completes.
  * @endparblock
  */
 class AsyncWriterConnection {
@@ -122,7 +133,8 @@ class AsyncWriterConnection {
     return Flush(std::move(payload));
   }
 
-  /// Wait for the result of a `Flush()` call.
+  /// Returns the last known persisted size immediately. Callers that need the
+  /// result of a `Flush()` call must wait for its future to complete first.
   virtual future<StatusOr<std::int64_t>> Query() = 0;
 
   /// Return the request metadata.
