@@ -10230,6 +10230,7 @@ struct PrewarmedHitAfterCancelCase {
   std::string name;
   std::string response_text;
   bool expect_queued_cancel;
+  bool drain_before_claim;
   StatusCode expected_status;
 };
 
@@ -10238,8 +10239,9 @@ class ObjectDescriptorImplCancelPrewarmedHitTest
       public ::testing::WithParamInterface<PrewarmedHitAfterCancelCase> {};
 
 /// @test Verify claiming an unclaimed pre-warmed range after `Cancel()`
-/// preserves buffered data and its terminal status (`kCancelled` if unfinished
-/// at cancellation, or `kOk` if already complete).
+/// preserves buffered data and its terminal status (`kCancelled` via the queued
+/// notification if unfinished at cancellation, or `kOk` if already complete),
+/// whether claimed before or after the cancellation queue drains.
 TEST_P(ObjectDescriptorImplCancelPrewarmedHitTest,
        PreservesBufferedDataAndTerminalStatus) {
   PrewarmedHitAfterCancelCase const& test_case = GetParam();
@@ -10251,14 +10253,23 @@ TEST_P(ObjectDescriptorImplCancelPrewarmedHitTest,
   tested_->Cancel();
   PopStreamRead("Read[1]").set_value(false);
   EXPECT_EQ(cq_->size(), test_case.expect_queued_cancel ? 1U : 0U);
-  if (test_case.expect_queued_cancel) RunCompletionQueue();
+  if (test_case.drain_before_claim) RunCompletionQueue();
 
   std::unique_ptr<storage::AsyncReaderConnection> reader =
       tested_->Read({0, 100});
   EXPECT_THAT(write_stream_ids_, IsEmpty());
   EXPECT_THAT(ReadNow(*reader), IsData("0123456789"));
-  EXPECT_THAT(ReadNow(*reader),
-              VariantWith<Status>(StatusIs(test_case.expected_status)));
+  if (test_case.expect_queued_cancel && !test_case.drain_before_claim) {
+    future<ReadResponse> pending = reader->Read();
+    EXPECT_FALSE(pending.is_ready());
+    RunCompletionQueue();
+    EXPECT_THAT(GetNow(std::move(pending)),
+                VariantWith<Status>(StatusIs(test_case.expected_status)));
+  } else {
+    EXPECT_THAT(ReadNow(*reader),
+                VariantWith<Status>(StatusIs(test_case.expected_status)));
+  }
+  EXPECT_TRUE(cq_->empty());
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -10266,10 +10277,16 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         PrewarmedHitAfterCancelCase{
             "Partial", std::string{kPartialRangeResponse},
-            /*expect_queued_cancel=*/true, StatusCode::kCancelled},
+            /*expect_queued_cancel=*/true, /*drain_before_claim=*/true,
+            StatusCode::kCancelled},
+        PrewarmedHitAfterCancelCase{
+            "PartialBeforeNotification", std::string{kPartialRangeResponse},
+            /*expect_queued_cancel=*/true, /*drain_before_claim=*/false,
+            StatusCode::kCancelled},
         PrewarmedHitAfterCancelCase{
             "Complete", std::string{kCompleteRangeResponse},
-            /*expect_queued_cancel=*/false, StatusCode::kOk}),
+            /*expect_queued_cancel=*/false, /*drain_before_claim=*/false,
+            StatusCode::kOk}),
     [](::testing::TestParamInfo<PrewarmedHitAfterCancelCase> const& info) {
       return info.param.name;
     });
