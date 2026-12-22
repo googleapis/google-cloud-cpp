@@ -211,10 +211,13 @@ class ReadObjectRangeRequest
 
 std::ostream& operator<<(std::ostream& os, ReadObjectRangeRequest const& r);
 
-// Validates `ReadLast(last)`. Non-positive values cannot be sent faithfully on
-// REST or gRPC (0 reads the full object, negatives flip sign, and INT64_MIN
-// overflows unary negation).
+// Validates `ReadLast(last)`, returning `StatusCode::kOutOfRange` unless `last`
+// is positive.
 Status ValidateReadLast(std::int64_t last);
+
+// Validates `ReadLast` on `request`, returning OK if `ReadLast` is unset or
+// `StatusCode::kOutOfRange` unless its byte count is positive.
+Status ValidateReadLast(ReadObjectRangeRequest const& request);
 
 /**
  * Represents a request to the `Objects: delete` API.

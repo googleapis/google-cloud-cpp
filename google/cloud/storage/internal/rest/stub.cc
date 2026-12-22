@@ -853,11 +853,8 @@ StatusOr<std::unique_ptr<ObjectReadSource>> RestStub::ReadObject(
   request.AddOptionsToHttpRequest(builder);
 
   builder.AddQueryParameter("alt", "media");
-  if (request.HasOption<storage::ReadLast>()) {
-    Status status = storage::internal::ValidateReadLast(
-        request.GetOption<storage::ReadLast>().value());
-    if (!status.ok()) return status;
-  }
+  Status status = storage::internal::ValidateReadLast(request);
+  if (!status.ok()) return status;
   // We should not guess the intent in this case.
   if (request.HasOption<storage::ReadLast>() &&
       request.HasOption<storage::ReadRange>()) {

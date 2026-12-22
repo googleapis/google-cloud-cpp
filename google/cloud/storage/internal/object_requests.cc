@@ -337,6 +337,11 @@ Status ValidateReadLast(std::int64_t last) {
       GCP_ERROR_INFO());
 }
 
+Status ValidateReadLast(ReadObjectRangeRequest const& request) {
+  if (!request.HasOption<ReadLast>()) return Status{};
+  return ValidateReadLast(request.GetOption<ReadLast>().value());
+}
+
 std::ostream& operator<<(std::ostream& os, DeleteObjectRequest const& r) {
   os << "DeleteObjectRequest={bucket_name=" << r.bucket_name()
      << ", object_name=" << r.object_name();

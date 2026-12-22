@@ -494,6 +494,28 @@ TEST(GrpcObjectRequestParser,
   EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument));
 }
 
+TEST(GrpcObjectRequestParser,
+     ReadObjectRangeRequestNonPositiveReadLastPrecedesRangeConflicts) {
+  for (std::int64_t const last : std::array<std::int64_t, 2>{0, -1}) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    storage::internal::ReadObjectRangeRequest with_range("test-bucket",
+                                                         "test-object");
+    with_range.set_multiple_options(storage::ReadLast(last),
+                                    storage::ReadRange(0, 7));
+    EXPECT_THAT(ToProto(with_range),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+
+    storage::internal::ReadObjectRangeRequest with_offset("test-bucket",
+                                                          "test-object");
+    with_offset.set_multiple_options(storage::ReadLast(last),
+                                     storage::ReadFromOffset(7));
+    EXPECT_THAT(ToProto(with_offset),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
 TEST(GrpcObjectRequestParser, ReadObjectRangeMergeWithOffset) {
   auto expected = google::storage::v2::ReadObjectRequest{};
   EXPECT_TRUE(TextFormat::ParseFromString(

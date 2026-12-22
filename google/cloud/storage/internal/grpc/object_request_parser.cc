@@ -432,11 +432,8 @@ StatusOr<google::storage::v2::ReadObjectRequest> ToProto(
   // authoritative, but in this case it cannot. With gRPC, '0' is the same as
   // "not set" so the server would send back the full file, negating a negative
   // value turns it into a forward offset, and negating INT64_MIN overflows.
-  if (request.HasOption<storage::ReadLast>()) {
-    Status status = storage::internal::ValidateReadLast(
-        request.GetOption<storage::ReadLast>().value());
-    if (!status.ok()) return status;
-  }
+  Status read_last_status = storage::internal::ValidateReadLast(request);
+  if (!read_last_status.ok()) return read_last_status;
   // We should not guess the intent in this case.
   if (request.HasOption<storage::ReadLast>() &&
       request.HasOption<storage::ReadRange>()) {

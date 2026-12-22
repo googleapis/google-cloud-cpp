@@ -414,6 +414,32 @@ TEST(ObjectRequestsTest, ValidateReadLast) {
   }
 }
 
+TEST(ObjectRequestsTest, ValidateReadLastRequest) {
+  EXPECT_THAT(
+      ValidateReadLast(ReadObjectRangeRequest("test-bucket", "test-object")),
+      IsOk());
+
+  std::array<std::int64_t, 2> constexpr kValidValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const last : kValidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    EXPECT_THAT(ValidateReadLast(request), IsOk());
+  }
+
+  std::array<std::int64_t, 3> constexpr kInvalidValues = {
+      0, -1, (std::numeric_limits<std::int64_t>::min)()};
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    EXPECT_THAT(ValidateReadLast(request),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
 TEST(ObjectRequestsTest, Delete) {
   DeleteObjectRequest request("my-bucket", "my-object");
   request.set_multiple_options(IfMetagenerationNotMatch(7),
