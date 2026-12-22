@@ -44,6 +44,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "advisorynotifications"
     "agentidentity"
     "agentregistry"
+    "agentregistryendpoint"
     "aiplatform"
     "alloydb"
     "apigateway"
@@ -189,6 +190,7 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "tpu"
     "trace"
     "translate"
+    "universalledger"
     "vectorsearch"
     "video"
     "videointelligence"
@@ -204,85 +206,24 @@ set(GOOGLE_CLOUD_CPP_GA_LIBRARIES
     "workloadmanager"
     "workstations")
 
-set(GOOGLE_CLOUD_CPP_COMPUTE_LIBRARIES
-    # cmake-format: sorted
-    "compute_accelerator_types"
-    "compute_addresses"
-    "compute_autoscalers"
-    "compute_backend_buckets"
-    "compute_backend_services"
-    "compute_disks"
-    "compute_disk_types"
-    "compute_external_vpn_gateways"
-    "compute_firewall_policies"
-    "compute_firewalls"
-    "compute_forwarding_rules"
-    "compute_global_addresses"
-    "compute_global_forwarding_rules"
-    "compute_global_network_endpoint_groups"
-    "compute_global_public_delegated_prefixes"
-    "compute_health_checks"
-    "compute_http_health_checks"
-    "compute_https_health_checks"
-    "compute_image_family_views"
-    "compute_images"
-    "compute_instance_group_managers"
-    "compute_instance_groups"
-    "compute_instances"
-    "compute_instance_templates"
-    "compute_interconnect_attachments"
-    "compute_interconnect_locations"
-    "compute_interconnects"
-    "compute_license_codes"
-    "compute_licenses"
-    "compute_machine_images"
-    "compute_machine_types"
-    "compute_network_attachments"
-    "compute_network_edge_security_services"
-    "compute_network_endpoint_groups"
-    "compute_network_firewall_policies"
-    "compute_networks"
-    "compute_node_groups"
-    "compute_node_templates"
-    "compute_node_types"
-    "compute_packet_mirrorings"
-    "compute_projects"
-    "compute_public_advertised_prefixes"
-    "compute_public_delegated_prefixes"
-    "compute_region_autoscalers"
-    "compute_region_backend_services"
-    "compute_region_commitments"
-    "compute_region_disks"
-    "compute_region_disk_types"
-    "compute_region_health_check_services"
-    "compute_region_health_checks"
-    "compute_region_instance_group_managers"
-    "compute_region_instance_groups"
-    "compute_region_instances"
-    "compute_region_instance_templates"
-    "compute_region_network_endpoint_groups"
-    "compute_region_network_firewall_policies"
-    "compute_region_notification_endpoints"
-    "compute_region_security_policies"
-    "compute_region_ssl_certificates"
-    "compute_ssl_policies"
-    "compute_subnetworks"
-    "compute_target_grpc_proxies"
-    "compute_target_http_proxies"
-    "compute_target_https_proxies"
-    "compute_target_instances"
-    "compute_target_pools"
-    "compute_target_ssl_proxies"
-    "compute_target_tcp_proxies"
-    "compute_target_vpn_gateways"
-    "compute_url_maps"
-    "compute_vpn_gateways"
-    "compute_vpn_tunnels"
-    "compute_zones"
-    "compute_global_operations"
-    "compute_global_organization_operations"
-    "compute_region_operations"
-    "compute_zone_operations")
+# Derive GOOGLE_CLOUD_CPP_COMPUTE_LIBRARIES from
+# google/cloud/compute/service_dirs.cmake so there is a single source of truth
+# for Compute service libraries.
+function (google_cloud_cpp_compute_libraries service_dirs_file out_var)
+    include("${service_dirs_file}")
+    set(libs)
+    foreach (dir IN LISTS service_dirs operation_service_dirs)
+        string(REPLACE "/v1/" "" short_dir "${dir}")
+        list(APPEND libs "compute_${short_dir}")
+    endforeach ()
+    list(SORT libs)
+    set(${out_var}
+        "${libs}"
+        PARENT_SCOPE)
+endfunction ()
+google_cloud_cpp_compute_libraries(
+    "${CMAKE_CURRENT_LIST_DIR}/../google/cloud/compute/service_dirs.cmake"
+    GOOGLE_CLOUD_CPP_COMPUTE_LIBRARIES)
 
 # Use a function to get a new scope, so the GOOGLE_CLOUD_CPP_*_LIBRARIES remain
 # unchanged.
@@ -351,6 +292,12 @@ macro (google_cloud_cpp_enable_deps)
     list(FILTER GOOGLE_CLOUD_CPP_ENABLE EXCLUDE REGEX "^__")
     list(FILTER GOOGLE_CLOUD_CPP_ENABLE EXCLUDE REGEX "^compute_")
 
+    if (agentregistry IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
+        list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub)
+    endif ()
+    if (agentregistryendpoint IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
+        list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 apphub agentregistry)
+    endif ()
     if (asset IN_LIST GOOGLE_CLOUD_CPP_ENABLE)
         list(INSERT GOOGLE_CLOUD_CPP_ENABLE 0 accesscontextmanager osconfig)
     endif ()

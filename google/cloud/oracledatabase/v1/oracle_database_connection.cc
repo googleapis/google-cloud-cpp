@@ -78,6 +78,31 @@ OracleDatabaseConnection::CreateCloudExadataInfrastructure(
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+OracleDatabaseConnection::UpdateCloudExadataInfrastructure(
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateCloudExadataInfrastructure(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    UpdateCloudExadataInfrastructureRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+OracleDatabaseConnection::UpdateCloudExadataInfrastructure(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseConnection::DeleteCloudExadataInfrastructure(
     google::cloud::oracledatabase::v1::
@@ -166,6 +191,30 @@ OracleDatabaseConnection::CreateCloudVmCluster(
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseConnection::UpdateCloudVmCluster(
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateCloudVmCluster(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseConnection::UpdateCloudVmCluster(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseConnection::DeleteCloudVmCluster(
     google::cloud::oracledatabase::v1::DeleteCloudVmClusterRequest const&) {
@@ -190,12 +239,120 @@ OracleDatabaseConnection::DeleteCloudVmCluster(
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseConnection::EnableCloudVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::EnableCloudVmClusterIdentityConnector(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    EnableCloudVmClusterIdentityConnectorRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseConnection::EnableCloudVmClusterIdentityConnector(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseConnection::DisableCloudVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::DisableCloudVmClusterIdentityConnector(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    DisableCloudVmClusterIdentityConnectorRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+OracleDatabaseConnection::DisableCloudVmClusterIdentityConnector(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseConnection::EnableExadbVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::EnableExadbVmClusterIdentityConnector(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    EnableExadbVmClusterIdentityConnectorRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseConnection::EnableExadbVmClusterIdentityConnector(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseConnection::DisableExadbVmClusterIdentityConnector(
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::DisableExadbVmClusterIdentityConnector(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    DisableExadbVmClusterIdentityConnectorRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+OracleDatabaseConnection::DisableExadbVmClusterIdentityConnector(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 StreamRange<google::cloud::oracledatabase::v1::Entitlement>
 OracleDatabaseConnection::ListEntitlements(
     google::cloud::oracledatabase::v1::
         ListEntitlementsRequest) {  // NOLINT(performance-unnecessary-value-param)
   return google::cloud::internal::MakeUnimplementedPaginationRange<
       StreamRange<google::cloud::oracledatabase::v1::Entitlement>>();
+}
+
+StreamRange<google::cloud::oracledatabase::v1::FlexComponent>
+OracleDatabaseConnection::ListFlexComponents(
+    google::cloud::oracledatabase::v1::
+        ListFlexComponentsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::oracledatabase::v1::FlexComponent>>();
 }
 
 StreamRange<google::cloud::oracledatabase::v1::DbServer>
@@ -574,6 +731,30 @@ OracleDatabaseConnection::CreateOdbNetwork(
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+OracleDatabaseConnection::UpdateOdbNetwork(
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateOdbNetwork(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+OracleDatabaseConnection::UpdateOdbNetwork(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseConnection::DeleteOdbNetwork(
     google::cloud::oracledatabase::v1::DeleteOdbNetworkRequest const&) {
@@ -636,6 +817,30 @@ OracleDatabaseConnection::CreateOdbSubnet(
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+OracleDatabaseConnection::UpdateOdbSubnet(
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateOdbSubnet(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+OracleDatabaseConnection::UpdateOdbSubnet(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseConnection::DeleteOdbSubnet(
     google::cloud::oracledatabase::v1::DeleteOdbSubnetRequest const&) {
@@ -692,6 +897,30 @@ OracleDatabaseConnection::CreateOdbDnsZone(
 
 future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
 OracleDatabaseConnection::CreateOdbDnsZone(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+OracleDatabaseConnection::UpdateOdbDnsZone(
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateOdbDnsZone(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+OracleDatabaseConnection::UpdateOdbDnsZone(
     google::longrunning::Operation const&) {
   return google::cloud::make_ready_future<
       StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>(
@@ -873,6 +1102,31 @@ OracleDatabaseConnection::CreateExascaleDbStorageVault(
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+OracleDatabaseConnection::UpdateExascaleDbStorageVault(
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateExascaleDbStorageVault(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    UpdateExascaleDbStorageVaultRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+OracleDatabaseConnection::UpdateExascaleDbStorageVault(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseConnection::DeleteExascaleDbStorageVault(
     google::cloud::oracledatabase::v1::
@@ -904,6 +1158,14 @@ OracleDatabaseConnection::ListDbSystemInitialStorageSizes(
         ListDbSystemInitialStorageSizesRequest) {  // NOLINT(performance-unnecessary-value-param)
   return google::cloud::internal::MakeUnimplementedPaginationRange<StreamRange<
       google::cloud::oracledatabase::v1::DbSystemInitialStorageSize>>();
+}
+
+StreamRange<google::cloud::oracledatabase::v1::DbSystemComputePerformance>
+OracleDatabaseConnection::ListDbSystemComputePerformances(
+    google::cloud::oracledatabase::v1::
+        ListDbSystemComputePerformancesRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<StreamRange<
+      google::cloud::oracledatabase::v1::DbSystemComputePerformance>>();
 }
 
 StreamRange<google::cloud::oracledatabase::v1::Database>
@@ -972,6 +1234,30 @@ OracleDatabaseConnection::CreateDbSystem(
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>
+OracleDatabaseConnection::UpdateDbSystem(
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::DbSystem>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateDbSystem(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>>
+OracleDatabaseConnection::UpdateDbSystem(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::DbSystem>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseConnection::DeleteDbSystem(
     google::cloud::oracledatabase::v1::DeleteDbSystemRequest const&) {
@@ -1029,6 +1315,31 @@ OracleDatabaseConnection::CreateGoldengateDeployment(
 
 future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
 OracleDatabaseConnection::CreateGoldengateDeployment(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+OracleDatabaseConnection::UpdateGoldengateDeployment(
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateDeploymentRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateGoldengateDeployment(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    UpdateGoldengateDeploymentRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+OracleDatabaseConnection::UpdateGoldengateDeployment(
     google::longrunning::Operation const&) {
   return google::cloud::make_ready_future<
       StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>(
@@ -1142,6 +1453,31 @@ OracleDatabaseConnection::CreateGoldengateConnection(
 
 future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
 OracleDatabaseConnection::CreateGoldengateConnection(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+OracleDatabaseConnection::UpdateGoldengateConnection(
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateGoldengateConnection(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    UpdateGoldengateConnectionRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+OracleDatabaseConnection::UpdateGoldengateConnection(
     google::longrunning::Operation const&) {
   return google::cloud::make_ready_future<
       StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>(
@@ -1263,6 +1599,33 @@ OracleDatabaseConnection::CreateGoldengateConnectionAssignment(
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<
+    StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+OracleDatabaseConnection::UpdateGoldengateConnectionAssignment(
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const&) {
+  return google::cloud::make_ready_future<StatusOr<
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateGoldengateConnectionAssignment(
+    NoAwaitTag, google::cloud::oracledatabase::v1::
+                    UpdateGoldengateConnectionAssignmentRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<
+    StatusOr<google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+OracleDatabaseConnection::UpdateGoldengateConnectionAssignment(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<StatusOr<
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
 OracleDatabaseConnection::DeleteGoldengateConnectionAssignment(
     google::cloud::oracledatabase::v1::
@@ -1293,6 +1656,104 @@ StatusOr<google::cloud::oracledatabase::v1::
 OracleDatabaseConnection::TestGoldengateConnectionAssignment(
     google::cloud::oracledatabase::v1::
         TestGoldengateConnectionAssignmentRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseConnection::ListDatabaseConnections(
+    google::cloud::oracledatabase::v1::
+        ListDatabaseConnectionsRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<
+      StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>>();
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseConnection::GetDatabaseConnection(
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseConnection::CreateDatabaseConnection(
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::CreateDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseConnection::CreateDatabaseConnection(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseConnection::UpdateDatabaseConnection(
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::UpdateDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+OracleDatabaseConnection::UpdateDatabaseConnection(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+OracleDatabaseConnection::DeleteDatabaseConnection(
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseConnection::DeleteDatabaseConnection(
+    NoAwaitTag,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+OracleDatabaseConnection::DeleteDatabaseConnection(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+OracleDatabaseConnection::TestDatabaseConnection(
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+OracleDatabaseConnection::ExecuteSql(
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const&) {
   return Status(StatusCode::kUnimplemented, "not implemented");
 }
 

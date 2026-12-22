@@ -15,7 +15,6 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_MULTI_STREAM_MANAGER_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_MULTI_STREAM_MANAGER_H
 
-#include "google/cloud/status.h"
 #include "google/cloud/version.h"
 #include <cstdint>
 #include <functional>
@@ -23,6 +22,8 @@
 #include <list>
 #include <memory>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -131,12 +132,44 @@ class MultiStreamManager {
     }
   }
 
-  void RemoveStreamAndNotifyRanges(StreamIterator it, Status const& status) {
-    auto ranges = std::move(it->active_ranges);
+  std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
+  RemoveStreamAndExtractRanges(StreamIterator it) {
+    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> ranges =
+        std::move(it->active_ranges);
     streams_.erase(it);
-    for (auto const& kv : ranges) {
-      kv.second->OnFinish(status);
+    return ranges;
+  }
+
+  // Detaches and returns the active ranges of every stream, so the caller can
+  // notify them after releasing its mutex.
+  //
+  // Unlike `RemoveStreamAndExtractRanges()`, this leaves the streams in place.
+  std::vector<std::shared_ptr<RangeT>> TakeActiveRanges() {
+    std::vector<std::shared_ptr<RangeT>> ranges;
+    for (Stream& stream : streams_) {
+      for (auto& [id, range] : stream.active_ranges) {
+        ranges.push_back(std::move(range));
+      }
+      stream.active_ranges.clear();
     }
+    return ranges;
+  }
+
+  template <typename Pred>
+  std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
+  RemoveStreamsAndExtractRangesIf(Pred pred) {
+    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> ranges;
+    for (auto it = streams_.begin(); it != streams_.end();) {
+      if (!pred(*it)) {
+        ++it;
+        continue;
+      }
+      for (auto& [id, range] : it->active_ranges) {
+        ranges.emplace(id, std::move(range));
+      }
+      it = streams_.erase(it);
+    }
+    return ranges;
   }
 
   void MoveActiveRanges(StreamIterator from, StreamIterator to) {
@@ -179,6 +212,15 @@ class MultiStreamManager {
   bool Empty() const { return streams_.empty(); }
   ConstStreamIterator End() const { return streams_.end(); }
   std::size_t Size() const { return streams_.size(); }
+
+  template <typename Pred>
+  std::size_t CountIf(Pred pred) const {
+    std::size_t count = 0;
+    for (Stream const& s : streams_) {
+      if (pred(s)) ++count;
+    }
+    return count;
+  }
 
  private:
   std::list<Stream> streams_;

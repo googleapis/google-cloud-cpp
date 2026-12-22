@@ -15,6 +15,7 @@
 #include "google/cloud/internal/curl_impl.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/rest_options.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <vector>
 
@@ -24,8 +25,12 @@ namespace rest_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::HasSubstr;
+using ::testing::IsEmpty;
 
 TEST(SpillBuffer, InitialState) {
   SpillBuffer sb;
@@ -194,7 +199,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersEmpty) {
     headers_written.push_back(std::string(header));
   };
   auto impl = CurlImpl(std::move(handle_), factory_, {});
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   EXPECT_THAT(headers_written, ElementsAre());
 }
 
@@ -206,7 +211,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersOneEntry) {
   auto impl = CurlImpl(std::move(handle_), factory_, {});
   HttpHeader h("my-key", "my-value");
   impl.SetHeader(h);
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   EXPECT_THAT(headers_written, ElementsAre(std::string(h)));
 }
 
@@ -220,7 +225,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersTwoUniqueEntries) {
   impl.SetHeader(h);
   HttpHeader h2("my-key2", "my-value2");
   impl.SetHeader(h2);
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   EXPECT_THAT(headers_written, ElementsAre(std::string(h), std::string(h2)));
 }
 
@@ -236,7 +241,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersMoreThanTwoUniqueEntries) {
   impl.SetHeader(h2);
   HttpHeader h3("my-key3", "my-value3");
   impl.SetHeader(h3);
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   EXPECT_THAT(headers_written,
               ElementsAre(std::string(h), std::string(h2), std::string(h3)));
 }
@@ -252,7 +257,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersTwoDuplicateEntries) {
   impl.SetHeader(h);
   HttpHeader h2("my-key", "my-value2");
   impl.SetHeader(h2);
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   HttpHeader expected("my-key", "my-value,my-value2");
   EXPECT_THAT(headers_written, ElementsAre(std::string(expected)));
 }
@@ -270,7 +275,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersMoreThanTwoDuplicateEntries) {
   impl.SetHeader(h2);
   HttpHeader h3("my-key", "my-value3");
   impl.SetHeader(h3);
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   HttpHeader expected("my-key", "my-value,my-value2,my-value3");
   EXPECT_THAT(headers_written, ElementsAre(std::string(expected)));
 }
@@ -293,7 +298,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersBeginningDuplicateEntries) {
   HttpHeader h3("h-key", "my-value3");
   impl.SetHeader(h3);
 
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   HttpHeader i_expected("i-key", "value");
   HttpHeader h_expected("h-key", "my-value,my-value2,my-value3");
   HttpHeader k_expected("k-key", "my-value");
@@ -320,7 +325,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersMiddleDuplicateEntries) {
   HttpHeader i3("i-key", "my-value3");
   impl.SetHeader(i3);
 
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   HttpHeader i_expected("i-key", "value,my-value2,my-value3");
   HttpHeader h_expected("h-key", "my-value");
   HttpHeader k_expected("k-key", "my-value");
@@ -347,7 +352,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersEndingDuplicateEntries) {
   HttpHeader k3("k-key", "my-value3");
   impl.SetHeader(k3);
 
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   HttpHeader i_expected("i-key", "value");
   HttpHeader h_expected("h-key", "my-value");
   HttpHeader k_expected("k-key", "my-value,my-value2,my-value3");
@@ -369,7 +374,7 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersDoNotMergeAuthorization) {
   impl.SetHeader(auth2);
   HttpHeader auth3("authorization", "Bearer my-token");
   impl.SetHeader(auth3);
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   HttpHeader expected("Authorization", "Bearer my-token");
   EXPECT_THAT(headers_written, ElementsAre(std::string(expected)));
 }
@@ -387,9 +392,123 @@ TEST_F(CurlImplTest, MergeAndWriteHeadersDoNotMergeContentLength) {
   impl.SetHeader(auth2);
   HttpHeader auth3("content-length", "44");
   impl.SetHeader(auth3);
-  impl.MergeAndWriteHeaders(write_fn);
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
   HttpHeader expected("content-length", "42");
   EXPECT_THAT(headers_written, ElementsAre(std::string(expected)));
+}
+
+TEST_F(CurlImplTest, MergeAndWriteHeadersRejectsInvalidHeaderName) {
+  std::vector<std::string> headers_written;
+  auto write_fn = [&headers_written](HttpHeader const& header) {
+    headers_written.push_back(std::string(header));
+  };
+
+  auto impl = CurlImpl(std::move(handle_), factory_, {});
+  impl.SetHeader(HttpHeader("x-valid", "ok"));
+  impl.SetHeader(HttpHeader("x-bad: name", "val"));
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid HTTP header name")));
+  EXPECT_THAT(headers_written, IsEmpty());
+}
+
+TEST_F(CurlImplTest, MergeAndWriteHeadersRejectsEmptyNameWithValue) {
+  std::vector<std::string> headers_written;
+  auto write_fn = [&headers_written](HttpHeader const& header) {
+    headers_written.push_back(std::string(header));
+  };
+
+  auto impl = CurlImpl(std::move(handle_), factory_, {});
+  impl.SetHeader(HttpHeader("", "value"));
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid HTTP header name")));
+  EXPECT_THAT(headers_written, IsEmpty());
+}
+
+TEST_F(CurlImplTest, MergeAndWriteHeadersIgnoresDefaultEmptyHeader) {
+  std::vector<std::string> headers_written;
+  auto write_fn = [&headers_written](HttpHeader const& header) {
+    headers_written.push_back(std::string(header));
+  };
+
+  auto impl = CurlImpl(std::move(handle_), factory_, {});
+  impl.SetHeader(HttpHeader{});
+  impl.SetHeader(HttpHeader("Expect"));
+  impl.SetHeader(HttpHeader("Transfer-Encoding", ""));
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn), IsOk());
+  EXPECT_THAT(headers_written, ElementsAre("expect:", "transfer-encoding: "));
+}
+
+TEST_F(CurlImplTest, MergeAndWriteHeadersRejectsInvalidHeaderValues) {
+  for (std::string const& bad_value :
+       {std::string("\"etag\"\r\nx-goog-user-project: probe"),
+        std::string("\"etag\"\nx-goog-user-project: probe"),
+        std::string("bad\rvalue"), std::string("text/plain\0x-probe: 1", 21),
+        std::string("bad\x01value"), std::string("bad\x7fvalue")}) {
+    std::vector<std::string> headers_written;
+    auto write_fn = [&headers_written](HttpHeader const& header) {
+      headers_written.push_back(std::string(header));
+    };
+
+    auto impl =
+        CurlImpl(CurlHandle::MakeFromPool(*factory_), factory_, Options{});
+    impl.SetHeader(HttpHeader("if-none-match", bad_value));
+    EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Invalid HTTP header value for "
+                                   "'if-none-match'")));
+    EXPECT_THAT(headers_written, IsEmpty());
+  }
+}
+
+TEST_F(CurlImplTest, MergeAndWriteHeadersRejectsInvalidDuplicateAuthorization) {
+  std::vector<std::string> headers_written;
+  auto write_fn = [&headers_written](HttpHeader const& header) {
+    headers_written.push_back(std::string(header));
+  };
+
+  auto impl = CurlImpl(std::move(handle_), factory_, {});
+  impl.SetHeader(HttpHeader("Authorization", "Bearer valid"));
+  impl.SetHeader(HttpHeader("Authorization", "Bearer bad\r\nx-injected: 1"));
+  EXPECT_THAT(impl.MergeAndWriteHeaders(write_fn),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid HTTP header value for "
+                                 "'authorization'")));
+  EXPECT_THAT(headers_written, IsEmpty());
+}
+
+TEST_F(CurlImplTest, MakeRequestRejectsInvalidHeaderAndPreservesPooledHandle) {
+  auto pool = std::make_shared<PooledCurlHandleFactory>(2);
+  {
+    auto impl = CurlImpl(CurlHandle::MakeFromPool(*pool), pool, Options{});
+    impl.SetUrl("http://127.0.0.1:1", RestRequest{}, {});
+    impl.SetHeader(
+        HttpHeader("If-None-Match", "\"etag\"\r\nx-goog-user-project: probe"));
+    RestContext context;
+    EXPECT_THAT(impl.MakeRequest(CurlImpl::HttpMethod::kGet, context),
+                StatusIs(StatusCode::kInvalidArgument,
+                         HasSubstr("Invalid HTTP header value for "
+                                   "'if-none-match'")));
+  }
+  EXPECT_EQ(pool->CurrentHandleCount(), 1);
+  EXPECT_EQ(pool->CurrentMultiHandleCount(), 1);
+}
+
+TEST_F(CurlImplTest, MakeRequestRejectsInvalidUserAgent) {
+  auto pool = std::make_shared<PooledCurlHandleFactory>(2);
+  Options const options = Options{}.set<UserAgentProductsOption>(
+      {"my-product/1.0\r\nx-injected: 1"});
+  {
+    auto impl = CurlImpl(CurlHandle::MakeFromPool(*pool), pool, options);
+    impl.SetUrl("http://127.0.0.1:1", RestRequest{}, {});
+    RestContext context;
+    EXPECT_THAT(
+        impl.MakeRequest(CurlImpl::HttpMethod::kGet, context),
+        StatusIs(StatusCode::kInvalidArgument,
+                 HasSubstr("Invalid HTTP header value for 'user-agent'")));
+  }
+  EXPECT_EQ(pool->CurrentHandleCount(), 1);
 }
 
 TEST(NoProxyValueTest, MakeNoProxyValueDefault) {

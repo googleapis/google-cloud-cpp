@@ -723,6 +723,200 @@ HubServiceClient::UpdateGroup(google::longrunning::Operation const& operation,
   return connection_->UpdateGroup(operation);
 }
 
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceClient::CreateGatewayAdvertisedRoute(
+    std::string const& parent,
+    google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute const&
+        gateway_advertised_route,
+    std::string const& gateway_advertised_route_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::networkconnectivity::v1::CreateGatewayAdvertisedRouteRequest
+      request;
+  request.set_parent(parent);
+  *request.mutable_gateway_advertised_route() = gateway_advertised_route;
+  request.set_gateway_advertised_route_id(gateway_advertised_route_id);
+  return connection_->CreateGatewayAdvertisedRoute(request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceClient::CreateGatewayAdvertisedRoute(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute const&
+        gateway_advertised_route,
+    std::string const& gateway_advertised_route_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::networkconnectivity::v1::CreateGatewayAdvertisedRouteRequest
+      request;
+  request.set_parent(parent);
+  *request.mutable_gateway_advertised_route() = gateway_advertised_route;
+  request.set_gateway_advertised_route_id(gateway_advertised_route_id);
+  return connection_->CreateGatewayAdvertisedRoute(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceClient::CreateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateGatewayAdvertisedRoute(request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceClient::CreateGatewayAdvertisedRoute(
+    NoAwaitTag,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateGatewayAdvertisedRoute(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceClient::CreateGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateGatewayAdvertisedRoute(operation);
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceClient::GetGatewayAdvertisedRoute(std::string const& name,
+                                            Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::networkconnectivity::v1::GetGatewayAdvertisedRouteRequest
+      request;
+  request.set_name(name);
+  return connection_->GetGatewayAdvertisedRoute(request);
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceClient::GetGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetGatewayAdvertisedRoute(request);
+}
+
+StreamRange<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceClient::ListGatewayAdvertisedRoutes(std::string const& parent,
+                                              Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesRequest
+      request;
+  request.set_parent(parent);
+  return connection_->ListGatewayAdvertisedRoutes(request);
+}
+
+StreamRange<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceClient::ListGatewayAdvertisedRoutes(
+    google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesRequest
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListGatewayAdvertisedRoutes(std::move(request));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceClient::UpdateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute const&
+        gateway_advertised_route,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::networkconnectivity::v1::UpdateGatewayAdvertisedRouteRequest
+      request;
+  *request.mutable_gateway_advertised_route() = gateway_advertised_route;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateGatewayAdvertisedRoute(request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceClient::UpdateGatewayAdvertisedRoute(
+    NoAwaitTag,
+    google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute const&
+        gateway_advertised_route,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::networkconnectivity::v1::UpdateGatewayAdvertisedRouteRequest
+      request;
+  *request.mutable_gateway_advertised_route() = gateway_advertised_route;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateGatewayAdvertisedRoute(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceClient::UpdateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGatewayAdvertisedRoute(request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceClient::UpdateGatewayAdvertisedRoute(
+    NoAwaitTag,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGatewayAdvertisedRoute(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceClient::UpdateGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateGatewayAdvertisedRoute(operation);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceClient::DeleteGatewayAdvertisedRoute(std::string const& name,
+                                               Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::networkconnectivity::v1::DeleteGatewayAdvertisedRouteRequest
+      request;
+  request.set_name(name);
+  return connection_->DeleteGatewayAdvertisedRoute(request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceClient::DeleteGatewayAdvertisedRoute(NoAwaitTag,
+                                               std::string const& name,
+                                               Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::networkconnectivity::v1::DeleteGatewayAdvertisedRouteRequest
+      request;
+  request.set_name(name);
+  return connection_->DeleteGatewayAdvertisedRoute(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceClient::DeleteGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteGatewayAdvertisedRoute(request);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceClient::DeleteGatewayAdvertisedRoute(
+    NoAwaitTag,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteGatewayAdvertisedRoute(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceClient::DeleteGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteGatewayAdvertisedRoute(operation);
+}
+
 StreamRange<google::cloud::location::Location> HubServiceClient::ListLocations(
     google::cloud::location::ListLocationsRequest request, Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));

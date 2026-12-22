@@ -13,13 +13,42 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/rest/stub.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/hash_function.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/sign_blob_requests.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/internal/api_client_header.h"
+#include "google/cloud/internal/rest_options.h"
+#include "google/cloud/options.h"
+#include "google/cloud/status_or.h"
+#include "google/cloud/testing_util/mock_http_payload.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/mock_rest_client.h"
+#include "google/cloud/testing_util/mock_rest_response.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <nlohmann/json.hpp>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <ostream>
+#include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -29,10 +58,14 @@ namespace internal {
 namespace {
 
 using ::google::cloud::internal::HandCraftedLibClientHeader;
+using ::google::cloud::rest_internal::HttpStatusCode;
 using ::google::cloud::rest_internal::RestContext;
 using ::google::cloud::rest_internal::RestRequest;
 using ::google::cloud::storage::testing::canonical_errors::PermanentError;
+using ::google::cloud::testing_util::IsOkAndHolds;
+using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
 using ::google::cloud::testing_util::MockRestClient;
+using ::google::cloud::testing_util::MockRestResponse;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::AllOf;
@@ -41,11 +74,13 @@ using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
 using ::testing::Matcher;
 using ::testing::Not;
 using ::testing::Pair;
 using ::testing::ResultOf;
 using ::testing::Return;
+using ::testing::StrictMock;
 
 class NoOpHashFunction : public HashFunction {
  public:
@@ -128,6 +163,30 @@ TEST(RestStubTest, ResolveIamAuthorityOptionSpecified) {
           .set<AuthorityOption>("auth_option_set");
   auto result_options = RestStub::ResolveIamAuthority(options);
   EXPECT_THAT(result_options.get<AuthorityOption>(), Eq("auth_option_set"));
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsPreservesOtherComponents) {
+  Options const options =
+      Options{}
+          .set<IamEndpointOption>("https://iamcredentials.googleapis.com")
+          .set<LoggingComponentsOption>({"http", "raw-client"});
+  Options const result = RestStub::MakeIamRestClientOptions(options);
+  EXPECT_THAT(result.get<AuthorityOption>(),
+              Eq("iamcredentials.googleapis.com"));
+  EXPECT_TRUE(result.has<LoggingComponentsOption>());
+  EXPECT_THAT(result.get<LoggingComponentsOption>(), ElementsAre("raw-client"));
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsRetainsPresentEmptySet) {
+  Options const options = Options{}.set<LoggingComponentsOption>({"http"});
+  Options const result = RestStub::MakeIamRestClientOptions(options);
+  EXPECT_TRUE(result.has<LoggingComponentsOption>());
+  EXPECT_THAT(result.get<LoggingComponentsOption>(), IsEmpty());
+}
+
+TEST(RestStubTest, MakeIamRestClientOptionsLeavesUnsetLoggingComponentsAbsent) {
+  Options const result = RestStub::MakeIamRestClientOptions(Options{});
+  EXPECT_FALSE(result.has<LoggingComponentsOption>());
 }
 
 Options TestOptions() {
@@ -382,6 +441,260 @@ TEST(RestStubTest, InsertObjectMedia) {
               StatusIs(PermanentError().code(), PermanentError().message()));
 }
 
+struct ContentTypeSiteCase {
+  std::string name;
+  std::function<Status(RestStub&, RestContext&, std::string const&)> invoke;
+};
+
+void PrintTo(ContentTypeSiteCase const& site, std::ostream* os) {
+  *os << site.name;
+}
+
+std::vector<ContentTypeSiteCase> AllContentTypeSites() {
+  return {
+      {"MultipartContentTypeOption",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         // Default options keep checksum validation enabled, selecting
+         // multipart upload.
+         return s
+             .InsertObjectMedia(
+                 c, TestOptions(),
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(ContentType(v)))
+             .status();
+       }},
+      {"MultipartMetadataContentType",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         return s
+             .InsertObjectMedia(
+                 c, TestOptions(),
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(WithObjectMetadata(
+                         ObjectMetadata().set_content_type(v))))
+             .status();
+       }},
+      {"SimpleContentTypeOption",
+       [](RestStub& s, RestContext& c, std::string const& v) {
+         // Disabling checksum validation with no metadata selects simple
+         // upload.
+         Options const simple_options =
+             TestOptions().set<UploadChecksumValidationOption>(
+                 ChecksumAlgorithm::kNone);
+         return s
+             .InsertObjectMedia(
+                 c, simple_options,
+                 InsertObjectMediaRequest("test-bucket", "test-object",
+                                          "test-payload")
+                     .set_option(ContentType(v)))
+             .status();
+       }},
+  };
+}
+
+struct ContentTypeValueCase {
+  std::string name;
+  std::string value;
+};
+
+void PrintTo(ContentTypeValueCase const& value_case, std::ostream* os) {
+  *os << value_case.name;
+}
+
+std::vector<ContentTypeValueCase> AllInvalidContentTypes() {
+  return {
+      {"CrLf", "text/plain\r\nexample"},
+      {"Cr", "text/plain\rexample"},
+      {"Lf", "text/plain\nexample"},
+      {"Nul", std::string("text/plain\0example", 18)},
+      {"Unit1f",
+       "text/plain\x1f"
+       "example"},
+      {"Del",
+       "text/plain\x7f"
+       "example"},
+  };
+}
+
+using ContentTypeRejectionParam =
+    std::tuple<ContentTypeSiteCase, ContentTypeValueCase>;
+
+std::string ContentTypeRejectionName(
+    ::testing::TestParamInfo<ContentTypeRejectionParam> const& info) {
+  return std::get<0>(info.param).name + "_" + std::get<1>(info.param).name;
+}
+
+class RestStubContentTypeTest
+    : public ::testing::TestWithParam<ContentTypeRejectionParam> {};
+
+/// @test Verify content-type values with ASCII control characters return
+/// `kInvalidArgument` without issuing an HTTP request.
+TEST_P(RestStubContentTypeTest, RejectsControlCharacters) {
+  auto const& [site, value_case] = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      site.invoke(stub, context, value_case.value),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("Content-Type")));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubContentTypeSites, RestStubContentTypeTest,
+    ::testing::Combine(::testing::ValuesIn(AllContentTypeSites()),
+                       ::testing::ValuesIn(AllInvalidContentTypes())),
+    ContentTypeRejectionName);
+
+struct ValidContentTypeCase {
+  std::string name;
+  std::optional<std::string> content_type;
+  std::optional<ObjectMetadata> metadata;
+  std::string expected_header;
+};
+
+void PrintTo(ValidContentTypeCase const& test_case, std::ostream* os) {
+  *os << test_case.name;
+}
+
+std::vector<ValidContentTypeCase> AllValidMultipartContentTypes() {
+  return {
+      {"ContentTypeOption", "text/plain", std::nullopt,
+       "\r\ncontent-type: text/plain\r\n\r\n"},
+      {"MetadataContentType", std::nullopt,
+       ObjectMetadata().set_content_type("application/json"),
+       "\r\ncontent-type: application/json\r\n\r\n"},
+      {"ContentTypeOverridesMetadata", "text/plain",
+       ObjectMetadata().set_content_type("application/json"),
+       "\r\ncontent-type: text/plain\r\n\r\n"},
+      {"DefaultFallback", std::nullopt, std::nullopt,
+       "\r\ncontent-type: application/octet-stream\r\n\r\n"},
+      {"EmptyMetadataFallback", std::nullopt, ObjectMetadata(),
+       "\r\ncontent-type: application/octet-stream\r\n\r\n"},
+      {"EmptyContentTypeOption", "", std::nullopt,
+       "\r\ncontent-type: \r\n\r\n"},
+      {"HorizontalTab", "text/plain;\tcharset=utf-8", std::nullopt,
+       "\r\ncontent-type: text/plain;\tcharset=utf-8\r\n\r\n"},
+      {"NonAscii", "text/plain; name=\x80\xff", std::nullopt,
+       "\r\ncontent-type: text/plain; name=\x80\xff\r\n\r\n"},
+  };
+}
+
+class RestStubValidContentTypeTest
+    : public ::testing::TestWithParam<ValidContentTypeCase> {};
+
+TEST_P(RestStubValidContentTypeTest, MultipartFormatsValidContentType) {
+  auto payload_has_content_type = [](std::string_view expected_header)
+      -> Matcher<std::vector<absl::Span<char const>> const&> {
+    return ResultOf(
+        "multipart header span",
+        [](std::vector<absl::Span<char const>> const& payload) {
+          return payload.empty() ? std::string{}
+                                 : std::string(payload.front().data(),
+                                               payload.front().size());
+        },
+        HasSubstr(std::string(expected_header)));
+  };
+
+  ValidContentTypeCase const& test_case = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock, Post(ExpectedContext(), ExpectedRequest(),
+                          payload_has_content_type(test_case.expected_header)))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub tested(Options{}, mock, mock);
+  RestContext context = TestContext();
+  InsertObjectMediaRequest request("test-bucket", "test-object",
+                                   "test-payload");
+  if (test_case.content_type.has_value()) {
+    request.set_option(ContentType(*test_case.content_type));
+  }
+  if (test_case.metadata.has_value()) {
+    request.set_option(WithObjectMetadata(*test_case.metadata));
+  }
+  // Default options keep checksum validation enabled, selecting multipart
+  // upload.
+  EXPECT_THAT(tested.InsertObjectMedia(context, TestOptions(), request),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubValidContentTypeCases, RestStubValidContentTypeTest,
+    ::testing::ValuesIn(AllValidMultipartContentTypes()),
+    [](::testing::TestParamInfo<ValidContentTypeCase> const& info) {
+      return info.param.name;
+    });
+
+struct ValidSimpleContentTypeCase {
+  std::string name;
+  std::optional<std::string> content_type;
+  std::string expected_header_value;
+};
+
+void PrintTo(ValidSimpleContentTypeCase const& test_case, std::ostream* os) {
+  *os << test_case.name;
+}
+
+std::vector<ValidSimpleContentTypeCase> AllValidSimpleContentTypes() {
+  return {
+      {"ContentTypeOption", "text/plain", "text/plain"},
+      {"DefaultFallback", std::nullopt, "application/octet-stream"},
+      {"EmptyContentTypeOption", "", ""},
+      {"HorizontalTab", "text/plain;\tcharset=utf-8",
+       "text/plain;\tcharset=utf-8"},
+      {"NonAscii", "text/plain; name=\x80\xff", "text/plain; name=\x80\xff"},
+  };
+}
+
+std::string ValidSimpleContentTypeName(
+    ::testing::TestParamInfo<ValidSimpleContentTypeCase> const& info) {
+  return info.param.name;
+}
+
+class RestStubValidSimpleContentTypeTest
+    : public ::testing::TestWithParam<ValidSimpleContentTypeCase> {};
+
+/// @test Verify valid content-type values are forwarded on simple uploads.
+TEST_P(RestStubValidSimpleContentTypeTest, SimpleFormatsValidContentType) {
+  ValidSimpleContentTypeCase const& test_case = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(
+      *mock,
+      Post(ExpectedContext(),
+           AllOf(ExpectedRequest(),
+                 ResultOf(
+                     "request parameters",
+                     [](RestRequest const& r) { return r.parameters(); },
+                     Contains(Pair("uploadType", "media"))),
+                 ResultOf(
+                     "request headers",
+                     [](RestRequest const& r) { return r.headers(); },
+                     Contains(
+                         Pair("content-type",
+                              ElementsAre(test_case.expected_header_value))))),
+           ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub tested(Options{}, mock, mock);
+  RestContext context = TestContext();
+  InsertObjectMediaRequest request("test-bucket", "test-object",
+                                   "test-payload");
+  if (test_case.content_type.has_value()) {
+    request.set_option(ContentType(*test_case.content_type));
+  }
+  // Disabling checksum validation with no metadata selects simple upload.
+  Options const simple_options =
+      TestOptions().set<UploadChecksumValidationOption>(
+          ChecksumAlgorithm::kNone);
+  EXPECT_THAT(tested.InsertObjectMedia(context, simple_options, request),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+INSTANTIATE_TEST_SUITE_P(RestStubValidSimpleContentTypeCases,
+                         RestStubValidSimpleContentTypeTest,
+                         ::testing::ValuesIn(AllValidSimpleContentTypes()),
+                         ValidSimpleContentTypeName);
+
 TEST(RestStubTest, GetObjectMetadata) {
   auto mock = std::make_shared<MockRestClient>();
   EXPECT_CALL(*mock, Get(ExpectedContext(), ExpectedRequest()))
@@ -428,6 +741,78 @@ TEST(RestStubTest, ReadObjectReadLastConflictsWithReadRange) {
                                        .set_option(ReadLast(5))
                                        .set_option(ReadRange(0, 7)));
   EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST(RestStubTest, ReadObjectRejectsNonPositiveReadLast) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -512, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Get).Times(0);
+  auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+  RestContext context = TestContext();
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    StatusOr<std::unique_ptr<ObjectReadSource>> status =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest().set_option(ReadLast(last)));
+    EXPECT_THAT(status,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
+TEST(RestStubTest, ReadObjectNonPositiveReadLastPrecedesRangeConflicts) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Get).Times(0);
+  auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+  RestContext context = TestContext();
+  for (std::int64_t const last : std::array<std::int64_t, 2>{0, -1}) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    StatusOr<std::unique_ptr<ObjectReadSource>> with_range =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest()
+                               .set_option(ReadLast(last))
+                               .set_option(ReadRange(0, 7)));
+    EXPECT_THAT(with_range,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+
+    StatusOr<std::unique_ptr<ObjectReadSource>> with_offset =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest()
+                               .set_option(ReadLast(last))
+                               .set_option(ReadFromOffset(7)));
+    EXPECT_THAT(with_offset,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
+TEST(RestStubTest, ReadObjectAcceptsPositiveReadLastBoundaries) {
+  std::array<std::int64_t, 2> constexpr kPositiveValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const last : kPositiveValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    std::string const expected_range = "bytes=-" + std::to_string(last);
+    auto mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(
+        *mock,
+        Get(ExpectedContext(),
+            AllOf(ExpectedRequest(),
+                  ResultOf(
+                      "request headers",
+                      [](RestRequest const& r) { return r.headers(); },
+                      Contains(Pair("range", ElementsAre(expected_range)))))))
+        .WillOnce(Return(PermanentError()));
+    auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+    RestContext context = TestContext();
+    StatusOr<std::unique_ptr<ObjectReadSource>> status =
+        tested->ReadObject(context, TestOptions(),
+                           ReadObjectRangeRequest().set_option(ReadLast(last)));
+    EXPECT_THAT(status,
+                StatusIs(PermanentError().code(), PermanentError().message()));
+  }
 }
 
 TEST(RestStubTest, ListObjects) {
@@ -885,12 +1270,45 @@ TEST(RestStubTest, UpdateHmacKey) {
 
 TEST(RestStubTest, SignBlob) {
   auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Post(ExpectedContext(), _, ExpectedPayload()))
+  EXPECT_CALL(
+      *mock,
+      Post(AllOf(ExpectedContext(),
+                 ResultOf(
+                     "context leaves unset LoggingComponentsOption absent",
+                     [](RestContext& context) {
+                       return context.options().has<LoggingComponentsOption>();
+                     },
+                     Eq(false))),
+           _, ExpectedPayload()))
       .WillOnce(Return(PermanentError()));
   auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
   auto context = TestContext();
   auto status = tested->SignBlob(context, TestOptions(), SignBlobRequest());
   EXPECT_THAT(status,
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+TEST(RestStubTest, SignBlobFiltersLoggingComponents) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(
+      *mock,
+      Post(AllOf(ExpectedContext(),
+                 ResultOf(
+                     "context removes http from LoggingComponentsOption",
+                     [](RestContext& context) {
+                       return context.options().get<LoggingComponentsOption>();
+                     },
+                     ElementsAre("raw-client"))),
+           _, ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(Options{}, mock, mock);
+  Options const options =
+      TestOptions().set<LoggingComponentsOption>({"http", "raw-client"});
+  RestContext context =
+      RestContext(options).AddHeader("test-header", "test-value");
+  StatusOr<SignBlobResponse> const response =
+      tested->SignBlob(context, TestOptions(), SignBlobRequest());
+  EXPECT_THAT(response,
               StatusIs(PermanentError().code(), PermanentError().message()));
 }
 
@@ -1027,6 +1445,2177 @@ TEST(RestStubTest, UploadChunkIntermediate) {
                          std::make_shared<NoOpHashFunction>()));
   EXPECT_THAT(status,
               StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+struct UploadSessionUrlEnvScope {
+  testing_util::ScopedEnvironment emulator_env{
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt};
+  testing_util::ScopedEnvironment testbench_env{
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt};
+};
+
+std::unique_ptr<rest_internal::RestResponse> MakeLocationResponse(
+    std::string location) {
+  auto mock_response = std::make_unique<MockRestResponse>();
+  EXPECT_CALL(*mock_response, StatusCode)
+      .WillRepeatedly(Return(HttpStatusCode::kOk));
+  EXPECT_CALL(*mock_response, Headers)
+      .WillOnce(Return(std::multimap<std::string, std::string>{
+          {"location", std::move(location)}}));
+  EXPECT_CALL(std::move(*mock_response), ExtractPayload).WillOnce([] {
+    return MakeMockHttpPayloadSuccess(std::string{});
+  });
+  return mock_response;
+}
+
+struct RejectSessionUrlCase {
+  std::string case_name;
+  Options options;
+  std::string url;
+  std::string expected_message;
+};
+
+class MismatchedSessionUrlOriginTest
+    : public ::testing::TestWithParam<RejectSessionUrlCase> {
+ private:
+  UploadSessionUrlEnvScope env_scope_;
+};
+
+TEST_P(MismatchedSessionUrlOriginTest,
+       ResumableUploadRejectsMismatchedSessionUrlOrigin) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put).Times(0);
+  EXPECT_CALL(*mock, Delete).Times(0);
+  auto tested = std::make_unique<RestStub>(GetParam().options, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      tested->QueryResumableUpload(context, TestOptions(),
+                                   QueryResumableUploadRequest(GetParam().url)),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr(GetParam().expected_message)));
+  EXPECT_THAT(tested->UploadChunk(
+                  context, TestOptions(),
+                  UploadChunkRequest(GetParam().url, 0, {},
+                                     std::make_shared<NoOpHashFunction>())),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr(GetParam().expected_message)));
+  EXPECT_THAT(
+      tested->DeleteResumableUpload(
+          context, TestOptions(), DeleteResumableUploadRequest(GetParam().url)),
+      StatusIs(StatusCode::kInvalidArgument,
+               HasSubstr(GetParam().expected_message)));
+}
+
+std::string MakeNulSessionUrl() {
+  static constexpr char kNulUrl[] =
+      "https://storage.googleapis.com/upload\0extra";
+  return std::string(kNulUrl, sizeof(kNulUrl) - 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubTest, MismatchedSessionUrlOriginTest,
+    ::testing::Values(
+        RejectSessionUrlCase{
+            "DifferentHost",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://other.example/upload/storage/v1/b/bucket/o?upload_id=abc",
+            "does not match"},
+        RejectSessionUrlCase{
+            "HttpSchemeOnHttpsEndpoint",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "http://storage.googleapis.com/upload/storage/v1/b/bucket/"
+            "o?upload_id=1",
+            "does not match"},
+        RejectSessionUrlCase{
+            "UppercaseHttpScheme",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "HTTP://storage.googleapis.com/upload/storage/v1/b/bucket/"
+            "o?upload_id=1",
+            "does not match"},
+        RejectSessionUrlCase{
+            "HttpSchemeWithHttpsPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "http://storage.googleapis.com:443/upload", "does not match"},
+        RejectSessionUrlCase{
+            "DifferentPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:8443/upload/storage/v1/b/bucket/o",
+            "does not match"},
+        RejectSessionUrlCase{
+            "SubdomainPrefixHost",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com.other.example/upload",
+            "does not match"},
+        RejectSessionUrlCase{
+            "PortZero",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:0/upload", "malformed"},
+        RejectSessionUrlCase{
+            "PortOutOfRange",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:65979/upload", "malformed"},
+        RejectSessionUrlCase{
+            "NonNumericPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:abc/upload", "malformed"},
+        RejectSessionUrlCase{
+            "EmptyPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:/upload", "malformed"},
+        RejectSessionUrlCase{
+            "MissingHostWithPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://:443/upload", "malformed"},
+        RejectSessionUrlCase{
+            "EmptyAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https:///upload", "malformed"},
+        RejectSessionUrlCase{
+            "UserinfoAtSign",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com@other.example/upload", "malformed"},
+        RejectSessionUrlCase{
+            "BackslashWithoutAtSign",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            R"(https://storage.googleapis.com\other.example/upload)",
+            "malformed"},
+        RejectSessionUrlCase{
+            "BackslashAndAtSign",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            R"(https://storage.googleapis.com\@other.example/upload)",
+            "malformed"},
+        RejectSessionUrlCase{
+            "UnclosedIpv6Bracket",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://[::1:8080/upload", "malformed"},
+        RejectSessionUrlCase{
+            "DoubleOpenIpv6Bracket",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://[[::1]/upload", "malformed"},
+        RejectSessionUrlCase{
+            "TrailingCharsAfterIpv6Bracket",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://[::1]extra/upload", "malformed"},
+        RejectSessionUrlCase{
+            "InvalidIpv6Port",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://[::1]:abc/upload", "malformed"},
+        RejectSessionUrlCase{
+            "StrayCloseBracket",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com]/upload", "malformed"},
+        RejectSessionUrlCase{
+            "SpaceInAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com /upload", "malformed"},
+        RejectSessionUrlCase{
+            "DelCharInAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com\x7f/upload", "malformed"},
+        RejectSessionUrlCase{
+            "ProtocolRelativeAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "//other.example/upload", "protocol-relative"},
+        RejectSessionUrlCase{
+            "UnsupportedFtpScheme",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "ftp://other.example/upload", "unsupported scheme"},
+        RejectSessionUrlCase{
+            "LineBreakInPath",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com/upload\r\n", "line break"},
+        RejectSessionUrlCase{
+            "NulByteInPath",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            MakeNulSessionUrl(), "line break"},
+        RejectSessionUrlCase{
+            "UnconfiguredEndpoint", Options{},
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o",
+            "without a valid REST endpoint"},
+        RejectSessionUrlCase{
+            "UnsupportedSchemeEndpoint",
+            Options{}.set<RestEndpointOption>("ftp://localhost:9000"),
+            "http://localhost:9000/upload/storage/v1/b/bucket/o",
+            "without a valid REST endpoint"},
+        RejectSessionUrlCase{
+            "ProtocolRelativeEndpoint",
+            Options{}.set<RestEndpointOption>("//localhost:9000"),
+            "http://localhost:9000/upload/storage/v1/b/bucket/o",
+            "without a valid REST endpoint"},
+        RejectSessionUrlCase{"RestrictedEndpointHttpScheme",
+                             Options{}.set<RestEndpointOption>(
+                                 "https://restricted.googleapis.com"),
+                             "http://storage.googleapis.com/upload",
+                             "does not match"},
+        RejectSessionUrlCase{"RestrictedEndpointDifferentHost",
+                             Options{}.set<RestEndpointOption>(
+                                 "https://restricted.googleapis.com"),
+                             "https://other.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "ExplicitAuthorityHttpScheme",
+            Options{}
+                .set<RestEndpointOption>("https://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "http://storage.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "HttpEndpointExplicitAuthorityHttpsScheme",
+            Options{}
+                .set<RestEndpointOption>("http://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "https://storage.example/upload/storage/v1/b/bucket/o",
+            "does not match"},
+        RejectSessionUrlCase{
+            "ExplicitAuthorityDifferentHost",
+            Options{}
+                .set<RestEndpointOption>("https://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "https://other.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "SchemelessRestEndpointRejectsHttps",
+            Options{}.set<RestEndpointOption>("localhost:9000"),
+            "https://localhost:9000/upload/storage/v1/b/bucket/o",
+            "does not match"},
+        RejectSessionUrlCase{
+            "SchemelessRestEndpointRejectsDifferentHost",
+            Options{}.set<RestEndpointOption>("localhost:9000"),
+            "http://other.example:9000/upload/storage/v1/b/bucket/o",
+            "does not match"},
+        RejectSessionUrlCase{
+            "CustomEndpointWithoutAuthorityDifferentHost",
+            Options{}.set<RestEndpointOption>("https://storage.my-ud.net"),
+            "https://other.example/upload", "does not match"},
+        RejectSessionUrlCase{
+            "CustomEndpointRejectsDefaultStorageAuthority",
+            Options{}.set<RestEndpointOption>("https://storage.my-ud.net"),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o",
+            "does not match"}),
+    [](::testing::TestParamInfo<RejectSessionUrlCase> const& info) {
+      return info.param.case_name;
+    });
+
+TEST(RestStubTest, CreateResumableUploadRejectsMismatchedSessionUrlOrigin) {
+  UploadSessionUrlEnvScope env_scope;
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Post(ExpectedContext(), _, ExpectedPayload()))
+      .WillOnce([] {
+        return MakeLocationResponse(
+            "https://other.example/upload/storage/v1/b/bucket/o?upload_id=abc");
+      })
+      .WillOnce([] {
+        return MakeLocationResponse(
+            "http://storage.googleapis.com/upload/storage/v1/b/bucket/o");
+      })
+      .WillOnce([] { return MakeLocationResponse("https://:443/upload"); });
+  Options const stub_options =
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com");
+  auto tested = std::make_unique<RestStub>(stub_options, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      tested->CreateResumableUpload(context, TestOptions(),
+                                    ResumableUploadRequest("bucket", "object")),
+      StatusIs(StatusCode::kUnknown, AllOf(HasSubstr("Location header"),
+                                           HasSubstr("does not match"))));
+  EXPECT_THAT(
+      tested->CreateResumableUpload(context, TestOptions(),
+                                    ResumableUploadRequest("bucket", "object")),
+      StatusIs(StatusCode::kUnknown, AllOf(HasSubstr("Location header"),
+                                           HasSubstr("does not match"))));
+  EXPECT_THAT(
+      tested->CreateResumableUpload(context, TestOptions(),
+                                    ResumableUploadRequest("bucket", "object")),
+      StatusIs(StatusCode::kUnknown,
+               AllOf(HasSubstr("Location header"), HasSubstr("malformed"))));
+}
+
+struct AcceptSessionUrlCase {
+  std::string case_name;
+  Options options;
+  std::string session_url;
+};
+
+class MatchingSessionUrlOriginTest
+    : public ::testing::TestWithParam<AcceptSessionUrlCase> {
+ private:
+  UploadSessionUrlEnvScope env_scope_;
+};
+
+TEST_P(MatchingSessionUrlOriginTest,
+       ResumableUploadAcceptsMatchingSessionUrlOrigins) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Post(ExpectedContext(), _, ExpectedPayload()))
+      .WillOnce([&] { return MakeLocationResponse(GetParam().session_url); });
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Delete(ExpectedContext(), _))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(GetParam().options, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      tested->CreateResumableUpload(context, TestOptions(),
+                                    ResumableUploadRequest("bucket", "object")),
+      IsOkAndHolds(CreateResumableUploadResponse{GetParam().session_url}));
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(GetParam().session_url)),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(tested->UploadChunk(
+                  context, TestOptions(),
+                  UploadChunkRequest(GetParam().session_url, 0, {},
+                                     std::make_shared<NoOpHashFunction>())),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(tested->DeleteResumableUpload(
+                  context, TestOptions(),
+                  DeleteResumableUploadRequest(GetParam().session_url)),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubTest, MatchingSessionUrlOriginTest,
+    ::testing::Values(
+        AcceptSessionUrlCase{
+            "ExactHttpsOrigin",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "UppercaseSchemeAndHost",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "HTTPS://STORAGE.GOOGLEAPIS.COM/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ImplicitToExplicitHttpsPort",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:443/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ExplicitToImplicitHttpsPort",
+            Options{}.set<RestEndpointOption>(
+                "https://storage.googleapis.com:443"),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "HttpLocalhostWithPort",
+            Options{}.set<RestEndpointOption>("http://localhost:8080"),
+            "http://localhost:8080/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ImplicitToExplicitHttpPort",
+            Options{}.set<RestEndpointOption>("http://localhost"),
+            "http://localhost:80/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ExplicitToImplicitHttpPort",
+            Options{}.set<RestEndpointOption>("http://localhost:80"),
+            "http://localhost/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "Ipv6WithPort",
+            Options{}.set<RestEndpointOption>("http://[::1]:8080"),
+            "http://[::1]:8080/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{"Ipv6DefaultPort",
+                             Options{}.set<RestEndpointOption>("http://[::1]"),
+                             "http://[::1]/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "CustomNonGoogleEndpoint",
+            Options{}.set<RestEndpointOption>("https://storage.my-ud.net"),
+            "https://storage.my-ud.net/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "RestrictedEndpointAllowsResolvedAuthority",
+            Options{}.set<RestEndpointOption>(
+                "https://restricted.googleapis.com"),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "ExplicitAuthorityOption",
+            Options{}
+                .set<RestEndpointOption>("https://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "https://storage.example/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "HttpEndpointExplicitAuthorityOption",
+            Options{}
+                .set<RestEndpointOption>("http://proxy.example")
+                .set<AuthorityOption>("storage.example"),
+            "http://storage.example/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "SchemelessRestEndpointDefaultsToHttp",
+            Options{}.set<RestEndpointOption>("localhost:9000"),
+            "http://localhost:9000/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "RelativeRootPath",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "RelativeSegmentPath",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "test-url"},
+        AcceptSessionUrlCase{
+            "EmptySessionUrl",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            ""},
+        AcceptSessionUrlCase{
+            "RelativeRootPathWithSchemeInQuery",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "/upload/storage/v1/b/bucket/o?next=https://other.example"},
+        AcceptSessionUrlCase{
+            "RelativeSegmentWithSchemeInQuery",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "upload?next=https://other.example"},
+        AcceptSessionUrlCase{
+            "RelativeSegmentWithSchemeInFragment",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "upload#https://other.example"}),
+    [](::testing::TestParamInfo<AcceptSessionUrlCase> const& info) {
+      return info.param.case_name;
+    });
+
+TEST(RestStubTest, EmulatorEndpointOverridesRestEndpointForUploadValidation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "http://localhost:9000");
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com"), mock,
+      mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9000/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "https://storage.googleapis.com/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "http://localhost:9001/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+
+  testing_util::ScopedEnvironment updated_emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "http://localhost:9090");
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9000/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "http://localhost:9090/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+}
+
+TEST(RestStubTest, TestbenchEndpointOverridesRestEndpointForUploadValidation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt);
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", "http://localhost:9100");
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com"), mock,
+      mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9100/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "https://storage.googleapis.com/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+
+  testing_util::ScopedEnvironment cleared_testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9100/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "https://storage.googleapis.com/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+}
+
+TEST(RestStubTest, EmulatorTakesPrecedenceOverTestbenchForUploadValidation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "http://localhost:9000");
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", "http://localhost:9100");
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com"), mock,
+      mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9000/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "http://localhost:9100/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+}
+
+TEST(RestStubTest,
+     SchemelessEmulatorEndpointDefaultsToHttpForUploadValidation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "localhost:9000");
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce(Return(PermanentError()));
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>("https://storage.googleapis.com"), mock,
+      mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(tested->QueryResumableUpload(
+                  context, TestOptions(),
+                  QueryResumableUploadRequest(
+                      "http://localhost:9000/upload/storage/v1/b/bucket/o")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "https://localhost:9000/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+  EXPECT_THAT(
+      tested->QueryResumableUpload(
+          context, TestOptions(),
+          QueryResumableUploadRequest(
+              "http://other.example:9000/upload/storage/v1/b/bucket/o")),
+      StatusIs(StatusCode::kInvalidArgument, HasSubstr("does not match")));
+}
+
+// `MockRestClient::Post` has separate span-payload and form-parameter
+// overloads (`CreateHmacKey` uses the form overload).
+enum class HttpVerb {
+  kGet,
+  kDelete,
+  kPut,
+  kPatch,
+  kPostSpan,
+  kPostForm,
+};
+
+// Base64-encoded "test" (`printf test | base64`).
+constexpr std::string_view kSignBlobPayload = "dGVzdA==";
+
+constexpr std::string_view kEncodeSlashesInput = "dir/a/../b?x=1#f%20";
+// Percent-encoded form of `kEncodeSlashesInput`.
+constexpr std::string_view kEncodeSlashesEncoded =
+    "dir%2Fa%2F..%2Fb%3Fx%3D1%23f%2520";
+
+Matcher<RestRequest const&> RequestHasPath(std::string const& expected_path) {
+  return ResultOf(
+      "request path", [](RestRequest const& r) { return r.path(); },
+      Eq(expected_path));
+}
+
+void ExpectHttpCallWithPath(StrictMock<MockRestClient>& mock, HttpVerb verb,
+                            std::string const& expected_path) {
+  switch (verb) {
+    case HttpVerb::kGet:
+      EXPECT_CALL(mock, Get(_, RequestHasPath(expected_path)))
+          .WillOnce(Return(PermanentError()));
+      break;
+    case HttpVerb::kDelete:
+      EXPECT_CALL(mock, Delete(_, RequestHasPath(expected_path)))
+          .WillOnce(Return(PermanentError()));
+      break;
+    case HttpVerb::kPut:
+      EXPECT_CALL(mock, Put(_, RequestHasPath(expected_path), _))
+          .WillOnce(Return(PermanentError()));
+      break;
+    case HttpVerb::kPatch:
+      EXPECT_CALL(mock, Patch(_, RequestHasPath(expected_path), _))
+          .WillOnce(Return(PermanentError()));
+      break;
+    case HttpVerb::kPostSpan:
+      EXPECT_CALL(mock,
+                  Post(_, RequestHasPath(expected_path), ExpectedPayload()))
+          .WillOnce(Return(PermanentError()));
+      break;
+    case HttpVerb::kPostForm:
+      EXPECT_CALL(
+          mock,
+          Post(_, RequestHasPath(expected_path),
+               An<std::vector<std::pair<std::string, std::string>> const&>()))
+          .WillOnce(Return(PermanentError()));
+      break;
+  }
+}
+
+struct SingleSegmentSiteCase {
+  std::string name;
+  HttpVerb verb;
+  std::string standard_value;
+  std::string expected_standard_path;
+  std::function<Status(RestStub&, RestContext&, Options const&,
+                       std::string const&)>
+      invoke;
+};
+
+void PrintTo(SingleSegmentSiteCase const& site, std::ostream* os) {
+  *os << site.name;
+}
+
+std::string SingleSegmentSiteName(
+    ::testing::TestParamInfo<SingleSegmentSiteCase> const& info) {
+  return info.param.name;
+}
+
+std::vector<SingleSegmentSiteCase> AllSingleSegmentSites() {
+  return {
+      {"ListBuckets_ApiVersion", HttpVerb::kGet, "vTest", "storage/vTest/b",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .ListBuckets(c, Options(o).set<TargetApiVersionOption>(v),
+                          ListBucketsRequest("my-project"))
+             .status();
+       }},
+      {"CreateBucket_ApiVersion", HttpVerb::kPostSpan, "vTest",
+       "storage/vTest/b",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CreateBucket(c, Options(o).set<TargetApiVersionOption>(v),
+                           CreateBucketRequest("my-project", BucketMetadata()))
+             .status();
+       }},
+      {"GetBucketMetadata_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.GetBucketMetadata(c, o, GetBucketMetadataRequest(v)).status();
+       }},
+      {"DeleteBucket_Bucket", HttpVerb::kDelete, "my-bucket",
+       "storage/vTest/b/my-bucket",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.DeleteBucket(c, o, DeleteBucketRequest(v)).status();
+       }},
+      {"UpdateBucket_MetadataName", HttpVerb::kPut, "my-bucket",
+       "storage/vTest/b/my-bucket",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateBucket(c, o,
+                           UpdateBucketRequest(BucketMetadata().set_name(v)))
+             .status();
+       }},
+      {"PatchBucket_Bucket", HttpVerb::kPatch, "my-bucket",
+       "storage/vTest/b/my-bucket",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchBucket(c, o,
+                          PatchBucketRequest(v, BucketMetadataPatchBuilder()))
+             .status();
+       }},
+      {"GetNativeBucketIamPolicy_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/iam",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.GetNativeBucketIamPolicy(c, o, GetBucketIamPolicyRequest(v))
+             .status();
+       }},
+      {"SetNativeBucketIamPolicy_Bucket", HttpVerb::kPut, "my-bucket",
+       "storage/vTest/b/my-bucket/iam",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .SetNativeBucketIamPolicy(
+                 c, o,
+                 SetNativeBucketIamPolicyRequest(
+                     v, NativeIamPolicy(std::vector<NativeIamBinding>{})))
+             .status();
+       }},
+      {"TestBucketIamPermissions_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/iam/testPermissions",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .TestBucketIamPermissions(
+                 c, o,
+                 TestBucketIamPermissionsRequest(v, {"storage.objects.get"}))
+             .status();
+       }},
+      {"LockBucketRetentionPolicy_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "storage/vTest/b/my-bucket/lockRetentionPolicy",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .LockBucketRetentionPolicy(c, o,
+                                        LockBucketRetentionPolicyRequest(v, 1))
+             .status();
+       }},
+      {"InsertObjectMediaMultipart_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "upload/storage/vTest/b/my-bucket/o",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         InsertObjectMediaRequest request(v, "my-object", "payload");
+         // Providing object metadata selects the multipart-upload path.
+         request.set_option(WithObjectMetadata(ObjectMetadata()));
+         return s.InsertObjectMedia(c, o, request).status();
+       }},
+      {"InsertObjectMediaSimple_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "upload/storage/vTest/b/my-bucket/o",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         InsertObjectMediaRequest request(v, "my-object", "payload");
+         // Disabling checksum validation selects the simple-upload path.
+         Options const simple_options =
+             Options(o).set<UploadChecksumValidationOption>(
+                 ChecksumAlgorithm::kNone);
+         return s.InsertObjectMedia(c, simple_options, request).status();
+       }},
+      {"CopyObject_SourceBucket", HttpVerb::kPostSpan, "src-bucket",
+       "storage/vTest/b/src-bucket/o/dir%2Fsrc.txt/copyTo/b/dst-bucket/o/"
+       "dir%2Fdst.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CopyObject(c, o,
+                         CopyObjectRequest(v, "dir/src.txt", "dst-bucket",
+                                           "dir/dst.txt"))
+             .status();
+       }},
+      {"CopyObject_DestinationBucket", HttpVerb::kPostSpan, "dst-bucket",
+       "storage/vTest/b/src-bucket/o/dir%2Fsrc.txt/copyTo/b/dst-bucket/o/"
+       "dir%2Fdst.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CopyObject(c, o,
+                         CopyObjectRequest("src-bucket", "dir/src.txt", v,
+                                           "dir/dst.txt"))
+             .status();
+       }},
+      {"GetObjectMetadata_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .GetObjectMetadata(c, o,
+                                GetObjectMetadataRequest(v, "dir/file.txt"))
+             .status();
+       }},
+      {"ReadObject_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ReadObject(c, o, ReadObjectRangeRequest(v, "dir/file.txt"))
+             .status();
+       }},
+      {"ListObjects_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/o",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ListObjects(c, o, ListObjectsRequest(v)).status();
+       }},
+      {"DeleteObject_Bucket", HttpVerb::kDelete, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.DeleteObject(c, o, DeleteObjectRequest(v, "dir/file.txt"))
+             .status();
+       }},
+      {"UpdateObject_Bucket", HttpVerb::kPut, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateObject(
+                 c, o, UpdateObjectRequest(v, "dir/file.txt", ObjectMetadata()))
+             .status();
+       }},
+      {"MoveObject_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Fsrc.txt/moveTo/o/dir%2Fdst.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .MoveObject(c, o,
+                         MoveObjectRequest(v, "dir/src.txt", "dir/dst.txt"))
+             .status();
+       }},
+      {"PatchObject_Bucket", HttpVerb::kPatch, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchObject(c, o,
+                          PatchObjectRequest(v, "dir/file.txt",
+                                             ObjectMetadataPatchBuilder()))
+             .status();
+       }},
+      {"ComposeObject_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/compose",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .ComposeObject(c, o, ComposeObjectRequest(v, {}, "dir/file.txt"))
+             .status();
+       }},
+      {"RewriteObject_SourceBucket", HttpVerb::kPostSpan, "src-bucket",
+       "storage/vTest/b/src-bucket/o/dir%2Fsrc.txt/rewriteTo/b/dst-bucket/o/"
+       "dir%2Fdst.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .RewriteObject(c, o,
+                            RewriteObjectRequest(v, "dir/src.txt", "dst-bucket",
+                                                 "dir/dst.txt", ""))
+             .status();
+       }},
+      {"RewriteObject_DestinationBucket", HttpVerb::kPostSpan, "dst-bucket",
+       "storage/vTest/b/src-bucket/o/dir%2Fsrc.txt/rewriteTo/b/dst-bucket/o/"
+       "dir%2Fdst.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .RewriteObject(c, o,
+                            RewriteObjectRequest("src-bucket", "dir/src.txt", v,
+                                                 "dir/dst.txt", ""))
+             .status();
+       }},
+      {"RestoreObject_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/restore",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .RestoreObject(c, o, RestoreObjectRequest(v, "dir/file.txt", 42))
+             .status();
+       }},
+      {"CreateResumableUpload_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "upload/storage/vTest/b/my-bucket/o",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CreateResumableUpload(c, o,
+                                    ResumableUploadRequest(v, "dir/file.txt"))
+             .status();
+       }},
+      {"ListBucketAcl_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/acl",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ListBucketAcl(c, o, ListBucketAclRequest(v)).status();
+       }},
+      {"GetBucketAcl_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/acl/user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .GetBucketAcl(c, o,
+                           GetBucketAclRequest(v, "user-alice@example.com"))
+             .status();
+       }},
+      {"CreateBucketAcl_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "storage/vTest/b/my-bucket/acl",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CreateBucketAcl(
+                 c, o,
+                 CreateBucketAclRequest(v, "user-alice@example.com", "READER"))
+             .status();
+       }},
+      {"DeleteBucketAcl_Bucket", HttpVerb::kDelete, "my-bucket",
+       "storage/vTest/b/my-bucket/acl/user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .DeleteBucketAcl(
+                 c, o, DeleteBucketAclRequest(v, "user-alice@example.com"))
+             .status();
+       }},
+      {"UpdateBucketAcl_Bucket", HttpVerb::kPut, "my-bucket",
+       "storage/vTest/b/my-bucket/acl/user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateBucketAcl(
+                 c, o,
+                 UpdateBucketAclRequest(v, "user-alice@example.com", "READER"))
+             .status();
+       }},
+      {"PatchBucketAcl_Bucket", HttpVerb::kPatch, "my-bucket",
+       "storage/vTest/b/my-bucket/acl/user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchBucketAcl(
+                 c, o,
+                 PatchBucketAclRequest(v, "user-alice@example.com",
+                                       BucketAccessControlPatchBuilder()))
+             .status();
+       }},
+      {"ListObjectAcl_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/acl",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ListObjectAcl(c, o, ListObjectAclRequest(v, "dir/file.txt"))
+             .status();
+       }},
+      {"CreateObjectAcl_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/acl",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CreateObjectAcl(
+                 c, o,
+                 CreateObjectAclRequest(v, "dir/file.txt",
+                                        "user-alice@example.com", "READER"))
+             .status();
+       }},
+      {"DeleteObjectAcl_Bucket", HttpVerb::kDelete, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/acl/"
+       "user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .DeleteObjectAcl(c, o,
+                              DeleteObjectAclRequest(v, "dir/file.txt",
+                                                     "user-alice@example.com"))
+             .status();
+       }},
+      {"GetObjectAcl_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/acl/"
+       "user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .GetObjectAcl(c, o,
+                           GetObjectAclRequest(v, "dir/file.txt",
+                                               "user-alice@example.com"))
+             .status();
+       }},
+      {"UpdateObjectAcl_Bucket", HttpVerb::kPut, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/acl/"
+       "user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateObjectAcl(
+                 c, o,
+                 UpdateObjectAclRequest(v, "dir/file.txt",
+                                        "user-alice@example.com", "READER"))
+             .status();
+       }},
+      {"PatchObjectAcl_Bucket", HttpVerb::kPatch, "my-bucket",
+       "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/acl/"
+       "user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchObjectAcl(c, o,
+                             PatchObjectAclRequest(
+                                 v, "dir/file.txt", "user-alice@example.com",
+                                 ObjectAccessControlPatchBuilder()))
+             .status();
+       }},
+      {"ListDefaultObjectAcl_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/defaultObjectAcl",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ListDefaultObjectAcl(c, o, ListDefaultObjectAclRequest(v))
+             .status();
+       }},
+      {"CreateDefaultObjectAcl_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "storage/vTest/b/my-bucket/defaultObjectAcl",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CreateDefaultObjectAcl(c, o,
+                                     CreateDefaultObjectAclRequest(
+                                         v, "user-alice@example.com", "READER"))
+             .status();
+       }},
+      {"DeleteDefaultObjectAcl_Bucket", HttpVerb::kDelete, "my-bucket",
+       "storage/vTest/b/my-bucket/defaultObjectAcl/user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .DeleteDefaultObjectAcl(
+                 c, o,
+                 DeleteDefaultObjectAclRequest(v, "user-alice@example.com"))
+             .status();
+       }},
+      {"GetDefaultObjectAcl_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/defaultObjectAcl/user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .GetDefaultObjectAcl(
+                 c, o, GetDefaultObjectAclRequest(v, "user-alice@example.com"))
+             .status();
+       }},
+      {"UpdateDefaultObjectAcl_Bucket", HttpVerb::kPut, "my-bucket",
+       "storage/vTest/b/my-bucket/defaultObjectAcl/user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateDefaultObjectAcl(c, o,
+                                     UpdateDefaultObjectAclRequest(
+                                         v, "user-alice@example.com", "READER"))
+             .status();
+       }},
+      {"PatchDefaultObjectAcl_Bucket", HttpVerb::kPatch, "my-bucket",
+       "storage/vTest/b/my-bucket/defaultObjectAcl/user-alice%40example.com",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchDefaultObjectAcl(c, o,
+                                    PatchDefaultObjectAclRequest(
+                                        v, "user-alice@example.com",
+                                        ObjectAccessControlPatchBuilder()))
+             .status();
+       }},
+      {"GetServiceAccount_ProjectId", HttpVerb::kGet, "my-project",
+       "storage/vTest/projects/my-project/serviceAccount",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.GetServiceAccount(c, o, GetProjectServiceAccountRequest(v))
+             .status();
+       }},
+      {"ListHmacKeys_ProjectId", HttpVerb::kGet, "my-project",
+       "storage/vTest/projects/my-project/hmacKeys",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ListHmacKeys(c, o, ListHmacKeysRequest(v)).status();
+       }},
+      {"CreateHmacKey_ProjectId", HttpVerb::kPostForm, "my-project",
+       "storage/vTest/projects/my-project/hmacKeys",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.CreateHmacKey(c, o, CreateHmacKeyRequest(v, "sa@example.com"))
+             .status();
+       }},
+      {"DeleteHmacKey_ProjectId", HttpVerb::kDelete, "my-project",
+       "storage/vTest/projects/my-project/hmacKeys/GOOG123",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.DeleteHmacKey(c, o, DeleteHmacKeyRequest(v, "GOOG123"))
+             .status();
+       }},
+      {"DeleteHmacKey_AccessId", HttpVerb::kDelete, "GOOG123",
+       "storage/vTest/projects/my-project/hmacKeys/GOOG123",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.DeleteHmacKey(c, o, DeleteHmacKeyRequest("my-project", v))
+             .status();
+       }},
+      {"GetHmacKey_ProjectId", HttpVerb::kGet, "my-project",
+       "storage/vTest/projects/my-project/hmacKeys/GOOG123",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.GetHmacKey(c, o, GetHmacKeyRequest(v, "GOOG123")).status();
+       }},
+      {"GetHmacKey_AccessId", HttpVerb::kGet, "GOOG123",
+       "storage/vTest/projects/my-project/hmacKeys/GOOG123",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.GetHmacKey(c, o, GetHmacKeyRequest("my-project", v)).status();
+       }},
+      {"UpdateHmacKey_ProjectId", HttpVerb::kPut, "my-project",
+       "storage/vTest/projects/my-project/hmacKeys/GOOG123",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateHmacKey(
+                 c, o, UpdateHmacKeyRequest(v, "GOOG123", HmacKeyMetadata()))
+             .status();
+       }},
+      {"UpdateHmacKey_AccessId", HttpVerb::kPut, "GOOG123",
+       "storage/vTest/projects/my-project/hmacKeys/GOOG123",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateHmacKey(
+                 c, o, UpdateHmacKeyRequest("my-project", v, HmacKeyMetadata()))
+             .status();
+       }},
+      {"SignBlob_ServiceAccount", HttpVerb::kPostSpan,
+       "sa@proj.iam.gserviceaccount.com",
+       "projects/-/serviceAccounts/sa%40proj.iam.gserviceaccount.com:signBlob",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .SignBlob(c, o,
+                       SignBlobRequest(v, std::string(kSignBlobPayload), {}))
+             .status();
+       }},
+      {"ListNotifications_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/notificationConfigs",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ListNotifications(c, o, ListNotificationsRequest(v)).status();
+       }},
+      {"CreateNotification_Bucket", HttpVerb::kPostSpan, "my-bucket",
+       "storage/vTest/b/my-bucket/notificationConfigs",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CreateNotification(
+                 c, o, CreateNotificationRequest(v, NotificationMetadata()))
+             .status();
+       }},
+      {"GetNotification_Bucket", HttpVerb::kGet, "my-bucket",
+       "storage/vTest/b/my-bucket/notificationConfigs/notif-1",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.GetNotification(c, o, GetNotificationRequest(v, "notif-1"))
+             .status();
+       }},
+      {"GetNotification_NotificationId", HttpVerb::kGet, "notif-1",
+       "storage/vTest/b/my-bucket/notificationConfigs/notif-1",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.GetNotification(c, o, GetNotificationRequest("my-bucket", v))
+             .status();
+       }},
+      {"DeleteNotification_Bucket", HttpVerb::kDelete, "my-bucket",
+       "storage/vTest/b/my-bucket/notificationConfigs/notif-1",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .DeleteNotification(c, o, DeleteNotificationRequest(v, "notif-1"))
+             .status();
+       }},
+      {"DeleteNotification_NotificationId", HttpVerb::kDelete, "notif-1",
+       "storage/vTest/b/my-bucket/notificationConfigs/notif-1",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .DeleteNotification(c, o,
+                                 DeleteNotificationRequest("my-bucket", v))
+             .status();
+       }},
+  };
+}
+
+class RestStubSingleSegmentPathTest
+    : public ::testing::TestWithParam<SingleSegmentSiteCase> {};
+
+/// @test Verify standard inputs across all `RestStub` path sites produce
+/// relative request paths without a leading slash.
+TEST_P(RestStubSingleSegmentPathTest, StandardInputsProduceRelativePath) {
+  SingleSegmentSiteCase const& site = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  ExpectHttpCallWithPath(*mock, site.verb, site.expected_standard_path);
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Status status =
+      site.invoke(stub, context, TestOptions(), site.standard_value);
+  EXPECT_THAT(status,
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+/// @test Verify single-segment `RestStub` path parameters containing `/` return
+/// `kInvalidArgument` without issuing an HTTP request.
+TEST_P(RestStubSingleSegmentPathTest, RejectsSlashSegment) {
+  SingleSegmentSiteCase const& site = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Status status = site.invoke(stub, context, TestOptions(), "segment/extra");
+  EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument));
+}
+
+/// @test Verify single-segment `RestStub` path parameters equal to `.` return
+/// `kInvalidArgument` without issuing an HTTP request.
+TEST_P(RestStubSingleSegmentPathTest, RejectsSingleDotSegment) {
+  SingleSegmentSiteCase const& site = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Status status = site.invoke(stub, context, TestOptions(), ".");
+  EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument));
+}
+
+/// @test Verify single-segment `RestStub` path parameters equal to `..` return
+/// `kInvalidArgument` without issuing an HTTP request.
+TEST_P(RestStubSingleSegmentPathTest, RejectsDoubleDotSegment) {
+  SingleSegmentSiteCase const& site = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Status status = site.invoke(stub, context, TestOptions(), "..");
+  EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument));
+}
+
+INSTANTIATE_TEST_SUITE_P(RestStubPathSites, RestStubSingleSegmentPathTest,
+                         ::testing::ValuesIn(AllSingleSegmentSites()),
+                         SingleSegmentSiteName);
+
+struct EncodeSlashesSiteCase {
+  std::string name;
+  HttpVerb verb;
+  std::string expected_encoded_path;
+  std::function<Status(RestStub&, RestContext&, Options const&,
+                       std::string const&)>
+      invoke;
+};
+
+void PrintTo(EncodeSlashesSiteCase const& site, std::ostream* os) {
+  *os << site.name;
+}
+
+std::string EncodeSlashesSiteName(
+    ::testing::TestParamInfo<EncodeSlashesSiteCase> const& info) {
+  return info.param.name;
+}
+
+std::vector<EncodeSlashesSiteCase> AllEncodeSlashesSites() {
+  std::string const encoded(kEncodeSlashesEncoded);
+  return {
+      {"CopyObject_SourceObject", HttpVerb::kPostSpan,
+       "storage/vTest/b/src-bucket/o/" + encoded +
+           "/copyTo/b/dst-bucket/o/dst.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CopyObject(
+                 c, o,
+                 CopyObjectRequest("src-bucket", v, "dst-bucket", "dst.txt"))
+             .status();
+       }},
+      {"CopyObject_DestinationObject", HttpVerb::kPostSpan,
+       "storage/vTest/b/src-bucket/o/src.txt/copyTo/b/dst-bucket/o/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CopyObject(
+                 c, o,
+                 CopyObjectRequest("src-bucket", "src.txt", "dst-bucket", v))
+             .status();
+       }},
+      {"GetObjectMetadata_Object", HttpVerb::kGet,
+       "storage/vTest/b/my-bucket/o/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .GetObjectMetadata(c, o, GetObjectMetadataRequest("my-bucket", v))
+             .status();
+       }},
+      {"ReadObject_Object", HttpVerb::kGet,
+       "storage/vTest/b/my-bucket/o/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ReadObject(c, o, ReadObjectRangeRequest("my-bucket", v))
+             .status();
+       }},
+      {"DeleteObject_Object", HttpVerb::kDelete,
+       "storage/vTest/b/my-bucket/o/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.DeleteObject(c, o, DeleteObjectRequest("my-bucket", v))
+             .status();
+       }},
+      {"UpdateObject_Object", HttpVerb::kPut,
+       "storage/vTest/b/my-bucket/o/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateObject(
+                 c, o, UpdateObjectRequest("my-bucket", v, ObjectMetadata()))
+             .status();
+       }},
+      {"MoveObject_SourceObject", HttpVerb::kPostSpan,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/moveTo/o/dst.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.MoveObject(c, o, MoveObjectRequest("my-bucket", v, "dst.txt"))
+             .status();
+       }},
+      {"MoveObject_DestinationObject", HttpVerb::kPostSpan,
+       "storage/vTest/b/my-bucket/o/src.txt/moveTo/o/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.MoveObject(c, o, MoveObjectRequest("my-bucket", "src.txt", v))
+             .status();
+       }},
+      {"PatchObject_Object", HttpVerb::kPatch,
+       "storage/vTest/b/my-bucket/o/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchObject(c, o,
+                          PatchObjectRequest("my-bucket", v,
+                                             ObjectMetadataPatchBuilder()))
+             .status();
+       }},
+      {"ComposeObject_Object", HttpVerb::kPostSpan,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/compose",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ComposeObject(c, o, ComposeObjectRequest("my-bucket", {}, v))
+             .status();
+       }},
+      {"RewriteObject_SourceObject", HttpVerb::kPostSpan,
+       "storage/vTest/b/src-bucket/o/" + encoded +
+           "/rewriteTo/b/dst-bucket/o/dst.txt",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .RewriteObject(c, o,
+                            RewriteObjectRequest("src-bucket", v, "dst-bucket",
+                                                 "dst.txt", ""))
+             .status();
+       }},
+      {"RewriteObject_DestinationObject", HttpVerb::kPostSpan,
+       "storage/vTest/b/src-bucket/o/src.txt/rewriteTo/b/dst-bucket/o/" +
+           encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .RewriteObject(c, o,
+                            RewriteObjectRequest("src-bucket", "src.txt",
+                                                 "dst-bucket", v, ""))
+             .status();
+       }},
+      {"RestoreObject_Object", HttpVerb::kPostSpan,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/restore",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.RestoreObject(c, o, RestoreObjectRequest("my-bucket", v, 42))
+             .status();
+       }},
+      {"GetBucketAcl_Entity", HttpVerb::kGet,
+       "storage/vTest/b/my-bucket/acl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.GetBucketAcl(c, o, GetBucketAclRequest("my-bucket", v))
+             .status();
+       }},
+      {"DeleteBucketAcl_Entity", HttpVerb::kDelete,
+       "storage/vTest/b/my-bucket/acl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.DeleteBucketAcl(c, o, DeleteBucketAclRequest("my-bucket", v))
+             .status();
+       }},
+      {"UpdateBucketAcl_Entity", HttpVerb::kPut,
+       "storage/vTest/b/my-bucket/acl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateBucketAcl(c, o,
+                              UpdateBucketAclRequest("my-bucket", v, "READER"))
+             .status();
+       }},
+      {"PatchBucketAcl_Entity", HttpVerb::kPatch,
+       "storage/vTest/b/my-bucket/acl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchBucketAcl(
+                 c, o,
+                 PatchBucketAclRequest("my-bucket", v,
+                                       BucketAccessControlPatchBuilder()))
+             .status();
+       }},
+      {"ListObjectAcl_Object", HttpVerb::kGet,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/acl",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s.ListObjectAcl(c, o, ListObjectAclRequest("my-bucket", v))
+             .status();
+       }},
+      {"CreateObjectAcl_Object", HttpVerb::kPostSpan,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/acl",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .CreateObjectAcl(
+                 c, o,
+                 CreateObjectAclRequest("my-bucket", v, "allUsers", "READER"))
+             .status();
+       }},
+      {"DeleteObjectAcl_Object", HttpVerb::kDelete,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/acl/allUsers",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .DeleteObjectAcl(
+                 c, o, DeleteObjectAclRequest("my-bucket", v, "allUsers"))
+             .status();
+       }},
+      {"DeleteObjectAcl_Entity", HttpVerb::kDelete,
+       "storage/vTest/b/my-bucket/o/my-object/acl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .DeleteObjectAcl(
+                 c, o, DeleteObjectAclRequest("my-bucket", "my-object", v))
+             .status();
+       }},
+      {"GetObjectAcl_Object", HttpVerb::kGet,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/acl/allUsers",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .GetObjectAcl(c, o,
+                           GetObjectAclRequest("my-bucket", v, "allUsers"))
+             .status();
+       }},
+      {"GetObjectAcl_Entity", HttpVerb::kGet,
+       "storage/vTest/b/my-bucket/o/my-object/acl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .GetObjectAcl(c, o,
+                           GetObjectAclRequest("my-bucket", "my-object", v))
+             .status();
+       }},
+      {"UpdateObjectAcl_Object", HttpVerb::kPut,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/acl/allUsers",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateObjectAcl(
+                 c, o,
+                 UpdateObjectAclRequest("my-bucket", v, "allUsers", "READER"))
+             .status();
+       }},
+      {"UpdateObjectAcl_Entity", HttpVerb::kPut,
+       "storage/vTest/b/my-bucket/o/my-object/acl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateObjectAcl(
+                 c, o,
+                 UpdateObjectAclRequest("my-bucket", "my-object", v, "READER"))
+             .status();
+       }},
+      {"PatchObjectAcl_Object", HttpVerb::kPatch,
+       "storage/vTest/b/my-bucket/o/" + encoded + "/acl/allUsers",
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchObjectAcl(
+                 c, o,
+                 PatchObjectAclRequest("my-bucket", v, "allUsers",
+                                       ObjectAccessControlPatchBuilder()))
+             .status();
+       }},
+      {"PatchObjectAcl_Entity", HttpVerb::kPatch,
+       "storage/vTest/b/my-bucket/o/my-object/acl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchObjectAcl(
+                 c, o,
+                 PatchObjectAclRequest("my-bucket", "my-object", v,
+                                       ObjectAccessControlPatchBuilder()))
+             .status();
+       }},
+      {"DeleteDefaultObjectAcl_Entity", HttpVerb::kDelete,
+       "storage/vTest/b/my-bucket/defaultObjectAcl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .DeleteDefaultObjectAcl(
+                 c, o, DeleteDefaultObjectAclRequest("my-bucket", v))
+             .status();
+       }},
+      {"GetDefaultObjectAcl_Entity", HttpVerb::kGet,
+       "storage/vTest/b/my-bucket/defaultObjectAcl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .GetDefaultObjectAcl(c, o,
+                                  GetDefaultObjectAclRequest("my-bucket", v))
+             .status();
+       }},
+      {"UpdateDefaultObjectAcl_Entity", HttpVerb::kPut,
+       "storage/vTest/b/my-bucket/defaultObjectAcl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .UpdateDefaultObjectAcl(
+                 c, o, UpdateDefaultObjectAclRequest("my-bucket", v, "READER"))
+             .status();
+       }},
+      {"PatchDefaultObjectAcl_Entity", HttpVerb::kPatch,
+       "storage/vTest/b/my-bucket/defaultObjectAcl/" + encoded,
+       [](RestStub& s, RestContext& c, Options const& o, std::string const& v) {
+         return s
+             .PatchDefaultObjectAcl(
+                 c, o,
+                 PatchDefaultObjectAclRequest(
+                     "my-bucket", v, ObjectAccessControlPatchBuilder()))
+             .status();
+       }},
+  };
+}
+
+class RestStubEncodeSlashesPathTest
+    : public ::testing::TestWithParam<EncodeSlashesSiteCase> {};
+
+/// @test Verify object-name and ACL-entity `RestStub` parameters percent-encode
+/// slashes and reserved characters as a single path segment.
+TEST_P(RestStubEncodeSlashesPathTest, EncodesSlashesAndReservedCharacters) {
+  EncodeSlashesSiteCase const& site = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  ExpectHttpCallWithPath(*mock, site.verb, site.expected_encoded_path);
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Status status = site.invoke(stub, context, TestOptions(),
+                              std::string(kEncodeSlashesInput));
+  EXPECT_THAT(status,
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+/// @test Verify object-name and ACL-entity `RestStub` parameters equal to `.`
+/// return `kInvalidArgument` without issuing an HTTP request.
+TEST_P(RestStubEncodeSlashesPathTest, RejectsSingleDotSegment) {
+  EncodeSlashesSiteCase const& site = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Status status = site.invoke(stub, context, TestOptions(), ".");
+  EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument));
+}
+
+/// @test Verify object-name and ACL-entity `RestStub` parameters equal to `..`
+/// return `kInvalidArgument` without issuing an HTTP request.
+TEST_P(RestStubEncodeSlashesPathTest, RejectsDoubleDotSegment) {
+  EncodeSlashesSiteCase const& site = GetParam();
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Status status = site.invoke(stub, context, TestOptions(), "..");
+  EXPECT_THAT(status, StatusIs(StatusCode::kInvalidArgument));
+}
+
+INSTANTIATE_TEST_SUITE_P(RestStubEncodeSlashesSites,
+                         RestStubEncodeSlashesPathTest,
+                         ::testing::ValuesIn(AllEncodeSlashesSites()),
+                         EncodeSlashesSiteName);
+
+/// @test Verify `RestStub` percent-encodes reserved characters, spaces,
+/// percent signs, UTF-8 bytes, and NUL bytes in bucket names while preserving
+/// dotted domain bucket names.
+TEST(RestStubPathEncodingTest, EncodesReservedCharactersInBucketName) {
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock, Get(_, RequestHasPath("storage/vTest/b/my.domain.bucket")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Get(_, RequestHasPath("storage/vTest/b/b%3Fk%3Dv%23frag")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Get(_, RequestHasPath("storage/vTest/b/b%20%2520%C3%A9")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Get(_, RequestHasPath("storage/vTest/b/b%00tail")))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      stub.GetBucketMetadata(context, TestOptions(),
+                             GetBucketMetadataRequest("my.domain.bucket")),
+      StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(stub.GetBucketMetadata(context, TestOptions(),
+                                     GetBucketMetadataRequest("b?k=v#frag")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(stub.GetBucketMetadata(context, TestOptions(),
+                                     GetBucketMetadataRequest("b %20\xC3\xA9")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(stub.GetBucketMetadata(
+                  context, TestOptions(),
+                  GetBucketMetadataRequest(std::string("b\0tail", 6))),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+/// @test Verify `RestStub` retains empty path segments when bucket or object
+/// names are empty.
+TEST(RestStubPathEncodingTest, RetainsEmptySegments) {
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock, Get(_, RequestHasPath("storage/vTest/b/")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Get(_, RequestHasPath("storage/vTest/b//o")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Get(_, RequestHasPath("storage/vTest/b/my-bucket/o/")))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(stub.GetBucketMetadata(context, TestOptions(),
+                                     GetBucketMetadataRequest("")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(stub.ListObjects(context, TestOptions(), ListObjectsRequest("")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(stub.GetObjectMetadata(context, TestOptions(),
+                                     GetObjectMetadataRequest("my-bucket", "")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+/// @test Verify upload requests keep `object_name` out of the URI path so
+/// `..` and reserved characters pass through query parameters or JSON metadata.
+TEST(RestStubPathEncodingTest, UploadObjectNameStaysOutOfPath) {
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(
+      *mock, Post(_,
+                  AllOf(RequestHasPath("upload/storage/vTest/b/my-bucket/o"),
+                        ResultOf(
+                            "request parameters",
+                            [](RestRequest const& r) { return r.parameters(); },
+                            AllOf(Contains(Pair("uploadType", "media")),
+                                  Contains(Pair("name", ".."))))),
+                  ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(
+      *mock, Post(_,
+                  AllOf(RequestHasPath("upload/storage/vTest/b/my-bucket/o"),
+                        ResultOf(
+                            "request parameters",
+                            [](RestRequest const& r) { return r.parameters(); },
+                            AllOf(Contains(Pair("uploadType", "multipart")),
+                                  Contains(Pair("name", "dir/file?a=b"))))),
+                  ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(
+      *mock, Post(_,
+                  AllOf(RequestHasPath("upload/storage/vTest/b/my-bucket/o"),
+                        ResultOf(
+                            "request parameters",
+                            [](RestRequest const& r) { return r.parameters(); },
+                            AllOf(Contains(Pair("uploadType", "resumable")),
+                                  Contains(Pair("name", ".."))))),
+                  ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+  Matcher<std::vector<absl::Span<char const>> const&> const
+      resumable_json_name = ResultOf(
+          "JSON payload name",
+          [](std::vector<absl::Span<char const>> const& payload) {
+            std::string body;
+            for (absl::Span<char const> chunk : payload) {
+              body.append(chunk.data(), chunk.size());
+            }
+            nlohmann::json const parsed = nlohmann::json::parse(
+                body, nullptr, /*allow_exceptions=*/false);
+            if (!parsed.is_object()) return std::string{};
+            auto const it = parsed.find("name");
+            if (it == parsed.end() || !it->is_string()) return std::string{};
+            return it->get<std::string>();
+          },
+          Eq(".."));
+  EXPECT_CALL(
+      *mock, Post(_,
+                  AllOf(RequestHasPath("upload/storage/vTest/b/my-bucket/o"),
+                        ResultOf(
+                            "request parameters",
+                            [](RestRequest const& r) { return r.parameters(); },
+                            AllOf(Contains(Pair("uploadType", "resumable")),
+                                  Not(Contains(Pair("name", _)))))),
+                  resumable_json_name))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  InsertObjectMediaRequest simple("my-bucket", "..", "payload");
+  // Disabling checksum validation selects the simple-upload path.
+  Options const simple_options =
+      TestOptions().set<UploadChecksumValidationOption>(
+          ChecksumAlgorithm::kNone);
+  EXPECT_THAT(stub.InsertObjectMedia(context, simple_options, simple),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+
+  InsertObjectMediaRequest multipart("my-bucket", "dir/file?a=b", "payload");
+  // Providing object metadata selects the multipart-upload path.
+  multipart.set_option(WithObjectMetadata(ObjectMetadata()));
+  EXPECT_THAT(stub.InsertObjectMedia(context, TestOptions(), multipart),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+
+  EXPECT_THAT(
+      stub.CreateResumableUpload(context, TestOptions(),
+                                 ResumableUploadRequest("my-bucket", "..")),
+      StatusIs(PermanentError().code(), PermanentError().message()));
+
+  ResumableUploadRequest resumable_with_metadata("my-bucket", "..");
+  // Non-empty metadata moves "name" from the query string into the JSON body.
+  resumable_with_metadata.set_option(
+      WithObjectMetadata(ObjectMetadata().set_content_type("text/plain")));
+  EXPECT_THAT(stub.CreateResumableUpload(context, TestOptions(),
+                                         resumable_with_metadata),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+/// @test Verify `RestoreObject` encodes path segments and passes `generation`
+/// as a query parameter.
+TEST(RestStubPathEncodingTest, RestoreObjectPassesGenerationAsQueryParameter) {
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(
+      *mock,
+      Post(_,
+           AllOf(RequestHasPath(
+                     "storage/vTest/b/my-bucket/o/dir%2Ffile.txt/restore"),
+                 ResultOf(
+                     "request parameters",
+                     [](RestRequest const& r) { return r.parameters(); },
+                     Contains(Pair("generation", "42")))),
+           ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(
+      stub.RestoreObject(context, TestOptions(),
+                         RestoreObjectRequest("my-bucket", "dir/file.txt", 42)),
+      StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+/// @test Verify `RestStub` percent-encodes reserved characters in project IDs,
+/// HMAC access IDs, notification IDs, and `SignBlob` service accounts while
+/// preserving the `:signBlob` custom verb.
+TEST(RestStubPathEncodingTest,
+     EncodesReservedCharactersInProjectHmacNotificationAndSignBlob) {
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock, Get(_, RequestHasPath(
+                                "storage/vTest/projects/example.com%3Amy-proj/"
+                                "serviceAccount")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Get(_, RequestHasPath(
+                                "storage/vTest/projects/p%3Fa%3D1%23f/hmacKeys/"
+                                "id%3Fb%3D2%23g")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Get(_, RequestHasPath(
+                                "storage/vTest/b/my-bucket/notificationConfigs/"
+                                "1%3Fa%3D1%23f")))
+      .WillOnce(Return(PermanentError()));
+  EXPECT_CALL(*mock, Post(_,
+                          RequestHasPath("projects/-/serviceAccounts/"
+                                         "sa%3Av1%23frag%3Fa%3D1:signBlob"),
+                          ExpectedPayload()))
+      .WillOnce(Return(PermanentError()));
+
+  RestStub stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  EXPECT_THAT(stub.GetServiceAccount(
+                  context, TestOptions(),
+                  GetProjectServiceAccountRequest("example.com:my-proj")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(stub.GetHmacKey(context, TestOptions(),
+                              GetHmacKeyRequest("p?a=1#f", "id?b=2#g")),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(
+      stub.GetNotification(context, TestOptions(),
+                           GetNotificationRequest("my-bucket", "1?a=1#f")),
+      StatusIs(PermanentError().code(), PermanentError().message()));
+  EXPECT_THAT(stub.SignBlob(context, TestOptions(),
+                            SignBlobRequest("sa:v1#frag?a=1",
+                                            std::string(kSignBlobPayload), {})),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+TEST(RestStubStallDurationTest,
+     ReadObjectRecordsStallDurationOnGetAndPayloadTimeoutsOnly) {
+  using ::google::cloud::rest_internal::HttpStatusCode;
+  using ::google::cloud::storage::testing::ExtractContextMarker;
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::google::cloud::testing_util::MockHttpPayload;
+  using ::google::cloud::testing_util::MockRestResponse;
+  using ::testing::DoubleNear;
+  using ::testing::UnorderedElementsAre;
+
+  std::map<std::string, std::string> get_attrs;
+  std::map<std::string, std::string> read_attrs;
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(12.0, 1e-9), _, _))
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractContextMarker(ctx), std::int64_t{81});
+        get_attrs = ExtractStringMetricAttrs(kv);
+      })
+      .WillOnce([&](double, opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const& ctx) {
+        EXPECT_EQ(ExtractContextMarker(ctx), std::int64_t{82});
+        read_attrs = ExtractStringMetricAttrs(kv);
+      });
+  std::shared_ptr<storage_internal::DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "storage.googleapis.com");
+
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock, Get)
+      // 1. Pre-header timeout -> records stall.duration.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "curl timeout")))
+      // 2. Mid-stream payload timeout -> records stall.duration with open ctx.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .Times(2)
+              .WillRepeatedly(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 3. Mid-stream non-deadline payload error -> must NOT record.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(Return(Status(StatusCode::kUnavailable, "reset")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 4. HTTP 408 server response -> must NOT record stall.duration.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kRequestTimeout));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read).WillOnce(Return(std::size_t{0}));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 5. Normal EOF read -> must NOT record stall.duration.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read).WillOnce(Return(std::size_t{0}));
+          EXPECT_CALL(*payload, HasUnreadData).WillOnce(Return(false));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 6. Non-deadline transport error -> must NOT record stall.duration.
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "connection reset")))
+      // 7. DownloadStallTimeoutOption(0s) -> must NOT record stall.duration.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "zero timeout")))
+      // 8. Mid-stream payload timeout with DownloadStallTimeoutOption(0s) ->
+      // must NOT record stall.duration.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 9. Unset DownloadStallTimeoutOption (only TransferStallTimeoutOption
+      // set) -> must NOT record stall.duration.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "unset timeout")))
+      // 10. Negative timeout -> must NOT record stall.duration.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "neg timeout")))
+      // 11. Null debug_metrics -> safely ignored.
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "null metrics")))
+      // 12. Mid-stream payload timeout with negative timeout -> must NOT
+      // record.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      // 13. Mid-stream payload timeout with null debug_metrics -> safely
+      // ignored.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(*resp, Headers)
+            .WillOnce(Return(std::multimap<std::string, std::string>{}));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      });
+
+  RestStub stub(Options{}, mock, mock, debug_metrics);
+  RestStub null_stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Options const opts =
+      TestOptions().set<rest_internal::DownloadStallTimeoutOption>(
+          std::chrono::seconds(12));
+  Options const opts_zero =
+      TestOptions().set<rest_internal::DownloadStallTimeoutOption>(
+          std::chrono::seconds(0));
+  Options const opts_neg =
+      TestOptions().set<rest_internal::DownloadStallTimeoutOption>(
+          std::chrono::seconds(-1));
+  Options const opts_transfer_only =
+      TestOptions().set<rest_internal::TransferStallTimeoutOption>(
+          std::chrono::seconds(12));
+
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{81});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(
+        stub.ReadObject(context, opts,
+                        ReadObjectRangeRequest("my-bucket", "my-object")),
+        StatusIs(StatusCode::kDeadlineExceeded));
+  }
+
+  StatusOr<std::unique_ptr<ObjectReadSource>> stalled_source;
+  {
+    opentelemetry::context::Context open_ctx("trace_marker", std::int64_t{82});
+    auto token = opentelemetry::context::RuntimeContext::Attach(open_ctx);
+    stalled_source = stub.ReadObject(
+        context, opts, ReadObjectRangeRequest("my-bucket", "my-object"));
+  }
+  ASSERT_STATUS_OK(stalled_source);
+  {
+    opentelemetry::context::Context read_ctx("trace_marker", std::int64_t{99});
+    auto token = opentelemetry::context::RuntimeContext::Attach(read_ctx);
+    std::array<char, 64> buf{};
+    EXPECT_THAT((*stalled_source)->Read(buf.data(), buf.size()),
+                StatusIs(StatusCode::kDeadlineExceeded));
+    // A second Read() on the same stalled source must not record a duplicate
+    // stall.
+    EXPECT_THAT((*stalled_source)->Read(buf.data(), buf.size()),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+
+  // Mid-stream kUnavailable, HTTP 408, normal EOF, transport kUnavailable,
+  // zero timeout, and unset DownloadStallTimeoutOption must not trigger
+  // Record().
+  StatusOr<std::unique_ptr<ObjectReadSource>> err_source = stub.ReadObject(
+      context, opts, ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(err_source);
+  std::array<char, 64> buf{};
+  EXPECT_THAT((*err_source)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(stub.ReadObject(context, opts,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kUnavailable));
+  StatusOr<std::unique_ptr<ObjectReadSource>> ok_source = stub.ReadObject(
+      context, opts, ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(ok_source);
+  EXPECT_STATUS_OK((*ok_source)->Read(buf.data(), buf.size()));
+  EXPECT_THAT(stub.ReadObject(context, opts,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(stub.ReadObject(context, opts_zero,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  StatusOr<std::unique_ptr<ObjectReadSource>> zero_source = stub.ReadObject(
+      context, opts_zero, ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(zero_source);
+  EXPECT_THAT((*zero_source)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(stub.ReadObject(context, opts_transfer_only,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(stub.ReadObject(context, opts_neg,
+                              ReadObjectRangeRequest("my-bucket", "my-object")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(
+      null_stub.ReadObject(context, opts,
+                           ReadObjectRangeRequest("my-bucket", "my-object")),
+      StatusIs(StatusCode::kDeadlineExceeded));
+  StatusOr<std::unique_ptr<ObjectReadSource>> neg_source = stub.ReadObject(
+      context, opts_neg, ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(neg_source);
+  EXPECT_THAT((*neg_source)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  StatusOr<std::unique_ptr<ObjectReadSource>> null_source =
+      null_stub.ReadObject(context, opts,
+                           ReadObjectRangeRequest("my-bucket", "my-object"));
+  ASSERT_STATUS_OK(null_source);
+  EXPECT_THAT((*null_source)->Read(buf.data(), buf.size()),
+              StatusIs(StatusCode::kDeadlineExceeded));
+
+  auto expected_attrs = UnorderedElementsAre(
+      Pair("gcp.client.version", storage_internal::SemanticVersionString()),
+      Pair("gcp.client.artifact", "google-cloud-cpp"),
+      Pair("gcp.client.service", "storage"),
+      Pair("server.address", "storage.googleapis.com"),
+      Pair("rpc.system.name", "http"),
+      Pair("gcp.storage.operation", "ReadObject"),
+      Pair("rpc.method", "google.storage.v2.Storage/ReadObject"),
+      Pair("network.path", "cloudpath"));
+  EXPECT_THAT(get_attrs, expected_attrs);
+  EXPECT_THAT(read_attrs, expected_attrs);
+}
+
+TEST(RestStubStallDurationTest,
+     WriteOperationsRecordStallDurationOnTimeoutOnly) {
+  using ::google::cloud::rest_internal::HttpStatusCode;
+  using ::google::cloud::storage::testing::ExtractContextMarker;
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MakeStallDebugRequestMetrics;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::google::cloud::testing_util::MockHttpPayload;
+  using ::google::cloud::testing_util::MockRestResponse;
+  using ::testing::DoubleNear;
+  using ::testing::UnorderedElementsAre;
+
+  std::vector<std::map<std::string, std::string>> recorded;
+  std::vector<std::int64_t> markers;
+  auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*stall_hist, Record(DoubleNear(25.0, 1e-9), _, _))
+      .Times(6)
+      .WillRepeatedly([&](double,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        markers.push_back(ExtractContextMarker(ctx));
+        recorded.push_back(ExtractStringMetricAttrs(kv));
+      });
+  std::shared_ptr<storage_internal::DebugRequestMetrics> debug_metrics =
+      MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                   "storage.googleapis.com");
+
+  auto mock = std::make_shared<StrictMock<MockRestClient>>();
+  EXPECT_CALL(*mock,
+              Post(_, _, An<std::vector<absl::Span<char const>> const&>()))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "simple stall")))
+      .WillOnce(
+          Return(Status(StatusCode::kDeadlineExceeded, "multipart stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "start stall")))
+      // Mid-body response ReadAll() timeout after HTTP 200 headers.
+      .WillOnce([] {
+        auto resp = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*resp, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kOk));
+        EXPECT_CALL(std::move(*resp), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, Read)
+              .WillOnce(
+                  Return(Status(StatusCode::kDeadlineExceeded, "body stall")));
+          return payload;
+        });
+        return std::unique_ptr<rest_internal::RestResponse>(std::move(resp));
+      })
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "zero timeout")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "neg timeout")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "multipart non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "multipart zero")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "simple non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "simple zero")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "null metrics")));
+  EXPECT_CALL(*mock,
+              Put(_, _, An<std::vector<absl::Span<char const>> const&>()))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "chunk stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "query stall")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "chunk non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "chunk zero")))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "query non-stall")))
+      .WillOnce(Return(Status(StatusCode::kDeadlineExceeded, "query zero")));
+
+  RestStub stub(Options{}, mock, mock, debug_metrics);
+  RestStub null_stub(Options{}, mock, mock);
+  RestContext context = TestContext();
+  Options const opts_25s =
+      TestOptions().set<rest_internal::TransferStallTimeoutOption>(
+          std::chrono::seconds(25));
+  Options const opts_0s =
+      TestOptions().set<rest_internal::TransferStallTimeoutOption>(
+          std::chrono::seconds(0));
+  Options const opts_neg =
+      TestOptions().set<rest_internal::TransferStallTimeoutOption>(
+          std::chrono::seconds(-1));
+
+  // 1. InsertObjectMediaSimple
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{91});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    InsertObjectMediaRequest req("b", "o", "data");
+    Options const simple_opts =
+        Options(opts_25s).set<UploadChecksumValidationOption>(
+            ChecksumAlgorithm::kNone);
+    EXPECT_THAT(stub.InsertObjectMedia(context, simple_opts, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // 2. InsertObjectMediaMultipart
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{92});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    InsertObjectMediaRequest req("b", "o", "data");
+    req.set_option(WithObjectMetadata(ObjectMetadata{}));
+    EXPECT_THAT(stub.InsertObjectMedia(context, opts_25s, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // 3. CreateResumableUpload
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{93});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(stub.CreateResumableUpload(context, opts_25s,
+                                           ResumableUploadRequest("b", "o")),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // 4. InsertObjectMediaSimple mid-body response ReadAll() timeout.
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{94});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    InsertObjectMediaRequest req("b", "o", "data");
+    Options const simple_opts =
+        Options(opts_25s).set<UploadChecksumValidationOption>(
+            ChecksumAlgorithm::kNone);
+    EXPECT_THAT(stub.InsertObjectMedia(context, simple_opts, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // Non-stall error, zero/negative timeout, and null debug_metrics must NOT
+  // record.
+  EXPECT_THAT(stub.CreateResumableUpload(context, opts_25s,
+                                         ResumableUploadRequest("b", "o")),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(stub.CreateResumableUpload(context, opts_0s,
+                                         ResumableUploadRequest("b", "o")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(stub.CreateResumableUpload(context, opts_neg,
+                                         ResumableUploadRequest("b", "o")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  {
+    InsertObjectMediaRequest req("b", "o", "data");
+    req.set_option(WithObjectMetadata(ObjectMetadata{}));
+    EXPECT_THAT(stub.InsertObjectMedia(context, opts_25s, req),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_THAT(stub.InsertObjectMedia(context, opts_0s, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  {
+    InsertObjectMediaRequest req("b", "o", "data");
+    Options const simple_25s =
+        Options(opts_25s).set<UploadChecksumValidationOption>(
+            ChecksumAlgorithm::kNone);
+    Options const simple_0s =
+        Options(opts_0s).set<UploadChecksumValidationOption>(
+            ChecksumAlgorithm::kNone);
+    EXPECT_THAT(stub.InsertObjectMedia(context, simple_25s, req),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_THAT(stub.InsertObjectMedia(context, simple_0s, req),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  EXPECT_THAT(null_stub.CreateResumableUpload(context, opts_25s,
+                                              ResumableUploadRequest("b", "o")),
+              StatusIs(StatusCode::kDeadlineExceeded));
+
+  // 5. UploadChunk
+  std::string const chunk(UploadChunkRequest::kChunkSizeQuantum, 'x');
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{95});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(stub.UploadChunk(context, opts_25s,
+                                 UploadChunkRequest("/upload/session", 0,
+                                                    {ConstBuffer{chunk}},
+                                                    CreateNullHashFunction())),
+                StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  // 6. QueryResumableUpload
+  {
+    opentelemetry::context::Context ctx("trace_marker", std::int64_t{96});
+    auto token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(
+        stub.QueryResumableUpload(
+            context, opts_25s, QueryResumableUploadRequest("/upload/session")),
+        StatusIs(StatusCode::kDeadlineExceeded));
+  }
+  EXPECT_THAT(stub.UploadChunk(
+                  context, opts_25s,
+                  UploadChunkRequest("/upload/session", 0, {ConstBuffer{chunk}},
+                                     CreateNullHashFunction())),
+              StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(stub.UploadChunk(
+                  context, opts_0s,
+                  UploadChunkRequest("/upload/session", 0, {ConstBuffer{chunk}},
+                                     CreateNullHashFunction())),
+              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(
+      stub.QueryResumableUpload(context, opts_25s,
+                                QueryResumableUploadRequest("/upload/session")),
+      StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(
+      stub.QueryResumableUpload(context, opts_0s,
+                                QueryResumableUploadRequest("/upload/session")),
+      StatusIs(StatusCode::kDeadlineExceeded));
+
+  EXPECT_THAT(markers, ElementsAre(std::int64_t{91}, std::int64_t{92},
+                                   std::int64_t{93}, std::int64_t{94},
+                                   std::int64_t{95}, std::int64_t{96}));
+  ASSERT_EQ(recorded.size(), std::size_t{6});
+
+  auto check_attrs = [](std::map<std::string, std::string> const& attrs,
+                        std::string const& rpc_method) {
+    EXPECT_THAT(attrs, UnorderedElementsAre(
+                           Pair("gcp.client.version",
+                                storage_internal::SemanticVersionString()),
+                           Pair("gcp.client.artifact", "google-cloud-cpp"),
+                           Pair("gcp.client.service", "storage"),
+                           Pair("server.address", "storage.googleapis.com"),
+                           Pair("rpc.system.name", "http"),
+                           Pair("gcp.storage.operation", "WriteObject"),
+                           Pair("rpc.method", rpc_method),
+                           Pair("network.path", "cloudpath")));
+  };
+  check_attrs(recorded[0], "google.storage.v2.Storage/WriteObject");
+  check_attrs(recorded[1], "google.storage.v2.Storage/WriteObject");
+  check_attrs(recorded[2], "google.storage.v2.Storage/StartResumableWrite");
+  check_attrs(recorded[3], "google.storage.v2.Storage/WriteObject");
+  check_attrs(recorded[4], "google.storage.v2.Storage/WriteObject");
+  check_attrs(recorded[5], "google.storage.v2.Storage/QueryWriteStatus");
 }
 
 }  // namespace

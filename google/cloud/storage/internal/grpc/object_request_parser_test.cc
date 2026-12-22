@@ -22,6 +22,10 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -30,10 +34,13 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 namespace storage_proto = ::google::storage::v2;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
+using ::testing::IsEmpty;
 using ::testing::Pair;
 using ::testing::ResultOf;
 using ::testing::UnorderedElementsAre;
@@ -73,8 +80,8 @@ auto constexpr kAlt = "How vexingly quick daft zebras jump!";
 //   we leave those undefined here, and explicitly set them in each test
 // - Some fields, like the object name and bucket, are required in some gRPC
 //   requests, but not others. We also leave those undefined here.
-// - Some fields, like `kms_key`, can be set via an option or via the object
-//   metadata. We leave those undefined here too.
+// - Some fields, like `kms_key`, are set via request options rather than via
+//   `WithObjectMetadata`. We leave those undefined here too.
 google::storage::v2::Object ExpectedFullObjectMetadata() {
   // The fields are sorted as they appear in the .proto file.
   auto constexpr kProto = R"pb(
@@ -203,6 +210,69 @@ TEST(GrpcObjectRequestParser, ComposeObjectRequestAllOptions) {
   auto actual = ToProto(req);
   ASSERT_STATUS_OK(actual);
   EXPECT_THAT(*actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, ComposeObjectRequestDefaultEventBasedHold) {
+  struct TestCase {
+    std::string name;
+    std::optional<storage::ObjectMetadata> metadata;
+    std::string expected_proto;
+  } const cases[] = {
+      {
+          "without_metadata",
+          std::nullopt,
+          R"pb(
+            destination {
+              bucket: "projects/_/buckets/bucket-name"
+              name: "object-name"
+            }
+            source_objects { name: "source-object-1" }
+          )pb",
+      },
+      {
+          "empty_metadata",
+          storage::ObjectMetadata{},
+          R"pb(
+            destination {
+              bucket: "projects/_/buckets/bucket-name"
+              name: "object-name"
+            }
+            source_objects { name: "source-object-1" }
+          )pb",
+      },
+      {
+          "content_type_only",
+          storage::ObjectMetadata{}.set_content_type("text/plain"),
+          R"pb(
+            destination {
+              bucket: "projects/_/buckets/bucket-name"
+              name: "object-name"
+              content_type: "text/plain"
+            }
+            source_objects { name: "source-object-1" }
+          )pb",
+      },
+  };
+
+  for (TestCase const& test : cases) {
+    SCOPED_TRACE(test.name);
+    google::storage::v2::ComposeObjectRequest expected;
+    ASSERT_TRUE(TextFormat::ParseFromString(test.expected_proto, &expected));
+
+    storage::internal::ComposeObjectRequest req(
+        "bucket-name",
+        {storage::ComposeSourceObject{"source-object-1", std::nullopt,
+                                      std::nullopt}},
+        "object-name");
+    if (test.metadata.has_value()) {
+      req.set_multiple_options(storage::WithObjectMetadata(*test.metadata));
+    }
+
+    StatusOr<google::storage::v2::ComposeObjectRequest> actual = ToProto(req);
+    ASSERT_STATUS_OK(actual);
+    EXPECT_FALSE(actual->destination().has_event_based_hold());
+    EXPECT_THAT(*actual, IsProtoEqual(expected));
+  }
 }
 
 TEST(GrpcObjectRequestParser, DeleteObjectAllFields) {
@@ -337,6 +407,29 @@ TEST(GrpcObjectRequestParser, ReadObjectRangeRequestReadLast) {
   EXPECT_THAT(actual, IsProtoEqual(expected));
 }
 
+TEST(GrpcObjectRequestParser,
+     ReadObjectRangeRequestReadLastPositiveBoundaries) {
+  std::array<std::int64_t, 2> constexpr kPositiveValues = {
+      1, std::numeric_limits<std::int64_t>::max()};
+  for (std::int64_t const last : kPositiveValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    google::storage::v2::ReadObjectRequest expected;
+    EXPECT_TRUE(TextFormat::ParseFromString(
+        "bucket: \"projects/_/buckets/test-bucket\" "
+        "object: \"test-object\" "
+        "read_offset: -" +
+            std::to_string(last),
+        &expected));
+
+    storage::internal::ReadObjectRangeRequest req("test-bucket", "test-object");
+    req.set_multiple_options(storage::ReadLast(last));
+
+    StatusOr<google::storage::v2::ReadObjectRequest> const actual =
+        ToProto(req);
+    EXPECT_THAT(actual, IsOkAndHolds(IsProtoEqual(expected)));
+  }
+}
+
 TEST(GrpcObjectRequestParser, ReadObjectRangeRequestReadLastZero) {
   google::storage::v2::ReadObjectRequest expected;
   EXPECT_TRUE(TextFormat::ParseFromString(
@@ -350,6 +443,23 @@ TEST(GrpcObjectRequestParser, ReadObjectRangeRequestReadLastZero) {
 
   auto const actual = ToProto(req);
   EXPECT_THAT(actual, StatusIs(StatusCode::kOutOfRange));
+}
+
+TEST(GrpcObjectRequestParser, ReadObjectRangeRequestReadLastNegative) {
+  std::array<std::int64_t, 4> constexpr kNegativeValues = {
+      -1, -2000, std::numeric_limits<std::int64_t>::min() + 1,
+      std::numeric_limits<std::int64_t>::min()};
+  for (std::int64_t const last : kNegativeValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    storage::internal::ReadObjectRangeRequest req("test-bucket", "test-object");
+    req.set_multiple_options(storage::ReadLast(last));
+
+    StatusOr<google::storage::v2::ReadObjectRequest> const actual =
+        ToProto(req);
+    EXPECT_THAT(actual,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
 }
 
 TEST(GrpcObjectRequestParser,
@@ -382,6 +492,28 @@ TEST(GrpcObjectRequestParser,
 
   auto const actual = ToProto(req);
   EXPECT_THAT(actual, StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST(GrpcObjectRequestParser,
+     ReadObjectRangeRequestNonPositiveReadLastPrecedesRangeConflicts) {
+  for (std::int64_t const last : std::array<std::int64_t, 2>{0, -1}) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    storage::internal::ReadObjectRangeRequest with_range("test-bucket",
+                                                         "test-object");
+    with_range.set_multiple_options(storage::ReadLast(last),
+                                    storage::ReadRange(0, 7));
+    EXPECT_THAT(ToProto(with_range),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+
+    storage::internal::ReadObjectRangeRequest with_offset("test-bucket",
+                                                          "test-object");
+    with_offset.set_multiple_options(storage::ReadLast(last),
+                                     storage::ReadFromOffset(7));
+    EXPECT_THAT(ToProto(with_offset),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
 }
 
 TEST(GrpcObjectRequestParser, ReadObjectRangeMergeWithOffset) {
@@ -890,6 +1022,7 @@ TEST(GrpcObjectRequestParser, ListObjectsRequestAllFields) {
         match_glob: "**/*.cc"
         soft_deleted: true
         include_folders_as_prefixes: true
+        read_mask { paths: "*" }
       )pb",
       &expected));
 
@@ -901,11 +1034,24 @@ TEST(GrpcObjectRequestParser, ListObjectsRequestAllFields) {
       storage::Versions(true), storage::StartOffset("test/prefix/a"),
       storage::EndOffset("test/prefix/abc"), storage::MatchGlob("**/*.cc"),
       storage::SoftDeleted(true), storage::IncludeFoldersAsPrefixes(true),
-      storage::UserProject("test-user-project"),
+      storage::Projection::Full(), storage::UserProject("test-user-project"),
       storage::QuotaUser("test-quota-user"), storage::UserIp("test-user-ip"));
 
   auto const actual = ToProto(req);
   EXPECT_THAT(actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, ListObjectsRequestNonFullProjection) {
+  for (storage::Projection const& projection :
+       {storage::Projection::NoAcl(), storage::Projection(""),
+        storage::Projection("FULL")}) {
+    SCOPED_TRACE(projection);
+    storage::internal::ListObjectsRequest req("test-bucket");
+    req.set_option(projection);
+
+    google::storage::v2::ListObjectsRequest const actual = ToProto(req);
+    EXPECT_FALSE(actual.has_read_mask());
+  }
 }
 
 TEST(GrpcObjectRequestParser, ListObjectsResponse) {
@@ -935,6 +1081,7 @@ TEST(GrpcObjectRequestParser, RewriteObjectRequestAllOptions) {
   auto constexpr kTextProto = R"pb(
     destination_bucket: "projects/_/buckets/destination-bucket"
     destination_name: "destination-object"
+    destination_kms_key: "test-kms-key-name-from-option"
     source_bucket: "projects/_/buckets/source-bucket"
     source_object: "source-object"
     source_generation: 7
@@ -958,8 +1105,6 @@ TEST(GrpcObjectRequestParser, RewriteObjectRequestAllOptions) {
   ASSERT_TRUE(TextFormat::ParseFromString(kTextProto, &expected));
   auto& destination = *expected.mutable_destination();
   destination = ExpectedFullObjectMetadata();
-  // Set via the `DestinationKmsKeyName()` option.
-  destination.set_kms_key("test-kms-key-name-from-option");
   destination.set_storage_class("STANDARD");
   *expected.mutable_common_object_request_params() =
       ExpectedCommonObjectRequestParams();
@@ -1040,6 +1185,63 @@ TEST(GrpcObjectRequestParser, RewriteObjectRequestNoDestination) {
   EXPECT_THAT(*actual, IsProtoEqual(expected));
 }
 
+TEST(GrpcObjectRequestParser, RewriteObjectRequestDestinationKmsKeyOnly) {
+  google::storage::v2::RewriteObjectRequest expected;
+  ASSERT_TRUE(TextFormat::ParseFromString(
+      R"pb(
+        destination_bucket: "projects/_/buckets/destination-bucket"
+        destination_name: "destination-object"
+        source_bucket: "projects/_/buckets/source-bucket"
+        source_object: "source-object"
+        rewrite_token: "test-only-rewrite-token"
+        destination_kms_key: "test-kms-key-name-from-option"
+      )pb",
+      &expected));
+
+  storage::internal::RewriteObjectRequest req(
+      "source-bucket", "source-object", "destination-bucket",
+      "destination-object", "test-only-rewrite-token");
+  req.set_multiple_options(
+      storage::DestinationKmsKeyName("test-kms-key-name-from-option"));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_FALSE(actual->has_destination());
+  EXPECT_THAT(*actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, RewriteObjectRequestEmptyDestinationKmsKey) {
+  storage::internal::RewriteObjectRequest req(
+      "source-bucket", "source-object", "destination-bucket",
+      "destination-object", "test-only-rewrite-token");
+  req.set_multiple_options(storage::DestinationKmsKeyName(""));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_FALSE(actual->has_destination());
+  EXPECT_THAT(actual->destination_kms_key(), IsEmpty());
+}
+
+TEST(GrpcObjectRequestParser, RewriteObjectRequestMetadataKmsKeyNameIgnored) {
+  storage::internal::RewriteObjectRequest req(
+      "source-bucket", "source-object", "destination-bucket",
+      "destination-object", "test-only-rewrite-token");
+  req.set_multiple_options(
+      storage::WithObjectMetadata(storage::ObjectMetadata()
+                                      .set_content_type("text/plain")
+                                      .set_kms_key_name("ignored-kms-key")));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_TRUE(actual->has_destination());
+  EXPECT_EQ(actual->destination().content_type(), "text/plain");
+  EXPECT_THAT(actual->destination().kms_key(), IsEmpty());
+  EXPECT_THAT(actual->destination_kms_key(), IsEmpty());
+}
+
 TEST(GrpcObjectRequestParser, RewriteObjectResponse) {
   google::storage::v2::RewriteResponse input;
   ASSERT_TRUE(TextFormat::ParseFromString(
@@ -1112,6 +1314,7 @@ TEST(GrpcObjectRequestParser, CopyObjectRequestAllOptions) {
   auto constexpr kTextProto = R"pb(
     destination_bucket: "projects/_/buckets/destination-bucket"
     destination_name: "destination-object"
+    destination_kms_key: "test-kms-key-name-from-option"
     source_bucket: "projects/_/buckets/source-bucket"
     source_object: "source-object"
     source_generation: 7
@@ -1133,7 +1336,6 @@ TEST(GrpcObjectRequestParser, CopyObjectRequestAllOptions) {
   ASSERT_TRUE(TextFormat::ParseFromString(kTextProto, &expected));
   auto& destination = *expected.mutable_destination();
   destination = ExpectedFullObjectMetadata();
-  destination.set_kms_key("test-kms-key-name-from-option");
   destination.set_storage_class("STANDARD");
   *expected.mutable_common_object_request_params() =
       ExpectedCommonObjectRequestParams();
@@ -1208,6 +1410,62 @@ TEST(GrpcObjectRequestParser, CopyObjectRequestNoDestination) {
   auto const actual = ToProto(req);
   ASSERT_STATUS_OK(actual);
   EXPECT_THAT(*actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, CopyObjectRequestDestinationKmsKeyOnly) {
+  google::storage::v2::RewriteObjectRequest expected;
+  ASSERT_TRUE(TextFormat::ParseFromString(
+      R"pb(
+        destination_bucket: "projects/_/buckets/destination-bucket"
+        destination_name: "destination-object"
+        source_bucket: "projects/_/buckets/source-bucket"
+        source_object: "source-object"
+        destination_kms_key: "test-kms-key-name-from-option"
+      )pb",
+      &expected));
+
+  storage::internal::CopyObjectRequest req("source-bucket", "source-object",
+                                           "destination-bucket",
+                                           "destination-object");
+  req.set_multiple_options(
+      storage::DestinationKmsKeyName("test-kms-key-name-from-option"));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_FALSE(actual->has_destination());
+  EXPECT_THAT(*actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, CopyObjectRequestEmptyDestinationKmsKey) {
+  storage::internal::CopyObjectRequest req("source-bucket", "source-object",
+                                           "destination-bucket",
+                                           "destination-object");
+  req.set_multiple_options(storage::DestinationKmsKeyName(""));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_FALSE(actual->has_destination());
+  EXPECT_THAT(actual->destination_kms_key(), IsEmpty());
+}
+
+TEST(GrpcObjectRequestParser, CopyObjectRequestMetadataKmsKeyNameIgnored) {
+  storage::internal::CopyObjectRequest req("source-bucket", "source-object",
+                                           "destination-bucket",
+                                           "destination-object");
+  req.set_multiple_options(
+      storage::WithObjectMetadata(storage::ObjectMetadata()
+                                      .set_content_type("text/plain")
+                                      .set_kms_key_name("ignored-kms-key")));
+
+  StatusOr<google::storage::v2::RewriteObjectRequest> const actual =
+      ToProto(req);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_TRUE(actual->has_destination());
+  EXPECT_EQ(actual->destination().content_type(), "text/plain");
+  EXPECT_THAT(actual->destination().kms_key(), IsEmpty());
+  EXPECT_THAT(actual->destination_kms_key(), IsEmpty());
 }
 
 TEST(GrpcObjectRequestParser, ResumableUploadRequestSimple) {
@@ -1555,6 +1813,53 @@ TEST(GrpcObjectRequestParser, ObjectRequestInvalidRetentionMode) {
       storage::ObjectMetadataPatchBuilder{}.SetRetention(
           invalid_metadata.retention()));
   EXPECT_THAT(ToProto(patch_req), StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST(GrpcObjectRequestParser,
+     ObjectRequestWithObjectMetadataDefaultEventBasedHold) {
+  storage::ObjectMetadata const metadata =
+      storage::ObjectMetadata{}.set_content_type("text/plain");
+
+  storage::internal::InsertObjectMediaRequest insert_req("bucket-name",
+                                                         "object-name", kText);
+  insert_req.set_multiple_options(storage::WithObjectMetadata(metadata));
+  StatusOr<google::storage::v2::WriteObjectRequest> insert_actual =
+      ToProto(insert_req);
+  ASSERT_STATUS_OK(insert_actual);
+  EXPECT_FALSE(
+      insert_actual->write_object_spec().resource().has_event_based_hold());
+  EXPECT_EQ(insert_actual->write_object_spec().resource().content_type(),
+            "text/plain");
+
+  storage::internal::ResumableUploadRequest resumable_req("bucket-name",
+                                                          "object-name");
+  resumable_req.set_multiple_options(storage::WithObjectMetadata(metadata));
+  StatusOr<google::storage::v2::StartResumableWriteRequest> resumable_actual =
+      ToProto(resumable_req);
+  ASSERT_STATUS_OK(resumable_actual);
+  EXPECT_FALSE(
+      resumable_actual->write_object_spec().resource().has_event_based_hold());
+  EXPECT_EQ(resumable_actual->write_object_spec().resource().content_type(),
+            "text/plain");
+
+  storage::internal::CopyObjectRequest copy_req(
+      "source-bucket", "source-object", "bucket-name", "object-name");
+  copy_req.set_multiple_options(storage::WithObjectMetadata(metadata));
+  StatusOr<google::storage::v2::RewriteObjectRequest> copy_actual =
+      ToProto(copy_req);
+  ASSERT_STATUS_OK(copy_actual);
+  EXPECT_FALSE(copy_actual->destination().has_event_based_hold());
+  EXPECT_EQ(copy_actual->destination().content_type(), "text/plain");
+
+  storage::internal::RewriteObjectRequest rewrite_req(
+      "source-bucket", "source-object", "bucket-name", "object-name",
+      "test-rewrite-token");
+  rewrite_req.set_multiple_options(storage::WithObjectMetadata(metadata));
+  StatusOr<google::storage::v2::RewriteObjectRequest> rewrite_actual =
+      ToProto(rewrite_req);
+  ASSERT_STATUS_OK(rewrite_actual);
+  EXPECT_FALSE(rewrite_actual->destination().has_event_based_hold());
+  EXPECT_EQ(rewrite_actual->destination().content_type(), "text/plain");
 }
 
 }  // namespace

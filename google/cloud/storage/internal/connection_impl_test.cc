@@ -26,13 +26,17 @@
 #include <gmock/gmock.h>
 #include <opentelemetry/metrics/provider.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -53,6 +57,7 @@ using ::google::cloud::testing_util::MockMeter;
 using ::google::cloud::testing_util::MockMeterProvider;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
+using ::testing::AllOf;
 using ::testing::AtLeast;
 using ::testing::ByMove;
 using ::testing::ElementsAre;
@@ -468,6 +473,189 @@ TEST(RetryClientTest, UploadChunkHandleOvercommit) {
           HasSubstr("If you believe this is a bug in the client library")));
 }
 
+struct UploadChunkStatusFormatCase {
+  std::string_view name;
+  std::string_view session_id;
+  std::string_view session_marker;
+};
+
+class RetryClientUploadChunkFormatTest
+    : public ::testing::TestWithParam<UploadChunkStatusFormatCase> {};
+
+/// @test Verify `UploadChunk` rollback errors format `session_id` and chunk
+/// metadata fields.
+TEST_P(RetryClientUploadChunkFormatTest, UploadChunkRollbackFormatsStatus) {
+  UploadChunkStatusFormatCase const& param = GetParam();
+  constexpr std::uint64_t kOffset = 1024;
+  constexpr std::uint64_t kRollback = 512;
+  std::string const payload =
+      "chunk-payload-marker-one" + std::string(200, 'A');
+
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, options);  // Required in StorageConnectionImpl::Create()
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(QueryResumableUploadResponse{kRollback, std::nullopt}));
+
+  std::shared_ptr<StorageConnectionImpl> client =
+      StorageConnectionImpl::Create(std::move(mock));
+  google::cloud::internal::OptionsSpan const span(
+      BasicTestPolicies().set<IdempotencyPolicyOption>(
+          StrictIdempotencyPolicy().clone()));
+
+  UploadChunkRequest request(std::string{param.session_id}, kOffset,
+                             {{payload}}, CreateNullHashFunction(),
+                             HashValues{"crc32c-val", "md5-val"});
+  request.set_option(CustomHeader("x-custom-header", "custom-header-value"));
+
+  StatusOr<QueryResumableUploadResponse> const response =
+      client->UploadChunk(request);
+  EXPECT_THAT(
+      response,
+      StatusIs(
+          StatusCode::kInternal,
+          AllOf(HasSubstr("session_id=[censored]"),
+                HasSubstr("result=UploadChunkResponse={committed_size=512, "
+                          "payload={}}"),
+                HasSubstr("offset=1024"),
+                HasSubstr("range=<Content-Range: bytes 1024-1247/1248>"),
+                HasSubstr("payload_size=224"),
+                HasSubstr("known_object_hashes={crc32c=crc32c-val, "
+                          "md5=md5-val}"),
+                Not(HasSubstr(param.session_id)),
+                Not(HasSubstr(param.session_marker)),
+                Not(HasSubstr("chunk-payload-marker-one")),
+                Not(HasSubstr("AAAA")), Not(HasSubstr("x-custom-header")),
+                Not(HasSubstr("custom-header-value")),
+                Not(HasSubstr("request=")))));
+}
+
+/// @test Verify `UploadChunk` overcommit errors format `session_id` and chunk
+/// metadata fields across multi-buffer payloads.
+TEST_P(RetryClientUploadChunkFormatTest, UploadChunkOvercommitFormatsStatus) {
+  UploadChunkStatusFormatCase const& param = GetParam();
+  constexpr std::uint64_t kExcess = 1024;
+  std::string const buffer_one =
+      "chunk-payload-marker-one" + std::string(200, 'A');
+  std::string const buffer_two =
+      "chunk-payload-marker-two" + std::string(250, 'B');
+
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, options);  // Required in StorageConnectionImpl::Create()
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(QueryResumableUploadResponse{kExcess, std::nullopt}));
+
+  std::shared_ptr<StorageConnectionImpl> client =
+      StorageConnectionImpl::Create(std::move(mock));
+  google::cloud::internal::OptionsSpan const span(
+      BasicTestPolicies().set<IdempotencyPolicyOption>(
+          StrictIdempotencyPolicy().clone()));
+
+  UploadChunkRequest request(
+      std::string{param.session_id}, 0, {{buffer_one, buffer_two}},
+      CreateNullHashFunction(), HashValues{"crc32c-val", "md5-val"});
+  request.set_option(CustomHeader("x-custom-header", "custom-header-value"));
+
+  StatusOr<QueryResumableUploadResponse> const response =
+      client->UploadChunk(request);
+  EXPECT_THAT(
+      response,
+      StatusIs(
+          StatusCode::kInternal,
+          AllOf(HasSubstr("session_id=[censored]"),
+                HasSubstr("result=UploadChunkResponse={committed_size=1024, "
+                          "payload={}}"),
+                HasSubstr("offset=0"),
+                HasSubstr("range=<Content-Range: bytes 0-497/498>"),
+                HasSubstr("payload_size=498"),
+                HasSubstr("known_object_hashes={crc32c=crc32c-val, "
+                          "md5=md5-val}"),
+                Not(HasSubstr(param.session_id)),
+                Not(HasSubstr(param.session_marker)),
+                Not(HasSubstr("chunk-payload-marker-one")),
+                Not(HasSubstr("chunk-payload-marker-two")),
+                Not(HasSubstr("AAAA")), Not(HasSubstr("BBBB")),
+                Not(HasSubstr("x-custom-header")),
+                Not(HasSubstr("custom-header-value")),
+                Not(HasSubstr("request=")))));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    SessionShapes, RetryClientUploadChunkFormatTest,
+    ::testing::Values(
+        UploadChunkStatusFormatCase{
+            "RestUrl",
+            "https://storage.googleapis.com/upload/storage/v1/b/my-bucket/"
+            "o?uploadType=resumable&upload_id=xa298sd_sdlkj2",
+            "xa298sd_sdlkj2"},
+        UploadChunkStatusFormatCase{
+            "GrpcResourceId",
+            "projects/_/buckets/my-bucket/uploads/grpc-upload-token-42",
+            "grpc-upload-token-42"},
+        UploadChunkStatusFormatCase{"OpaqueToken", "opaque-upload-token-99",
+                                    "opaque-upload-token-99"}),
+    [](::testing::TestParamInfo<UploadChunkStatusFormatCase> const& info) {
+      return std::string{info.param.name};
+    });
+
+/// @test Verify `UploadChunk` mismatch errors preserve an empty `session_id`.
+TEST(RetryClientTest, UploadChunkFormatsEmptySessionId) {
+  constexpr std::uint64_t kRollbackOffset = 1024;
+  constexpr std::uint64_t kRollbackCommitted = 512;
+  constexpr std::uint64_t kOvercommitCommitted = 1024;
+  std::string const payload =
+      "chunk-payload-marker-one" + std::string(200, 'A');
+
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, options);  // Required in StorageConnectionImpl::Create()
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(
+          QueryResumableUploadResponse{kRollbackCommitted, std::nullopt}))
+      .WillOnce(Return(
+          QueryResumableUploadResponse{kOvercommitCommitted, std::nullopt}));
+
+  std::shared_ptr<StorageConnectionImpl> client =
+      StorageConnectionImpl::Create(std::move(mock));
+  google::cloud::internal::OptionsSpan const span(
+      BasicTestPolicies().set<IdempotencyPolicyOption>(
+          StrictIdempotencyPolicy().clone()));
+
+  UploadChunkRequest const rollback_request(
+      "", kRollbackOffset, {{payload}}, CreateNullHashFunction(),
+      HashValues{"crc32c-val", "md5-val"});
+  StatusOr<QueryResumableUploadResponse> const rollback_response =
+      client->UploadChunk(rollback_request);
+  EXPECT_THAT(
+      rollback_response,
+      StatusIs(
+          StatusCode::kInternal,
+          AllOf(HasSubstr("session_id=, "
+                          "result=UploadChunkResponse={committed_size=512, "
+                          "payload={}}, offset=1024, "
+                          "range=<Content-Range: bytes 1024-1247/1248>, "
+                          "payload_size=224, "
+                          "known_object_hashes={crc32c=crc32c-val, "
+                          "md5=md5-val}"),
+                Not(HasSubstr("[censored]")))));
+
+  UploadChunkRequest const overcommit_request(
+      "", 0, {{payload}}, CreateNullHashFunction(),
+      HashValues{"crc32c-val", "md5-val"});
+  StatusOr<QueryResumableUploadResponse> const overcommit_response =
+      client->UploadChunk(overcommit_request);
+  EXPECT_THAT(
+      overcommit_response,
+      StatusIs(
+          StatusCode::kInternal,
+          AllOf(HasSubstr("session_id=, "
+                          "result=UploadChunkResponse={committed_size=1024, "
+                          "payload={}}, offset=0, "
+                          "range=<Content-Range: bytes 0-223/224>, "
+                          "payload_size=224, "
+                          "known_object_hashes={crc32c=crc32c-val, "
+                          "md5=md5-val}"),
+                Not(HasSubstr("[censored]")))));
+}
+
 /// @test Verify that retry exhaustion following a short write fails.
 TEST(RetryClientTest, UploadChunkExhausted) {
   auto const quantum = UploadChunkRequest::kChunkSizeQuantum;
@@ -789,6 +977,44 @@ TEST(RetryClientTest, ReadObjectPositionsReadLast) {
               IsOk());
 }
 
+TEST(RetryClientTest, ReadObjectAcceptsPositiveReadLastBoundaries) {
+  std::array<std::int64_t, 2> constexpr kPositiveValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const last : kPositiveValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    EXPECT_THAT(ReadObjectWithRequest(
+                    request,
+                    [last](ReadObjectRangeRequest const& req) {
+                      EXPECT_EQ(last, req.GetOption<ReadLast>().value_or(0));
+                    }),
+                IsOk());
+  }
+}
+
+TEST(RetryClientTest, ReadObjectRejectsNonPositiveReadLast) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -512, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, options).Times(AtLeast(0));
+  EXPECT_CALL(*mock, ReadObject).Times(0);
+  std::shared_ptr<StorageConnectionImpl> client =
+      StorageConnectionImpl::Create(std::move(mock));
+  google::cloud::internal::OptionsSpan const span(BasicTestPolicies());
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    StatusOr<std::unique_ptr<ObjectReadSource>> source =
+        client->ReadObject(request);
+    EXPECT_THAT(source,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
 TEST(RetryClientTest, ReadObjectPinsGeneration) {
   ReadObjectRangeRequest request("test-bucket", "test-object");
   request.set_option(Generation(12345));
@@ -1072,6 +1298,30 @@ TEST(RetryClientTest, HedgedReadRecordsMetricsOnGlobalMeterProvider) {
                 Eq("drain"));
   }
   EXPECT_EQ(3, primary_opens->load());
+}
+
+TEST(RetryClientTest, ReadObjectRejectsNonPositiveReadLastWithHedging) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -512, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, options).Times(AtLeast(0));
+  EXPECT_CALL(*mock, ReadObject).Times(0);
+  std::shared_ptr<StorageConnectionImpl> client = StorageConnectionImpl::Create(
+      std::move(mock), HedgingConnectionOptions());
+  google::cloud::internal::OptionsSpan const span(
+      google::cloud::internal::MergeOptions(HedgingCallOptions(),
+                                            client->options()));
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    StatusOr<std::unique_ptr<ObjectReadSource>> source =
+        client->ReadObject(request);
+    EXPECT_THAT(source,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
 }
 
 }  // namespace

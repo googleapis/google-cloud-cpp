@@ -268,7 +268,8 @@ TEST(MakeDataConnection, DirectPathInitializationModeSpeculative) {
   EXPECT_NE(conn, nullptr);
 }
 
-TEST(MakeDataConnection, MetricsDisabledForTpcEndpointWithoutUniverseDomain) {
+TEST(MakeDataConnection,
+     MetricsDisabledForNonDefaultUniverseEndpointWithoutUniverseDomain) {
   ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
   ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
@@ -284,28 +285,30 @@ TEST(MakeDataConnection, MetricsDisabledForTpcEndpointWithoutUniverseDomain) {
     std::shared_ptr<DataConnection> conn =
         MakeDataConnection(TestOptions()
                                .set<EnableMetricsOption>(true)
-                               .set<EndpointOption>("bigtable.tpc.invalid")
+                               .set<EndpointOption>("bigtable.test-ud.invalid")
                                .set<UnifiedCredentialsOption>(access_token));
     ASSERT_THAT(conn, testing::NotNull());
-    EXPECT_THAT(log.ExtractLines(),
-                Contains(AllOf(HasSubstr("metrics export is disabled"),
-                               HasSubstr("endpoint_host=bigtable.tpc.invalid,"),
-                               HasSubstr("universe_domain=googleapis.com"))));
+    EXPECT_THAT(
+        log.ExtractLines(),
+        Contains(AllOf(HasSubstr("metrics export is disabled"),
+                       HasSubstr("endpoint_host=bigtable.test-ud.invalid,"),
+                       HasSubstr("universe_domain=googleapis.com"))));
   }
   {
     ScopedLog log;
     Options opts =
         TestOptions()
             .set<EnableMetricsOption>(true)
-            .set<EndpointOption>("bigtable.tpc.invalid")
+            .set<EndpointOption>("bigtable.test-ud.invalid")
             .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials());
     opts.unset<UnifiedCredentialsOption>();
     std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
     ASSERT_THAT(conn, testing::NotNull());
-    EXPECT_THAT(log.ExtractLines(),
-                Contains(AllOf(HasSubstr("metrics export is disabled"),
-                               HasSubstr("endpoint_host=bigtable.tpc.invalid,"),
-                               HasSubstr("universe_domain=googleapis.com"))));
+    EXPECT_THAT(
+        log.ExtractLines(),
+        Contains(AllOf(HasSubstr("metrics export is disabled"),
+                       HasSubstr("endpoint_host=bigtable.test-ud.invalid,"),
+                       HasSubstr("universe_domain=googleapis.com"))));
   }
 }
 
@@ -316,59 +319,61 @@ TEST(MakeDataConnection, MetricsDisabledForMismatchedCredentialsUniverse) {
                                     "localhost:1");
   ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
 
-  constexpr char kTpcSaJson[] = R"json({
+  constexpr char kNonDefaultUniverseSaJson[] = R"json({
     "type": "service_account",
     "project_id": "test-only-project",
     "private_key_id": "test-only-key-id",
     "private_key": "test-only-key",
     "client_email": "sa@test-only-project.iam.gserviceaccount.com",
     "client_id": "test-only-client-id",
-    "auth_uri": "https://accounts.tpc.invalid/o/oauth2/auth",
-    "token_uri": "https://accounts.tpc.invalid/o/oauth2/token",
-    "universe_domain": "tpc.invalid"
-  })json";
-
-  ScopedLog log;
-  Options opts = TestOptions()
-                     .set<EnableMetricsOption>(true)
-                     .set<UnifiedCredentialsOption>(
-                         MakeServiceAccountCredentials(kTpcSaJson));
-  opts.unset<EndpointOption>();
-  std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
-  ASSERT_THAT(conn, testing::NotNull());
-  EXPECT_THAT(
-      log.ExtractLines(),
-      Contains(AllOf(HasSubstr("metrics export is disabled"),
-                     HasSubstr("credentials_universe_domain=tpc.invalid"),
-                     HasSubstr("universe_domain=googleapis.com"))));
-}
-
-TEST(MakeDataConnection, MetricsEnabledForProperlyConfiguredTpc) {
-  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
-  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
-  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
-                                    "localhost:1");
-  ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
-
-  constexpr char kTpcSaJson[] = R"json({
-    "type": "service_account",
-    "project_id": "test-only-project",
-    "private_key_id": "test-only-key-id",
-    "private_key": "test-only-key",
-    "client_email": "sa@test-only-project.iam.gserviceaccount.com",
-    "client_id": "test-only-client-id",
-    "auth_uri": "https://accounts.tpc.invalid/o/oauth2/auth",
-    "token_uri": "https://accounts.tpc.invalid/o/oauth2/token",
-    "universe_domain": "tpc.invalid"
+    "auth_uri": "https://accounts.test-ud.invalid/o/oauth2/auth",
+    "token_uri": "https://accounts.test-ud.invalid/o/oauth2/token",
+    "universe_domain": "test-ud.invalid"
   })json";
 
   ScopedLog log;
   Options opts =
       TestOptions()
           .set<EnableMetricsOption>(true)
-          .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
           .set<UnifiedCredentialsOption>(
-              MakeServiceAccountCredentials(kTpcSaJson));
+              MakeServiceAccountCredentials(kNonDefaultUniverseSaJson));
+  opts.unset<EndpointOption>();
+  std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
+  ASSERT_THAT(conn, testing::NotNull());
+  EXPECT_THAT(
+      log.ExtractLines(),
+      Contains(AllOf(HasSubstr("metrics export is disabled"),
+                     HasSubstr("credentials_universe_domain=test-ud.invalid"),
+                     HasSubstr("universe_domain=googleapis.com"))));
+}
+
+TEST(MakeDataConnection,
+     MetricsEnabledForProperlyConfiguredNonDefaultUniverse) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment metric_endpoint("GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
+                                    "localhost:1");
+  ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
+
+  constexpr char kNonDefaultUniverseSaJson[] = R"json({
+    "type": "service_account",
+    "project_id": "test-only-project",
+    "private_key_id": "test-only-key-id",
+    "private_key": "test-only-key",
+    "client_email": "sa@test-only-project.iam.gserviceaccount.com",
+    "client_id": "test-only-client-id",
+    "auth_uri": "https://accounts.test-ud.invalid/o/oauth2/auth",
+    "token_uri": "https://accounts.test-ud.invalid/o/oauth2/token",
+    "universe_domain": "test-ud.invalid"
+  })json";
+
+  ScopedLog log;
+  Options opts =
+      TestOptions()
+          .set<EnableMetricsOption>(true)
+          .set<google::cloud::internal::UniverseDomainOption>("test-ud.invalid")
+          .set<UnifiedCredentialsOption>(
+              MakeServiceAccountCredentials(kNonDefaultUniverseSaJson));
   opts.unset<EndpointOption>();
   std::shared_ptr<DataConnection> conn = MakeDataConnection(std::move(opts));
   ASSERT_THAT(conn, testing::NotNull());
@@ -488,8 +493,8 @@ TEST(MakeDataConnection, DirectPathDisabledWithCustomEndpoint) {
   Options const options =
       TestOptions()
           .set<EnableMetricsOption>(false)
-          .set<EndpointOption>("custom.tpc.invalid")
-          .set<AuthorityOption>("custom.tpc.invalid")
+          .set<EndpointOption>("custom.test-ud.invalid")
+          .set<AuthorityOption>("custom.test-ud.invalid")
           .set<experimental::DirectPathModeOption>(
               experimental::DirectPathMode::kEnabled)
           .set<experimental::DirectPathInitializationModeOption>(
@@ -500,9 +505,9 @@ TEST(MakeDataConnection, DirectPathDisabledWithCustomEndpoint) {
       MakeDataConnection({instance_a}, options);
   ASSERT_THAT(blocking_conn, testing::NotNull());
   EXPECT_THAT(blocking_conn->options().get<EndpointOption>(),
-              Eq("custom.tpc.invalid"));
+              Eq("custom.test-ud.invalid"));
   EXPECT_THAT(blocking_conn->options().get<AuthorityOption>(),
-              Eq("custom.tpc.invalid"));
+              Eq("custom.test-ud.invalid"));
 
   std::shared_ptr<DataConnection> speculative_conn = MakeDataConnection(
       {instance_a},
@@ -511,17 +516,17 @@ TEST(MakeDataConnection, DirectPathDisabledWithCustomEndpoint) {
               kAsynchronousSpeculative));
   ASSERT_THAT(speculative_conn, testing::NotNull());
   EXPECT_THAT(speculative_conn->options().get<EndpointOption>(),
-              Eq("custom.tpc.invalid"));
+              Eq("custom.test-ud.invalid"));
   EXPECT_THAT(speculative_conn->options().get<AuthorityOption>(),
-              Eq("custom.tpc.invalid"));
+              Eq("custom.test-ud.invalid"));
 
   std::shared_ptr<DataConnection> single_stub_conn =
       MakeDataConnection(options);
   ASSERT_THAT(single_stub_conn, testing::NotNull());
   EXPECT_THAT(single_stub_conn->options().get<EndpointOption>(),
-              Eq("custom.tpc.invalid"));
+              Eq("custom.test-ud.invalid"));
   EXPECT_THAT(single_stub_conn->options().get<AuthorityOption>(),
-              Eq("custom.tpc.invalid"));
+              Eq("custom.test-ud.invalid"));
 }
 
 TEST(MakeDataConnection, DirectPathDisabledWithEmulator) {

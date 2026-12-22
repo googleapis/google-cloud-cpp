@@ -31,12 +31,15 @@
 #include "google/cloud/storage/upload_options.h"
 #include "google/cloud/storage/version.h"
 #include "google/cloud/storage/well_known_parameters.h"
+#include "google/cloud/status.h"
 #include "absl/types/span.h"
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -207,6 +210,14 @@ class ReadObjectRangeRequest
 };
 
 std::ostream& operator<<(std::ostream& os, ReadObjectRangeRequest const& r);
+
+// Validates `ReadLast(last)`, returning `StatusCode::kOutOfRange` unless `last`
+// is positive.
+Status ValidateReadLast(std::int64_t last);
+
+// Validates `ReadLast` on `request`, returning OK if `ReadLast` is unset or
+// `StatusCode::kOutOfRange` unless its byte count is positive.
+Status ValidateReadLast(ReadObjectRangeRequest const& request);
 
 /**
  * Represents a request to the `Objects: delete` API.
@@ -452,6 +463,11 @@ class ResumableUploadRequest
 
 std::ostream& operator<<(std::ostream& os, ResumableUploadRequest const& r);
 
+/// Formats a resumable upload session identifier: returns an empty view when
+/// @p session_id is empty, and `"[censored]"` otherwise. The returned view
+/// refers to static storage and does not borrow @p session_id.
+std::string_view FormatSessionId(std::string_view session_id);
+
 struct CreateResumableUploadResponse {
   static StatusOr<CreateResumableUploadResponse> FromHttpResponse(
       HttpResponse response);
@@ -632,5 +648,4 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace google
 
 #include "google/cloud/internal/diagnostics_pop.inc"
-#include <string_view>
 #endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_OBJECT_REQUESTS_H

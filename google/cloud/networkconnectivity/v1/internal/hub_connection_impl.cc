@@ -1423,6 +1423,344 @@ HubServiceConnectionImpl::UpdateGroup(
       polling_policy(*current), __func__);
 }
 
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceConnectionImpl::CreateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->CreateGatewayAdvertisedRoute(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::cloud::networkconnectivity::v1::
+                         CreateGatewayAdvertisedRouteRequest const& request) {
+        return stub->AsyncCreateGatewayAdvertisedRoute(
+            cq, std::move(context), std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceConnectionImpl::CreateGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    CreateGatewayAdvertisedRouteRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->CreateGatewayAdvertisedRoute(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 CreateGatewayAdvertisedRouteRequest const& request) {
+        return stub_->CreateGatewayAdvertisedRoute(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceConnectionImpl::CreateGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::networkconnectivity::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<StatusOr<
+        google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to CreateGatewayAdvertisedRoute",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceConnectionImpl::GetGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->GetGatewayAdvertisedRoute(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 GetGatewayAdvertisedRouteRequest const& request) {
+        return stub_->GetGatewayAdvertisedRoute(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+StreamRange<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceConnectionImpl::ListGatewayAdvertisedRoutes(
+    google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesRequest
+        request) {
+  request.clear_page_token();
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto idempotency =
+      idempotency_policy(*current)->ListGatewayAdvertisedRoutes(request);
+  char const* function_name = __func__;
+  return google::cloud::internal::MakePaginationRange<StreamRange<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>(
+      current, std::move(request),
+      [idempotency, function_name, stub = stub_,
+       retry = std::shared_ptr<networkconnectivity_v1::HubServiceRetryPolicy>(
+           retry_policy(*current)),
+       backoff = std::shared_ptr<BackoffPolicy>(backoff_policy(*current))](
+          Options const& options,
+          google::cloud::networkconnectivity::v1::
+              ListGatewayAdvertisedRoutesRequest const& r) {
+        return google::cloud::internal::RetryLoop(
+            retry->clone(), backoff->clone(), idempotency,
+            [stub](grpc::ClientContext& context, Options const& options,
+                   google::cloud::networkconnectivity::v1::
+                       ListGatewayAdvertisedRoutesRequest const& request) {
+              return stub->ListGatewayAdvertisedRoutes(context, options,
+                                                       request);
+            },
+            options, r, function_name);
+      },
+      [](google::cloud::networkconnectivity::v1::
+             ListGatewayAdvertisedRoutesResponse r) {
+        std::vector<
+            google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+            result(r.gateway_advertised_routes().size());
+        auto& messages = *r.mutable_gateway_advertised_routes();
+        std::move(messages.begin(), messages.end(), result.begin());
+        return result;
+      });
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceConnectionImpl::UpdateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->UpdateGatewayAdvertisedRoute(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::cloud::networkconnectivity::v1::
+                         UpdateGatewayAdvertisedRouteRequest const& request) {
+        return stub->AsyncUpdateGatewayAdvertisedRoute(
+            cq, std::move(context), std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceConnectionImpl::UpdateGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    UpdateGatewayAdvertisedRouteRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->UpdateGatewayAdvertisedRoute(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 UpdateGatewayAdvertisedRouteRequest const& request) {
+        return stub_->UpdateGatewayAdvertisedRoute(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceConnectionImpl::UpdateGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::networkconnectivity::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<StatusOr<
+        google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to UpdateGatewayAdvertisedRoute",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultResponse<
+          google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>,
+      polling_policy(*current), __func__);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceConnectionImpl::DeleteGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  auto request_copy = request;
+  auto const idempotent =
+      idempotency_policy(*current)->DeleteGatewayAdvertisedRoute(request_copy);
+  return google::cloud::internal::AsyncLongRunningOperation<
+      google::cloud::networkconnectivity::v1::OperationMetadata>(
+      background_->cq(), current, std::move(request_copy),
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::cloud::networkconnectivity::v1::
+                         DeleteGatewayAdvertisedRouteRequest const& request) {
+        return stub->AsyncDeleteGatewayAdvertisedRoute(
+            cq, std::move(context), std::move(options), request);
+      },
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultMetadata<
+          google::cloud::networkconnectivity::v1::OperationMetadata>,
+      retry_policy(*current), backoff_policy(*current), idempotent,
+      polling_policy(*current), __func__);
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceConnectionImpl::DeleteGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    DeleteGatewayAdvertisedRouteRequest const& request) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  return google::cloud::internal::RetryLoop(
+      retry_policy(*current), backoff_policy(*current),
+      idempotency_policy(*current)->DeleteGatewayAdvertisedRoute(request),
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::networkconnectivity::v1::
+                 DeleteGatewayAdvertisedRouteRequest const& request) {
+        return stub_->DeleteGatewayAdvertisedRoute(context, options, request);
+      },
+      *current, request, __func__);
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceConnectionImpl::DeleteGatewayAdvertisedRoute(
+    google::longrunning::Operation const& operation) {
+  auto current = google::cloud::internal::SaveCurrentOptions();
+  if (!operation.metadata()
+           .Is<typename google::cloud::networkconnectivity::v1::
+                   OperationMetadata>()) {
+    return make_ready_future<
+        StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>(
+        internal::InvalidArgumentError(
+            "operation does not correspond to DeleteGatewayAdvertisedRoute",
+            GCP_ERROR_INFO().WithMetadata("operation",
+                                          operation.metadata().DebugString())));
+  }
+
+  return google::cloud::internal::AsyncAwaitLongRunningOperation<
+      google::cloud::networkconnectivity::v1::OperationMetadata>(
+      background_->cq(), current, operation,
+      [stub = stub_](google::cloud::CompletionQueue& cq,
+                     std::shared_ptr<grpc::ClientContext> context,
+                     google::cloud::internal::ImmutableOptions options,
+                     google::longrunning::GetOperationRequest const& request) {
+        return stub->AsyncGetOperation(cq, std::move(context),
+                                       std::move(options), request);
+      },
+      [stub = stub_](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::longrunning::CancelOperationRequest const& request) {
+        return stub->AsyncCancelOperation(cq, std::move(context),
+                                          std::move(options), request);
+      },
+      &google::cloud::internal::ExtractLongRunningResultMetadata<
+          google::cloud::networkconnectivity::v1::OperationMetadata>,
+      polling_policy(*current), __func__);
+}
+
 StreamRange<google::cloud::location::Location>
 HubServiceConnectionImpl::ListLocations(
     google::cloud::location::ListLocationsRequest request) {

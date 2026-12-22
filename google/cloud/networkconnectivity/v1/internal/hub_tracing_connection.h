@@ -229,6 +229,62 @@ class HubServiceTracingConnection
   future<StatusOr<google::cloud::networkconnectivity::v1::Group>> UpdateGroup(
       google::longrunning::Operation const& operation) override;
 
+  future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+  CreateGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          CreateGatewayAdvertisedRouteRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> CreateGatewayAdvertisedRoute(
+      NoAwaitTag,
+      google::cloud::networkconnectivity::v1::
+          CreateGatewayAdvertisedRouteRequest const& request) override;
+
+  future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+  CreateGatewayAdvertisedRoute(
+      google::longrunning::Operation const& operation) override;
+
+  StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+  GetGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          GetGatewayAdvertisedRouteRequest const& request) override;
+
+  StreamRange<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+  ListGatewayAdvertisedRoutes(
+      google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesRequest
+          request) override;
+
+  future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+  UpdateGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          UpdateGatewayAdvertisedRouteRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateGatewayAdvertisedRoute(
+      NoAwaitTag,
+      google::cloud::networkconnectivity::v1::
+          UpdateGatewayAdvertisedRouteRequest const& request) override;
+
+  future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+  UpdateGatewayAdvertisedRoute(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+  DeleteGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          DeleteGatewayAdvertisedRouteRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> DeleteGatewayAdvertisedRoute(
+      NoAwaitTag,
+      google::cloud::networkconnectivity::v1::
+          DeleteGatewayAdvertisedRouteRequest const& request) override;
+
+  future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+  DeleteGatewayAdvertisedRoute(
+      google::longrunning::Operation const& operation) override;
+
   StreamRange<google::cloud::location::Location> ListLocations(
       google::cloud::location::ListLocationsRequest request) override;
 

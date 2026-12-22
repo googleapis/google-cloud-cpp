@@ -89,6 +89,13 @@ std::shared_ptr<Credentials> AccessTokenCredentials() {
       std::chrono::system_clock::now() + std::chrono::minutes(15));
 }
 
+std::shared_ptr<Credentials> AccessTokenCredentialsWithOptions(Options opts) {
+  return MakeAccessTokenCredentials(
+      "test-only-invalid",
+      std::chrono::system_clock::now() + std::chrono::minutes(15),
+      std::move(opts));
+}
+
 nlohmann::json ServiceAccountKey() {
   return nlohmann::json{
       {"type", "service_account"},
@@ -140,8 +147,8 @@ class DetectMetricsExportModeTest : public ::testing::Test {
   ScopedEnvironment metric_endpoint_{"GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT",
                                      std::nullopt};
   ScopedEnvironment adc_{"GOOGLE_APPLICATION_CREDENTIALS", std::nullopt};
-  ScopedEnvironment gcloud_adc_{"GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
-                                MissingFile()};
+  ScopedEnvironment home_{"HOME", std::nullopt};
+  ScopedEnvironment appdata_{"APPDATA", std::nullopt};
   std::optional<ScopedTempFile> adc_file_;
   std::optional<ScopedEnvironment> adc_override_;
 };
@@ -184,12 +191,12 @@ INSTANTIATE_TEST_SUITE_P(
         EndpointCase{"DirectPathWithQuery",
                      "google-c2p:///storage-direct.googleapis.com?force-xds",
                      std::nullopt, MetricsExportMode::kWithHostResource},
-        EndpointCase{"CustomUniverseDomain", "bigtable.tpc.invalid",
-                     "tpc.invalid", MetricsExportMode::kWithHostResource},
-        EndpointCase{"OtherUniverseWithoutOption", "bigtable.tpc.invalid",
+        EndpointCase{"CustomUniverseDomain", "bigtable.test-ud.invalid",
+                     "test-ud.invalid", MetricsExportMode::kWithHostResource},
+        EndpointCase{"OtherUniverseWithoutOption", "bigtable.test-ud.invalid",
                      std::nullopt, MetricsExportMode::kDisabled},
         EndpointCase{"DefaultEndpointInOtherUniverse",
-                     "bigtable.googleapis.com", "tpc.invalid",
+                     "bigtable.googleapis.com", "test-ud.invalid",
                      MetricsExportMode::kDisabled},
         EndpointCase{"EmptyUniverseDomain", "bigtable.googleapis.com", "",
                      MetricsExportMode::kDisabled},
@@ -226,7 +233,7 @@ INSTANTIATE_TEST_SUITE_P(
     });
 
 TEST_F(DetectMetricsExportModeTest, UniverseDomainEnvVarOverridesOption) {
-  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc.invalid");
+  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "test-ud.invalid");
   Options const gdu_endpoint =
       Options{}
           .set<EndpointOption>("bigtable.googleapis.com")
@@ -235,12 +242,12 @@ TEST_F(DetectMetricsExportModeTest, UniverseDomainEnvVarOverridesOption) {
   EXPECT_THAT(DetectMetricsExportMode(gdu_endpoint),
               Eq(MetricsExportMode::kDisabled));
 
-  Options const tpc_endpoint =
+  Options const non_default_endpoint =
       Options{}
-          .set<EndpointOption>("bigtable.tpc.invalid")
+          .set<EndpointOption>("bigtable.test-ud.invalid")
           .set<internal::UniverseDomainOption>("googleapis.com")
           .set<UnifiedCredentialsOption>(AccessTokenCredentials());
-  EXPECT_THAT(DetectMetricsExportMode(tpc_endpoint),
+  EXPECT_THAT(DetectMetricsExportMode(non_default_endpoint),
               Eq(MetricsExportMode::kWithoutHostResource));
 }
 
@@ -249,7 +256,7 @@ TEST_F(DetectMetricsExportModeTest, IgnoresMetricServiceEndpointEnvVar) {
       "GOOGLE_CLOUD_CPP_METRIC_SERVICE_ENDPOINT", "monitoring.example.com");
   Options const outside =
       Options{}
-          .set<EndpointOption>("bigtable.tpc.invalid")
+          .set<EndpointOption>("bigtable.test-ud.invalid")
           .set<UnifiedCredentialsOption>(AccessTokenCredentials());
   EXPECT_THAT(DetectMetricsExportMode(outside),
               Eq(MetricsExportMode::kDisabled));
@@ -288,6 +295,57 @@ TEST_F(DetectMetricsExportModeTest, ClassifiesCredentials) {
               Eq(MetricsExportMode::kWithHostResource));
   EXPECT_THAT(DetectMetricsExportMode(with_creds(AccessTokenCredentials())),
               Eq(MetricsExportMode::kWithoutHostResource));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(AccessTokenCredentials(),
+                                                 "bigtable.test-ud.invalid",
+                                                 "test-ud.invalid")),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(
+      DetectMetricsExportMode(with_creds(
+          AccessTokenCredentialsWithOptions(
+              Options{}.set<internal::UniverseDomainOption>("test-ud.invalid")),
+          "bigtable.test-ud.invalid", "test-ud.invalid")),
+      Eq(MetricsExportMode::kWithoutHostResource));
+  EXPECT_THAT(
+      DetectMetricsExportMode(with_creds(AccessTokenCredentialsWithOptions(
+          Options{}.set<internal::UniverseDomainOption>("test-ud.invalid")))),
+      Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(
+      DetectMetricsExportMode(with_creds(
+          AccessTokenCredentialsWithOptions(
+              Options{}.set<internal::UniverseDomainOption>("TEST-UD.INVALID")),
+          "bigtable.test-ud.invalid", "test-ud.invalid")),
+      Eq(MetricsExportMode::kWithoutHostResource));
+  EXPECT_THAT(
+      DetectMetricsExportMode(with_creds(AccessTokenCredentialsWithOptions(
+          Options{}.set<internal::UniverseDomainOption>("")))),
+      Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeImpersonateServiceAccountCredentials(
+                      AccessTokenCredentialsWithOptions(
+                          Options{}.set<internal::UniverseDomainOption>(
+                              "test-ud.invalid")),
+                      "target@test-only-project.iam.gserviceaccount.com"),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kWithoutHostResource));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeImpersonateServiceAccountCredentials(
+                      AccessTokenCredentials(),
+                      "target@test-only-project.iam.gserviceaccount.com"),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(
+                  with_creds(MakeImpersonateServiceAccountCredentials(
+                      AccessTokenCredentialsWithOptions(
+                          Options{}.set<internal::UniverseDomainOption>(
+                              "test-ud.invalid")),
+                      "target@test-only-project.iam.gserviceaccount.com"))),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(
+                  with_creds(MakeImpersonateServiceAccountCredentials(
+                      AccessTokenCredentialsWithOptions(
+                          Options{}.set<internal::UniverseDomainOption>("")),
+                      "target@test-only-project.iam.gserviceaccount.com"))),
+              Eq(MetricsExportMode::kDisabled));
   EXPECT_THAT(
       DetectMetricsExportMode(
           Options{}
@@ -298,29 +356,29 @@ TEST_F(DetectMetricsExportModeTest, ClassifiesCredentials) {
   EXPECT_THAT(DetectMetricsExportMode(with_creds(
                   MakeServiceAccountCredentials(ServiceAccountKey().dump()))),
               Eq(MetricsExportMode::kWithoutHostResource));
-  nlohmann::json tpc_sa = ServiceAccountKey();
-  tpc_sa["universe_domain"] = "tpc.invalid";
-  EXPECT_THAT(DetectMetricsExportMode(
-                  with_creds(MakeServiceAccountCredentials(tpc_sa.dump()),
-                             "bigtable.tpc.invalid", "tpc.invalid")),
+  nlohmann::json non_default_sa = ServiceAccountKey();
+  non_default_sa["universe_domain"] = "test-ud.invalid";
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeServiceAccountCredentials(non_default_sa.dump()),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
               Eq(MetricsExportMode::kWithoutHostResource));
-  EXPECT_THAT(DetectMetricsExportMode(
-                  with_creds(MakeServiceAccountCredentials(tpc_sa.dump()))),
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeServiceAccountCredentials(non_default_sa.dump()))),
               Eq(MetricsExportMode::kDisabled));
   EXPECT_THAT(DetectMetricsExportMode(with_creds(
                   MakeServiceAccountCredentials(ServiceAccountKey().dump()),
-                  "bigtable.tpc.invalid", "tpc.invalid")),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
               Eq(MetricsExportMode::kDisabled));
   EXPECT_THAT(DetectMetricsExportMode(
                   with_creds(MakeImpersonateServiceAccountCredentials(
-                      MakeServiceAccountCredentials(tpc_sa.dump()),
+                      MakeServiceAccountCredentials(non_default_sa.dump()),
                       "target@test-only-project.iam.gserviceaccount.com"))),
               Eq(MetricsExportMode::kDisabled));
   EXPECT_THAT(DetectMetricsExportMode(with_creds(
                   MakeImpersonateServiceAccountCredentials(
-                      MakeServiceAccountCredentials(tpc_sa.dump()),
+                      MakeServiceAccountCredentials(non_default_sa.dump()),
                       "target@test-only-project.iam.gserviceaccount.com"),
-                  "bigtable.tpc.invalid", "tpc.invalid")),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
               Eq(MetricsExportMode::kWithoutHostResource));
   EXPECT_THAT(DetectMetricsExportMode(
                   with_creds(MakeServiceAccountCredentials("not-json"))),
@@ -344,23 +402,23 @@ TEST_F(DetectMetricsExportModeTest, ClassifiesCredentials) {
                   MakeServiceAccountCredentials(non_string_ud_sa.dump()))),
               Eq(MetricsExportMode::kDisabled));
 
-  ScopedTempFile const sa_file(tpc_sa.dump());
+  ScopedTempFile const sa_file(non_default_sa.dump());
   EXPECT_THAT(DetectMetricsExportMode(with_creds(
                   MakeServiceAccountCredentialsFromFile(sa_file.path()),
-                  "bigtable.tpc.invalid", "tpc.invalid")),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
               Eq(MetricsExportMode::kWithoutHostResource));
   EXPECT_THAT(DetectMetricsExportMode(with_creds(
                   MakeServiceAccountCredentialsFromFile(sa_file.path()))),
               Eq(MetricsExportMode::kDisabled));
 
-  nlohmann::json tpc_external = ExternalAccountKey();
-  tpc_external["universe_domain"] = "tpc.invalid";
+  nlohmann::json non_default_external = ExternalAccountKey();
+  non_default_external["universe_domain"] = "test-ud.invalid";
   EXPECT_THAT(DetectMetricsExportMode(with_creds(
-                  MakeExternalAccountCredentials(tpc_external.dump()))),
+                  MakeExternalAccountCredentials(non_default_external.dump()))),
               Eq(MetricsExportMode::kDisabled));
   EXPECT_THAT(DetectMetricsExportMode(with_creds(
-                  MakeExternalAccountCredentials(tpc_external.dump()),
-                  "bigtable.tpc.invalid", "tpc.invalid")),
+                  MakeExternalAccountCredentials(non_default_external.dump()),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
               Eq(MetricsExportMode::kWithoutHostResource));
   nlohmann::json invalid_ud_external = ExternalAccountKey();
   invalid_ud_external["universe_domain"] = "";
@@ -376,18 +434,18 @@ TEST_F(DetectMetricsExportModeTest, ClassifiesCredentials) {
   EXPECT_THAT(DetectMetricsExportMode(
                   with_creds(internal::MakeUserAccountCredentials(
                                  AuthorizedUserKey().dump(), Options{}),
-                             "bigtable.tpc.invalid", "tpc.invalid")),
+                             "bigtable.test-ud.invalid", "test-ud.invalid")),
               Eq(MetricsExportMode::kDisabled));
-  nlohmann::json tpc_user = AuthorizedUserKey();
-  tpc_user["universe_domain"] = "tpc.invalid";
+  nlohmann::json non_default_user = AuthorizedUserKey();
+  non_default_user["universe_domain"] = "test-ud.invalid";
+  EXPECT_THAT(DetectMetricsExportMode(
+                  with_creds(internal::MakeUserAccountCredentials(
+                                 non_default_user.dump(), Options{}),
+                             "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kWithoutHostResource));
   EXPECT_THAT(
-      DetectMetricsExportMode(with_creds(
-          internal::MakeUserAccountCredentials(tpc_user.dump(), Options{}),
-          "bigtable.tpc.invalid", "tpc.invalid")),
-      Eq(MetricsExportMode::kWithoutHostResource));
-  EXPECT_THAT(
-      DetectMetricsExportMode(with_creds(
-          internal::MakeUserAccountCredentials(tpc_user.dump(), Options{}))),
+      DetectMetricsExportMode(with_creds(internal::MakeUserAccountCredentials(
+          non_default_user.dump(), Options{}))),
       Eq(MetricsExportMode::kDisabled));
   nlohmann::json non_string_ud_user = AuthorizedUserKey();
   non_string_ud_user["universe_domain"] = 42;
@@ -409,7 +467,109 @@ TEST_F(DetectMetricsExportModeTest, ClassifiesCredentials) {
               Eq(MetricsExportMode::kDisabled));
   EXPECT_THAT(DetectMetricsExportMode(with_creds(internal::MakeErrorCredentials(
                   Status(StatusCode::kPermissionDenied, "test-only")))),
+              Eq(MetricsExportMode::kDisabled));
+
+  // Credential-level `UniverseDomainOption` validation across credential types.
+  Options const non_default_cred_opts =
+      Options{}.set<internal::UniverseDomainOption>("test-ud.invalid");
+  Options const empty_cred_opts =
+      Options{}.set<internal::UniverseDomainOption>("");
+
+  EXPECT_THAT(DetectMetricsExportMode(
+                  with_creds(MakeImpersonateServiceAccountCredentials(
+                      MakeComputeEngineCredentials(),
+                      "target@test-only-project.iam.gserviceaccount.com",
+                      non_default_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeImpersonateServiceAccountCredentials(
+                      MakeComputeEngineCredentials(),
+                      "target@test-only-project.iam.gserviceaccount.com",
+                      non_default_cred_opts),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kWithHostResource));
+  EXPECT_THAT(DetectMetricsExportMode(
+                  with_creds(MakeImpersonateServiceAccountCredentials(
+                      MakeComputeEngineCredentials(),
+                      "target@test-only-project.iam.gserviceaccount.com",
+                      empty_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeComputeEngineCredentials(non_default_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeComputeEngineCredentials(non_default_cred_opts),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kWithHostResource));
+  EXPECT_THAT(DetectMetricsExportMode(
+                  with_creds(MakeComputeEngineCredentials(empty_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeGoogleDefaultCredentials(non_default_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeGoogleDefaultCredentials(non_default_cred_opts),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kWithHostResource));
+  EXPECT_THAT(DetectMetricsExportMode(
+                  with_creds(MakeGoogleDefaultCredentials(empty_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+
+  // Credential-level `UniverseDomainOption` conflicting with JSON fails closed.
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(MakeServiceAccountCredentials(
+                  ServiceAccountKey().dump(), non_default_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeServiceAccountCredentials(ServiceAccountKey().dump(),
+                                                non_default_cred_opts),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(
+                  with_creds(MakeServiceAccountCredentials(
+                                 non_default_sa.dump(), non_default_cred_opts),
+                             "bigtable.test-ud.invalid", "test-ud.invalid")),
               Eq(MetricsExportMode::kWithoutHostResource));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(MakeServiceAccountCredentials(
+                  ServiceAccountKey().dump(), empty_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  MakeExternalAccountCredentials(ExternalAccountKey().dump(),
+                                                 non_default_cred_opts),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(MakeExternalAccountCredentials(
+                  ExternalAccountKey().dump(), empty_cred_opts))),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(DetectMetricsExportMode(with_creds(
+                  internal::MakeUserAccountCredentials(
+                      AuthorizedUserKey().dump(), non_default_cred_opts),
+                  "bigtable.test-ud.invalid", "test-ud.invalid")),
+              Eq(MetricsExportMode::kDisabled));
+  EXPECT_THAT(
+      DetectMetricsExportMode(with_creds(internal::MakeUserAccountCredentials(
+          AuthorizedUserKey().dump(), empty_cred_opts))),
+      Eq(MetricsExportMode::kDisabled));
+
+  // A non-empty `GOOGLE_CLOUD_UNIVERSE_DOMAIN` overrides a conflicting
+  // credential-level `UniverseDomainOption` on file-backed credentials, but
+  // does not override an access token created in another universe.
+  std::shared_ptr<Credentials> const gdu_token = AccessTokenCredentials();
+  {
+    ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                   "test-ud.invalid");
+    Options const gdu_cred_opts =
+        Options{}.set<internal::UniverseDomainOption>("googleapis.com");
+    EXPECT_THAT(
+        DetectMetricsExportMode(with_creds(
+            MakeServiceAccountCredentials(non_default_sa.dump(), gdu_cred_opts),
+            "bigtable.test-ud.invalid")),
+        Eq(MetricsExportMode::kWithoutHostResource));
+    EXPECT_THAT(DetectMetricsExportMode(
+                    with_creds(gdu_token, "bigtable.test-ud.invalid")),
+                Eq(MetricsExportMode::kDisabled));
+  }
 }
 
 TEST_F(DetectMetricsExportModeTest, InspectsAdcFile) {
@@ -417,36 +577,63 @@ TEST_F(DetectMetricsExportModeTest, InspectsAdcFile) {
       Options{}
           .set<EndpointOption>("bigtable.googleapis.com")
           .set<UnifiedCredentialsOption>(MakeGoogleDefaultCredentials());
-  Options const tpc_options =
+  Options const non_default_options =
       Options{}
-          .set<EndpointOption>("bigtable.tpc.invalid")
-          .set<internal::UniverseDomainOption>("tpc.invalid")
+          .set<EndpointOption>("bigtable.test-ud.invalid")
+          .set<internal::UniverseDomainOption>("test-ud.invalid")
           .set<UnifiedCredentialsOption>(MakeGoogleDefaultCredentials());
 
   SetApplicationDefaultCredentials(ServiceAccountKey().dump());
   EXPECT_THAT(DetectMetricsExportMode(gdu_options),
               Eq(MetricsExportMode::kWithoutHostResource));
+  EXPECT_THAT(
+      DetectMetricsExportMode(
+          Options{}
+              .set<EndpointOption>("bigtable.test-ud.invalid")
+              .set<internal::UniverseDomainOption>("test-ud.invalid")
+              .set<UnifiedCredentialsOption>(MakeGoogleDefaultCredentials(
+                  Options{}.set<internal::UniverseDomainOption>(
+                      "test-ud.invalid")))),
+      Eq(MetricsExportMode::kDisabled));
 
-  nlohmann::json tpc_key = ServiceAccountKey();
-  tpc_key["universe_domain"] = "tpc.invalid";
-  SetApplicationDefaultCredentials(tpc_key.dump());
+  nlohmann::json non_default_key = ServiceAccountKey();
+  non_default_key["universe_domain"] = "test-ud.invalid";
+  SetApplicationDefaultCredentials(non_default_key.dump());
   EXPECT_THAT(DetectMetricsExportMode(gdu_options),
               Eq(MetricsExportMode::kDisabled));
-  EXPECT_THAT(DetectMetricsExportMode(tpc_options),
+  EXPECT_THAT(DetectMetricsExportMode(non_default_options),
               Eq(MetricsExportMode::kWithoutHostResource));
+  EXPECT_THAT(
+      DetectMetricsExportMode(
+          Options{}
+              .set<EndpointOption>("bigtable.test-ud.invalid")
+              .set<internal::UniverseDomainOption>("test-ud.invalid")
+              .set<UnifiedCredentialsOption>(MakeGoogleDefaultCredentials(
+                  Options{}.set<internal::UniverseDomainOption>(
+                      "test-ud.invalid")))),
+      Eq(MetricsExportMode::kWithoutHostResource));
+  EXPECT_THAT(
+      DetectMetricsExportMode(
+          Options{}
+              .set<EndpointOption>("bigtable.test-ud.invalid")
+              .set<internal::UniverseDomainOption>("test-ud.invalid")
+              .set<UnifiedCredentialsOption>(MakeGoogleDefaultCredentials(
+                  Options{}.set<internal::UniverseDomainOption>(
+                      "googleapis.com")))),
+      Eq(MetricsExportMode::kDisabled));
 
   SetApplicationDefaultCredentials(AuthorizedUserKey().dump());
   EXPECT_THAT(DetectMetricsExportMode(gdu_options),
               Eq(MetricsExportMode::kWithoutHostResource));
-  EXPECT_THAT(DetectMetricsExportMode(tpc_options),
+  EXPECT_THAT(DetectMetricsExportMode(non_default_options),
               Eq(MetricsExportMode::kDisabled));
 
-  nlohmann::json tpc_external = ExternalAccountKey();
-  tpc_external["universe_domain"] = "tpc.invalid";
-  SetApplicationDefaultCredentials(tpc_external.dump());
+  nlohmann::json non_default_external = ExternalAccountKey();
+  non_default_external["universe_domain"] = "test-ud.invalid";
+  SetApplicationDefaultCredentials(non_default_external.dump());
   EXPECT_THAT(DetectMetricsExportMode(gdu_options),
               Eq(MetricsExportMode::kDisabled));
-  EXPECT_THAT(DetectMetricsExportMode(tpc_options),
+  EXPECT_THAT(DetectMetricsExportMode(non_default_options),
               Eq(MetricsExportMode::kWithoutHostResource));
 
   // Malformed JSON, non-object JSON, invalid universe_domain, unsupported ADC
@@ -474,14 +661,15 @@ TEST_F(DetectMetricsExportModeTest, LogsDisableReasons) {
     ScopedLog log;
     Options const options =
         Options{}
-            .set<EndpointOption>("bigtable.tpc.invalid:443")
+            .set<EndpointOption>("bigtable.test-ud.invalid:443")
             .set<UnifiedCredentialsOption>(AccessTokenCredentials());
     EXPECT_THAT(DetectMetricsExportMode(options),
                 Eq(MetricsExportMode::kDisabled));
-    EXPECT_THAT(log.ExtractLines(),
-                Contains(AllOf(HasSubstr("metrics export is disabled"),
-                               HasSubstr("endpoint_host=bigtable.tpc.invalid,"),
-                               HasSubstr("universe_domain=googleapis.com"))));
+    EXPECT_THAT(
+        log.ExtractLines(),
+        Contains(AllOf(HasSubstr("metrics export is disabled"),
+                       HasSubstr("endpoint_host=bigtable.test-ud.invalid,"),
+                       HasSubstr("universe_domain=googleapis.com"))));
   }
   {
     ScopedLog log;
@@ -496,6 +684,19 @@ TEST_F(DetectMetricsExportModeTest, LogsDisableReasons) {
                 Contains(AllOf(HasSubstr("metrics export is disabled"),
                                HasSubstr("endpoint_host=(unrecognized)"))));
     EXPECT_THAT(lines, Each(Not(HasSubstr("secret.sock"))));
+  }
+  {
+    ScopedLog log;
+    Options const options =
+        Options{}
+            .set<EndpointOption>("bigtable.googleapis.com")
+            .set<UnifiedCredentialsOption>(internal::MakeErrorCredentials(
+                Status(StatusCode::kPermissionDenied, "test-only")));
+    EXPECT_THAT(DetectMetricsExportMode(options),
+                Eq(MetricsExportMode::kDisabled));
+    EXPECT_THAT(log.ExtractLines(),
+                Contains(AllOf(HasSubstr("metrics export is disabled"),
+                               HasSubstr("unsupported credentials"))));
   }
   {
     ScopedLog log;
@@ -522,9 +723,9 @@ TEST(MetricsExporterConnectionOptionsTest, ForwardsAllowlistedOptions) {
           .set<CARootsFilePathOption>("/test-only/ca.pem")
           .set<ProxyOption>(
               ProxyConfig().set_hostname("proxy.example.com").set_port("3128"))
-          .set<internal::UniverseDomainOption>("tpc.invalid")
-          .set<EndpointOption>("bigtable.tpc.invalid")
-          .set<AuthorityOption>("bigtable.tpc.invalid")
+          .set<internal::UniverseDomainOption>("test-ud.invalid")
+          .set<EndpointOption>("bigtable.test-ud.invalid")
+          .set<AuthorityOption>("bigtable.test-ud.invalid")
           .set<UserProjectOption>("test-user-project")
           .set<CustomHeadersOption>({{"x-test", "value"}})
           .set<GrpcChannelArgumentsOption>({{"test-arg", "value"}})
@@ -536,7 +737,8 @@ TEST(MetricsExporterConnectionOptionsTest, ForwardsAllowlistedOptions) {
   EXPECT_THAT(actual.get<CARootsFilePathOption>(), Eq("/test-only/ca.pem"));
   EXPECT_THAT(actual.get<ProxyOption>().hostname(), Eq("proxy.example.com"));
   EXPECT_THAT(actual.get<ProxyOption>().port(), Eq("3128"));
-  EXPECT_THAT(actual.get<internal::UniverseDomainOption>(), Eq("tpc.invalid"));
+  EXPECT_THAT(actual.get<internal::UniverseDomainOption>(),
+              Eq("test-ud.invalid"));
 
   EXPECT_FALSE(actual.has<EndpointOption>());
   EXPECT_FALSE(actual.has<AuthorityOption>());
@@ -568,13 +770,13 @@ TEST(MetricsExporterConnectionOptionsTest, PreservesPrivateAndRestrictedVips) {
       Options const restricted_ud = MetricsExporterConnectionOptions(
           Options{}
               .set<EndpointOption>(std::string(prefix) +
-                                   "restricted.tpc.invalid" +
+                                   "restricted.test-ud.invalid" +
                                    std::string(suffix))
-              .set<internal::UniverseDomainOption>("tpc.invalid"));
+              .set<internal::UniverseDomainOption>("test-ud.invalid"));
       EXPECT_THAT(restricted_ud.get<EndpointOption>(),
-                  Eq("restricted.tpc.invalid"));
+                  Eq("restricted.test-ud.invalid"));
       EXPECT_THAT(restricted_ud.get<internal::UniverseDomainOption>(),
-                  Eq("tpc.invalid"));
+                  Eq("test-ud.invalid"));
 
       Options const canonical =
           MetricsExporterConnectionOptions(Options{}.set<EndpointOption>(
@@ -587,18 +789,19 @@ TEST(MetricsExporterConnectionOptionsTest, PreservesPrivateAndRestrictedVips) {
 
 TEST(MetricsExporterConnectionOptionsTest,
      VipMatchingRespectsUniverseDomainEnvPrecedence) {
-  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc.invalid");
+  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "test-ud.invalid");
 
   Options const matching_env = MetricsExporterConnectionOptions(
-      Options{}.set<EndpointOption>("private.tpc.invalid:443"));
-  EXPECT_THAT(matching_env.get<EndpointOption>(), Eq("private.tpc.invalid"));
+      Options{}.set<EndpointOption>("private.test-ud.invalid:443"));
+  EXPECT_THAT(matching_env.get<EndpointOption>(),
+              Eq("private.test-ud.invalid"));
 
   Options const env_overrides_option = MetricsExporterConnectionOptions(
       Options{}
           .set<internal::UniverseDomainOption>("googleapis.com")
-          .set<EndpointOption>("restricted.tpc.invalid:443"));
+          .set<EndpointOption>("restricted.test-ud.invalid:443"));
   EXPECT_THAT(env_overrides_option.get<EndpointOption>(),
-              Eq("restricted.tpc.invalid"));
+              Eq("restricted.test-ud.invalid"));
 
   Options const mismatched_vip = MetricsExporterConnectionOptions(
       Options{}

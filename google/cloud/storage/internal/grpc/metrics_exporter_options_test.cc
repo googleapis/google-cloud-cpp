@@ -23,9 +23,11 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
+#include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/options.h"
 #include "google/cloud/project.h"
+#include "google/cloud/status.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/universe_domain_options.h"
@@ -376,8 +378,8 @@ class DetectMetricsExportModeTest : public ::testing::Test {
   ScopedEnvironment interconnect_{
       "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt};
   ScopedEnvironment adc_{"GOOGLE_APPLICATION_CREDENTIALS", std::nullopt};
-  ScopedEnvironment gcloud_adc_{"GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
-                                MissingFile()};
+  ScopedEnvironment home_{"HOME", std::nullopt};
+  ScopedEnvironment appdata_{"APPDATA", std::nullopt};
   std::optional<storage::testing::TempFile> adc_file_;
   std::optional<ScopedEnvironment> adc_override_;
 };
@@ -587,7 +589,16 @@ INSTANTIATE_TEST_SUITE_P(
                                   .set<UnifiedCredentialsOption>(
                                       MakeGDCHServiceAccountCredentials("{}"));
                             },
-                            MetricsExportMode::kDisabled}),
+                            MetricsExportMode::kDisabled},
+        CredentialsModeCase{
+            "ErrorCredentials",
+            [] {
+              return Options{}
+                  .set<EndpointOption>("storage.googleapis.com")
+                  .set<UnifiedCredentialsOption>(internal::MakeErrorCredentials(
+                      Status(StatusCode::kPermissionDenied, "test-only")));
+            },
+            MetricsExportMode::kDisabled}),
     [](::testing::TestParamInfo<CredentialsModeCase> const& info) {
       return info.param.name;
     });

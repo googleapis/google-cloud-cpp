@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/attempt_metrics.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/version.h"
 #include <gmock/gmock.h>
@@ -38,6 +39,8 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::storage::testing::CapturedMetricAttrs;
+using ::google::cloud::storage::testing::ExtractMetricAttrs;
 using ::google::cloud::testing_util::MockCounter;
 using ::google::cloud::testing_util::MockMeter;
 using ::google::cloud::testing_util::MockMeterProvider;
@@ -52,34 +55,6 @@ using ::testing::UnorderedElementsAre;
 
 using CounterPtr = opentelemetry::nostd::unique_ptr<
     opentelemetry::metrics::Counter<std::uint64_t>>;
-
-struct CapturedAttrs {
-  std::map<std::string, std::string> strings;
-  std::map<std::string, std::int64_t> ints;
-};
-
-CapturedAttrs ExtractAttrs(
-    opentelemetry::common::KeyValueIterable const& iterable) {
-  CapturedAttrs out;
-  iterable.ForEachKeyValue(
-      [&](opentelemetry::nostd::string_view key,
-          opentelemetry::common::AttributeValue value) noexcept {
-        std::string k(key.data(), key.size());
-        if (auto const* sv =
-                opentelemetry::nostd::get_if<opentelemetry::nostd::string_view>(
-                    &value)) {
-          out.strings.emplace(std::move(k),
-                              std::string(sv->data(), sv->size()));
-        } else if (auto const* i =
-                       opentelemetry::nostd::get_if<std::int64_t>(&value)) {
-          out.ints.emplace(std::move(k), *i);
-        } else {
-          ADD_FAILURE() << "Unexpected attribute type for key: " << k;
-        }
-        return true;
-      });
-  return out;
-}
 
 void ExpectTraceMarker(opentelemetry::context::Context const& ctx) {
   opentelemetry::context::ContextValue const val = ctx.GetValue("trace_marker");
@@ -104,7 +79,7 @@ std::map<std::string, std::string> ExpectedStringAttrs(
 }
 
 TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
-  std::vector<CapturedAttrs> attempt_attrs;
+  std::vector<CapturedMetricAttrs> attempt_attrs;
   auto attempts = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*attempts, Add(std::uint64_t{1}, _, _))
       .Times(4)
@@ -112,10 +87,10 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
                           opentelemetry::common::KeyValueIterable const& kv,
                           opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        attempt_attrs.push_back(ExtractAttrs(kv));
+        attempt_attrs.push_back(ExtractMetricAttrs(kv));
       });
 
-  std::vector<CapturedAttrs> error_attrs;
+  std::vector<CapturedMetricAttrs> error_attrs;
   auto errors = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*errors, Add(std::uint64_t{1}, _, _))
       .Times(2)
@@ -123,8 +98,11 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
                           opentelemetry::common::KeyValueIterable const& kv,
                           opentelemetry::context::Context const& ctx) {
         ExpectTraceMarker(ctx);
-        error_attrs.push_back(ExtractAttrs(kv));
+        error_attrs.push_back(ExtractMetricAttrs(kv));
       });
+
+  auto retries =
+      std::make_unique<::testing::StrictMock<MockCounter<std::uint64_t>>>();
 
   opentelemetry::nostd::shared_ptr<MockMeter> meter =
       std::make_shared<MockMeter>();
@@ -134,6 +112,9 @@ TEST(AttemptMetricsTest, RecordsGrpcAndHttpAttributes) {
   EXPECT_CALL(*meter, CreateUInt64Counter(Eq("gcp.storage.client.errors"), _,
                                           Eq("{error}")))
       .WillOnce(Return(ByMove(CounterPtr(errors.release()))));
+  EXPECT_CALL(*meter, CreateUInt64Counter(Eq("gcp.storage.client.retries"), _,
+                                          Eq("{retry}")))
+      .WillOnce(Return(ByMove(CounterPtr(retries.release()))));
 
   auto provider = std::make_shared<MockMeterProvider>();
   EXPECT_CALL(*provider, GetMeter)
@@ -223,6 +204,8 @@ TEST(AttemptMetricsTest, NullProviderAndNullMeterAreNoOps) {
   no_provider.RecordGrpcAttempt({"ReadObject", "OK", "OK", "directpath"}, ctx);
   no_provider.RecordHttpAttempt({"ReadObject", "UNAVAILABLE", 503, "cloudpath"},
                                 ctx);
+  no_provider.RecordGrpcRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  no_provider.RecordHttpRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
 
   auto provider = std::make_shared<MockMeterProvider>();
   EXPECT_CALL(*provider, GetMeter)
@@ -237,6 +220,8 @@ TEST(AttemptMetricsTest, NullProviderAndNullMeterAreNoOps) {
       {"ReadObject", "UNAVAILABLE", "UNAVAILABLE", "cloudpath"}, ctx);
   no_meter.RecordHttpAttempt({"ReadObject", "UNAVAILABLE", 503, "cloudpath"},
                              ctx);
+  no_meter.RecordGrpcRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  no_meter.RecordHttpRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
 }
 
 TEST(AttemptMetricsTest, NullAndPartialInstruments) {
@@ -244,6 +229,7 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
   opentelemetry::nostd::shared_ptr<MockMeter> empty_meter =
       std::make_shared<MockMeter>();
   EXPECT_CALL(*empty_meter, CreateUInt64Counter)
+      .WillOnce(Return(ByMove(CounterPtr(nullptr))))
       .WillOnce(Return(ByMove(CounterPtr(nullptr))))
       .WillOnce(Return(ByMove(CounterPtr(nullptr))));
 
@@ -253,7 +239,8 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
       std::make_shared<MockMeter>();
   EXPECT_CALL(*no_attempts_meter, CreateUInt64Counter)
       .WillOnce(Return(ByMove(CounterPtr(nullptr))))
-      .WillOnce(Return(ByMove(CounterPtr(errors.release()))));
+      .WillOnce(Return(ByMove(CounterPtr(errors.release()))))
+      .WillOnce(Return(ByMove(CounterPtr(nullptr))));
 
   auto attempts = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*attempts, Add(std::uint64_t{1}, _, _)).Times(1);
@@ -261,13 +248,24 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
       std::make_shared<MockMeter>();
   EXPECT_CALL(*no_errors_meter, CreateUInt64Counter)
       .WillOnce(Return(ByMove(CounterPtr(attempts.release()))))
+      .WillOnce(Return(ByMove(CounterPtr(nullptr))))
       .WillOnce(Return(ByMove(CounterPtr(nullptr))));
+
+  auto retries = std::make_unique<MockCounter<std::uint64_t>>();
+  EXPECT_CALL(*retries, Add(std::uint64_t{1}, _, _)).Times(2);
+  opentelemetry::nostd::shared_ptr<MockMeter> retries_only_meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*retries_only_meter, CreateUInt64Counter)
+      .WillOnce(Return(ByMove(CounterPtr(nullptr))))
+      .WillOnce(Return(ByMove(CounterPtr(nullptr))))
+      .WillOnce(Return(ByMove(CounterPtr(retries.release()))));
 
   auto provider = std::make_shared<MockMeterProvider>();
   EXPECT_CALL(*provider, GetMeter)
       .WillOnce(Return(empty_meter))
       .WillOnce(Return(no_attempts_meter))
-      .WillOnce(Return(no_errors_meter));
+      .WillOnce(Return(no_errors_meter))
+      .WillOnce(Return(retries_only_meter));
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> mp(
       std::static_pointer_cast<opentelemetry::metrics::MeterProvider>(
           provider));
@@ -275,6 +273,8 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
   AttemptMetrics none(mp, "storage.googleapis.com");
   none.RecordGrpcAttempt(
       {"ReadObject", "UNAVAILABLE", "UNAVAILABLE", "cloudpath"}, ctx);
+  none.RecordGrpcRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  none.RecordHttpRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
 
   AttemptMetrics no_attempts(mp, "storage.googleapis.com");
   no_attempts.RecordGrpcAttempt({"ReadObject", "OK", "OK", "directpath"}, ctx);
@@ -284,6 +284,67 @@ TEST(AttemptMetricsTest, NullAndPartialInstruments) {
   AttemptMetrics no_errors(mp, "storage.googleapis.com");
   no_errors.RecordGrpcAttempt(
       {"ReadObject", "UNAVAILABLE", "UNAVAILABLE", "cloudpath"}, ctx);
+
+  AttemptMetrics retries_only(mp, "storage.googleapis.com");
+  retries_only.RecordGrpcRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  retries_only.RecordHttpRetry({"ReadObject", "UNAVAILABLE", "cloudpath"}, ctx);
+}
+
+TEST(AttemptMetricsTest, RecordsGrpcAndHttpRetryAttributes) {
+  std::vector<CapturedMetricAttrs> retry_attrs;
+  auto retries = std::make_unique<MockCounter<std::uint64_t>>();
+  EXPECT_CALL(*retries, Add(std::uint64_t{1}, _, _))
+      .Times(2)
+      .WillRepeatedly([&](std::uint64_t,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        ExpectTraceMarker(ctx);
+        retry_attrs.push_back(ExtractMetricAttrs(kv));
+      });
+
+  auto attempts =
+      std::make_unique<::testing::StrictMock<MockCounter<std::uint64_t>>>();
+  auto errors =
+      std::make_unique<::testing::StrictMock<MockCounter<std::uint64_t>>>();
+
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.attempts"), _, _))
+      .WillOnce(Return(ByMove(CounterPtr(attempts.release()))));
+  EXPECT_CALL(*meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.errors"), _, _))
+      .WillOnce(Return(ByMove(CounterPtr(errors.release()))));
+  EXPECT_CALL(*meter, CreateUInt64Counter(Eq("gcp.storage.client.retries"), _,
+                                          Eq("{retry}")))
+      .WillOnce(Return(ByMove(CounterPtr(retries.release()))));
+
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter).WillOnce(Return(meter));
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> mp(
+      std::static_pointer_cast<opentelemetry::metrics::MeterProvider>(
+          provider));
+
+  AttemptMetrics metrics(mp, "storage.googleapis.com");
+  opentelemetry::context::Context const ctx("trace_marker", std::int64_t{42});
+  metrics.RecordHttpRetry({"DeleteObject", "UNAVAILABLE", "cloudpath"}, ctx);
+  metrics.RecordGrpcRetry({"WriteObject", "SLOW_STREAM", "directpath"}, ctx);
+
+  ASSERT_EQ(retry_attrs.size(), 2U);
+  EXPECT_THAT(retry_attrs[0].strings,
+              ContainerEq(ExpectedStringAttrs(
+                  {{"rpc.system.name", "http"},
+                   {"gcp.storage.operation", "DeleteObject"},
+                   {"error.type", "UNAVAILABLE"},
+                   {"network.path", "cloudpath"}})));
+  EXPECT_THAT(retry_attrs[0].ints, IsEmpty());
+  EXPECT_THAT(
+      retry_attrs[1].strings,
+      ContainerEq(ExpectedStringAttrs({{"rpc.system.name", "grpc"},
+                                       {"gcp.storage.operation", "WriteObject"},
+                                       {"error.type", "SLOW_STREAM"},
+                                       {"network.path", "directpath"}})));
+  EXPECT_THAT(retry_attrs[1].ints, IsEmpty());
 }
 
 }  // namespace

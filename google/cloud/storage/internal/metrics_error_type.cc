@@ -159,6 +159,20 @@ std::string ComputeErrorType(Status const& status) {
   return StatusCodeToString(status.code());
 }
 
+bool IsConnectPhaseCurlError(Status const& status) {
+  if (status.code() != StatusCode::kUnavailable) return false;
+  std::optional<int> const curl_code = ExtractCurlErrorCode(status.message());
+  if (!curl_code.has_value()) return false;
+  switch (*curl_code) {
+    case 7:   // CURLE_COULDNT_CONNECT
+    case 89:  // CURLE_NO_CONNECTION_AVAILABLE
+    case 96:  // CURLE_QUIC_CONNECT_ERROR
+      return true;
+    default:
+      return false;
+  }
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
 }  // namespace cloud

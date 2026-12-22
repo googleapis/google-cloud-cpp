@@ -67,6 +67,10 @@ class RestCompletionQueueImpl final
   /// Enqueue a new asynchronous function.
   void RunAsync(std::unique_ptr<internal::RunAsyncBase> function) override;
 
+  /// Run @p function exactly once, even if the queue is shut down.
+  void RunAsyncOrInline(
+      std::unique_ptr<internal::RunAsyncBase> function) override;
+
   /// This function is not supported by RestCompletionQueueImpl, but as the
   /// function is pure virtual, it must be overridden.
   void StartOperation(std::shared_ptr<internal::AsyncGrpcOperation>,

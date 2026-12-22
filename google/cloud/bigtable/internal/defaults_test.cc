@@ -20,6 +20,7 @@
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/background_threads_impl.h"
+#include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/random.h"
 #include "google/cloud/opentelemetry_options.h"
@@ -687,11 +688,11 @@ TEST(EndpointEnvTest, IsDirectPathAllowed) {
 
   EXPECT_FALSE(IsDirectPathAllowed(
       Options{}.set<google::cloud::internal::UniverseDomainOption>("ud.net")));
-  EXPECT_FALSE(
-      IsDirectPathAllowed(Options{}.set<EndpointOption>("custom.tpc.invalid")));
+  EXPECT_FALSE(IsDirectPathAllowed(
+      Options{}.set<EndpointOption>("custom.test-ud.invalid")));
   EXPECT_FALSE(IsDirectPathAllowed(
       Options{}.set<::google::cloud::bigtable_internal::DataEndpointOption>(
-          "custom-data.tpc.invalid")));
+          "custom-data.test-ud.invalid")));
 
   {
     ScopedEnvironment emulator_set("BIGTABLE_EMULATOR_HOST", "localhost:8086");
@@ -928,6 +929,116 @@ TEST(EndpointEnvTest, DirectPathEnabledInGoogleDefaultUniverseEnvVar) {
   EXPECT_THAT(opts.get<AuthorityOption>(), Eq("bigtable.googleapis.com"));
 }
 
+TEST(EndpointEnvTest, DirectPathEnabledInGoogleDefaultUniverseCaseInsensitive) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                std::nullopt);
+  ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH", std::nullopt);
+  ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  for (std::string_view const gdu_variant :
+       {"GOOGLEAPIS.COM", "GoogleAPIs.com"}) {
+    SCOPED_TRACE("universe_domain=" + std::string(gdu_variant));
+    std::string const expected_authority = "bigtable.googleapis.com";
+    std::string const expected_endpoint =
+        "google-c2p:///bigtable.googleapis.com";
+
+    Options const base =
+        Options{}
+            .set<google::cloud::internal::UniverseDomainOption>(
+                std::string(gdu_variant))
+            .set<experimental::DirectPathModeOption>(
+                experimental::DirectPathMode::kEnabled);
+    EXPECT_TRUE(IsDirectPathAllowed(base));
+    EXPECT_TRUE(IsDirectPath(base));
+    EXPECT_THAT(DefaultDirectPathAuthority(base), Eq(expected_authority));
+    EXPECT_THAT(DefaultDirectPathDataEndpoint(base), Eq(expected_endpoint));
+
+    Options const default_opts = DefaultOptions(base);
+    EXPECT_TRUE(IsDirectPath(default_opts));
+    EXPECT_THAT(
+        default_opts
+            .get<::google::cloud::bigtable_internal::DataEndpointOption>(),
+        Eq(expected_endpoint));
+    EXPECT_THAT(default_opts.get<AuthorityOption>(), Eq(expected_authority));
+
+    Options const data_opts = DefaultDataOptions(base);
+    EXPECT_TRUE(IsDirectPath(data_opts));
+    EXPECT_THAT(
+        data_opts.get<::google::cloud::bigtable_internal::DataEndpointOption>(),
+        Eq(expected_endpoint));
+    EXPECT_THAT(data_opts.get<EndpointOption>(), Eq(expected_endpoint));
+    EXPECT_THAT(data_opts.get<AuthorityOption>(), Eq(expected_authority));
+  }
+
+  // Host matching in `HasCustomEndpoint()` is case-insensitive, while the
+  // `google-c2p:///` scheme remains case-sensitive.
+  EXPECT_TRUE(IsDirectPathAllowed(
+      Options{}.set<EndpointOption>("google-c2p:///bigtable.GOOGLEAPIS.COM")));
+  EXPECT_TRUE(IsDirectPathAllowed(
+      Options{}.set<::google::cloud::bigtable_internal::DataEndpointOption>(
+          "google-c2p:///bigtable.GoogleAPIs.com")));
+  EXPECT_FALSE(IsDirectPathAllowed(
+      Options{}.set<EndpointOption>("GOOGLE-C2P:///bigtable.googleapis.com")));
+  EXPECT_FALSE(IsDirectPathAllowed(
+      Options{}.set<::google::cloud::bigtable_internal::DataEndpointOption>(
+          "GOOGLE-C2P:///bigtable.googleapis.com")));
+
+  for (std::string_view const non_gdu : {"test-ud.invalid", ""}) {
+    SCOPED_TRACE("non_gdu=" + std::string(non_gdu));
+    Options const base =
+        Options{}
+            .set<google::cloud::internal::UniverseDomainOption>(
+                std::string(non_gdu))
+            .set<experimental::DirectPathModeOption>(
+                experimental::DirectPathMode::kEnabled);
+    EXPECT_FALSE(IsDirectPathAllowed(base));
+    EXPECT_FALSE(IsDirectPath(base));
+  }
+}
+
+TEST(EndpointEnvTest,
+     DirectPathEnabledInGoogleDefaultUniverseEnvVarCaseInsensitive) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment direct_path("GOOGLE_CLOUD_ENABLE_DIRECT_PATH", "bigtable");
+  ScopedEnvironment cbt_direct_path("CBT_ENABLE_DIRECTPATH", std::nullopt);
+
+  for (std::string_view const gdu_variant :
+       {"GOOGLEAPIS.COM", "GoogleAPIs.com"}) {
+    SCOPED_TRACE("env_universe_domain=" + std::string(gdu_variant));
+    ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                         std::string(gdu_variant));
+    std::string const expected_authority = "bigtable.googleapis.com";
+    std::string const expected_endpoint =
+        "google-c2p:///bigtable.googleapis.com";
+
+    Options const base =
+        Options{}.set<google::cloud::internal::UniverseDomainOption>(
+            "test-ud.invalid");
+    EXPECT_TRUE(IsDirectPathAllowed(base));
+    EXPECT_TRUE(IsDirectPath(base));
+    EXPECT_THAT(DefaultDirectPathAuthority(base), Eq(expected_authority));
+    EXPECT_THAT(DefaultDirectPathDataEndpoint(base), Eq(expected_endpoint));
+
+    Options const opts = DefaultDataOptions(base);
+    EXPECT_TRUE(IsDirectPath(opts));
+    EXPECT_THAT(
+        opts.get<::google::cloud::bigtable_internal::DataEndpointOption>(),
+        Eq(expected_endpoint));
+    EXPECT_THAT(opts.get<EndpointOption>(), Eq(expected_endpoint));
+    EXPECT_THAT(opts.get<AuthorityOption>(), Eq(expected_authority));
+  }
+
+  {
+    ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "test-ud.invalid");
+    Options const base =
+        Options{}.set<google::cloud::internal::UniverseDomainOption>(
+            "GOOGLEAPIS.COM");
+    EXPECT_FALSE(IsDirectPathAllowed(base));
+    EXPECT_FALSE(IsDirectPath(base));
+  }
+}
+
 TEST(EndpointEnvTest, MakeDirectPathOptionsDefault) {
   ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
@@ -1052,15 +1163,15 @@ TEST(EndpointEnvTest, MakeCloudPathOptionsPreservesExplicitEndpoint) {
   ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
   ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
-  Options const opts =
-      MakeCloudPathOptions(Options{}
-                               .set<EndpointOption>("custom.tpc.endpoint")
-                               .set<AuthorityOption>("custom.tpc.authority"));
+  Options const opts = MakeCloudPathOptions(
+      Options{}
+          .set<EndpointOption>("custom.test-ud.endpoint")
+          .set<AuthorityOption>("custom.test-ud.authority"));
   EXPECT_THAT(
       opts.get<::google::cloud::bigtable_internal::DataEndpointOption>(),
-      Eq("custom.tpc.endpoint"));
-  EXPECT_THAT(opts.get<EndpointOption>(), Eq("custom.tpc.endpoint"));
-  EXPECT_THAT(opts.get<AuthorityOption>(), Eq("custom.tpc.authority"));
+      Eq("custom.test-ud.endpoint"));
+  EXPECT_THAT(opts.get<EndpointOption>(), Eq("custom.test-ud.endpoint"));
+  EXPECT_THAT(opts.get<AuthorityOption>(), Eq("custom.test-ud.authority"));
   EXPECT_THAT(opts.get<experimental::DirectPathModeOption>(),
               Eq(experimental::DirectPathMode::kDisabled));
 }
@@ -1072,12 +1183,12 @@ TEST(EndpointEnvTest, MakeCloudPathOptionsPreservesExplicitDataEndpoint) {
   Options const opts = MakeCloudPathOptions(
       Options{}
           .set<::google::cloud::bigtable_internal::DataEndpointOption>(
-              "custom-data.tpc.endpoint")
-          .set<EndpointOption>("ignored-general.tpc.endpoint"));
+              "custom-data.test-ud.endpoint")
+          .set<EndpointOption>("ignored-general.test-ud.endpoint"));
   EXPECT_THAT(
       opts.get<::google::cloud::bigtable_internal::DataEndpointOption>(),
-      Eq("custom-data.tpc.endpoint"));
-  EXPECT_THAT(opts.get<EndpointOption>(), Eq("custom-data.tpc.endpoint"));
+      Eq("custom-data.test-ud.endpoint"));
+  EXPECT_THAT(opts.get<EndpointOption>(), Eq("custom-data.test-ud.endpoint"));
   EXPECT_THAT(opts.get<AuthorityOption>(), Eq("bigtable.googleapis.com"));
   EXPECT_THAT(opts.get<experimental::DirectPathModeOption>(),
               Eq(experimental::DirectPathMode::kDisabled));
@@ -1153,6 +1264,61 @@ TEST(ConnectionRefreshRange, DisabledIfEmulator) {
 
   // Zero duration means connection refreshing is disabled.
   EXPECT_EQ(secs(0), opts.get<MaxConnectionRefreshOption>());
+}
+
+TEST(ConnectionRefreshRange, DisabledIfMaxZeroWithPositiveMin) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  auto opts = DefaultDataOptions(
+      Options{}
+          .set<MinConnectionRefreshOption>(std::chrono::milliseconds(1000))
+          .set<MaxConnectionRefreshOption>(std::chrono::milliseconds(0)));
+
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            opts.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            opts.get<MaxConnectionRefreshOption>());
+}
+
+TEST(ConnectionRefreshRange, DisabledIfEmulatorWithPositiveMin) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", "emulator-host:8000");
+  auto opts = DefaultDataOptions(Options{}.set<MinConnectionRefreshOption>(
+      std::chrono::milliseconds(1000)));
+
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            opts.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            opts.get<MaxConnectionRefreshOption>());
+}
+
+TEST(ConnectionRefreshRange, EmulatorWithInvertedPositiveRangeUsesMax) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", "emulator-host:8000");
+  Options const opts =
+      DefaultOptions(Options{}
+                         .set<MinConnectionRefreshOption>(mins(2))
+                         .set<MaxConnectionRefreshOption>(secs(30)));
+
+  EXPECT_EQ(mins(2), opts.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(mins(2), opts.get<MaxConnectionRefreshOption>());
+}
+
+TEST(ConnectionRefreshRange, NegativePeriodsClamped) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  Options const negative_max = DefaultOptions(
+      Options{}
+          .set<MinConnectionRefreshOption>(secs(30))
+          .set<MaxConnectionRefreshOption>(std::chrono::milliseconds(-5)));
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            negative_max.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            negative_max.get<MaxConnectionRefreshOption>());
+
+  Options const negative_min = DefaultOptions(
+      Options{}
+          .set<MinConnectionRefreshOption>(std::chrono::milliseconds(-10))
+          .set<MaxConnectionRefreshOption>(secs(30)));
+  EXPECT_EQ(std::chrono::milliseconds(0),
+            negative_min.get<MinConnectionRefreshOption>());
+  EXPECT_EQ(secs(30), negative_min.get<MaxConnectionRefreshOption>());
 }
 
 TEST(ClientConfigurationPollingDefaults, EnabledByDefaultDisabledIfEmulator) {
@@ -1237,11 +1403,6 @@ class ScopedTempJsonFile {
   std::string path_;
 };
 
-std::string MissingAdcFile() {
-  return google::cloud::internal::PathAppend(
-      ::testing::TempDir(), "bigtable-defaults-test-missing-adc.json");
-}
-
 std::shared_ptr<Credentials> TestAccessTokenCredentials() {
   return MakeAccessTokenCredentials(
       "test-only-invalid",
@@ -1259,16 +1420,16 @@ constexpr char kGduServiceAccountJson[] = R"json({
   "token_uri": "https://accounts.google.com/o/oauth2/token"
 })json";
 
-constexpr char kTpcServiceAccountJson[] = R"json({
+constexpr char kNonDefaultUniverseServiceAccountJson[] = R"json({
   "type": "service_account",
   "project_id": "test-only-project",
   "private_key_id": "test-only-key-id",
   "private_key": "test-only-key",
   "client_email": "sa@test-only-project.iam.gserviceaccount.com",
   "client_id": "test-only-client-id",
-  "auth_uri": "https://accounts.tpc.invalid/o/oauth2/auth",
-  "token_uri": "https://accounts.tpc.invalid/o/oauth2/token",
-  "universe_domain": "tpc.invalid"
+  "auth_uri": "https://accounts.test-ud.invalid/o/oauth2/auth",
+  "token_uri": "https://accounts.test-ud.invalid/o/oauth2/token",
+  "universe_domain": "test-ud.invalid"
 })json";
 
 class BigtableMetricsExportOptionsTest : public ::testing::Test {
@@ -1284,8 +1445,8 @@ class BigtableMetricsExportOptionsTest : public ::testing::Test {
                                  std::nullopt};
   ScopedEnvironment cbt_direct_path_{"CBT_ENABLE_DIRECTPATH", std::nullopt};
   ScopedEnvironment adc_{"GOOGLE_APPLICATION_CREDENTIALS", std::nullopt};
-  ScopedEnvironment gcloud_adc_{"GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
-                                MissingAdcFile()};
+  ScopedEnvironment home_{"HOME", std::nullopt};
+  ScopedEnvironment appdata_{"APPDATA", std::nullopt};
 };
 
 TEST_F(BigtableMetricsExportOptionsTest, DetectMetricsExportModeGduEndpoints) {
@@ -1317,11 +1478,12 @@ TEST_F(BigtableMetricsExportOptionsTest, DetectMetricsExportModeGduEndpoints) {
               Eq(MetricsExportMode::kWithHostResource));
 }
 
-TEST_F(BigtableMetricsExportOptionsTest,
-       DetectMetricsExportModeRejectsTpcEndpointWithoutUniverseDomain) {
+TEST_F(
+    BigtableMetricsExportOptionsTest,
+    DetectMetricsExportModeRejectsNonDefaultUniverseEndpointWithoutUniverseDomain) {
   for (std::string_view const endpoint : {
-           "bigtable.tpc.invalid",
-           "bigtable.tpc.invalid:443",
+           "bigtable.test-ud.invalid",
+           "bigtable.test-ud.invalid:443",
            "bigtable-psc.internal:443",
            "10.0.0.1:443",
            "bigtable.notgoogleapis.com",
@@ -1330,8 +1492,8 @@ TEST_F(BigtableMetricsExportOptionsTest,
     Options const unified = DefaultDataOptions(
         Options{}
             .set<EndpointOption>(std::string(endpoint))
-            .set<UnifiedCredentialsOption>(
-                MakeServiceAccountCredentials(kTpcServiceAccountJson)));
+            .set<UnifiedCredentialsOption>(MakeServiceAccountCredentials(
+                kNonDefaultUniverseServiceAccountJson)));
     EXPECT_THAT(DetectMetricsExportMode(unified),
                 Eq(MetricsExportMode::kDisabled));
 
@@ -1348,11 +1510,12 @@ TEST_F(BigtableMetricsExportOptionsTest,
                 Eq(MetricsExportMode::kDisabled));
   }
 
-  // Also reject DataEndpointOption-only TPC endpoints even if called directly.
+  // Also reject DataEndpointOption-only non-default universe endpoints even if
+  // called directly.
   Options const data_endpoint_only =
       Options{}
           .set<::google::cloud::bigtable_internal::DataEndpointOption>(
-              "bigtable.tpc.invalid")
+              "bigtable.test-ud.invalid")
           .set<UnifiedCredentialsOption>(TestAccessTokenCredentials());
   EXPECT_THAT(DetectMetricsExportMode(data_endpoint_only),
               Eq(MetricsExportMode::kDisabled));
@@ -1365,11 +1528,11 @@ TEST_F(BigtableMetricsExportOptionsTest,
   ScopedEnvironment const testing_collector(
       "GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
 
-  Options const tpc_without_ud = DefaultDataOptions(
+  Options const non_default_without_ud = DefaultDataOptions(
       Options{}
-          .set<EndpointOption>("bigtable.tpc.invalid")
+          .set<EndpointOption>("bigtable.test-ud.invalid")
           .set<UnifiedCredentialsOption>(TestAccessTokenCredentials()));
-  EXPECT_THAT(DetectMetricsExportMode(tpc_without_ud),
+  EXPECT_THAT(DetectMetricsExportMode(non_default_without_ud),
               Eq(MetricsExportMode::kDisabled));
 
   Options const gdu_valid = DefaultDataOptions(
@@ -1379,63 +1542,63 @@ TEST_F(BigtableMetricsExportOptionsTest,
 }
 
 TEST_F(BigtableMetricsExportOptionsTest,
-       DetectMetricsExportModeAllowsProperlyConfiguredTpc) {
+       DetectMetricsExportModeAllowsProperlyConfiguredNonDefaultUniverse) {
   Options const via_option = DefaultDataOptions(
       Options{}
-          .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
-          .set<UnifiedCredentialsOption>(
-              MakeServiceAccountCredentials(kTpcServiceAccountJson)));
+          .set<google::cloud::internal::UniverseDomainOption>("test-ud.invalid")
+          .set<UnifiedCredentialsOption>(MakeServiceAccountCredentials(
+              kNonDefaultUniverseServiceAccountJson)));
   EXPECT_THAT(DetectMetricsExportMode(via_option),
               Eq(MetricsExportMode::kWithoutHostResource));
 
   Options const via_private_vip = DefaultDataOptions(
       Options{}
-          .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
-          .set<EndpointOption>("private.tpc.invalid")
-          .set<UnifiedCredentialsOption>(
-              MakeServiceAccountCredentials(kTpcServiceAccountJson)));
+          .set<google::cloud::internal::UniverseDomainOption>("test-ud.invalid")
+          .set<EndpointOption>("private.test-ud.invalid")
+          .set<UnifiedCredentialsOption>(MakeServiceAccountCredentials(
+              kNonDefaultUniverseServiceAccountJson)));
   EXPECT_THAT(DetectMetricsExportMode(via_private_vip),
               Eq(MetricsExportMode::kWithoutHostResource));
 
-  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "tpc.invalid");
-  Options const via_env =
-      DefaultDataOptions(Options{}.set<UnifiedCredentialsOption>(
-          MakeServiceAccountCredentials(kTpcServiceAccountJson)));
+  ScopedEnvironment const ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "test-ud.invalid");
+  Options const via_env = DefaultDataOptions(
+      Options{}.set<UnifiedCredentialsOption>(MakeServiceAccountCredentials(
+          kNonDefaultUniverseServiceAccountJson)));
   EXPECT_THAT(DetectMetricsExportMode(via_env),
               Eq(MetricsExportMode::kWithoutHostResource));
 }
 
 TEST_F(BigtableMetricsExportOptionsTest,
        DetectMetricsExportModeRejectsCredentialUniverseMismatchAndUnsupported) {
-  // TPC service account against default GDU endpoint.
-  Options const tpc_sa_in_gdu =
-      DefaultDataOptions(Options{}.set<UnifiedCredentialsOption>(
-          MakeServiceAccountCredentials(kTpcServiceAccountJson)));
-  EXPECT_THAT(DetectMetricsExportMode(tpc_sa_in_gdu),
+  // Non-default universe service account against default GDU endpoint.
+  Options const non_default_sa_in_gdu = DefaultDataOptions(
+      Options{}.set<UnifiedCredentialsOption>(MakeServiceAccountCredentials(
+          kNonDefaultUniverseServiceAccountJson)));
+  EXPECT_THAT(DetectMetricsExportMode(non_default_sa_in_gdu),
               Eq(MetricsExportMode::kDisabled));
 
-  // GDU service account against TPC universe.
-  Options const gdu_sa_in_tpc = DefaultDataOptions(
+  // GDU service account against non-default universe.
+  Options const gdu_sa_in_non_default = DefaultDataOptions(
       Options{}
-          .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
+          .set<google::cloud::internal::UniverseDomainOption>("test-ud.invalid")
           .set<UnifiedCredentialsOption>(
               MakeServiceAccountCredentials(kGduServiceAccountJson)));
-  EXPECT_THAT(DetectMetricsExportMode(gdu_sa_in_tpc),
+  EXPECT_THAT(DetectMetricsExportMode(gdu_sa_in_non_default),
               Eq(MetricsExportMode::kDisabled));
 
-  // TPC ADC file with default DataConnection credentials.
+  // Non-default universe ADC file with default DataConnection credentials.
   {
-    ScopedTempJsonFile const adc_file(kTpcServiceAccountJson);
+    ScopedTempJsonFile const adc_file(kNonDefaultUniverseServiceAccountJson);
     ScopedEnvironment const adc("GOOGLE_APPLICATION_CREDENTIALS",
                                 adc_file.path());
     Options const default_gdu = DefaultDataOptions(Options{});
     EXPECT_THAT(DetectMetricsExportMode(default_gdu),
                 Eq(MetricsExportMode::kDisabled));
 
-    Options const matching_tpc = DefaultDataOptions(
+    Options const matching_non_default = DefaultDataOptions(
         Options{}.set<google::cloud::internal::UniverseDomainOption>(
-            "tpc.invalid"));
-    EXPECT_THAT(DetectMetricsExportMode(matching_tpc),
+            "test-ud.invalid"));
+    EXPECT_THAT(DetectMetricsExportMode(matching_non_default),
                 Eq(MetricsExportMode::kWithoutHostResource));
   }
 
@@ -1456,11 +1619,13 @@ TEST_F(BigtableMetricsExportOptionsTest,
                 Eq(MetricsExportMode::kDisabled));
   }
 
-  // Insecure, API key, GDCH, and invalid JSON credentials fail closed.
+  // Insecure, API key, GDCH, error, and invalid JSON credentials fail closed.
   for (std::shared_ptr<Credentials> const& creds : {
            MakeInsecureCredentials(),
            MakeApiKeyCredentials("test-key"),
            MakeGDCHServiceAccountCredentials("{}"),
+           google::cloud::internal::MakeErrorCredentials(
+               Status(StatusCode::kPermissionDenied, "test-only")),
            MakeServiceAccountCredentials("not-json"),
        }) {
     Options const opts =
@@ -1482,8 +1647,8 @@ TEST_F(BigtableMetricsExportOptionsTest,
           .set<CARootsFilePathOption>("/test-only/ca.pem")
           .set<ProxyOption>(
               ProxyConfig().set_hostname("proxy.example.com").set_port("3128"))
-          .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
-          .set<AuthorityOption>("bigtable.tpc.invalid")
+          .set<google::cloud::internal::UniverseDomainOption>("test-ud.invalid")
+          .set<AuthorityOption>("bigtable.test-ud.invalid")
           .set<UserProjectOption>("test-user-project")
           .set<CustomHeadersOption>({{"x-test", "value"}})
           .set<GrpcChannelArgumentsOption>({{"test-arg", "value"}})
@@ -1497,7 +1662,7 @@ TEST_F(BigtableMetricsExportOptionsTest,
   EXPECT_THAT(actual.get<ProxyOption>().hostname(), Eq("proxy.example.com"));
   EXPECT_THAT(actual.get<ProxyOption>().port(), Eq("3128"));
   EXPECT_THAT(actual.get<google::cloud::internal::UniverseDomainOption>(),
-              Eq("tpc.invalid"));
+              Eq("test-ud.invalid"));
 
   EXPECT_FALSE(actual.has<EndpointOption>());
   EXPECT_FALSE(actual.has<AuthorityOption>());
@@ -1517,13 +1682,14 @@ TEST_F(BigtableMetricsExportOptionsTest,
   Options const restricted_vip =
       MetricsExporterConnectionOptions(DefaultDataOptions(
           Options{}
-              .set<google::cloud::internal::UniverseDomainOption>("tpc.invalid")
-              .set<EndpointOption>("restricted.tpc.invalid:443")));
+              .set<google::cloud::internal::UniverseDomainOption>(
+                  "test-ud.invalid")
+              .set<EndpointOption>("restricted.test-ud.invalid:443")));
   EXPECT_THAT(restricted_vip.get<EndpointOption>(),
-              Eq("restricted.tpc.invalid"));
+              Eq("restricted.test-ud.invalid"));
   EXPECT_THAT(
       restricted_vip.get<google::cloud::internal::UniverseDomainOption>(),
-      Eq("tpc.invalid"));
+      Eq("test-ud.invalid"));
 
   // DataEndpointOption fallback works symmetrically when EndpointOption is
   // unset.

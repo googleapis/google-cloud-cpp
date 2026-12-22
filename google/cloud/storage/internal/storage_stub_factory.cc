@@ -21,18 +21,23 @@
 #include "google/cloud/storage/internal/storage_metadata_decorator.h"
 #include "google/cloud/storage/internal/storage_round_robin_decorator.h"
 #include "google/cloud/storage/internal/storage_tracing_stub.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/algorithm.h"
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/completion_queue_impl.h"
 #include "google/cloud/internal/opentelemetry.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/log.h"
+#include "absl/strings/match.h"
 #include <grpcpp/grpcpp.h>
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -64,6 +69,43 @@ std::shared_ptr<grpc::Channel> CreateGrpcChannel(
   }
 
   return auth.CreateChannel(options.get<EndpointOption>(), std::move(args));
+}
+
+constexpr std::string_view kHttpsScheme = "https://";
+constexpr std::string_view kHttpScheme = "http://";
+constexpr std::string_view kIamCredentialsHost =
+    "iamcredentials.googleapis.com";
+
+// Returns the authority of an `http://` or `https://` URL: the text between
+// the scheme and the first `/`, `?`, or `#`. Returns any other value unchanged.
+std::string_view UrlAuthority(std::string_view endpoint) {
+  for (std::string_view const scheme : {kHttpsScheme, kHttpScheme}) {
+    if (!absl::StartsWithIgnoreCase(endpoint, scheme)) continue;
+    endpoint.remove_prefix(scheme.size());
+    return endpoint.substr(0, endpoint.find_first_of("/?#"));
+  }
+  return endpoint;
+}
+
+// `IamEndpointOption` defaults to a REST URL, such as
+// "https://iamcredentials.googleapis.com/v1", while the IAM Credentials channel
+// needs a gRPC target. Returns the authority (typically `host[:port]`) of an
+// `http://` or `https://` URL. Any other value is returned unchanged, so
+// applications can also set a gRPC target such as
+// "dns:///iam.example.com:443".
+//
+// A host under `googleapis.com` yields the IAM Credentials host. By default,
+// REST sends `Host: iamcredentials.googleapis.com` to such an endpoint (see
+// `RestStub::ResolveIamAuthority()`). This channel has no separate authority,
+// so it connects to that name.
+std::string NormalizeIamGrpcEndpoint(std::string_view iam_endpoint) {
+  std::string_view const target = UrlAuthority(iam_endpoint);
+  std::optional<std::string_view> const host =
+      google::cloud::internal::ExtractValidatedAuthorityHost(target);
+  if (host.has_value() && google::cloud::internal::IsGoogleapisHost(*host)) {
+    return std::string(kIamCredentialsHost);
+  }
+  return std::string(target);
 }
 
 }  // namespace
@@ -132,14 +174,30 @@ CreateStorageStub(google::cloud::CompletionQueue cq, Options const& options) {
   return std::make_pair(std::move(refresh), std::move(p.second));
 }
 
+Options MakeStorageIamCredentialsOptions(Options options) {
+  Options iam_options =
+      google::cloud::internal::MakeMinimalIamCredentialsOptions(
+          std::move(options));
+  if (iam_options.has<storage::IamEndpointOption>()) {
+    std::string endpoint =
+        NormalizeIamGrpcEndpoint(iam_options.get<storage::IamEndpointOption>());
+    iam_options.set<EndpointOption>(std::move(endpoint));
+  }
+  return iam_options;
+}
+
 std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub>
 CreateStorageIamStub(google::cloud::CompletionQueue cq,
                      Options const& options) {
-  auto auth = google::cloud::internal::CreateAuthenticationStrategy(
-      std::move(cq), options);
-  return google::cloud::internal::MakeMinimalIamCredentialsStub(
-      std::move(auth),
-      google::cloud::internal::MakeMinimalIamCredentialsOptions(options));
+  // Create the authentication strategy from the IAM options as well. They
+  // omit settings, such as `GrpcComputeEngineUseGoogleDefaultOption`, that only
+  // apply to the Cloud Storage endpoint.
+  Options const iam_options = MakeStorageIamCredentialsOptions(options);
+  std::shared_ptr<google::cloud::internal::GrpcAuthenticationStrategy> auth =
+      google::cloud::internal::CreateAuthenticationStrategy(std::move(cq),
+                                                            iam_options);
+  return google::cloud::internal::MakeMinimalIamCredentialsStub(std::move(auth),
+                                                                iam_options);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

@@ -21,10 +21,13 @@
 #include "google/cloud/storage/version.h"
 #include "google/cloud/internal/time_utils.h"
 #include "absl/algorithm/container.h"
-#include "absl/strings/match.h"
+#include "absl/strings/numbers.h"
+#include "absl/strings/strip.h"
 #include "absl/time/civil_time.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <string_view>
 
 namespace google {
 namespace cloud {
@@ -177,11 +180,10 @@ storage::BucketMetadata FromProto(google::storage::v2::Bucket const& rhs,
   // may have a project id (instead of number), we need to do some parsing. We
   // are forgiving here. It is better to drop one field rather than dropping
   // the full message.
-  if (absl::StartsWith(rhs.project(), "projects/")) {
-    auto s = rhs.project().substr(std::strlen("projects/"));
-    char* end;
-    auto number = std::strtol(s.c_str(), &end, 10);
-    if (end != nullptr && *end == '\0') metadata.set_project_number(number);
+  std::string_view project = rhs.project();
+  if (absl::ConsumePrefix(&project, "projects/")) {
+    std::int64_t number = 0;
+    if (absl::SimpleAtoi(project, &number)) metadata.set_project_number(number);
   }
 
   if (rhs.has_retention_policy()) {
@@ -221,7 +223,11 @@ google::storage::v2::Bucket::Autoclass ToProto(
   result.set_enabled(rhs.enabled);
   *result.mutable_toggle_time() =
       google::cloud::internal::ToProtoTimestamp(rhs.toggle_time);
-  result.set_terminal_storage_class(rhs.terminal_storage_class);
+  // Only set terminal_storage_class when non-empty; setting an empty string
+  // marks the optional proto field present, which GCS rejects.
+  if (!rhs.terminal_storage_class.empty()) {
+    result.set_terminal_storage_class(rhs.terminal_storage_class);
+  }
   *result.mutable_terminal_storage_class_update_time() =
       google::cloud::internal::ToProtoTimestamp(
           rhs.terminal_storage_class_update);
@@ -484,7 +490,9 @@ storage::BucketLifecycle FromProto(google::storage::v2::Bucket::Lifecycle rhs) {
 google::storage::v2::Bucket::Logging ToProto(
     storage::BucketLogging const& rhs) {
   google::storage::v2::Bucket::Logging result;
-  result.set_log_bucket(GrpcBucketIdToName(rhs.log_bucket));
+  if (!rhs.log_bucket.empty()) {
+    result.set_log_bucket(GrpcBucketIdToName(rhs.log_bucket));
+  }
   result.set_log_object_prefix(rhs.log_object_prefix);
   return result;
 }

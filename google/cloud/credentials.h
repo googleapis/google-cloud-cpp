@@ -350,7 +350,8 @@ std::shared_ptr<Credentials> MakeServiceAccountCredentials(
  * @ingroup guac
  *
  * @note While JSON file formats are supported for both REST and gRPC transport,
- *   PKCS#12 is only supported for REST transport.
+ *   PKCS#12 is only supported for REST transport in the Google Default Universe
+ *   (`googleapis.com`).
  *
  * @param file_path path to file containing the service account key
  * Typically applications read this from a file, or download the contents from

@@ -28,14 +28,23 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 GrpcObjectReadSource::GrpcObjectReadSource(
     TimerSource timer_source, std::unique_ptr<StreamingRpc> stream,
     std::shared_ptr<storage::internal::HashFunction> hash_function)
+    : GrpcObjectReadSource(std::move(timer_source), std::move(stream),
+                           std::move(hash_function), {}) {}
+
+GrpcObjectReadSource::GrpcObjectReadSource(
+    TimerSource timer_source, std::unique_ptr<StreamingRpc> stream,
+    std::shared_ptr<storage::internal::HashFunction> hash_function,
+    std::function<void()> on_stall)
     : timer_source_(std::move(timer_source)),
       stream_(std::move(stream)),
       hash_function_(hash_function
                          ? std::move(hash_function)
-                         : storage::internal::CreateNullHashFunction()) {}
+                         : storage::internal::CreateNullHashFunction()),
+      on_stall_(std::move(on_stall)) {}
 
 StatusOr<storage::internal::HttpResponse> GrpcObjectReadSource::Close() {
   if (stream_) stream_ = nullptr;
+  on_stall_ = nullptr;
   if (!status_.ok()) return status_;
   return storage::internal::HttpResponse{
       storage::internal::HttpStatusCode::kOk, {}, {}};
@@ -65,6 +74,12 @@ StatusOr<storage::internal::ReadSourceResult> GrpcObjectReadSource::Read(
           "Deadline exceeded waiting for data in ReadObject", GCP_ERROR_INFO());
       // The stream is already cancelled, but we need to wait for its status.
       while (!status.has_value()) status = stream_->Read(&response);
+      stream_.reset();
+      if (on_stall_) {
+        std::function<void()> cb = std::move(on_stall_);
+        on_stall_ = nullptr;
+        cb();
+      }
       return status_;
     }
     if (status.has_value()) {
@@ -75,6 +90,7 @@ StatusOr<storage::internal::ReadSourceResult> GrpcObjectReadSource::Read(
       result.response.headers.insert(metadata.trailers.begin(),
                                      metadata.trailers.end());
       stream_.reset();
+      on_stall_ = nullptr;
       if (!status_.ok()) return status_;
       return result;
     }
@@ -82,6 +98,7 @@ StatusOr<storage::internal::ReadSourceResult> GrpcObjectReadSource::Read(
     if (!handle_status.ok()) {
       status_ = handle_status;
       stream_.reset();
+      on_stall_ = nullptr;
       return status_;
     }
   }

@@ -16,11 +16,14 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_OPEN_STREAM_H
 
 #include "google/cloud/async_streaming_read_write_rpc.h"
+#include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -62,6 +65,10 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
   using ReadType = std::optional<google::storage::v2::BidiReadObjectResponse>;
 
   explicit OpenStream(std::unique_ptr<StreamingRpc> rpc);
+  /// Cancels the stream when an active `Read()` (see `SetReadActive()`) takes
+  /// longer than @p read_timeout. A zero @p read_timeout disables the timeout.
+  OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
+             std::chrono::milliseconds read_timeout);
 
   /// Cancels the stream and calls `Finish()` once pending operations drain.
   void Cancel();
@@ -72,11 +79,31 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
   /// pending operations drain); subsequent calls return `{}`.
   future<Status> Finish();
 
+  /**
+   * Sets whether `Read()` is waiting for data the stream has requested.
+   *
+   * A `Read()` on a stream without requested data waits for server-initiated
+   * messages, which may take arbitrarily long, so the read timeout only applies
+   * to active reads. The stream starts active, which guards the `Read()` that
+   * opens it. @p sequence must be positive, and calls whose @p sequence is not
+   * greater than the last applied call are ignored, so callers can make these
+   * calls without holding a lock.
+   */
+  void SetReadActive(bool active, std::uint64_t sequence);
+
  private:
+  /// Cancels the stream. Releases @p lk.
+  void Cancel(std::unique_lock<std::mutex> lk);
   bool BeginOp();
+  bool BeginOp(std::unique_lock<std::mutex> const&);
   /// Decrements `pending_ops_`, starts any deferred `Finish()` at 0,
   /// and returns whether `Cancel()` has been called.
   bool EndOp();
+  /// Arms the read timer if an active `Read()` is pending. Releases @p lk.
+  void ArmReadTimer(std::unique_lock<std::mutex> lk);
+  /// Disarms the read timer. Releases @p lk.
+  void DisarmReadTimer(std::unique_lock<std::mutex> lk);
+  void OnReadTimeout(std::uint64_t timer_id);
 
   std::mutex mu_;
   /// Active `Start()`, `Write()`, `Read()`, and `Cancel()` calls blocking
@@ -85,8 +112,17 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
   bool cancel_ = false;
   bool finish_issued_ = false;
   bool finish_deferred_ = false;
+  bool read_pending_ = false;
+  bool read_active_ = true;
+  std::uint64_t read_active_sequence_ = 0;
+  /// Identifies the current read timer. Changes whenever the timer is armed or
+  /// disarmed, so stale timers do nothing when they expire.
+  std::uint64_t read_timer_id_ = 0;
+  future<void> read_timer_;
   promise<Status> finish_promise_{null_promise_t{}};
   future<Status> finish_;
+  std::optional<CompletionQueue> cq_;
+  std::chrono::milliseconds read_timeout_{0};
   std::unique_ptr<StreamingRpc> rpc_;
 };
 
