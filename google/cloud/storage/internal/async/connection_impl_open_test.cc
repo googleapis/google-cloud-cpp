@@ -1539,7 +1539,8 @@ std::unique_ptr<BidiReadStream> MakeOpenStream(
     std::function<
         future<std::optional<google::storage::v2::BidiReadObjectResponse>>()>
         after_first_read,
-    std::function<void()> on_cancel, std::int64_t generation) {
+    std::function<void()> on_cancel, std::int64_t generation,
+    Status finish_status = Status{}) {
   using Response = google::storage::v2::BidiReadObjectResponse;
   auto stream = std::make_unique<NiceMock<MockStream>>();
   ExpectStreamStart(*stream, std::move(on_start));
@@ -1563,9 +1564,10 @@ std::unique_ptr<BidiReadStream> MakeOpenStream(
             return after();
           });
   ON_CALL(*stream, Cancel).WillByDefault(std::move(on_cancel));
-  ON_CALL(*stream, Finish).WillByDefault([] {
-    return make_ready_future(Status{});
-  });
+  ON_CALL(*stream, Finish)
+      .WillByDefault([finish_status = std::move(finish_status)] {
+        return make_ready_future(finish_status);
+      });
   return std::unique_ptr<BidiReadStream>(std::move(stream));
 }
 
@@ -1897,6 +1899,108 @@ TEST_F(OpenHedgingWiringTest, SlowPrimaryHedgeWinsAndResumeIsUnhedged) {
   result->reset();
   EXPECT_THAT(resume_metadata, Not(Contains(Key(kFeaturesHeader))));
   EXPECT_THAT(RetryRecords(log), IsEmpty());
+}
+
+/// @test Verifies an error resume after a hedged open (selecting `make_stream_`
+/// rather than `make_clean_resume_stream_`) omits `kReadHedging` and arms no
+/// hedge timer.
+TEST_F(OpenHedgingWiringTest, HedgeWinsAndErrorResumeIsUnhedged) {
+  using Response = google::storage::v2::BidiReadObjectResponse;
+  ValidateMetadataFixture fixture;
+  std::multimap<std::string, std::string> resume_metadata;
+  std::atomic<int> primary_cancel_count{0};
+
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      })
+      .WillOnce([this] {
+        return MakeOpenStream(
+            [this] { return sequencer_.PushBack("HedgeStart"); },
+            [this] {
+              return sequencer_.PushBack("HedgeStreamEnd")
+                  .then([](future<bool>) { return std::optional<Response>(); });
+            },
+            [] {}, 203, TransientError());
+      })
+      .WillOnce([this, &fixture, &resume_metadata](
+                    CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const&) {
+        resume_metadata = fixture.GetMetadata(*context);
+        return MakeSequencedStream("ResumeStart", 203);
+      });
+  // Only 2 timers for `max_hedges = 2`; error resume must not arm any.
+  ExpectHedgeTimers({"HedgeTimer1", "HedgeTimer2"},
+                    std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage::ResumePolicyOption>(
+              storage::LimitedErrorCountResumePolicy(1))
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(2));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  promise<bool> hedge_start = PopStep("HedgeStart");
+  promise<bool> timer2 = PopStep("HedgeTimer2");
+
+  hedge_start.set_value(true);
+  promise<bool> hedge_stream_end = PopStep("HedgeStreamEnd");
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(203));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+  timer2.set_value(false);
+
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+
+  hedge_stream_end.set_value(true);
+  PopStep("ResumeStart").set_value(true);
+
+  result->reset();
+  EXPECT_THAT(resume_metadata, Not(Contains(Key(kFeaturesHeader))));
+}
+
+/// @test Verifies unrepresentable `ReadHedgeDelayOption` values (such as
+/// `milliseconds::max()`) skip hedging so `MakeRelativeTimer()` cannot overflow
+/// signed 64-bit arithmetic, omitting `kReadHedging` and arming no timer.
+TEST_F(OpenHedgingWiringTest, UnrepresentableHedgeDelaySkipsHedging) {
+  ValidateMetadataFixture fixture;
+  std::multimap<std::string, std::string> captured_metadata;
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &fixture, &captured_metadata](
+                    CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const&) {
+        captured_metadata = fixture.GetMetadata(*context);
+        return MakeSequencedStream("PrimaryStart", 204);
+      });
+  ExpectNoHedgeTimers();
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds::max())
+          .set<storage_experimental::MaxReadHedgesOption>(1));
+
+  OpenFuture pending = Open(conn);
+  PopStep("PrimaryStart").set_value(true);
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(204));
+  EXPECT_THAT(captured_metadata, Not(Contains(Key(kFeaturesHeader))));
+  result->reset();
 }
 
 /// @test Verifies per-call `ReadHedgeDelayOption` and `MaxReadHedgesOption`
@@ -2324,6 +2428,7 @@ TEST_F(OpenHedgingWiringTest, PrimaryPermanentFailureAbortsInFlightHedge) {
 
   // Primary fails permanently -> aborts in-flight hedge without waiting for it.
   primary_start.set_value(false);
+  ASSERT_TRUE(pending.is_ready());
   OpenResult result = pending.get();
   EXPECT_THAT(result, StatusIs(PermanentError().code()));
   EXPECT_THAT(hedge_cancel_count.load(), Eq(1));

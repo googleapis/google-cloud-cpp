@@ -66,8 +66,10 @@
 #include "google/cloud/internal/make_status.h"
 #include <grpcpp/grpcpp.h>
 #include <opentelemetry/metrics/provider.h>
+#include <chrono>
 #include <cstdint>
 #include <memory>
+#include <ratio>
 #include <set>
 #include <utility>
 
@@ -275,6 +277,29 @@ OpenStreamFactory MakeOpenStreamFactory(
       });
 }
 
+// Returns true if `CompletionQueue::MakeRelativeTimer(delay)` can form a
+// representable `system_clock` deadline without overflowing signed 64-bit
+// arithmetic (first converting to nanoseconds, then adding to `now()`).
+bool CanFormHedgeDeadline(std::chrono::milliseconds delay) {
+  // Negative delays are clamped to 0ms in `HedgedOpenStream`.
+  if (delay <= std::chrono::milliseconds{0}) return true;
+  auto constexpr kMaxNanosecondDelay =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::nanoseconds::max());
+  if (delay > kMaxNanosecondDelay) return false;
+  using std::chrono::system_clock;
+  static_assert(std::ratio_less_equal<std::nano, system_clock::period>::value,
+                "system_clock::duration must not be finer than nanoseconds");
+  auto const d = std::chrono::duration_cast<system_clock::duration>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(delay));
+  // Leave headroom so `system_clock::now() + d` cannot overflow between this
+  // check and `ArmTimer()`.
+  auto constexpr kLimit = system_clock::duration::max() -
+                          std::chrono::duration_cast<system_clock::duration>(
+                              std::chrono::hours{24});
+  return system_clock::now().time_since_epoch() <= kLimit - d;
+}
+
 int MaxOpenHedges(Options const& current,
                   storage::internal::HedgeLimiter const* limiter) {
   // Hedging requires client-level enablement (`limiter != nullptr`); enabling
@@ -284,6 +309,10 @@ int MaxOpenHedges(Options const& current,
   int const max_hedges =
       current.get<storage_experimental::MaxReadHedgesOption>();
   if (max_hedges <= 0) return 0;
+  if (!CanFormHedgeDeadline(
+          current.get<storage_experimental::ReadHedgeDelayOption>())) {
+    return 0;
+  }
   // Once the connection-wide total hedge budget is spent, no hedge can be
   // dispatched; open unhedged and omit the `kReadHedging` feature header.
   if (limiter->IsTotalBudgetSpent()) return 0;
@@ -413,8 +442,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
                                  function_name, logging, features);
   };
   // The application is waiting on this open, so its retries are reported. This
-  // unhedged factory is also passed to `ObjectDescriptorImpl` for error resumes
-  // and multi-stream standby streams.
+  // unhedged factory is also passed to `ObjectDescriptorImpl` for error
+  // resumes.
   OpenStreamFactory factory =
       make_factory(OpenLogging::kEnabled, base_features);
   // Subsequent multi-stream opens intersect the user's retry policy with a

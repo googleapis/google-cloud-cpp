@@ -49,9 +49,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *
  * For `storage::Client::ReadObject()`, opening a download races the initial
  * request against one or more delayed, duplicate ("hedged") requests, and the
- * first to respond wins. A read that stalls mid-stream, that is, one that takes
- * longer than `ReadHedgeDelayOption`, is raced the same way against duplicate
- * requests resuming from the stream's current offset.
+ * first successful response wins, unless a permanent error on the initial
+ * request ends the race first. A read that stalls mid-stream, that is, one that
+ * takes longer than `ReadHedgeDelayOption`, is raced the same way against
+ * duplicate requests resuming from the stream's current offset.
  *
  * For `storage::AsyncClient::Open()`, `Open()` races the initial
  * `BidiReadObject` stream-open handshake against up to `MaxReadHedgesOption`
@@ -149,8 +150,9 @@ struct MaximumHedgeBufferOption {
  * The delay before starting a hedged request.
  *
  * For `storage::Client::ReadObject()`, this is also the mid-stream stall
- * threshold: a read that takes longer than this marks the stream as stalled,
- * and the next read is raced.
+ * threshold: any eligible read, including the first one after a fast open, that
+ * takes longer than this is raced against duplicate requests resuming from the
+ * stream's current offset.
  *
  * The default is 500 milliseconds.
  *
