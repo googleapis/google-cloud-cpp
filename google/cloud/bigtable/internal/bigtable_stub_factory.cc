@@ -183,7 +183,7 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
     std::string_view instance_name, StubManager::Priming priming,
     Options const& options, BaseBigtableStubFactory stub_factory,
     std::shared_ptr<ConnectionRefreshState> refresh_state) {
-  std::shared_ptr<PrimingCancellationToken> const cancel_token =
+  std::shared_ptr<PrimingCancellationToken> const& cancel_token =
       options.get<PrimingCancellationTokenOption>();
   Options runtime_options = options;
   runtime_options.unset<PrimingCancellationTokenOption>();
