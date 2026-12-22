@@ -237,6 +237,7 @@ google_cloud_cpp_bigtable_srcs = [
     "internal/rate_limiter.cc",
     "internal/readrowsparser.cc",
     "internal/retry_traits.cc",
+    "internal/sessions/telemetry/session_tracer.cc",
     "internal/sessions/transport/peak_ewma_tracker.cc",
     "internal/sessions/transport/peer_info.cc",
     "internal/sessions/transport/session_stream.cc",

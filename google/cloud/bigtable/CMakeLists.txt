@@ -232,6 +232,7 @@ add_library(
     internal/sessions/session/session_state.h
     internal/sessions/session/write_status.h
     internal/sessions/telemetry/debug_snapshot.h
+    internal/sessions/telemetry/session_tracer.cc
     internal/sessions/telemetry/session_tracer.h
     internal/sessions/transport/peak_ewma_tracker.cc
     internal/sessions/transport/peak_ewma_tracker.h

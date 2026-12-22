@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -47,9 +48,10 @@ inline constexpr char kSessionTurnoverPayloadUrl[] =
 inline constexpr char kServerResultPayloadUrl[] =
     "type.googleapis.com/bigtable.client.sessions.ServerResult";
 
-/// Payload key carrying the nanosecond `google.rpc.RetryInfo.retry_delay`
-/// extracted from `ErrorResponse.retry_info` when the server explicitly grants
-/// retry permission on a `SessionResponse::kError` frame.
+/// Payload key carrying the non-negative nanosecond
+/// `google.rpc.RetryInfo.retry_delay` extracted from `ErrorResponse.retry_info`
+/// when the server explicitly grants retry permission on a
+/// `SessionResponse::kError` frame.
 inline constexpr char kServerRetryDelayPayloadUrl[] =
     "type.googleapis.com/bigtable.client.sessions.ServerRetryDelayNs";
 
@@ -59,15 +61,39 @@ inline constexpr char kServerRetryDelayPayloadUrl[] =
 inline constexpr char kPoolRejectedPayloadUrl[] =
     "type.googleapis.com/bigtable.client.sessions.PoolRejected";
 
-inline void MarkPoolRejected(google::cloud::Status& status) {
+inline void MarkWriteUncommitted(google::cloud::Status& status) {
   if (status.ok()) return;
   google::cloud::internal::SetPayload(status, kWriteStatusPayloadUrl, "0");
+}
+
+inline bool IsWriteUncommitted(google::cloud::Status const& status) {
+  if (status.ok()) return false;
+  std::optional<std::string> const payload =
+      google::cloud::internal::GetPayload(status, kWriteStatusPayloadUrl);
+  return payload.has_value() && *payload == "0";
+}
+
+inline void MarkWriteCompleted(google::cloud::Status& status) {
+  if (status.ok()) return;
+  google::cloud::internal::SetPayload(status, kWriteStatusPayloadUrl, "1");
+}
+
+inline bool IsWriteCompleted(google::cloud::Status const& status) {
+  if (status.ok()) return false;
+  std::optional<std::string> const payload =
+      google::cloud::internal::GetPayload(status, kWriteStatusPayloadUrl);
+  return payload.has_value() && *payload == "1";
+}
+
+inline void MarkPoolRejected(google::cloud::Status& status) {
+  if (status.ok()) return;
+  MarkWriteUncommitted(status);
   google::cloud::internal::SetPayload(status, kPoolRejectedPayloadUrl, "1");
 }
 
 inline bool IsPoolRejected(google::cloud::Status const& status) {
   if (status.ok()) return false;
-  auto payload =
+  std::optional<std::string> const payload =
       google::cloud::internal::GetPayload(status, kPoolRejectedPayloadUrl);
   return payload.has_value() && *payload == "1";
 }
@@ -79,7 +105,7 @@ inline void MarkSessionTurnover(google::cloud::Status& status) {
 
 inline bool IsSessionTurnover(google::cloud::Status const& status) {
   if (status.ok()) return false;
-  auto payload =
+  std::optional<std::string> const payload =
       google::cloud::internal::GetPayload(status, kSessionTurnoverPayloadUrl);
   return payload.has_value() && *payload == "1";
 }
@@ -91,26 +117,31 @@ inline void MarkServerResult(google::cloud::Status& status) {
 
 inline bool IsServerResult(google::cloud::Status const& status) {
   if (status.ok()) return false;
-  auto payload =
+  std::optional<std::string> const payload =
       google::cloud::internal::GetPayload(status, kServerResultPayloadUrl);
   return payload.has_value() && *payload == "1";
 }
 
+/// Attaches a non-negative server retry delay payload to a non-OK @p status.
+/// Negative delays and OK statuses are ignored.
 inline void SetServerRetryDelay(google::cloud::Status& status,
                                 std::chrono::nanoseconds delay) {
-  if (status.ok()) return;
+  if (status.ok() || delay < std::chrono::nanoseconds::zero()) return;
   google::cloud::internal::SetPayload(status, kServerRetryDelayPayloadUrl,
                                       absl::StrCat(delay.count()));
 }
 
+/// Extracts the non-negative server retry delay payload from @p status.
+/// Returns `std::nullopt` for OK statuses or missing, empty, negative, or
+/// unparseable/overflowing payloads.
 inline std::optional<std::chrono::nanoseconds> GetServerRetryDelay(
     google::cloud::Status const& status) {
   if (status.ok()) return std::nullopt;
-  auto payload =
+  std::optional<std::string> const payload =
       google::cloud::internal::GetPayload(status, kServerRetryDelayPayloadUrl);
-  if (!payload.has_value()) return std::nullopt;
+  if (!payload.has_value() || payload->empty()) return std::nullopt;
   std::int64_t ns = 0;
-  if (!absl::SimpleAtoi(*payload, &ns)) return std::nullopt;
+  if (!absl::SimpleAtoi(*payload, &ns) || ns < 0) return std::nullopt;
   return std::chrono::nanoseconds(ns);
 }
 

@@ -15,7 +15,51 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_INTERNAL_SESSIONS_SESSION_SESSION_STATE_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_INTERNAL_SESSIONS_SESSION_SESSION_STATE_H
 
-#include "google/cloud/bigtable/internal/sessions/telemetry/debug_snapshot.h"
 #include "google/cloud/version.h"
+
+namespace google {
+namespace cloud {
+namespace bigtable_internal {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace sessions {
+namespace session {
+
+/// Monotonic 5-state C++ session reactor lifecycle (`SessionImpl::State`):
+/// `kConnecting (0) -> kReady (1) -> kDraining (2) -> kClosing (3) -> kClosed
+/// (4)`.
+enum class SessionLifecycleState : int {
+  kConnecting = 0,
+  kReady = 1,
+  kDraining = 2,
+  kClosing = 3,
+  kClosed = 4,
+};
+
+/// Four-state outcome classification for the retry oracle
+/// (`EvaluateRetryOracle`).
+enum class AttemptOutcomeState {
+  /// Rejected by a session before leaving the client (e.g., session not Ready
+  /// or busy). Always safe to retry on another session regardless of request
+  /// idempotency.
+  kUncommitted = 0,
+  /// Written to wire, stream terminated before server response (e.g., missed
+  /// heartbeat or EOF). Safe to retry ONLY if the request is idempotent.
+  kTransportFailure = 1,
+  /// Server returned an explicit `ErrorResponse` or `VirtualRpcResponse`.
+  /// Retryable ONLY if `ErrorResponse.retry_info` is present (and operation is
+  /// idempotent) within attempt and deadline limits.
+  kServerResult = 2,
+  /// Rejected by the SessionPool before reaching any session (e.g., waiter
+  /// queue full, pool closed, terminal handshake failure, or circuit breaker
+  /// open). Never left the client, and NEVER retried by `RetryingVRpc`.
+  kRejected = 3,
+};
+
+}  // namespace session
+}  // namespace sessions
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace bigtable_internal
+}  // namespace cloud
+}  // namespace google
 
 #endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_INTERNAL_SESSIONS_SESSION_SESSION_STATE_H

@@ -15,6 +15,7 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_INTERNAL_SESSIONS_TELEMETRY_DEBUG_SNAPSHOT_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_INTERNAL_SESSIONS_TELEMETRY_DEBUG_SNAPSHOT_H
 
+#include "google/cloud/bigtable/internal/sessions/session/session_state.h"
 #include "google/cloud/version.h"
 #include <cstddef>
 #include <cstdint>
@@ -28,36 +29,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace sessions {
 namespace telemetry {
 
-/// Monotonic 5-state C++ session reactor lifecycle (`SessionImpl::State`):
-/// `kConnecting (0) -> kReady (1) -> kDraining (2) -> kClosing (3) -> kClosed
-/// (4)`
-enum class SessionLifecycleState : int {
-  kConnecting = 0,
-  kReady = 1,
-  kDraining = 2,
-  kClosing = 3,
-  kClosed = 4,
-};
-
-/// Four-state outcome classification for the retry oracle
-/// (`EvaluateRetryOracle`).
-enum class AttemptOutcomeState {
-  /// Rejected by a session before leaving the client (e.g., session not Ready
-  /// or busy). Always safe to retry on another session regardless of request
-  /// idempotency.
-  kUncommitted = 0,
-  /// Written to wire, stream terminated before server response (e.g., missed
-  /// heartbeat or EOF). Safe to retry ONLY if the request is idempotent.
-  kTransportFailure = 1,
-  /// Server returned an explicit `ErrorResponse` or `VirtualRpcResponse`.
-  /// Retryable ONLY if `ErrorResponse.retry_info` is present (and operation is
-  /// idempotent) within attempt and deadline limits.
-  kServerResult = 2,
-  /// Rejected by the SessionPool before reaching any session (e.g., waiter
-  /// queue full, pool closed, terminal handshake failure, or circuit breaker
-  /// open). Never left the client, and NEVER retried by `RetryingVRpc`.
-  kRejected = 3,
-};
+using session::SessionLifecycleState;
 
 /// Value-type diagnostic snapshots for sessions, peers, pools, and the traffic
 /// diverter. Diagnostic consumers inspect state through copied value snapshots
@@ -77,7 +49,6 @@ struct PeerSnapshotRow {
   double e2e_ewma_us = 0.0;
   double transport_ewma_us = 0.0;
 };
-using AfeSnapshotRow = PeerSnapshotRow;
 
 struct PoolSnapshot {
   std::string pool_key;
@@ -101,14 +72,6 @@ class SessionDebugProvider {
 };
 
 }  // namespace telemetry
-
-namespace session {
-using SessionLifecycleState = ::google::cloud::bigtable_internal::sessions::
-    telemetry::SessionLifecycleState;
-using AttemptOutcomeState = ::google::cloud::bigtable_internal::sessions::
-    telemetry::AttemptOutcomeState;
-}  // namespace session
-
 }  // namespace sessions
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable_internal
