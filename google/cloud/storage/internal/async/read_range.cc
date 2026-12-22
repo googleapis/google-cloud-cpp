@@ -112,6 +112,13 @@ void ReadRange::OnFinish(Status status,
 bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
                        bool is_transcoded,
                        std::optional<std::int64_t> object_size) {
+  return OnRead(std::move(data), is_transcoded, object_size, {});
+}
+
+bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
+                       bool is_transcoded,
+                       std::optional<std::int64_t> object_size,
+                       std::function<void()> const& before_error_notify) {
   std::unique_lock<std::mutex> lk(mu_);
   is_transcoded_ = is_transcoded_ || is_transcoded;
   if (object_size.has_value()) object_size_ = object_size;
@@ -126,12 +133,15 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
     // `Read()` is called, and `Read()` drains any previously buffered valid
     // payload and then returns `*status_`.
     status_ = std::move(status);
-    if (!wait_) return false;
-    promise<ReadResponse> p = std::move(*wait_);
-    wait_.reset();
+    std::optional<promise<ReadResponse>> p;
+    if (wait_) {
+      p.emplace(std::move(*wait_));
+      wait_.reset();
+    }
     Status error = *status_;
     lk.unlock();
-    p.set_value(std::move(error));
+    if (before_error_notify) before_error_notify();
+    if (p) p->set_value(std::move(error));
     return false;
   }
 

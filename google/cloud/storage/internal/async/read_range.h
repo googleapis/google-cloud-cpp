@@ -102,6 +102,11 @@ class ReadRange {
   bool OnRead(google::storage::v2::ObjectRangeData data,
               bool is_transcoded = false,
               std::optional<std::int64_t> object_size = std::nullopt);
+  // As above, invoking @p before_error_notify after recording a chunk checksum
+  // error (with `mu_` released) and before fulfilling any pending `Read()`.
+  bool OnRead(google::storage::v2::ObjectRangeData data, bool is_transcoded,
+              std::optional<std::int64_t> object_size,
+              std::function<void()> const& before_error_notify);
 
   // Upgrades a range to perform full-object checksum validation once object
   // metadata is available. No-op if data has already been received or the

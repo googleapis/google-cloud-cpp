@@ -175,6 +175,7 @@ class ObjectDescriptorImpl
   bool IsOpen() const override;
 
  private:
+  friend struct ObjectDescriptorImplTestPeer;
   using StreamManager = MultiStreamManager<ReadStream, ReadRange>;
   using StreamIterator =
       MultiStreamManager<ReadStream, ReadRange>::StreamIterator;
@@ -271,8 +272,11 @@ class ObjectDescriptorImpl
   void EnablePendingFullObjectValidation(
       std::unique_lock<std::mutex> const& lk, bool is_transcoded,
       std::optional<std::int64_t> object_size);
-  // Acquires `mu_`, so it must be invoked without holding it.
-  void DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
+  // Acquires `mu_`, so it must be invoked without holding it. Returns `false`
+  // if `stream` is no longer active (removed, replaced, finishing, or resuming)
+  // so `OnRead()` stops delivering remaining chunks from the old batch.
+  bool DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
+                        std::shared_ptr<OpenStream> const& stream,
                         std::int64_t id,
                         std::shared_ptr<ReadRange> const& range,
                         google::storage::v2::ObjectRangeData range_data,

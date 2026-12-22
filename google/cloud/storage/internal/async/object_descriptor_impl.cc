@@ -378,8 +378,8 @@ ObjectDescriptorImpl::StreamIterator ObjectDescriptorImpl::SelectStreamForRead(
   });
   if (it != stream_manager_->End()) return it;
   // Fall back to a non-resuming, non-finishing draining stream, then a
-  // reconnecting stream, and finally any remaining stream (including a
-  // non-empty opening placeholder or finishing stream).
+  // reconnecting stream, then a claimed opening placeholder, and finally any
+  // remaining stream (such as a finishing stream).
   it = stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
     ReadStream const* rs = s.stream.get();
     return rs != nullptr && !rs->opening && !rs->resuming &&
@@ -389,6 +389,11 @@ ObjectDescriptorImpl::StreamIterator ObjectDescriptorImpl::SelectStreamForRead(
   it = stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
     ReadStream const* rs = s.stream.get();
     return rs != nullptr && rs->resuming;
+  });
+  if (it != stream_manager_->End()) return it;
+  it = stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
+    ReadStream const* rs = s.stream.get();
+    return rs != nullptr && rs->opening;
   });
   if (it != stream_manager_->End()) return it;
   return stream_manager_->GetLeastBusyStream();
@@ -817,6 +822,7 @@ void ObjectDescriptorImpl::OnRead(
     return;
   }
   it->stream->read_pending = false;
+  if (it->stream->finish_pending) return;
 
   if (!response) return DoFinish(std::move(lk), read_stream, stream);
   bool const first_metadata =
@@ -848,8 +854,10 @@ void ObjectDescriptorImpl::OnRead(
     if (range_data.range_end()) ended_ids.push_back(id);
     auto const l = copy.find(id);
     if (l == copy.end()) continue;
-    DeliverRangeData(read_stream, id, l->second, std::move(range_data),
-                     is_transcoded, object_size);
+    if (!DeliverRangeData(read_stream, stream, id, l->second,
+                          std::move(range_data), is_transcoded, object_size)) {
+      break;
+    }
   }
   lk.lock();
   auto it_final = stream_manager_->Find(read_stream);
@@ -890,8 +898,9 @@ void ObjectDescriptorImpl::EnablePendingFullObjectValidation(
   }
 }
 
-void ObjectDescriptorImpl::DeliverRangeData(
-    std::shared_ptr<ReadStream> const& read_stream, std::int64_t id,
+bool ObjectDescriptorImpl::DeliverRangeData(
+    std::shared_ptr<ReadStream> const& read_stream,
+    std::shared_ptr<OpenStream> const& stream, std::int64_t id,
     std::shared_ptr<ReadRange> const& range,
     google::storage::v2::ObjectRangeData range_data, bool is_transcoded,
     std::optional<std::int64_t> object_size) {
@@ -900,17 +909,19 @@ void ObjectDescriptorImpl::DeliverRangeData(
   bool evict = false;
   bool charged_pacing = false;
   std::unique_lock<std::mutex> lk(mu_);
-  // Verify the range is still active and unfinished under the lock. Because
-  // `OnRead` processes chunks in batches, an earlier chunk in the same batch
-  // could breach the pacing limit or fail validation and complete the range
-  // before `CleanupDoneRanges()` runs after the loop.
+  // Verify the stream is still active and not finishing/resuming, and the range
+  // is still active and unfinished under the lock. Because `OnRead` processes
+  // chunks in batches, an earlier chunk's callback can trigger `DoFinish()` or
+  // `Resume()` (capturing offsets before this chunk), breach the pacing limit,
+  // or fail validation.
   auto it_curr = stream_manager_->Find(read_stream);
-  bool const active = (it_curr != stream_manager_->End()) &&
-                      (it_curr->active_ranges.count(id) != 0) &&
-                      !range->IsDone();
-  if (!active) {
-    lk.unlock();
-    return;
+  if (it_curr == stream_manager_->End() || !it_curr->stream ||
+      it_curr->stream->stream != stream || it_curr->stream->finish_pending ||
+      it_curr->stream->resuming) {
+    return false;
+  }
+  if (it_curr->active_ranges.count(id) == 0 || range->IsDone()) {
+    return true;
   }
   bool const was_unclaimed = unclaimed_ranges_.count(id) != 0;
   evict = ApplyPacingAndCheckEviction(id, chunk_size, it_curr);
@@ -921,14 +932,37 @@ void ObjectDescriptorImpl::DeliverRangeData(
     // Complete the evicted range with an error.
     range->OnFinish(Status(StatusCode::kResourceExhausted,
                            "Evicted pre-warmed range due to pacing limit"));
-    return;
+    return true;
   }
-  // Deliver data to the range.
+  // Deliver data to the range. On a nonfinal chunk checksum failure, record
+  // `id` as draining before notifying the reader so an inline retry avoids this
+  // stream (and a sole-range stream cancels immediately).
   // TODO(#15104) - Consider returning if the range is done, and then
   // skipping CleanupDoneRanges().
-  bool const buffered =
-      range->OnRead(std::move(range_data), is_transcoded, object_size);
-  if (buffered || !charged_pacing) return;
+  bool const range_end = range_data.range_end();
+  std::function<void()> before_error_notify;
+  if (!range_end) {
+    before_error_notify = [&] {
+      std::unique_lock<std::mutex> error_lk(mu_);
+      auto it_err = stream_manager_->Find(read_stream);
+      if (cancelled_ || it_err == stream_manager_->End() || !it_err->stream ||
+          it_err->stream->stream != stream || it_err->stream->finish_pending ||
+          it_err->stream->resuming) {
+        return;
+      }
+      auto range_it = it_err->active_ranges.find(id);
+      if (range_it == it_err->active_ranges.end() ||
+          IsQueuedRange(*it_err->stream, id)) {
+        return;
+      }
+      it_err->active_ranges.erase(range_it);
+      it_err->stream->cancelled_read_ids.insert(id);
+      MaybeCancelDrainingStream(error_lk, it_err);
+    };
+  }
+  bool const buffered = range->OnRead(std::move(range_data), is_transcoded,
+                                      object_size, before_error_notify);
+  if (buffered || !charged_pacing) return true;
 
   // The chunk failed validation or the range finished concurrently
   // without buffering it, so refund the pacing budget if the range is
@@ -942,6 +976,7 @@ void ObjectDescriptorImpl::DeliverRangeData(
     total_prewarmed_bytes_buffered_ -= refund;
   }
   lk.unlock();
+  return true;
 }
 
 void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
