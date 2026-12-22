@@ -407,8 +407,8 @@ StatusOr<std::vector<std::uintmax_t>> ParallelFileUploadSplitPointsFromString(
 
 Status ValidateParallelFileUploadFileSize(std::uintmax_t file_size) {
   // ParallelUploadFileShard stores offsets and lengths as std::int64_t.
-  if (file_size > static_cast<std::uintmax_t>(
-                      (std::numeric_limits<std::int64_t>::max)())) {
+  if (file_size >
+      static_cast<std::uintmax_t>((std::numeric_limits<std::int64_t>::max)())) {
     return google::cloud::internal::InternalError(
         "File size exceeds the maximum supported size (" +
             std::to_string(file_size) + ").",
