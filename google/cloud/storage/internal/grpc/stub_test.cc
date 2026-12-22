@@ -1576,9 +1576,8 @@ TEST_F(GrpcClientTest, UserProjectHeaderOverrideAllUnaryMethods) {
            "test-project", BucketMetadata().set_name("test-bucket")));
   call(&GrpcStub::DeleteBucket,
        storage::internal::DeleteBucketRequest("test-bucket"));
-  call(&GrpcStub::UpdateBucket,
-       storage::internal::UpdateBucketRequest(
-           BucketMetadata{}.set_name("test-bucket")));
+  call(&GrpcStub::UpdateBucket, storage::internal::UpdateBucketRequest(
+                                    BucketMetadata{}.set_name("test-bucket")));
   call(&GrpcStub::PatchBucket,
        storage::internal::PatchBucketRequest(
            "test-bucket",
@@ -1612,13 +1611,11 @@ TEST_F(GrpcClientTest, UserProjectHeaderOverrideAllUnaryMethods) {
        storage::internal::PatchObjectRequest(
            "test-bucket", "test-object",
            storage::ObjectMetadataPatchBuilder{}.SetCacheControl("no-cache")));
-  call(&GrpcStub::ComposeObject,
-       storage::internal::ComposeObjectRequest("test-bucket", {},
-                                               "dst-object"));
-  call(&GrpcStub::RewriteObject,
-       storage::internal::RewriteObjectRequest(
-           "src-bucket", "src-object", "dst-bucket", "dst-object",
-           "test-token"));
+  call(&GrpcStub::ComposeObject, storage::internal::ComposeObjectRequest(
+                                     "test-bucket", {}, "dst-object"));
+  call(&GrpcStub::RewriteObject, storage::internal::RewriteObjectRequest(
+                                     "src-bucket", "src-object", "dst-bucket",
+                                     "dst-object", "test-token"));
   call(&GrpcStub::RestoreObject,
        storage::internal::RestoreObjectRequest("test-bucket", "test-object",
                                                /*generation=*/1234));
