@@ -232,6 +232,7 @@ TEST(WriteConnectionBuffered, FinalizeFailsAndResumeFails) {
       return StatusOr<google::storage::v2::Object>(TransientError());
     });
   });
+  EXPECT_CALL(*mock, Flush).Times(0);
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&]() {
@@ -462,6 +463,7 @@ TEST(WriteConnectionBuffered, ReconnectError) {
     return sequencer.PushBack("Write").then(
         [](auto) { return TransientError(); });
   });
+  EXPECT_CALL(*mock, Flush).Times(0);
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).Times(1).WillOnce([&sequencer] {
@@ -2111,6 +2113,7 @@ TEST(WriteConnectionBuffered, CustomRetryPolicyOption) {
     return sequencer.PushBack("Write").then(
         [](auto) { return TransientError(); });
   });
+  EXPECT_CALL(*mock, Flush).Times(0);
 
   MockFactory mock_factory;
   // factory_ should NOT be called because error is permanent per custom policy.
