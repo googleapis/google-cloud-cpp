@@ -22,6 +22,7 @@
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <utility>
 
 // Must be included last.
 #include "google/cloud/ports_def.inc"
@@ -879,9 +880,9 @@ TEST_F(GrpcClientAclTest, PatchBucketAclWithoutRolePreservesExistingRole) {
   for (std::pair<char const*, BucketAccessControlPatchBuilder> const& tc : {
            std::pair{"test-entity1", BucketAccessControlPatchBuilder{}},
            std::pair{"test-alt1", BucketAccessControlPatchBuilder{}},
-           std::pair{"test-entity1",
-                     BucketAccessControlPatchBuilder().set_entity(
-                         "test-entity1")},
+           std::pair{
+               "test-entity1",
+               BucketAccessControlPatchBuilder().set_entity("test-entity1")},
        }) {
     SCOPED_TRACE(tc.first);
     ExpectPatchAclReadOnly<BucketAccessControl>(
@@ -935,8 +936,7 @@ void ExpectEmptyRoleBucketUpdate(MockStorageStub& mock, bool is_default) {
 }
 
 template <typename Response, typename ExpectMock, typename Call>
-void RunEmptyRoleUpdate(ExpectMock expect_mock, char const* entity,
-                        Call call) {
+void RunEmptyRoleUpdate(ExpectMock expect_mock, char const* entity, Call call) {
   auto mock = std::make_shared<MockStorageStub>();
   expect_mock(*mock);
   std::shared_ptr<GrpcStub> client = CreateTestClient(mock);
@@ -971,10 +971,10 @@ TEST_F(GrpcClientAclTest, PatchBucketAclMissingEntityWithoutRoleFails) {
         ExpectGetBucketNoUpdate, "missing-entity", nullptr,
         [&patch](GrpcStub& c, rest_internal::RestContext& ctx,
                  Options const& opts) {
-          return c.PatchBucketAcl(ctx, opts,
-                                  storage::internal::PatchBucketAclRequest(
-                                      "test-bucket-id", "missing-entity",
-                                      patch));
+          return c.PatchBucketAcl(
+              ctx, opts,
+              storage::internal::PatchBucketAclRequest(
+                  "test-bucket-id", "missing-entity", patch));
         });
   }
 }
