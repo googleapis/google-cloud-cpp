@@ -15,7 +15,11 @@
 #include "google/cloud/storage/internal/async/connection_tracing.h"
 #include "google/cloud/storage/async/object_descriptor_connection.h"
 #include "google/cloud/storage/async/reader_connection.h"
+#include "google/cloud/storage/async/writer.h"
 #include "google/cloud/storage/internal/async/options.h"
+#include "google/cloud/storage/internal/async/writer_connection_buffered.h"
+#include "google/cloud/storage/internal/async/writer_connection_resumed.h"
+#include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/mocks/mock_async_connection.h"
 #include "google/cloud/storage/mocks/mock_async_object_descriptor_connection.h"
 #include "google/cloud/storage/mocks/mock_async_reader_connection.h"
@@ -27,6 +31,16 @@
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <opentelemetry/semconv/incubating/thread_attributes.h>
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -49,6 +63,7 @@ using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::OTelAttribute;
 using ::google::cloud::testing_util::OTelContextCaptured;
 using ::google::cloud::testing_util::PromiseWithOTelContext;
+using ::google::cloud::testing_util::SpanEventAttributesAre;
 using ::google::cloud::testing_util::SpanHasAttributes;
 using ::google::cloud::testing_util::SpanHasEvents;
 using ::google::cloud::testing_util::SpanHasInstrumentationScope;
@@ -57,12 +72,15 @@ using ::google::cloud::testing_util::SpanNamed;
 using ::google::cloud::testing_util::SpanWithStatus;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ThereIsAnActiveSpan;
+using ::testing::_;
 using ::testing::AllOf;
+using ::testing::AnyOf;
 using ::testing::ByMove;
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
 using ::testing::ResultOf;
 using ::testing::Return;
+using ::testing::UnorderedElementsAreArray;
 using ::testing::VariantWith;
 
 Options TracingEnabled() {
@@ -1061,6 +1079,174 @@ TEST(ConnectionTracing, DeleteObjectNoEvictOnError) {
                                          "123456/buckets/test-bucket"),
               OTelAttribute<std::string>("gcp.resource.destination.location",
                                          "us-east1")))));
+}
+
+std::unique_ptr<MockAsyncWriterConnection> MakeConcurrentInnerMock(
+    std::shared_ptr<std::atomic<std::int64_t>> const& persisted) {
+  auto inner = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*inner, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*inner, WriteHandle).WillRepeatedly(Return(std::nullopt));
+  EXPECT_CALL(*inner, PersistedState).WillRepeatedly([persisted] {
+    return std::variant<std::int64_t, google::storage::v2::Object>(
+        persisted->load());
+  });
+  EXPECT_CALL(*inner, Write).WillRepeatedly([](storage::WritePayload const&) {
+    return make_ready_future(Status{});
+  });
+  EXPECT_CALL(*inner, Flush)
+      .WillRepeatedly([persisted](storage::WritePayload const& p) {
+        persisted->fetch_add(static_cast<std::int64_t>(p.size()));
+        return make_ready_future(Status{});
+      });
+  EXPECT_CALL(*inner, Query).WillRepeatedly([persisted] {
+    return make_ready_future(StatusOr<std::int64_t>(persisted->load()));
+  });
+  EXPECT_CALL(*inner, Finalize).WillOnce([](storage::WritePayload const&) {
+    return make_ready_future(make_status_or(google::storage::v2::Object{}));
+  });
+  return inner;
+}
+
+void RunConcurrentAsyncWriter(
+    std::function<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+        AsyncConnection&, Options const&)> const& open_writer,
+    std::function<void(MockAsyncConnection&, Options const&)> const&
+        expect_upload,
+    std::string const& expected_span_name) {
+  namespace sc = ::opentelemetry::semconv;
+  auto span_catcher = InstallSpanCatcher();
+  Options const options = TracingEnabled()
+                              .set<storage::BufferedUploadLwmOption>(16 * 1024)
+                              .set<storage::BufferedUploadHwmOption>(32 * 1024);
+
+  auto mock = std::make_unique<MockAsyncConnection>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(options));
+  expect_upload(*mock, options);
+
+  std::shared_ptr<AsyncConnection> actual =
+      MakeTracingAsyncConnection(std::move(mock));
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> conn =
+      open_writer(*actual, options);
+  ASSERT_STATUS_OK(conn);
+
+  storage::AsyncToken token = storage_internal::MakeAsyncToken(conn->get());
+  storage::AsyncWriter writer(*std::move(conn));
+
+  constexpr int kOpsPerThread = 10;
+  std::thread t1([&] {
+    for (int i = 0; i < kOpsPerThread; ++i) {
+      StatusOr<storage::AsyncToken> next =
+          writer
+              .Write(std::move(token),
+                     storage::WritePayload{std::string(1024, 'A')})
+              .get();
+      ASSERT_STATUS_OK(next);
+      token = *std::move(next);
+    }
+  });
+  std::thread t2([&] {
+    for (int i = 0; i < kOpsPerThread; ++i) {
+      EXPECT_STATUS_OK(writer.Flush().get());
+    }
+  });
+  t1.join();
+  t2.join();
+
+  StatusOr<google::storage::v2::Object> finalized =
+      writer.Finalize(std::move(token)).get();
+  EXPECT_STATUS_OK(finalized);
+
+  std::vector<testing_util::SpanDataPtr> spans = span_catcher->GetSpans();
+  ASSERT_THAT(spans, ElementsAre(AllOf(
+                         SpanNamed(expected_span_name),
+                         SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
+                         SpanHasInstrumentationScope(), SpanKindIsClient())));
+
+  std::vector<::testing::Matcher<opentelemetry::sdk::trace::SpanDataEvent>>
+      event_matchers;
+  for (std::int64_t id = 1; id <= 2 * kOpsPerThread; ++id) {
+    event_matchers.push_back(
+        AnyOf(AllOf(EventNamed("gl-cpp.write"),
+                    SpanEventAttributesAre(
+                        OTelAttribute<std::string>("rpc.message.type", "SENT"),
+                        OTelAttribute<std::int64_t>("rpc.message.id", id),
+                        OTelAttribute<std::string>(sc::thread::kThreadId, _),
+                        OTelAttribute<std::uint64_t>("gl-cpp.size", 1024))),
+              AllOf(EventNamed("gl-cpp.flush"),
+                    SpanEventAttributesAre(
+                        OTelAttribute<std::string>("rpc.message.type", "SENT"),
+                        OTelAttribute<std::int64_t>("rpc.message.id", id),
+                        OTelAttribute<std::string>(sc::thread::kThreadId, _),
+                        OTelAttribute<std::uint64_t>("gl-cpp.size", 0)))));
+  }
+  event_matchers.push_back(AllOf(
+      EventNamed("gl-cpp.finalize"),
+      SpanEventAttributesAre(
+          OTelAttribute<std::string>("rpc.message.type", "SENT"),
+          OTelAttribute<std::int64_t>("rpc.message.id", 2 * kOpsPerThread + 1),
+          OTelAttribute<std::string>(sc::thread::kThreadId, _),
+          OTelAttribute<std::uint64_t>("gl-cpp.size", 0))));
+
+  auto const& events = spans[0]->GetEvents();
+  EXPECT_THAT(events, UnorderedElementsAreArray(event_matchers));
+  EXPECT_EQ(std::count_if(
+                events.begin(), events.end(),
+                [](auto const& e) { return e.GetName() == "gl-cpp.write"; }),
+            kOpsPerThread);
+  EXPECT_EQ(std::count_if(
+                events.begin(), events.end(),
+                [](auto const& e) { return e.GetName() == "gl-cpp.flush"; }),
+            kOpsPerThread);
+}
+
+TEST(ConnectionTracing, AsyncWriterBufferedConcurrentWriteAndFlush) {
+  RunConcurrentAsyncWriter(
+      [](AsyncConnection& conn, Options const& options) {
+        return conn
+            .StartBufferedUpload(AsyncConnection::UploadParams{{}, options})
+            .get();
+      },
+      [](MockAsyncConnection& mock, Options const& options) {
+        EXPECT_CALL(mock, StartBufferedUpload).WillOnce([&options] {
+          auto persisted = std::make_shared<std::atomic<std::int64_t>>(0);
+          auto inner = MakeConcurrentInnerMock(persisted);
+          auto factory = [] {
+            return make_ready_future(
+                StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+                    PermanentError()));
+          };
+          return make_ready_future(make_status_or(MakeWriterConnectionBuffered(
+              std::move(factory), std::move(inner), options)));
+        });
+      },
+      "storage::AsyncConnection::StartBufferedUpload");
+}
+
+TEST(ConnectionTracing, AsyncWriterAppendableConcurrentWriteAndFlush) {
+  RunConcurrentAsyncWriter(
+      [](AsyncConnection& conn, Options const& options) {
+        return conn
+            .StartAppendableObjectUpload(
+                AsyncConnection::AppendableUploadParams{{}, options})
+            .get();
+      },
+      [](MockAsyncConnection& mock, Options const& options) {
+        EXPECT_CALL(mock, StartAppendableObjectUpload).WillOnce([&options] {
+          auto persisted = std::make_shared<std::atomic<std::int64_t>>(0);
+          auto inner = MakeConcurrentInnerMock(persisted);
+          auto factory =
+              [](google::storage::v2::BidiWriteObjectRequest const&) {
+                return make_ready_future(
+                    StatusOr<WriteObject::WriteResult>(PermanentError()));
+              };
+          return make_ready_future(make_status_or(MakeWriterConnectionResumed(
+              std::move(factory), std::move(inner),
+              google::storage::v2::BidiWriteObjectRequest{},
+              storage::internal::CreateNullHashFunction(),
+              google::storage::v2::BidiWriteObjectResponse{}, options)));
+        });
+      },
+      "storage::AsyncConnection::StartAppendableObjectUpload");
 }
 
 }  // namespace
