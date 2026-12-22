@@ -128,6 +128,9 @@ class AsyncWriterConnectionResumedState
 
   future<Status> Write(storage::WritePayload const& p) {
     std::unique_lock<std::mutex> lk(mu_);
+    // Check before appending so rejected payloads are not retained in
+    // `resend_buffer_`; `HandleNewData()` only runs after the append.
+    if (!resume_status_.ok()) return make_ready_future(resume_status_);
     resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
     return HandleNewData(std::move(lk));
   }
@@ -158,8 +161,10 @@ class AsyncWriterConnectionResumedState
 
   future<Status> Flush(storage::WritePayload const& p) {
     std::unique_lock<std::mutex> lk(mu_);
+    // Check before appending or queuing: once `resume_status_` is non-OK,
+    // `HandleNewData()` returns a separate future without starting the write
+    // loop, which would leave a newly queued promise unresolved.
     if (!resume_status_.ok()) return make_ready_future(resume_status_);
-    // Create a new promise for this flush operation.
     promise<Status> current_flush_promise;
     auto f = current_flush_promise.get_future();
     resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
