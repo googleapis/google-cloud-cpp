@@ -1612,9 +1612,9 @@ TEST_F(GrpcClientAclTest, PatchObjectAclWithoutRolePreservesExistingRole) {
   for (std::pair<char const*, ObjectAccessControlPatchBuilder> const& tc : {
            std::pair{"test-entity1", ObjectAccessControlPatchBuilder{}},
            std::pair{"test-alt1", ObjectAccessControlPatchBuilder{}},
-           std::pair{"test-entity1",
-                     ObjectAccessControlPatchBuilder().set_entity(
-                         "test-entity1")},
+           std::pair{
+               "test-entity1",
+               ObjectAccessControlPatchBuilder().set_entity("test-entity1")},
        }) {
     SCOPED_TRACE(tc.first);
     ExpectPatchAclReadOnly<ObjectAccessControl>(
@@ -2288,9 +2288,9 @@ TEST_F(GrpcClientAclTest,
   for (std::pair<char const*, ObjectAccessControlPatchBuilder> const& tc : {
            std::pair{"test-entity3", ObjectAccessControlPatchBuilder{}},
            std::pair{"test-alt3", ObjectAccessControlPatchBuilder{}},
-           std::pair{"test-entity3",
-                     ObjectAccessControlPatchBuilder().set_entity(
-                         "test-entity3")},
+           std::pair{
+               "test-entity3",
+               ObjectAccessControlPatchBuilder().set_entity("test-entity3")},
        }) {
     SCOPED_TRACE(tc.first);
     ExpectPatchAclReadOnly<ObjectAccessControl>(
