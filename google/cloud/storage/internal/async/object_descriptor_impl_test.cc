@@ -10155,7 +10155,9 @@ TEST(ObjectDescriptorImpl,
   std::unique_ptr<storage::AsyncReaderConnection> reader1 =
       tested->Read({0, 0});
   tested->MakeSubsequentStream();
-  ASSERT_EQ(tested->StreamSize(), 2U);
+  // `StreamSize()` counts established streams only; the opening placeholder is
+  // tracked alongside `stream1` in `stream_manager_`.
+  ASSERT_EQ(tested->StreamSize(), 1U);
 
   // The only sibling is still opening (`opening=true`). stream1 must re-open
   // instead of dropping itself, so failing that open does not leave IsOpen()
@@ -10335,7 +10337,7 @@ TEST(ObjectDescriptorImpl, ReadPrefersClaimedPlaceholderOverFinishPending) {
   // active range).
   reads1.Cancel();
   tested->MakeSubsequentStream();
-  ASSERT_EQ(tested->StreamSize(), 2U);
+  ASSERT_EQ(tested->StreamSize(), 1U);
   std::unique_ptr<storage::AsyncReaderConnection> reader1 =
       tested->Read({0, 10});
 
@@ -10346,11 +10348,12 @@ TEST(ObjectDescriptorImpl, ReadPrefersClaimedPlaceholderOverFinishPending) {
   EXPECT_THAT(stream1_writes, IsEmpty());
 
   finish1_p.set_value(PermanentError());
-  EXPECT_EQ(tested->StreamSize(), 1U);
+  EXPECT_EQ(tested->StreamSize(), 0U);
   EXPECT_TRUE(tested->IsOpen());
 
   open2_p.set_value(OpenStreamResult{
       std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+  EXPECT_EQ(tested->StreamSize(), 1U);
   ASSERT_EQ(stream2_writes.size(), 1U);
   ASSERT_EQ(stream2_writes[0].read_ranges_size(), 2);
   EXPECT_EQ(stream2_writes[0].read_ranges(0).read_id(), 1);
@@ -10665,6 +10668,11 @@ TEST(ObjectDescriptorImpl,
   ParkedReads reads1;
   int stream1_cancel_count = 0;
   std::vector<Request> stream1_writes;
+  std::unique_ptr<MockStream> stream1 =
+      MakeParkedMockStream(reads1, nullptr, nullptr, &stream1_writes);
+  EXPECT_CALL(*stream1, Cancel).WillRepeatedly([&stream1_cancel_count] {
+    ++stream1_cancel_count;
+  });
   ParkedReads reads2;
   std::vector<Request> stream2_writes;
   std::unique_ptr<MockStream> stream2 =
@@ -10683,9 +10691,7 @@ TEST(ObjectDescriptorImpl,
   auto tested = std::make_shared<ObjectDescriptorImpl>(
       IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
       google::storage::v2::BidiReadObjectSpec{},
-      std::make_shared<OpenStream>(MakeParkedMockStream(
-          reads1, nullptr, &stream1_cancel_count, &stream1_writes)),
-      options);
+      std::make_shared<OpenStream>(std::move(stream1)), options);
   tested->Start(Response{});
 
   // stream1 has reader1 + sibling (2 active ranges); stream2 has 3 active
