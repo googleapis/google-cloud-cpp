@@ -10331,8 +10331,8 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
   Response const initial =
       ParseResponse("metadata { size: 524288 finalize_time { seconds: 1 } }");
   for (int attempt = 0; attempt < 20; ++attempt) {
-    std::mutex reads_mu;
-    std::vector<promise<std::optional<Response>>> reads1;
+    promise<std::optional<Response>> first_read_p;
+    future<std::optional<Response>> first_read_f = first_read_p.get_future();
     promise<bool> write1_p;
     promise<Status> finish1_p;
     promise<std::optional<Response>> read2_p;
@@ -10345,11 +10345,10 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
     EXPECT_CALL(*stream1, Write).WillOnce([&write1_p] {
       return write1_p.get_future();
     });
-    EXPECT_CALL(*stream1, Read).WillRepeatedly([&reads_mu, &reads1] {
-      std::lock_guard<std::mutex> lk(reads_mu);
-      reads1.emplace_back();
-      return reads1.back().get_future();
-    });
+    EXPECT_CALL(*stream1, Read)
+        .WillOnce([&first_read_f] { return std::move(first_read_f); })
+        .WillRepeatedly(
+            [] { return make_ready_future(std::optional<Response>{}); });
     EXPECT_CALL(*stream1, Finish).WillOnce([&finish1_p] {
       return finish1_p.get_future();
     });
@@ -10403,13 +10402,6 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
     chunk2->mutable_read_range()->set_read_id(2);
     chunk2->mutable_read_range()->set_read_offset(0);
     SetContent(*chunk2->mutable_checksummed_data(), absl::Cord(chunk));
-    promise<std::optional<Response>> first_read;
-    {
-      std::lock_guard<std::mutex> lk(reads_mu);
-      ASSERT_EQ(reads1.size(), std::size_t{1});
-      first_read = std::move(reads1[0]);
-      reads1.clear();
-    }
     future<void> resume_future = resume_gate.get_future();
     future<void> read3_future = read3_gate.get_future();
     std::thread resume_thread([&] {
@@ -10422,7 +10414,8 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
       read3_future.wait();
       reader3 = tested->Read({20, 10});
     });
-    std::thread on_read_thread([&] { first_read.set_value(std::move(batch)); });
+    std::thread on_read_thread(
+        [&] { first_read_p.set_value(std::move(batch)); });
     on_read_thread.join();
     resume_thread.join();
     read3_thread.join();
@@ -10444,14 +10437,6 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
     EXPECT_THAT(r2_offset,
                 Optional(::testing::AnyOf(std::int64_t{0}, kChunkSize)));
     tested->Cancel();
-    std::vector<promise<std::optional<Response>>> leftover;
-    {
-      std::lock_guard<std::mutex> lk(reads_mu);
-      leftover.swap(reads1);
-    }
-    for (promise<std::optional<Response>>& p : leftover) {
-      p.set_value(std::nullopt);
-    }
     read2_p.set_value(std::nullopt);
   }
 }
