@@ -17,6 +17,8 @@
 #include "google/cloud/internal/make_status.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -401,6 +403,48 @@ StatusOr<std::vector<std::uintmax_t>> ParallelFileUploadSplitPointsFromString(
     res.emplace_back(split_point.get<std::uint64_t>());
   }
   return res;
+}
+
+Status ValidateParallelFileUploadFileSize(std::uintmax_t file_size) {
+  // ParallelUploadFileShard stores offsets and lengths as std::int64_t.
+  if (file_size > static_cast<std::uintmax_t>(
+                      (std::numeric_limits<std::int64_t>::max)())) {
+    return google::cloud::internal::InternalError(
+        "File size exceeds the maximum supported size (" +
+            std::to_string(file_size) + ").",
+        GCP_ERROR_INFO());
+  }
+  return Status{};
+}
+
+StatusOr<std::vector<std::uintmax_t>> ParseParallelFileUploadSplitPoints(
+    std::string const& custom_data, std::uintmax_t file_size,
+    std::size_t num_shards) {
+  StatusOr<std::vector<std::uintmax_t>> split_points =
+      ParallelFileUploadSplitPointsFromString(custom_data);
+  if (!split_points) return std::move(split_points).status();
+  if (num_shards == 0 || split_points->size() != num_shards - 1) {
+    return google::cloud::internal::InternalError(
+        "Parallel upload file state expected " +
+            std::to_string(num_shards == 0 ? 0 : num_shards - 1) +
+            " split points for " + std::to_string(num_shards) +
+            " shards, got " + std::to_string(split_points->size()) + ".",
+        GCP_ERROR_INFO());
+  }
+  // Require strictly increasing split points in (0, file_size) so shard
+  // lengths cannot underflow when computing shard_end - offset.
+  std::uintmax_t prev = 0;
+  for (std::uintmax_t split_point : *split_points) {
+    if (split_point <= prev || split_point >= file_size) {
+      return google::cloud::internal::InternalError(
+          "Parallel upload file state has invalid split point (" +
+              std::to_string(split_point) + ") for file size " +
+              std::to_string(file_size) + ".",
+          GCP_ERROR_INFO());
+    }
+    prev = split_point;
+  }
+  return split_points;
 }
 
 ParallelUploadFileShard::~ParallelUploadFileShard() {

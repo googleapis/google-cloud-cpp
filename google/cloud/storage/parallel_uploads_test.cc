@@ -1215,6 +1215,16 @@ TEST(ParallelFileUploadSplitPointsFromStringTest, AcceptsUnsignedBoundaries) {
                        0, 1, (std::numeric_limits<std::uint64_t>::max)())));
 }
 
+TEST(ValidateParallelFileUploadFileSizeTest, ChecksInt64MaxBoundary) {
+  std::uintmax_t const max_supported =
+      static_cast<std::uintmax_t>((std::numeric_limits<std::int64_t>::max)());
+  EXPECT_THAT(ValidateParallelFileUploadFileSize(max_supported), IsOk());
+  EXPECT_THAT(
+      ValidateParallelFileUploadFileSize(max_supported + 1),
+      StatusIs(StatusCode::kInternal,
+               HasSubstr("File size exceeds the maximum supported size")));
+}
+
 TEST_F(ParallelUploadTest, ResumableSuccess) {
   int const num_shards = 3;
   // The expectations need to be reversed.
@@ -1955,8 +1965,7 @@ TEST_P(ParallelUploadInvalidSplitPointsTest, ResumeRejectsInvalidSplitPoints) {
   nlohmann::json streams = nlohmann::json::array();
   for (std::size_t idx = 0; idx < param.num_streams; ++idx) {
     std::string const name = kPrefix + ".upload_shard_" + std::to_string(idx);
-    std::string const id = ExpectResumeSessionToSuspend(
-        name, "session-id-" + std::to_string(idx), std::nullopt);
+    std::string const id = "session-id-" + std::to_string(idx);
     streams.push_back({{"name", name}, {"resumable_session_id", id}});
   }
   nlohmann::json state_json{{"destination", "final-object"},
@@ -1967,8 +1976,10 @@ TEST_P(ParallelUploadInvalidSplitPointsTest, ResumeRejectsInvalidSplitPoints) {
   EXPECT_CALL(*mock_, ReadObject)
       .WillOnce(create_state_read_expectation(
           kPersistentStateName, kPersistentStateGeneration, state_json));
+  EXPECT_CALL(*mock_, QueryResumableUpload).Times(0);
   EXPECT_CALL(*mock_, UploadChunk).Times(0);
   EXPECT_CALL(*mock_, ComposeObject).Times(0);
+  EXPECT_CALL(*mock_, DeleteObject).Times(0);
 
   testing::TempFile temp_file(param.file_contents);
   Client client = ClientForMock();
@@ -1985,15 +1996,17 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         InvalidSplitPointsCase{"NotJson", 1, "abcdefghi", "not-json",
                                "not a valid JSON"},
-        InvalidSplitPointsCase{
-            "MoreSplitPointsThanShards", 1, "abcdefghi", "[1,2,3]",
-            "split points count (3) does not match number of shards (1)"},
-        InvalidSplitPointsCase{
-            "FewerSplitPointsThanShards", 3, "abcdefghi", "[3]",
-            "split points count (1) does not match number of shards (3)"},
-        InvalidSplitPointsCase{
-            "EmptySplitPointsMultipleShards", 2, "abcdefghi", "[]",
-            "split points count (0) does not match number of shards (2)"},
+        InvalidSplitPointsCase{"MoreSplitPointsThanShards", 1, "abcdefghi",
+                               "[1,2,3]",
+                               "expected 0 split points for 1 shards, got 3"},
+        InvalidSplitPointsCase{"SameCountAsShards", 3, "abcdefghi", "[1,2,3]",
+                               "expected 2 split points for 3 shards, got 3"},
+        InvalidSplitPointsCase{"FewerSplitPointsThanShards", 3, "abcdefghi",
+                               "[3]",
+                               "expected 2 split points for 3 shards, got 1"},
+        InvalidSplitPointsCase{"EmptySplitPointsMultipleShards", 2, "abcdefghi",
+                               "[]",
+                               "expected 1 split points for 2 shards, got 0"},
         InvalidSplitPointsCase{"Unsorted", 3, "abcdefghi", "[6,3]",
                                "invalid split point (3) for file size 9"},
         InvalidSplitPointsCase{"GreaterThanFileSize", 2, "abcdefghi", "[100]",
@@ -2009,6 +2022,36 @@ INSTANTIATE_TEST_SUITE_P(
     [](::testing::TestParamInfo<InvalidSplitPointsCase> const& info) {
       return info.param.name;
     });
+
+TEST_F(ParallelUploadTest, ResumeSecondSessionQueryFailureSuspendsFirst) {
+  std::string const id_0 = ExpectResumeSessionToSuspend(
+      kPrefix + ".upload_shard_0", "session-id-0", std::nullopt);
+  std::string const id_1 = ExpectResumeSessionFailure(
+      kPrefix + ".upload_shard_1", PermanentError(), "session-id-1");
+  nlohmann::json state_json{
+      {"destination", "final-object"},
+      {"expected_generation", 0},
+      {"custom_data", "[3]"},
+      {"streams",
+       {{{"name", kPrefix + ".upload_shard_0"}, {"resumable_session_id", id_0}},
+        {{"name", kPrefix + ".upload_shard_1"},
+         {"resumable_session_id", id_1}}}}};
+
+  EXPECT_CALL(*mock_, ReadObject)
+      .WillOnce(create_state_read_expectation(
+          kPersistentStateName, kPersistentStateGeneration, state_json));
+  EXPECT_CALL(*mock_, UploadChunk).Times(0);
+  EXPECT_CALL(*mock_, ComposeObject).Times(0);
+  EXPECT_CALL(*mock_, DeleteObject).Times(0);
+
+  testing::TempFile temp_file("abcdefghi");
+  Client client = ClientForMock();
+  StatusOr<std::vector<ParallelUploadFileShard>> uploaders =
+      CreateParallelUploadShards::Create(
+          client, temp_file.name(), kBucketName, kDestObjectName, kPrefix,
+          MinStreamSize(3), UseResumableUploadSession(kParallelResumableId));
+  EXPECT_THAT(uploaders, StatusIs(PermanentError().code()));
+}
 
 }  // namespace
 }  // namespace internal
