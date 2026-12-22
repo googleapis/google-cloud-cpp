@@ -17,6 +17,7 @@
 
 #include "google/cloud/internal/attributes.h"
 #include "google/cloud/version.h"
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -112,6 +113,41 @@ struct EnableMultiStreamOptimizationOption {
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage
+
+namespace storage_experimental {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+
+/**
+ * Maximum number of concurrent bidirectional read streams opened for a single
+ * `storage::ObjectDescriptor` (default: 4).
+ *
+ * Values smaller than 1 are clamped to 1. Setting this option to 1 (or setting
+ * `storage::EnableMultiStreamOptimizationOption` to `false`) disables
+ * multi-stream scale-out.
+ */
+struct MaxStreamsPerDescriptorOption {
+  using Type = std::size_t;
+};
+
+/**
+ * Limit on concurrent bidirectional read streams used when deciding whether to
+ * open new secondary streams across all `storage::ObjectDescriptor` instances
+ * opened on one `AsyncConnection` (default: 64).
+ *
+ * Primary streams always open and count toward the in-use total, even when
+ * active descriptors exceed this value. New secondary streams open only while
+ * total active streams are below this limit.
+ *
+ * Setting this option to `0` rejects all secondary streams (it does not
+ * disable the limit). To request an effectively unlimited budget, pass
+ * `std::numeric_limits<std::size_t>::max()`.
+ */
+struct BidiStreamBudgetOption {
+  using Type = std::size_t;
+};
+
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage_experimental
 }  // namespace cloud
 }  // namespace google
 

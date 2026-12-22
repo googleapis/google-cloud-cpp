@@ -20,6 +20,7 @@
 #include "google/cloud/storage/async/reader.h"
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/async/retry_policy.h"
+#include "google/cloud/storage/internal/async/bidi_stream_budget.h"
 #include "google/cloud/storage/internal/async/checksum_helpers.h"
 #include "google/cloud/storage/internal/async/connection_metrics.h"
 #include "google/cloud/storage/internal/async/default_options.h"
@@ -423,7 +424,11 @@ AsyncConnectionImpl::AsyncConnectionImpl(
       options_(std::move(options)),
       otel_metrics_enabled_(otel_metrics_enabled),
       invocation_id_generator_(
-          std::make_shared<google::cloud::internal::InvocationIdGenerator>()) {
+          std::make_shared<google::cloud::internal::InvocationIdGenerator>()),
+      bidi_stream_budget_(BidiStreamBudget::Create(
+          options_.has<storage_experimental::BidiStreamBudgetOption>()
+              ? options_.get<storage_experimental::BidiStreamBudgetOption>()
+              : kDefaultBidiStreamBudget)) {
   if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
     double const rate_limit =
         options_.get<storage_experimental::ReadHedgeRateLimitOption>();
@@ -595,35 +600,37 @@ AsyncConnectionImpl::Open(OpenParams p) {
     };
   }
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
-  return pending.then([cq = cq_, rp = std::move(resume_policy),
-                       factories = std::move(factories),
-                       rs = std::move(p.read_spec),
-                       options = std::move(p.options), refresh = refresh_](
-                          auto f) mutable -> StatusOr<ReturnType> {
-    auto result = f.get();
-    if (!result) return std::move(result).status();
+  return pending.then(
+      [cq = cq_, rp = std::move(resume_policy),
+       factories = std::move(factories), rs = std::move(p.read_spec),
+       options = std::move(p.options), refresh = refresh_,
+       budget = bidi_stream_budget_](auto f) mutable -> StatusOr<ReturnType> {
+        auto result = f.get();
+        if (!result) return std::move(result).status();
 
-    // The descriptor remains open if at least one gRPC channel is in a
-    // functional state. We consider READY, IDLE, and CONNECTING to be
-    // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
-    // they indicate a definitive loss of connectivity or terminal closure.
-    auto transport_ok = [refresh] {
-      if (!refresh) return true;
-      auto const& channels = refresh->channels();
-      return std::any_of(
-          channels.begin(), channels.end(), [](auto const& channel) {
-            auto state = channel->GetState(false);
-            return state == GRPC_CHANNEL_READY || state == GRPC_CHANNEL_IDLE ||
-                   state == GRPC_CHANNEL_CONNECTING;
-          });
-    };
-    auto impl = std::make_shared<ObjectDescriptorImpl>(
-        std::move(cq), std::move(rp), std::move(factories), std::move(rs),
-        std::move(result->stream), std::move(options), std::move(transport_ok),
-        std::move(result->retry_token));
-    impl->Start(std::move(result->first_response));
-    return ReturnType(impl);
-  });
+        // The descriptor remains open if at least one gRPC channel is in a
+        // functional state. We consider READY, IDLE, and CONNECTING to be
+        // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
+        // they indicate a definitive loss of connectivity or terminal closure.
+        auto transport_ok = [refresh] {
+          if (!refresh) return true;
+          auto const& channels = refresh->channels();
+          return std::any_of(channels.begin(), channels.end(),
+                             [](auto const& channel) {
+                               auto state = channel->GetState(false);
+                               return state == GRPC_CHANNEL_READY ||
+                                      state == GRPC_CHANNEL_IDLE ||
+                                      state == GRPC_CHANNEL_CONNECTING;
+                             });
+        };
+        auto impl = std::make_shared<ObjectDescriptorImpl>(
+            std::move(cq), std::move(rp), std::move(factories), std::move(rs),
+            std::move(result->stream), std::move(options),
+            std::move(transport_ok), std::move(budget),
+            std::move(result->retry_token));
+        impl->Start(std::move(result->first_response));
+        return ReturnType(impl);
+      });
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>

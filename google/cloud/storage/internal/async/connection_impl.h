@@ -20,6 +20,7 @@
 #include "google/cloud/storage/async/reader_connection.h"
 #include "google/cloud/storage/async/rewriter_connection.h"
 #include "google/cloud/storage/idempotency_policy.h"
+#include "google/cloud/storage/internal/async/bidi_stream_budget.h"
 #include "google/cloud/storage/internal/async/reader_connection_factory.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/options.h"
@@ -179,6 +180,7 @@ class AsyncConnectionImpl
   std::shared_ptr<storage::internal::HedgedReadMetrics> hedged_read_metrics_;
   std::shared_ptr<google::cloud::internal::InvocationIdGenerator>
       invocation_id_generator_;
+  std::shared_ptr<BidiStreamBudget> bidi_stream_budget_;
 };
 
 /// Create a connection and the default stub.
