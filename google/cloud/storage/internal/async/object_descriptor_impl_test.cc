@@ -10422,8 +10422,7 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
       read3_future.wait();
       reader3 = tested->Read({20, 10});
     });
-    std::thread on_read_thread(
-        [&] { first_read.set_value(std::move(batch)); });
+    std::thread on_read_thread([&] { first_read.set_value(std::move(batch)); });
     on_read_thread.join();
     resume_thread.join();
     read3_thread.join();
