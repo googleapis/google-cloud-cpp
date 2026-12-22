@@ -275,13 +275,10 @@ void ObjectDescriptorImpl::Cancel() {
     if (cancelled_) return;
     cancelled_ = true;
     if (stream_manager_) {
-      // Detach the parked ranges before removing their opening placeholders.
-      // Only established streams have an RPC to cancel.
+      // Detach all ranges (including any parked on opening placeholders) and
+      // snapshot every stream before releasing `mu_`. Opening placeholders have
+      // a null `OpenStream`, so `ReadStream::Cancel()` is a no-op for them.
       active_ranges = stream_manager_->TakeActiveRanges();
-      stream_manager_->RemoveStreamsAndExtractRangesIf(
-          [](StreamManager::Stream const& s) {
-            return s.stream && s.stream->opening;
-          });
       streams = stream_manager_->GetStreams();
     }
     pending_opens.swap(pending_opens_);
@@ -746,7 +743,7 @@ void ObjectDescriptorImpl::OnWrite(
 void ObjectDescriptorImpl::DoRead(
     std::unique_lock<std::mutex> lk,
     std::shared_ptr<ReadStream> const& read_stream) {
-  if (!read_stream || read_stream->read_pending) return;
+  if (cancelled_ || !read_stream || read_stream->read_pending) return;
   read_stream->read_pending = true;
   // Without active ranges, the `Read()` waits for server-initiated messages,
   // such as a stream close or a new read handle, and must not time out.

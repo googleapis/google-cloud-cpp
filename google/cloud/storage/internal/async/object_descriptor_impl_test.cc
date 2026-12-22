@@ -9680,12 +9680,14 @@ struct InlineStreamState {
     return read_promise.emplace().get_future();
   }
 
-  void CompleteRead() {
+  void CompleteRead() { CompleteRead(std::nullopt); }
+
+  void CompleteRead(std::optional<Response> response) {
     ASSERT_TRUE(read_promise.has_value());
     // Clear the pending read before its continuation can re-enter the stream.
     promise<std::optional<Response>> pending = std::move(*read_promise);
     read_promise.reset();
-    pending.set_value(std::nullopt);
+    pending.set_value(std::move(response));
   }
 
   std::optional<promise<std::optional<Response>>> read_promise;
@@ -10391,13 +10393,95 @@ TEST_P(CancelWithOpeningStreamTest, CancelsParkedRangeAndRejectsNewRead) {
   if (established) {
     read.set_value(false);
   } else {
-    // Removing the last placeholder leaves no stream for a new range.
+    // The placeholder stays in `stream_manager_` after `Cancel()`, so a later
+    // read fails with `kCancelled` rather than "all streams failed".
     std::unique_ptr<storage::AsyncReaderConnection> reader =
         tested_->Read({300, 100});
-    EXPECT_THAT(ReadNow(*reader),
-                VariantWith<Status>(StatusIs(StatusCode::kFailedPrecondition)));
+    EXPECT_THAT(ReadNow(*reader), IsCancelled());
   }
   opening.first.set_value(false);
+  EXPECT_TRUE(cq_->empty());
+}
+
+/// @test Verify `DoRead()` does not start a new stream `Read()` when `OnRead()`
+/// delivers a response after `Cancel()` released `mu_` and before that stream's
+/// `Cancel()` runs, while `Cancel()` still drives `Finish()` cleanly.
+TEST_F(ObjectDescriptorImplCancelTest,
+       CancelPreventsNewReadFromOnReadBeforeStreamCancel) {
+  auto state1 = std::make_shared<InlineStreamState>();
+  auto state2 = std::make_shared<InlineStreamState>();
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Write)
+      .WillOnce([this](Request const&, grpc::WriteOptions) {
+        write_stream_ids_.push_back(1);
+        return make_ready_future(true);
+      });
+  EXPECT_CALL(*stream1, Read).WillOnce([state1] { return state1->ParkRead(); });
+  EXPECT_CALL(*stream1, Cancel).WillOnce([this, state1] {
+    ++stream_cancel_count_;
+    // `stream2->Cancel()` already completed `stream1`'s read with a response,
+    // and `DoRead()` must not have parked a second `Read()`.
+    EXPECT_FALSE(state1->read_promise.has_value());
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce([state1] {
+    ++state1->finish_count;
+    return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+  });
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Write)
+      .WillOnce([this](Request const&, grpc::WriteOptions) {
+        write_stream_ids_.push_back(2);
+        return make_ready_future(true);
+      });
+  EXPECT_CALL(*stream2, Read).WillOnce([state2] { return state2->ParkRead(); });
+  EXPECT_CALL(*stream2, Cancel).WillOnce([this, state1, state2] {
+    ++stream_cancel_count_;
+    // `MultiStreamManager::AddStream()` prepends `stream2`, so `stream2` is
+    // cancelled first while `stream1` has not yet been cancelled. Deliver a
+    // non-empty response on `stream1` in this unlocked window so `OnRead()`
+    // reaches `DoRead()` with `cancelled_ == true`.
+    EXPECT_EQ(stream_cancel_count_, 1);
+    Response response;
+    ASSERT_TRUE(TextFormat::ParseFromString(std::string{kPartialRangeResponse},
+                                            &response));
+    state1->CompleteRead(std::move(response));
+    state2->CompleteRead();
+  });
+  EXPECT_CALL(*stream2, Finish).WillOnce([state2] {
+    ++state2->finish_count;
+    return make_ready_future(Status(StatusCode::kCancelled, "cancelled"));
+  });
+
+  std::shared_ptr<OpenStream> open_stream2 =
+      std::make_shared<OpenStream>(std::move(stream2));
+  EXPECT_CALL(factory_, Call).WillOnce([open_stream2](Request const&) {
+    return make_ready_future(
+        make_status_or(OpenStreamResult{open_stream2, Response{}}));
+  });
+
+  StartDescriptor(
+      CompletionQueue(cq_), NoResume(), std::move(stream1),
+      Options{}.set<storage::EnableMultiStreamOptimizationOption>(true));
+
+  std::unique_ptr<storage::AsyncReaderConnection> first_reader =
+      tested_->Read({0, 100});
+  tested_->MakeSubsequentStream();
+  std::unique_ptr<storage::AsyncReaderConnection> second_reader =
+      tested_->Read({200, 100});
+  EXPECT_THAT(write_stream_ids_, ElementsAre(1, 2));
+  future<ReadResponse> first_read = first_reader->Read();
+  future<ReadResponse> second_read = second_reader->Read();
+
+  tested_->Cancel();
+
+  EXPECT_EQ(stream_cancel_count_, 2);
+  EXPECT_EQ(state1->finish_count, 1);
+  EXPECT_EQ(state2->finish_count, 1);
+  RunCompletionQueue();
+  EXPECT_THAT(GetNow(std::move(first_read)), IsCancelled());
+  EXPECT_THAT(GetNow(std::move(second_read)), IsCancelled());
   EXPECT_TRUE(cq_->empty());
 }
 
