@@ -213,21 +213,23 @@ Status PatchRetentionPolicy(Bucket& b, nlohmann::json const& r) {
   return Status{};
 }
 
-Status PatchIamConfig(Bucket& b, nlohmann::json const& i) {
+void PatchIamConfig(Bucket& b, google::protobuf::FieldMask& update_mask,
+                    nlohmann::json const& i) {
   if (i.is_null()) {
     b.clear_iam_config();
-    return Status{};
+    update_mask.add_paths("iam_config");
+    return;
   }
-  auto& iam_config = *b.mutable_iam_config();
   if (i.contains("uniformBucketLevelAccess")) {
-    iam_config.mutable_uniform_bucket_level_access()->set_enabled(
+    b.mutable_iam_config()->mutable_uniform_bucket_level_access()->set_enabled(
         i["uniformBucketLevelAccess"].value("enabled", false));
+    update_mask.add_paths("iam_config.uniform_bucket_level_access");
   }
   if (i.contains("publicAccessPrevention")) {
-    auto pap = i.value("publicAccessPrevention", "");
-    iam_config.set_public_access_prevention(pap);
+    std::string const pap = i.value("publicAccessPrevention", "");
+    b.mutable_iam_config()->set_public_access_prevention(pap);
+    update_mask.add_paths("iam_config.public_access_prevention");
   }
-  return Status{};
 }
 
 Status PatchAutoclass(Bucket& bucket, nlohmann::json const& p) {
@@ -603,7 +605,6 @@ StatusOr<google::storage::v2::UpdateBucketRequest> ToProto(
       {"encryption", "", PatchEncryption},
       {"billing", "", PatchBilling},
       {"retentionPolicy", "retention_policy", PatchRetentionPolicy},
-      {"iamConfiguration", "iam_config", PatchIamConfig},
       {"autoclass", "", PatchAutoclass},
   };
 
@@ -615,6 +616,11 @@ StatusOr<google::storage::v2::UpdateBucketRequest> ToProto(
     if (!status.ok()) return status;
     result.mutable_update_mask()->add_paths(
         field.rename.empty() ? field.name : field.rename);
+  }
+  // Handle `iamConfiguration` separately so updates emit subfield masks.
+  if (patch.contains("iamConfiguration")) {
+    PatchIamConfig(bucket, *result.mutable_update_mask(),
+                   patch["iamConfiguration"]);
   }
 
   if (request.HasOption<storage::IfMetagenerationMatch>()) {

@@ -26,11 +26,13 @@
 #include <gmock/gmock.h>
 #include <opentelemetry/metrics/provider.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -975,6 +977,44 @@ TEST(RetryClientTest, ReadObjectPositionsReadLast) {
               IsOk());
 }
 
+TEST(RetryClientTest, ReadObjectAcceptsPositiveReadLastBoundaries) {
+  std::array<std::int64_t, 2> constexpr kPositiveValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const last : kPositiveValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    EXPECT_THAT(ReadObjectWithRequest(
+                    request,
+                    [last](ReadObjectRangeRequest const& req) {
+                      EXPECT_EQ(last, req.GetOption<ReadLast>().value_or(0));
+                    }),
+                IsOk());
+  }
+}
+
+TEST(RetryClientTest, ReadObjectRejectsNonPositiveReadLast) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -512, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, options).Times(AtLeast(0));
+  EXPECT_CALL(*mock, ReadObject).Times(0);
+  std::shared_ptr<StorageConnectionImpl> client =
+      StorageConnectionImpl::Create(std::move(mock));
+  google::cloud::internal::OptionsSpan const span(BasicTestPolicies());
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    StatusOr<std::unique_ptr<ObjectReadSource>> source =
+        client->ReadObject(request);
+    EXPECT_THAT(source,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
 TEST(RetryClientTest, ReadObjectPinsGeneration) {
   ReadObjectRangeRequest request("test-bucket", "test-object");
   request.set_option(Generation(12345));
@@ -1258,6 +1298,30 @@ TEST(RetryClientTest, HedgedReadRecordsMetricsOnGlobalMeterProvider) {
                 Eq("drain"));
   }
   EXPECT_EQ(3, primary_opens->load());
+}
+
+TEST(RetryClientTest, ReadObjectRejectsNonPositiveReadLastWithHedging) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -512, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  auto mock = std::make_unique<MockGenericStub>();
+  EXPECT_CALL(*mock, options).Times(AtLeast(0));
+  EXPECT_CALL(*mock, ReadObject).Times(0);
+  std::shared_ptr<StorageConnectionImpl> client = StorageConnectionImpl::Create(
+      std::move(mock), HedgingConnectionOptions());
+  google::cloud::internal::OptionsSpan const span(
+      google::cloud::internal::MergeOptions(HedgingCallOptions(),
+                                            client->options()));
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    StatusOr<std::unique_ptr<ObjectReadSource>> source =
+        client->ReadObject(request);
+    EXPECT_THAT(source,
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
 }
 
 TEST(RetryClientTest, UploadChunkRetryForwardsUserProjectToQuery) {
