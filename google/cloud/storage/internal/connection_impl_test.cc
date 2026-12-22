@@ -1260,6 +1260,39 @@ TEST(RetryClientTest, HedgedReadRecordsMetricsOnGlobalMeterProvider) {
   EXPECT_EQ(3, primary_opens->load());
 }
 
+TEST(RetryClientTest, UploadChunkRetryForwardsUserProjectToQuery) {
+  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  std::string const payload(quantum, '0');
+
+  auto mock = std::make_unique<MockGenericStub>();
+  ::testing::InSequence sequence;
+  EXPECT_CALL(*mock, options);
+  EXPECT_CALL(*mock, UploadChunk).WillOnce(Return(TransientError()));
+  EXPECT_CALL(*mock, QueryResumableUpload)
+      .WillOnce([](rest_internal::RestContext&, Options const&,
+                   QueryResumableUploadRequest const& query) {
+        EXPECT_TRUE(query.HasOption<UserProject>());
+        EXPECT_EQ(query.GetOption<UserProject>().value(), "my-billing-project");
+        return QueryResumableUploadResponse{0, std::nullopt};
+      });
+  EXPECT_CALL(*mock, UploadChunk)
+      .WillOnce(Return(QueryResumableUploadResponse{quantum, std::nullopt}));
+
+  std::shared_ptr<StorageConnectionImpl> client =
+      StorageConnectionImpl::Create(std::move(mock));
+  google::cloud::internal::OptionsSpan const span(
+      BasicTestPolicies().set<IdempotencyPolicyOption>(
+          StrictIdempotencyPolicy().clone()));
+
+  UploadChunkRequest request("test-only-session-id", 0, {{payload}},
+                             CreateNullHashFunction());
+  request.set_option(UserProject("my-billing-project"));
+  StatusOr<QueryResumableUploadResponse> response =
+      client->UploadChunk(request);
+  ASSERT_STATUS_OK(response);
+  EXPECT_EQ(quantum, response->committed_size.value_or(0));
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

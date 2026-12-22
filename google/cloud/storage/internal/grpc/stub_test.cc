@@ -1465,6 +1465,14 @@ TEST_F(GrpcClientTest, UserProjectHeaderPrecedenceAndDeduplication) {
                       ElementsAre(expected));
           return PermanentError();
         });
+    EXPECT_CALL(*mock, QueryWriteStatus)
+        .WillOnce([this, expected = tc.expected](
+                      grpc::ClientContext& ctx, Options const&,
+                      v2::QueryWriteStatusRequest const&) {
+          EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)),
+                      ElementsAre(expected));
+          return PermanentError();
+        });
     EXPECT_CALL(*mock, CancelResumableWrite)
         .WillOnce([this, expected = tc.expected](
                       grpc::ClientContext& ctx, Options const&,
@@ -1484,6 +1492,8 @@ TEST_F(GrpcClientTest, UserProjectHeaderPrecedenceAndDeduplication) {
         "test-bucket", "test-object", "payload");
     storage::internal::ResumableUploadRequest create_upload("test-bucket",
                                                             "test-object");
+    storage::internal::QueryResumableUploadRequest query_upload(
+        "test-upload-id");
     storage::internal::UploadChunkRequest upload_chunk(
         "projects/_/buckets/test-bucket/test-upload-id", 0, {},
         CreateNullHashFunction());
@@ -1494,6 +1504,7 @@ TEST_F(GrpcClientTest, UserProjectHeaderPrecedenceAndDeduplication) {
       read_object.set_option(UserProject(*tc.request_value));
       insert_object.set_option(UserProject(*tc.request_value));
       create_upload.set_option(UserProject(*tc.request_value));
+      query_upload.set_option(UserProject(*tc.request_value));
       upload_chunk.set_option(UserProject(*tc.request_value));
       delete_upload.set_option(UserProject(*tc.request_value));
     }
@@ -1509,6 +1520,9 @@ TEST_F(GrpcClientTest, UserProjectHeaderPrecedenceAndDeduplication) {
     EXPECT_EQ(
         client->CreateResumableUpload(context, options, create_upload).status(),
         PermanentError());
+    EXPECT_EQ(
+        client->QueryResumableUpload(context, options, query_upload).status(),
+        PermanentError());
     EXPECT_EQ(client->UploadChunk(context, options, upload_chunk).status(),
               PermanentError());
     EXPECT_EQ(
@@ -1517,18 +1531,188 @@ TEST_F(GrpcClientTest, UserProjectHeaderPrecedenceAndDeduplication) {
   }
 }
 
+TEST_F(GrpcClientTest, UserProjectHeaderOverrideAllUnaryMethods) {
+  auto mock = std::make_shared<MockStorageStub>();
+  auto expect_override = [this](grpc::ClientContext& ctx, Options const&,
+                                auto const&) {
+    EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)), ElementsAre("req-proj"));
+    return PermanentError();
+  };
+  EXPECT_CALL(*mock, ListBuckets).WillOnce(expect_override);
+  EXPECT_CALL(*mock, CreateBucket).WillOnce(expect_override);
+  EXPECT_CALL(*mock, DeleteBucket).WillOnce(expect_override);
+  EXPECT_CALL(*mock, UpdateBucket)
+      .WillOnce(expect_override)
+      .WillOnce(expect_override);
+  EXPECT_CALL(*mock, GetIamPolicy).WillOnce(expect_override);
+  EXPECT_CALL(*mock, SetIamPolicy).WillOnce(expect_override);
+  EXPECT_CALL(*mock, TestIamPermissions).WillOnce(expect_override);
+  EXPECT_CALL(*mock, LockBucketRetentionPolicy).WillOnce(expect_override);
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce(expect_override)
+      .WillOnce(expect_override);
+  EXPECT_CALL(*mock, GetObject).WillOnce(expect_override);
+  EXPECT_CALL(*mock, ListObjects).WillOnce(expect_override);
+  EXPECT_CALL(*mock, DeleteObject).WillOnce(expect_override);
+  EXPECT_CALL(*mock, UpdateObject)
+      .WillOnce(expect_override)
+      .WillOnce(expect_override);
+  EXPECT_CALL(*mock, ComposeObject).WillOnce(expect_override);
+  EXPECT_CALL(*mock, RestoreObject).WillOnce(expect_override);
+
+  std::unique_ptr<GrpcStub> client = CreateMetadataTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  Options const options = TestOptions().set<UserProjectOption>("opt-proj");
+
+  EXPECT_EQ(client
+                ->ListBuckets(context, options,
+                              storage::internal::ListBucketsRequest(
+                                  "test-project")
+                                  .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(
+      client
+          ->CreateBucket(context, options,
+                         storage::internal::CreateBucketRequest(
+                             "test-project",
+                             BucketMetadata().set_name("test-bucket"))
+                             .set_option(UserProject("req-proj")))
+          .status(),
+      PermanentError());
+  EXPECT_EQ(client
+                ->DeleteBucket(context, options,
+                               storage::internal::DeleteBucketRequest(
+                                   "test-bucket")
+                                   .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->UpdateBucket(context, options,
+                               storage::internal::UpdateBucketRequest(
+                                   BucketMetadata{}.set_name("test-bucket"))
+                                   .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(
+      client
+          ->PatchBucket(
+              context, options,
+              storage::internal::PatchBucketRequest(
+                  "test-bucket",
+                  storage::BucketMetadataPatchBuilder{}.SetLabel("l0", "v0"))
+                  .set_option(UserProject("req-proj")))
+          .status(),
+      PermanentError());
+  EXPECT_EQ(client
+                ->GetNativeBucketIamPolicy(
+                    context, options,
+                    storage::internal::GetBucketIamPolicyRequest("test-bucket")
+                        .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->SetNativeBucketIamPolicy(
+                    context, options,
+                    storage::internal::SetNativeBucketIamPolicyRequest(
+                        "test-bucket",
+                        storage::NativeIamPolicy(/*bindings=*/{}, /*etag=*/{}))
+                        .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->TestBucketIamPermissions(
+                    context, options,
+                    storage::internal::TestBucketIamPermissionsRequest(
+                        "test-bucket", {"test.permission.1"})
+                        .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->LockBucketRetentionPolicy(
+                    context, options,
+                    storage::internal::LockBucketRetentionPolicyRequest(
+                        "test-bucket", /*metageneration=*/7)
+                        .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->CopyObject(context, options,
+                             storage::internal::CopyObjectRequest(
+                                 "src-bucket", "src-object", "dst-bucket",
+                                 "dst-object")
+                                 .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->GetObjectMetadata(context, options,
+                                    storage::internal::GetObjectMetadataRequest(
+                                        "test-bucket", "test-object")
+                                        .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->ListObjects(context, options,
+                              storage::internal::ListObjectsRequest(
+                                  "test-bucket")
+                                  .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->DeleteObject(context, options,
+                               storage::internal::DeleteObjectRequest(
+                                   "test-bucket", "test-object")
+                                   .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->UpdateObject(context, options,
+                               storage::internal::UpdateObjectRequest(
+                                   "test-bucket", "test-object",
+                                   ObjectMetadata{})
+                                   .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(
+      client
+          ->PatchObject(context, options,
+                        storage::internal::PatchObjectRequest(
+                            "test-bucket", "test-object",
+                            storage::ObjectMetadataPatchBuilder{}
+                                .SetCacheControl("no-cache"))
+                            .set_option(UserProject("req-proj")))
+          .status(),
+      PermanentError());
+  EXPECT_EQ(client
+                ->ComposeObject(context, options,
+                                storage::internal::ComposeObjectRequest(
+                                    "test-bucket", {}, "dst-object")
+                                    .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->RewriteObject(context, options,
+                                storage::internal::RewriteObjectRequest(
+                                    "src-bucket", "src-object", "dst-bucket",
+                                    "dst-object", "test-token")
+                                    .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+  EXPECT_EQ(client
+                ->RestoreObject(context, options,
+                                storage::internal::RestoreObjectRequest(
+                                    "test-bucket", "test-object",
+                                    /*generation=*/1234)
+                                    .set_option(UserProject("req-proj")))
+                .status(),
+            PermanentError());
+}
+
 TEST_F(GrpcClientTest, UserProjectOptionForwardedForUnsupportedRequests) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, MoveObject)
       .WillOnce([this](grpc::ClientContext& ctx, Options const&,
                        v2::MoveObjectRequest const&) {
-        EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)),
-                    ElementsAre("opt-proj"));
-        return PermanentError();
-      });
-  EXPECT_CALL(*mock, QueryWriteStatus)
-      .WillOnce([this](grpc::ClientContext& ctx, Options const&,
-                       v2::QueryWriteStatusRequest const&) {
         EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)),
                     ElementsAre("opt-proj"));
         return PermanentError();
@@ -1543,13 +1727,6 @@ TEST_F(GrpcClientTest, UserProjectOptionForwardedForUnsupportedRequests) {
                                                                   "src", "dst"))
                 .status(),
             PermanentError());
-  EXPECT_EQ(
-      client
-          ->QueryResumableUpload(
-              context, options,
-              storage::internal::QueryResumableUploadRequest("test-upload-id"))
-          .status(),
-      PermanentError());
 }
 
 }  // namespace

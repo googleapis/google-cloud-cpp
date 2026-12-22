@@ -751,7 +751,10 @@ GrpcStub::QueryResumableUpload(
   std::chrono::seconds const stall_timeout =
       ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->QueryWriteStatus(ctx, options, ToProto(request));
+  auto response =
+      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+        return stub_->QueryWriteStatus(ctx, opts, ToProto(request));
+      });
   if (!response) {
     MaybeRecordUnaryGrpcStall(debug_metrics_, response.status(), stall_timeout,
                               ctx, "WriteObject",

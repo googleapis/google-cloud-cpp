@@ -200,8 +200,8 @@ std::chrono::seconds ApplyQueryParameters(grpc::ClientContext& ctx,
                                      Request, storage::Fields>::type::value>;
   ApplyQuotaUserAndFieldMask(ctx, request, HasStandardParameters{});
   // Keep `UserProject` separate from `HasStandardParameters`: requests such as
-  // `MoveObjectRequest` and `QueryResumableUploadRequest` support standard
-  // parameters without supporting `storage::UserProject`.
+  // `MoveObjectRequest` support standard parameters without supporting
+  // `storage::UserProject`.
   ApplyUserProject(
       ctx, request,
       typename storage::internal::SupportsOption<Request,

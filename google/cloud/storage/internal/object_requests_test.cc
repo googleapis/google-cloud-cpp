@@ -690,6 +690,7 @@ TEST(ObjectRequestsTest, QueryResumableUpload) {
       "myBucket/o?uploadType=resumable"
       "&upload_id=xa298sd_sdlkj2";
   QueryResumableUploadRequest request(url);
+  request.set_option(UserProject("my-project"));
   EXPECT_EQ(url, request.upload_session_url());
 
   std::ostringstream os;
@@ -697,7 +698,8 @@ TEST(ObjectRequestsTest, QueryResumableUpload) {
   std::string actual = os.str();
   EXPECT_THAT(actual,
               AllOf(HasSubstr("upload_session_url=[censored]"),
-                    Not(HasSubstr(url)), Not(HasSubstr("xa298sd_sdlkj2"))));
+                    HasSubstr("userProject=my-project"), Not(HasSubstr(url)),
+                    Not(HasSubstr("xa298sd_sdlkj2"))));
 }
 
 ObjectMetadata CreateObjectMetadataForTest() {

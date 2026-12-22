@@ -221,6 +221,16 @@ TEST_F(GrpcConfigureClientContext, ApplyQueryParametersUserProject) {
     EXPECT_THAT(GetMetadata(ctx),
                 Contains(Pair("x-goog-user-project", "my-billing-project")));
   }
+  {
+    SCOPED_TRACE("QueryResumableUploadRequest");
+    grpc::ClientContext ctx;
+    ApplyQueryParameters(
+        ctx, Options{},
+        storage::internal::QueryResumableUploadRequest("upload-id")
+            .set_option(storage::UserProject("my-billing-project")));
+    EXPECT_THAT(GetMetadata(ctx),
+                Contains(Pair("x-goog-user-project", "my-billing-project")));
+  }
 }
 
 TEST_F(GrpcConfigureClientContext, ApplyQueryParametersUserProjectEmpty) {
@@ -267,19 +277,6 @@ TEST_F(GrpcConfigureClientContext,
         timeout);
     EXPECT_THAT(GetMetadata(ctx),
                 UnorderedElementsAre(Pair("x-goog-fieldmask", "name"),
-                                     Pair("x-goog-quota-user", "quota-user")));
-  }
-  {
-    SCOPED_TRACE("QueryResumableUploadRequest");
-    grpc::ClientContext ctx;
-    EXPECT_EQ(ApplyQueryParameters(
-                  ctx, options,
-                  storage::internal::QueryResumableUploadRequest("upload-id")
-                      .set_multiple_options(storage::Fields("size"),
-                                            storage::QuotaUser("quota-user"))),
-              timeout);
-    EXPECT_THAT(GetMetadata(ctx),
-                UnorderedElementsAre(Pair("x-goog-fieldmask", "size"),
                                      Pair("x-goog-quota-user", "quota-user")));
   }
   {
