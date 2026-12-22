@@ -51,6 +51,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 enum class StreamLifecycle {
   kOpening,
   kActive,
+  kIdle,
   kClosing,
 };
 
@@ -72,6 +73,7 @@ struct ReadStream : public storage_internal::StreamBase {
   // Guarded by `mu_`.
   std::vector<google::storage::v2::ReadRange> opening_initial_ranges;
   StreamLifecycle lifecycle = StreamLifecycle::kActive;
+  std::chrono::steady_clock::time_point idle_since;
   BidiStreamBudgetLease budget_lease;
   bool write_pending = false;
   bool read_pending = false;
@@ -243,7 +245,27 @@ class ObjectDescriptorImpl
   bool IsStreamSaturated(StreamManager::Stream const& s) const;
   std::size_t NonClosingStreamCountLocked(
       std::unique_lock<std::mutex> const&) const;
+  std::size_t EstablishedNonClosingStreamCountLocked(
+      std::unique_lock<std::mutex> const&) const;
   bool CanScaleOutLocked(std::unique_lock<std::mutex> const&) const;
+  struct IdleSweepSchedule {
+    std::uint64_t epoch;
+    std::chrono::milliseconds interval;
+  };
+  std::chrono::milliseconds IdleSecondaryTimeout() const;
+  std::chrono::milliseconds IdleSweepInterval() const;
+  // Returns a schedule to arm the coalesced sweep timer when more than one
+  // established non-closing stream is present and at least one is idle.
+  std::optional<IdleSweepSchedule> MaybeArmIdleSweepLocked(
+      std::unique_lock<std::mutex> const&);
+  // Marks @p it idle when drained and returns a schedule to arm the coalesced
+  // sweep timer after releasing `mu_`, or `std::nullopt` if no timer should be
+  // armed.
+  std::optional<IdleSweepSchedule> MaybeMarkStreamIdleLocked(
+      StreamIterator it, std::unique_lock<std::mutex> const&);
+  // Must be invoked without holding `mu_`.
+  void ArmIdleSweepTimer(IdleSweepSchedule schedule);
+  void OnIdleSweepTimer(std::uint64_t epoch, bool ok, bool allow_rearm);
   // Launches a secondary stream open piggybacking @p initial_range (if set).
   // Releases @p lk.
   void LaunchSubsequentStream(
@@ -396,6 +418,9 @@ class ObjectDescriptorImpl
   // Exponential backoff guarding secondary stream opens after open failures.
   std::chrono::seconds scale_out_backoff_{0};
   std::chrono::steady_clock::time_point next_scale_out_allowed_;
+  bool idle_sweep_armed_ = false;
+  std::uint64_t idle_sweep_epoch_ = 0;
+  future<void> idle_sweep_timer_;
   bool cancelled_ = false;
   bool has_initial_read_ranges_ = false;
   std::function<bool()> transport_ok_;

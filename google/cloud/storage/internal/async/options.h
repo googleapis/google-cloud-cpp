@@ -17,6 +17,7 @@
 
 #include "google/cloud/options.h"
 #include "google/cloud/version.h"
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -53,6 +54,8 @@ struct PreWarmBufferLimitOption {
 
 inline constexpr std::size_t kDefaultMaxStreamsPerDescriptor = 4;
 inline constexpr std::size_t kDefaultBidiStreamBudget = 64;
+inline constexpr std::chrono::milliseconds kDefaultIdleSecondaryStreamTimeout{
+    15000};
 inline constexpr std::size_t kDefaultMultiStreamScaleOutRangeThreshold = 4;
 inline constexpr std::int64_t kDefaultMultiStreamScaleOutBytesThreshold =
     16 * 1024 * 1024L;

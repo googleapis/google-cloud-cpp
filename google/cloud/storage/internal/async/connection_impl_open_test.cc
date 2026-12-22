@@ -1603,7 +1603,8 @@ class OpenHedgingWiringTest : public ::testing::Test {
   void ExpectHedgeTimers(std::vector<std::string> names,
                          std::chrono::milliseconds expected_delay) {
     int const count = static_cast<int>(names.size());
-    EXPECT_CALL(*mock_cq_, MakeRelativeTimer)
+    EXPECT_CALL(*mock_cq_,
+                MakeRelativeTimer(std::chrono::nanoseconds(expected_delay)))
         .Times(count)
         .WillRepeatedly([this, names = std::move(names),
                          expected_delay](std::chrono::nanoseconds d) {
@@ -1794,6 +1795,14 @@ TEST_F(OpenHedgingWiringTest, FeatureHeaderSetOnlyOnHedgedOpenAttempts) {
       // Call 2 after `MaxTotalHedgesOption(1)` is exhausted (MSO false).
       .WillOnce(capture_metadata_then([] { return MakeImmediateStream(702); }));
   ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(500));
+  EXPECT_CALL(*mock_cq_, MakeRelativeTimer(std::chrono::nanoseconds(
+                             std::chrono::milliseconds(1000))))
+      .Times(::testing::AtMost(1))
+      .WillRepeatedly([](std::chrono::nanoseconds) {
+        return make_ready_future(
+            StatusOr<std::chrono::system_clock::time_point>(
+                internal::CancelledError("sweep cancelled", GCP_ERROR_INFO())));
+      });
 
   std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
       Options{}

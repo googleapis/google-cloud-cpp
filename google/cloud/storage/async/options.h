@@ -17,6 +17,7 @@
 
 #include "google/cloud/internal/attributes.h"
 #include "google/cloud/version.h"
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -139,6 +140,17 @@ struct MaxStreamsPerDescriptorOption {
  */
 struct BidiStreamBudgetOption {
   using Type = std::size_t;
+};
+
+/**
+ * Idle duration after which an unused secondary bidirectional read stream on
+ * a `storage::ObjectDescriptor` is closed (default: 15,000 ms).
+ *
+ * Setting this option to zero or a negative duration disables timeout-based
+ * pruning while retaining budget-pressure pruning.
+ */
+struct IdleSecondaryStreamTimeoutOption {
+  using Type = std::chrono::milliseconds;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
