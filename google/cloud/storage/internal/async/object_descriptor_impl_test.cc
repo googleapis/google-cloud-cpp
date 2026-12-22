@@ -10733,6 +10733,120 @@ TEST(ObjectDescriptorImpl,
   reads2.Cancel();
 }
 
+TEST(ObjectDescriptorImpl,
+     ChunkCrcErrorCancelsSoleRangeStreamBeforePendingReadContinuationRetries) {
+  ParkedReads reads;
+  promise<Status> finish_p;
+  int cancel_count = 0;
+  std::vector<Request> writes;
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(TransientError()));
+  });
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(false);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(
+          MakeParkedMockStream(reads, &finish_p, &cancel_count, &writes)),
+      options);
+  tested->Start(Response{});
+  std::unique_ptr<storage::AsyncReaderConnection> reader = tested->Read({0, 0});
+  ASSERT_EQ(writes.size(), 1U);
+  std::unique_ptr<storage::AsyncReaderConnection> retry_reader;
+  future<void> pending = reader->Read().then(
+      [&](future<storage::AsyncReaderConnection::ReadResponse> f) {
+        ASSERT_TRUE(f.is_ready());
+        EXPECT_THAT(f.get(), VariantWith<Status>(
+                                 StatusIs(StatusCode::kInvalidArgument)));
+        EXPECT_EQ(cancel_count, 1);
+        retry_reader = tested->Read({500, 10});
+        EXPECT_EQ(writes.size(), 1U);
+      });
+  reads.Complete(CorruptRangeChunk(1, 0, "abcd", /*range_end=*/false));
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_EQ(cancel_count, 1);
+  EXPECT_EQ(writes.size(), 1U);
+  finish_p.set_value(Status(StatusCode::kCancelled, "cancelled"));
+  ASSERT_NE(retry_reader, nullptr);
+  future<storage::AsyncReaderConnection::ReadResponse> res =
+      retry_reader->Read();
+  ASSERT_TRUE(res.is_ready());
+  EXPECT_THAT(res.get(),
+              VariantWith<Status>(StatusIs(TransientError().code())));
+  tested->Cancel();
+  reads.Cancel();
+}
+
+TEST(ObjectDescriptorImpl, PacingEvictionOnRangeEndDoesNotMarkStreamDraining) {
+  ParkedReads reads1;
+  ParkedReads reads2;
+  std::vector<Request> writes1;
+  std::vector<Request> writes2;
+  std::unique_ptr<MockStream> stream2 =
+      MakeParkedMockStream(reads2, nullptr, nullptr, &writes2);
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+  });
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(true);
+  options.set<ReadRangesOption>({{0, 6}});
+  options.set<PreWarmBufferLimitOption>(4);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(
+          MakeParkedMockStream(reads1, nullptr, nullptr, &writes1)),
+      options);
+  tested->Start(Response{});
+  // stream1 has pre-warmed read_id=1 + reader2; stream2 has reader3 + reader4.
+  std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+      tested->Read({100, 10});
+  tested->MakeSubsequentStream();
+  std::unique_ptr<storage::AsyncReaderConnection> reader3 =
+      tested->Read({200, 10});
+  std::unique_ptr<storage::AsyncReaderConnection> reader4 =
+      tested->Read({210, 10});
+  ASSERT_EQ(writes1.size(), 1U);
+  ASSERT_EQ(writes2.size(), 2U);
+  std::unique_ptr<storage::AsyncReaderConnection> inline_reader;
+  future<void> pending = reader2->Read().then(
+      [&](future<storage::AsyncReaderConnection::ReadResponse> f) {
+        ASSERT_TRUE(f.is_ready());
+        EXPECT_THAT(f.get(), VariantWith<storage::ReadPayload>(_));
+        inline_reader = tested->Read({500, 10});
+      });
+  Response batch;
+  ASSERT_TRUE(TextFormat::ParseFromString(R"pb(
+    object_data_ranges {
+      range_end: true
+      read_range { read_id: 1 read_offset: 0 }
+      checksummed_data { content: "012345" }
+    }
+    object_data_ranges {
+      range_end: false
+      read_range { read_id: 2 read_offset: 100 }
+      checksummed_data { content: "abcd" }
+    }
+  )pb", &batch));
+  reads1.Complete(std::move(batch));
+  ASSERT_TRUE(pending.is_ready());
+  ASSERT_EQ(writes1.size(), 2U);
+  EXPECT_EQ(writes1.back().read_ranges(0).read_offset(), 500);
+  EXPECT_EQ(writes2.size(), 2U);
+  // Confirm read_id=1 was actually evicted rather than served from cache.
+  std::unique_ptr<storage::AsyncReaderConnection> reread = tested->Read({0, 6});
+  EXPECT_EQ(writes1.size(), 3U);
+  tested->Cancel();
+  reads1.Cancel();
+  reads2.Cancel();
+}
+
 class ReaderDropDuringOnReadTest : public ::testing::TestWithParam<bool> {};
 
 TEST_P(ReaderDropDuringOnReadTest, HandlesRangeEndAndInProgressRanges) {
@@ -12735,6 +12849,60 @@ TEST(ObjectDescriptorImpl,
 
   tested->Cancel();
   reads_reopened.Cancel();
+}
+
+/// @test A failed opening placeholder prefers a busier opening placeholder over
+/// a less-busy finishing established stream.
+TEST(ObjectDescriptorImpl,
+     SubsequentStreamFailurePrefersOpeningOverFinishingEvenWhenBusier) {
+  ParkedReads reads1;
+  ParkedReads reads2;
+  promise<Status> finish1_p;
+  std::vector<Request> writes1;
+  std::vector<Request> writes2;
+  std::unique_ptr<MockStream> stream2 =
+      MakeParkedMockStream(reads2, nullptr, nullptr, &writes2);
+  promise<StatusOr<OpenStreamResult>> open2_p;
+  promise<StatusOr<OpenStreamResult>> open3_p;
+  MockFactory factory;
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+      return open2_p.get_future();
+    });
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+      return open3_p.get_future();
+    });
+  }
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(true);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(
+          MakeParkedMockStream(reads1, &finish1_p, nullptr, &writes1)),
+      options);
+  tested->Start(Response{});
+  reads1.Cancel();  // stream1: finishing with 0 active ranges.
+  tested->MakeSubsequentStream();
+  std::unique_ptr<storage::AsyncReaderConnection> p2_r1 =
+      tested->Read({100, 10});  // P2: opening with 1 active range.
+  tested->MakeSubsequentStream();
+  std::unique_ptr<storage::AsyncReaderConnection> failover_reader =
+      tested->Read({300, 10});  // P3: unclaimed opening placeholder.
+  open3_p.set_value(StatusOr<OpenStreamResult>(PermanentError()));
+  EXPECT_THAT(writes1, IsEmpty());
+  finish1_p.set_value(PermanentError());
+  EXPECT_EQ(tested->StreamSize(), 0U);
+  EXPECT_TRUE(tested->IsOpen());
+  open2_p.set_value(OpenStreamResult{
+      std::make_shared<OpenStream>(std::move(stream2)), Response{}});
+  ASSERT_EQ(writes2.size(), 1U);
+  ASSERT_EQ(writes2[0].read_ranges_size(), 2);
+  EXPECT_EQ(writes2[0].read_ranges(0).read_offset(), 100);
+  EXPECT_EQ(writes2[0].read_ranges(1).read_offset(), 300);
+  tested->Cancel();
+  reads2.Cancel();
 }
 
 /// @test A failed subsequent stream fails over its parked range onto another

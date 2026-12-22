@@ -403,8 +403,8 @@ ObjectDescriptorImpl::StreamIterator
 ObjectDescriptorImpl::SelectStreamForFailover(
     std::unique_lock<std::mutex> const&) {
   // Prefer an established non-resuming, non-finishing, non-draining stream,
-  // then a draining established stream, then a reconnecting stream, then a
-  // finishing established stream, and finally another opening placeholder.
+  // then a draining established stream, then a reconnecting stream, then
+  // another opening placeholder, and finally a finishing established stream.
   auto it =
       stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
         ReadStream const* rs = s.stream.get();
@@ -425,7 +425,7 @@ ObjectDescriptorImpl::SelectStreamForFailover(
   if (it != stream_manager_->End()) return it;
   it = stream_manager_->GetLeastBusyStream([](StreamManager::Stream const& s) {
     ReadStream const* rs = s.stream.get();
-    return rs != nullptr && !rs->opening;
+    return rs != nullptr && rs->opening;
   });
   if (it != stream_manager_->End()) return it;
   return stream_manager_->GetLeastBusyStream();
@@ -923,8 +923,9 @@ bool ObjectDescriptorImpl::DeliverRangeData(
   if (it_curr->active_ranges.count(id) == 0 || range->IsDone()) {
     return true;
   }
+  bool const range_end = range_data.range_end();
   bool const was_unclaimed = unclaimed_ranges_.count(id) != 0;
-  evict = ApplyPacingAndCheckEviction(id, chunk_size, it_curr);
+  evict = ApplyPacingAndCheckEviction(id, chunk_size, range_end, it_curr);
   charged_pacing = was_unclaimed && !evict;
   lk.unlock();
 
@@ -939,7 +940,6 @@ bool ObjectDescriptorImpl::DeliverRangeData(
   // stream (and a sole-range stream cancels immediately).
   // TODO(#15104) - Consider returning if the range is done, and then
   // skipping CleanupDoneRanges().
-  bool const range_end = range_data.range_end();
   std::function<void()> before_error_notify;
   if (!range_end) {
     before_error_notify = [&] {
@@ -1052,6 +1052,7 @@ bool ObjectDescriptorImpl::MaybeCancelDrainingStream(
 
 bool ObjectDescriptorImpl::ApplyPacingAndCheckEviction(std::int64_t id,
                                                        std::size_t chunk_size,
+                                                       bool range_end,
                                                        StreamIterator it) {
   auto unclaimed_it = unclaimed_ranges_.find(id);
   if (unclaimed_it == unclaimed_ranges_.end()) return false;
@@ -1069,11 +1070,12 @@ bool ObjectDescriptorImpl::ApplyPacingAndCheckEviction(std::int64_t id,
     unclaimed_ranges_.erase(unclaimed_it);
 
     // Erasing from active_ranges ensures we ignore any subsequent GCS chunks
-    // for this range. Recording the ID in `cancelled_read_ids` lets error
-    // matching, stream selection, and sole-range stream cancellation handle
-    // evicted in-flight ranges uniformly with cancelled ranges.
+    // for this range. Recording nonfinal evicted IDs in `cancelled_read_ids`
+    // lets error matching, stream selection, and sole-range stream cancellation
+    // handle them uniformly with cancelled ranges without marking a clean
+    // `range_end=true` stream as draining.
     it->active_ranges.erase(id);
-    it->stream->cancelled_read_ids.insert(id);
+    if (!range_end) it->stream->cancelled_read_ids.insert(id);
     return true;
   }
 

@@ -263,7 +263,7 @@ class ObjectDescriptorImpl
   bool MaybeCancelDrainingStream(std::unique_lock<std::mutex>& lk,
                                  StreamIterator it);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
-                                   StreamIterator it);
+                                   bool range_end, StreamIterator it);
   std::unique_ptr<storage::AsyncReaderConnection> MakeReader(
       std::shared_ptr<ReadRange> range, std::string_view cache_status,
       std::optional<std::int64_t> cancel_read_id);
