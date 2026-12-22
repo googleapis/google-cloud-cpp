@@ -271,7 +271,10 @@ TEST(AsyncConnectionImplTest, OpenSimple) {
         auto stream = std::make_unique<NiceMock<MockStream>>();
         ON_CALL(*stream, StartWithCorkedInitialMetadata)
             .WillByDefault(
-                InvokeWithoutArgs([] { return make_ready_future(false); }));
+                InvokeWithoutArgs([] { return make_ready_future(true); }));
+        ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
+          return make_ready_future(false);
+        });
         ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
           return make_ready_future(Status{});
         }));
@@ -683,7 +686,10 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
     auto stream = std::make_unique<NiceMock<MockStream>>();
     ON_CALL(*stream, StartWithCorkedInitialMetadata)
         .WillByDefault(
-            InvokeWithoutArgs([] { return make_ready_future(false); }));
+            InvokeWithoutArgs([] { return make_ready_future(true); }));
+    ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
+      return make_ready_future(false);
+    });
     ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
       return make_ready_future(Status{});
     }));
@@ -838,7 +844,10 @@ TEST(AsyncConnectionImplTest, OpenWithReadRanges) {
         auto stream = std::make_unique<NiceMock<MockStream>>();
         ON_CALL(*stream, StartWithCorkedInitialMetadata)
             .WillByDefault(
-                InvokeWithoutArgs([] { return make_ready_future(false); }));
+                InvokeWithoutArgs([] { return make_ready_future(true); }));
+        ON_CALL(*stream, Write).WillByDefault([](auto const&, auto) {
+          return make_ready_future(false);
+        });
         ON_CALL(*stream, Finish).WillByDefault(InvokeWithoutArgs([] {
           return make_ready_future(Status{});
         }));

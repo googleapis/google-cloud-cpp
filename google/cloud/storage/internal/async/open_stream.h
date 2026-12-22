@@ -56,8 +56,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * this class supports, `google::storage::v2::BidiReadObject`, requires that if
  * `Start()` returns true, then at least one `Write()` or `Cancel()` call must
  * be made for `Finish()` to be guaranteed to complete. Similarly, all gRPC
- * server-streaming operations require `Read()` to drain all responses before
- * `Finish()` is guaranteed to complete.
+ * server-streaming operations require `Read()` to drain all responses (or the
+ * RPC to be cancelled) before `Finish()` is guaranteed to complete.
  *
  * One may wonder if this class should be a reusable feature in the common
  * libraries. That may be, but there are not enough use-cases to determine how

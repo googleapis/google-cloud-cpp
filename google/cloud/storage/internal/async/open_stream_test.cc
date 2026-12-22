@@ -14,14 +14,22 @@
 
 #include "google/cloud/storage/internal/async/open_stream.h"
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
+#include "google/cloud/storage/internal/storage_stub.h"
+#include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/options.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/storage/v2/storage.grpc.pb.h"
 #include "google/storage/v2/storage.pb.h"
 #include <gmock/gmock.h>
+#include <grpcpp/grpcpp.h>
+#include <atomic>
 #include <chrono>
 #include <memory>
+#include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -32,6 +40,8 @@ namespace {
 using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::MockCompletionQueueImpl;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::Eq;
+using ::testing::NotNull;
 using ReadType = ::google::cloud::storage_internal::OpenStream::ReadType;
 
 using MockStream = google::cloud::mocks::MockAsyncStreamingReadWriteRpc<
@@ -702,6 +712,71 @@ TEST(OpenStream, SetReadActivePinsSelfWhenInlineTimeoutDropsLastRef) {
   done.get();
   EXPECT_EQ(holder, nullptr);
   EXPECT_TRUE(weak.expired());
+}
+
+class FakeStorageService final : public google::storage::v2::Storage::Service {
+ public:
+  grpc::Status BidiReadObject(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<google::storage::v2::BidiReadObjectResponse,
+                               google::storage::v2::BidiReadObjectRequest>*)
+      override {
+    ++bidi_read_calls;
+    return grpc::Status(grpc::StatusCode::INTERNAL, "unexpected call");
+  }
+
+  std::atomic<int> bidi_read_calls{0};
+};
+
+TEST(OpenStream, CancelAfterStartWithoutWriteOnRealChannel) {
+  FakeStorageService service;
+  grpc::ServerBuilder builder;
+  int selected_port = 0;
+  builder.AddListeningPort("localhost:0", grpc::InsecureServerCredentials(),
+                           &selected_port);
+  builder.RegisterService(&service);
+  std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
+  ASSERT_THAT(server, NotNull());
+  ASSERT_NE(selected_port, 0);
+
+  grpc::ChannelArguments args;
+  args.SetInt(GRPC_ARG_ENABLE_HTTP_PROXY, 0);
+  std::shared_ptr<grpc::Channel> channel =
+      grpc::CreateCustomChannel("localhost:" + std::to_string(selected_port),
+                                grpc::InsecureChannelCredentials(), args);
+  if (!channel->WaitForConnected(std::chrono::system_clock::now() +
+                                 std::chrono::seconds(10))) {
+    server->Shutdown(std::chrono::system_clock::now());
+    server->Wait();
+    GTEST_SKIP() << "Could not connect to local gRPC test server on localhost:"
+                 << selected_port;
+  }
+
+  DefaultStorageStub stub(google::storage::v2::Storage::NewStub(channel));
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  auto context = std::make_shared<grpc::ClientContext>();
+  // Bound `Finish()` so a regression fails instead of blocking teardown.
+  context->set_deadline(std::chrono::system_clock::now() +
+                        std::chrono::seconds(30));
+  std::shared_ptr<OpenStream> stream =
+      std::make_shared<OpenStream>(stub.AsyncBidiReadObject(
+          pool.cq(), std::move(context), internal::MakeImmutableOptions({})));
+  std::weak_ptr<OpenStream> weak = stream;
+
+  future<bool> start = stream->Start();
+  EXPECT_TRUE(start.is_ready());
+  EXPECT_TRUE(start.get());
+
+  stream->Cancel();
+  future<Status> finish = stream->Finish();
+  EXPECT_THAT(finish.get(), StatusIs(StatusCode::kCancelled));
+
+  stream.reset();
+  EXPECT_TRUE(weak.expired());
+  pool.Shutdown();
+  server->Shutdown(std::chrono::system_clock::now());
+  server->Wait();
+  EXPECT_THAT(service.bidi_read_calls.load(), Eq(0));
 }
 
 }  // namespace
