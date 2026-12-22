@@ -1065,7 +1065,6 @@ void ObjectDescriptorImpl::Resume(
   // Set resuming flag to true to prevent any concurrent Flush() from writing
   // to the dying stream while we establish a new one.
   it->stream->resuming = true;
-  it->stream->next_request.Clear();
   if (it->stream->active_deliveries > 0) {
     delivery_cv_.wait(
         lk, [&read_stream] { return read_stream->active_deliveries == 0; });
@@ -1073,9 +1072,12 @@ void ObjectDescriptorImpl::Resume(
     it = stream_manager_->Find(read_stream);
     if (it == stream_manager_->End() || !it->stream) return;
   }
-  // Pre-resume cancelled IDs are omitted from `request`, so they cannot appear
-  // on the replacement stream; anything inserted while `resuming` is true will
-  // be carried over in `OnResume()`.
+  // Clear queued requests and pre-resume cancelled IDs only after waiting for
+  // in-flight deliveries: a concurrent `Read()` or failover during the wait
+  // adds to both `active_ranges` and `next_request`, so it will be included in
+  // `request` below and must not be flushed again in `OnResume()`. Anything
+  // added after `mu_` unlocks below will be carried over in `OnResume()`.
+  it->stream->next_request.Clear();
   it->stream->cancelled_read_ids.clear();
   auto current_stream = it->stream->stream;
   // This call needs to happen inside the lock, as it may modify

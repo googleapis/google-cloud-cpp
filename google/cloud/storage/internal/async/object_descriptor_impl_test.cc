@@ -10323,6 +10323,140 @@ TEST(ObjectDescriptorImpl, OldBatchSkipsDeliveryAndCleanupAfterResumeStarts) {
   finish3_p.set_value(Status{});
 }
 
+/// @test Concurrent `OnRead()`, `Resume()`, and `Read()` calls synchronize on
+/// `delivery_cv_` and never send a range added during the wait twice.
+TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
+  static constexpr std::int64_t kChunkSize = 512 * 1024;
+  std::string const chunk(static_cast<std::size_t>(kChunkSize), 'a');
+  Response const initial =
+      ParseResponse("metadata { size: 524288 finalize_time { seconds: 1 } }");
+  for (int attempt = 0; attempt < 20; ++attempt) {
+    std::mutex reads_mu;
+    std::vector<promise<std::optional<Response>>> reads1;
+    promise<bool> write1_p;
+    promise<Status> finish1_p;
+    promise<std::optional<Response>> read2_p;
+    promise<void> resume_gate;
+    promise<void> read3_gate;
+    std::mutex capture_mu;
+    Request resume_request;
+    std::vector<std::int64_t> stream2_written_ids;
+    auto stream1 = std::make_unique<MockStream>();
+    EXPECT_CALL(*stream1, Write).WillOnce([&write1_p] {
+      return write1_p.get_future();
+    });
+    EXPECT_CALL(*stream1, Read).WillRepeatedly([&reads_mu, &reads1] {
+      std::lock_guard<std::mutex> lk(reads_mu);
+      reads1.emplace_back();
+      return reads1.back().get_future();
+    });
+    EXPECT_CALL(*stream1, Finish).WillOnce([&finish1_p] {
+      return finish1_p.get_future();
+    });
+    EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+    auto stream2 = std::make_unique<MockStream>();
+    EXPECT_CALL(*stream2, Write)
+        .WillRepeatedly([&capture_mu, &stream2_written_ids](
+                            Request const& req, grpc::WriteOptions) {
+          std::lock_guard<std::mutex> lk(capture_mu);
+          for (google::storage::v2::ReadRange const& r : req.read_ranges()) {
+            stream2_written_ids.push_back(r.read_id());
+          }
+          return make_ready_future(true);
+        });
+    EXPECT_CALL(*stream2, Read).WillOnce([&read2_p] {
+      return read2_p.get_future();
+    });
+    EXPECT_CALL(*stream2, Finish).WillOnce(Return(make_ready_future(Status{})));
+    EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const& req) {
+      std::lock_guard<std::mutex> lk(capture_mu);
+      resume_request = req;
+      return make_ready_future(make_status_or(OpenStreamResult{
+          std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+    });
+    Options options;
+    options.set<storage::EnableMultiStreamOptimizationOption>(false);
+    options.set<storage::DownloadChecksumValidationOption>(
+        storage::ChecksumAlgorithm::kMd5);
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+        factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
+        std::make_shared<OpenStream>(std::move(stream1)), options);
+    tested->Start(initial);
+    // `reader2` is a full-object read so MD5 runs inside `ApplyReadChunk()`.
+    std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+        tested->Read({10, 10});
+    std::unique_ptr<storage::AsyncReaderConnection> reader2 =
+        tested->Read({0, 0});
+    std::unique_ptr<storage::AsyncReaderConnection> reader3;
+    future<ReadResponse> pending1 =
+        reader1->Read().then([&resume_gate](future<ReadResponse> f) {
+          resume_gate.set_value();
+          return f.get();
+        });
+    Response batch = ParseResponse(kCompleteRangeResponse);
+    google::storage::v2::ObjectRangeData* chunk2 =
+        batch.add_object_data_ranges();
+    chunk2->set_range_end(false);
+    chunk2->mutable_read_range()->set_read_id(2);
+    chunk2->mutable_read_range()->set_read_offset(0);
+    SetContent(*chunk2->mutable_checksummed_data(), absl::Cord(chunk));
+    promise<std::optional<Response>> first_read;
+    {
+      std::lock_guard<std::mutex> lk(reads_mu);
+      ASSERT_EQ(reads1.size(), std::size_t{1});
+      first_read = std::move(reads1[0]);
+      reads1.clear();
+    }
+    future<void> resume_future = resume_gate.get_future();
+    future<void> read3_future = read3_gate.get_future();
+    std::thread resume_thread([&] {
+      resume_future.wait();
+      read3_gate.set_value();
+      write1_p.set_value(false);
+      finish1_p.set_value(TransientError());
+    });
+    std::thread read3_thread([&] {
+      read3_future.wait();
+      reader3 = tested->Read({20, 10});
+    });
+    std::thread on_read_thread(
+        [&] { first_read.set_value(std::move(batch)); });
+    on_read_thread.join();
+    resume_thread.join();
+    read3_thread.join();
+    EXPECT_THAT(GetNow(std::move(pending1)), IsData("0123456789"));
+    EXPECT_THAT(ReadNow(*reader1), VariantWith<Status>(IsOk()));
+    ASSERT_THAT(reader3, NotNull());
+    int id3_count = 0;
+    std::optional<std::int64_t> r2_offset;
+    for (google::storage::v2::ReadRange const& r :
+         resume_request.read_ranges()) {
+      if (r.read_id() == 2) r2_offset = r.read_offset();
+      if (r.read_id() == 3) ++id3_count;
+    }
+    for (std::int64_t const id : stream2_written_ids) {
+      EXPECT_NE(id, 2);
+      if (id == 3) ++id3_count;
+    }
+    EXPECT_EQ(id3_count, 1);
+    EXPECT_THAT(r2_offset,
+                Optional(::testing::AnyOf(std::int64_t{0}, kChunkSize)));
+    tested->Cancel();
+    std::vector<promise<std::optional<Response>>> leftover;
+    {
+      std::lock_guard<std::mutex> lk(reads_mu);
+      leftover.swap(reads1);
+    }
+    for (promise<std::optional<Response>>& p : leftover) {
+      p.set_value(std::nullopt);
+    }
+    read2_p.set_value(std::nullopt);
+  }
+}
+
 class EvictedPrewarmedRangeTrackingTest
     : public ::testing::TestWithParam<bool> {};
 
