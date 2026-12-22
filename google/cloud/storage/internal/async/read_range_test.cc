@@ -1298,12 +1298,11 @@ TEST(ReadRange,
     read_range { read_offset: 0 read_length: 40 read_id: 1 }
     range_end: false
   )pb";
-  ASSERT_TRUE(TextFormat::ParseFromString(std::string(kValidChunk),
-                                          &valid_chunk));
-  EXPECT_TRUE(actual.OnRead(
-      std::move(valid_chunk), /*is_transcoded=*/false,
-      /*object_size=*/std::nullopt,
-      [&] { events.emplace_back("unexpected_valid"); }));
+  ASSERT_TRUE(
+      TextFormat::ParseFromString(std::string(kValidChunk), &valid_chunk));
+  EXPECT_TRUE(actual.OnRead(std::move(valid_chunk), /*is_transcoded=*/false,
+                            /*object_size=*/std::nullopt,
+                            [&] { events.emplace_back("unexpected_valid"); }));
   future<ReadRange::ReadResponse> first = actual.Read();
   ASSERT_TRUE(first.is_ready());
   EXPECT_THAT(first.get(), VariantWith<ReadPayload>(_));
@@ -1320,18 +1319,16 @@ TEST(ReadRange,
     read_range { read_offset: 15 read_length: 25 read_id: 1 }
     range_end: false
   )pb";
-  ASSERT_TRUE(TextFormat::ParseFromString(std::string(kCorruptChunk),
-                                          &corrupt_chunk));
-  EXPECT_FALSE(actual.OnRead(
-      corrupt_chunk, /*is_transcoded=*/false, /*object_size=*/std::nullopt,
-      [&] {
-        saw_error = actual.HasError();
-        events.emplace_back("before_error_notify");
-      }));
-  EXPECT_FALSE(actual.OnRead(
-      std::move(corrupt_chunk), /*is_transcoded=*/false,
-      /*object_size=*/std::nullopt,
-      [&] { events.emplace_back("second_callback"); }));
+  ASSERT_TRUE(
+      TextFormat::ParseFromString(std::string(kCorruptChunk), &corrupt_chunk));
+  EXPECT_FALSE(actual.OnRead(corrupt_chunk, /*is_transcoded=*/false,
+                             /*object_size=*/std::nullopt, [&] {
+                               saw_error = actual.HasError();
+                               events.emplace_back("before_error_notify");
+                             }));
+  EXPECT_FALSE(actual.OnRead(std::move(corrupt_chunk), /*is_transcoded=*/false,
+                             /*object_size=*/std::nullopt,
+                             [&] { events.emplace_back("second_callback"); }));
 
   EXPECT_TRUE(saw_error);
   EXPECT_THAT(events, ElementsAre("before_error_notify", "read_done"));

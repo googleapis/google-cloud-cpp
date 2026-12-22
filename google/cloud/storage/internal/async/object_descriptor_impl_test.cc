@@ -10709,9 +10709,8 @@ TEST(ObjectDescriptorImpl,
       [&tested,
        &retry_reader](future<storage::AsyncReaderConnection::ReadResponse> f) {
         ASSERT_TRUE(f.is_ready());
-        EXPECT_THAT(
-            f.get(),
-            VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+        EXPECT_THAT(f.get(), VariantWith<Status>(
+                                 StatusIs(StatusCode::kInvalidArgument)));
         // Inline retry must see stream1 already marked draining and pick busier
         // clean sibling stream2.
         retry_reader = tested->Read({500, 10});
