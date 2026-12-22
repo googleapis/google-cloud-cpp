@@ -1210,8 +1210,7 @@ StatusOr<google::storage::v2::Object> GrpcStub::PatchObjectImpl(
 }
 
 StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyBucketAccessControl(
-    Options const& options,
-    storage::internal::GetBucketMetadataRequest request,
+    Options const& options, storage::internal::GetBucketMetadataRequest request,
     BucketAclUpdater const& updater) {
   // Read-modify-write needs the full ACL and metageneration, so ignore any
   // caller field mask on the internal Get/Update RPCs.
@@ -1249,8 +1248,7 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyBucketAccessControl(
 }
 
 StatusOr<google::storage::v2::Object> GrpcStub::ModifyObjectAccessControl(
-    Options const& options,
-    storage::internal::GetObjectMetadataRequest request,
+    Options const& options, storage::internal::GetObjectMetadataRequest request,
     ObjectAclUpdater const& updater) {
   // Read-modify-write needs the full ACL, generation, and metageneration, so
   // ignore any caller field mask on the internal Get/Update RPCs.
@@ -1289,8 +1287,7 @@ StatusOr<google::storage::v2::Object> GrpcStub::ModifyObjectAccessControl(
 }
 
 StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyDefaultAccessControl(
-    Options const& options,
-    storage::internal::GetBucketMetadataRequest request,
+    Options const& options, storage::internal::GetBucketMetadataRequest request,
     DefaultObjectAclUpdater const& updater) {
   // Read-modify-write needs the full default ACL and metageneration, so ignore
   // any caller field mask on the internal Get/Update RPCs.
