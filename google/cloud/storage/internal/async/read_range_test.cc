@@ -1282,7 +1282,8 @@ TEST(ReadRange, OnReadChecksumMismatchUnlocksBeforeRunningContinuation) {
 /// @test Verify the `OnRead()` `before_error_notify` callback runs after
 /// recording a chunk checksum error and before fulfilling a pending `Read()`,
 /// and is skipped on valid chunks or once already finished.
-TEST(ReadRange, OnReadBeforeErrorNotifyRunsBeforeContinuationAndSkipsOtherwise) {
+TEST(ReadRange,
+     OnReadBeforeErrorNotifyRunsBeforeContinuationAndSkipsOtherwise) {
   ReadRange actual(
       0, 40,
       std::make_shared<storage::internal::Crc32cMessageHashFunction>(

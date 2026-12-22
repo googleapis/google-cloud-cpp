@@ -10330,8 +10330,9 @@ TEST(ObjectDescriptorImpl, ReadPrefersClaimedPlaceholderOverFinishPending) {
       options);
   tested->Start(Response{});
 
-  // stream1 is idle with Finish() parked (0 active ranges); MakeSubsequentStream
-  // creates an opening placeholder that reader1 claims (1 active range).
+  // stream1 is idle with Finish() parked (0 active ranges);
+  // MakeSubsequentStream creates an opening placeholder that reader1 claims (1
+  // active range).
   reads1.Cancel();
   tested->MakeSubsequentStream();
   ASSERT_EQ(tested->StreamSize(), 2U);
@@ -10532,7 +10533,7 @@ TEST(ObjectDescriptorImpl,
       });
 
   Response batch;
-  ASSERT_TRUE(TextFormat::ParseFromString(R"pb(
+  auto constexpr kBatch = R"pb(
     object_data_ranges {
       range_end: false
       read_range { read_id: 1 read_offset: 0 }
@@ -10543,8 +10544,8 @@ TEST(ObjectDescriptorImpl,
       read_range { read_id: 2 read_offset: 100 }
       checksummed_data { content: "efgh" }
     }
-  )pb",
-                                          &batch));
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kBatch, &batch));
   reads1.Complete(std::move(batch));
   ASSERT_TRUE(pending1.is_ready());
 
@@ -10574,14 +10575,14 @@ TEST(ObjectDescriptorImpl,
                   ElementsAre("efgh"))));
 
   Response final_chunk;
-  ASSERT_TRUE(TextFormat::ParseFromString(R"pb(
+  auto constexpr kFinalChunk = R"pb(
     object_data_ranges {
       range_end: true
       read_range { read_id: 2 read_offset: 104 }
       checksummed_data { content: "ijkl01" }
     }
-  )pb",
-                                          &final_chunk));
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kFinalChunk, &final_chunk));
   reads2.Complete(std::move(final_chunk));
   future<storage::AsyncReaderConnection::ReadResponse> f2_end = reader2->Read();
   ASSERT_TRUE(f2_end.is_ready());
@@ -10708,8 +10709,9 @@ TEST(ObjectDescriptorImpl,
       [&tested,
        &retry_reader](future<storage::AsyncReaderConnection::ReadResponse> f) {
         ASSERT_TRUE(f.is_ready());
-        EXPECT_THAT(f.get(),
-                    VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+        EXPECT_THAT(
+            f.get(),
+            VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
         // Inline retry must see stream1 already marked draining and pick busier
         // clean sibling stream2.
         retry_reader = tested->Read({500, 10});
