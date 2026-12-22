@@ -683,6 +683,9 @@ google::storage::v2::ListObjectsRequest ToProto(
       request.GetOption<storage::SoftDeleted>().value_or(false));
   result.set_include_folders_as_prefixes(
       request.GetOption<storage::IncludeFoldersAsPrefixes>().value_or(false));
+  if (request.GetOption<storage::Projection>().value_or("") == "full") {
+    result.mutable_read_mask()->add_paths("*");
+  }
   return result;
 }
 
