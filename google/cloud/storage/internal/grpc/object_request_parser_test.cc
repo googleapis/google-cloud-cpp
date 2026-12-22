@@ -954,6 +954,7 @@ TEST(GrpcObjectRequestParser, ListObjectsRequestAllFields) {
         match_glob: "**/*.cc"
         soft_deleted: true
         include_folders_as_prefixes: true
+        read_mask { paths: "*" }
       )pb",
       &expected));
 
@@ -965,11 +966,24 @@ TEST(GrpcObjectRequestParser, ListObjectsRequestAllFields) {
       storage::Versions(true), storage::StartOffset("test/prefix/a"),
       storage::EndOffset("test/prefix/abc"), storage::MatchGlob("**/*.cc"),
       storage::SoftDeleted(true), storage::IncludeFoldersAsPrefixes(true),
-      storage::UserProject("test-user-project"),
+      storage::Projection::Full(), storage::UserProject("test-user-project"),
       storage::QuotaUser("test-quota-user"), storage::UserIp("test-user-ip"));
 
   auto const actual = ToProto(req);
   EXPECT_THAT(actual, IsProtoEqual(expected));
+}
+
+TEST(GrpcObjectRequestParser, ListObjectsRequestNonFullProjection) {
+  for (storage::Projection const& projection :
+       {storage::Projection::NoAcl(), storage::Projection(""),
+        storage::Projection("FULL")}) {
+    SCOPED_TRACE(projection);
+    storage::internal::ListObjectsRequest req("test-bucket");
+    req.set_option(projection);
+
+    google::storage::v2::ListObjectsRequest const actual = ToProto(req);
+    EXPECT_FALSE(actual.has_read_mask());
+  }
 }
 
 TEST(GrpcObjectRequestParser, ListObjectsResponse) {
