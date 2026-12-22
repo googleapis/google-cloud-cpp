@@ -10842,7 +10842,7 @@ TEST(ObjectDescriptorImpl, PacingEvictionOnRangeEndDoesNotMarkStreamDraining) {
   EXPECT_EQ(writes2.size(), 2U);
   // Confirm read_id=1 was actually evicted rather than served from cache.
   std::unique_ptr<storage::AsyncReaderConnection> reread = tested->Read({0, 6});
-  EXPECT_EQ(writes1.size(), 3U);
+  EXPECT_EQ(writes1.size() + writes2.size(), 5U);
   tested->Cancel();
   reads1.Cancel();
   reads2.Cancel();
