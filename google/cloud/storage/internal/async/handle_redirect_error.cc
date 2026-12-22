@@ -45,7 +45,9 @@ void ApplyWriteRedirectErrors(google::storage::v2::AppendObjectSpec& spec,
     google::storage::v2::BidiWriteObjectRedirectedError error =
         google::storage::v2::BidiWriteObjectRedirectedError{};
     if (!any.UnpackTo(&error)) continue;
-    *spec.mutable_write_handle() = std::move(*error.mutable_write_handle());
+    if (error.has_write_handle()) {
+      *spec.mutable_write_handle() = std::move(*error.mutable_write_handle());
+    }
     *spec.mutable_routing_token() = std::move(*error.mutable_routing_token());
     if (error.has_generation()) spec.set_generation(error.generation());
   }
