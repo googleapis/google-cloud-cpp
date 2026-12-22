@@ -10379,7 +10379,7 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
     Options options;
     options.set<storage::EnableMultiStreamOptimizationOption>(false);
     options.set<storage::DownloadChecksumValidationOption>(
-        storage::ChecksumAlgorithm::kMd5);
+        storage::ChecksumAlgorithm::kMD5);
     auto tested = std::make_shared<ObjectDescriptorImpl>(
         IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
         factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
