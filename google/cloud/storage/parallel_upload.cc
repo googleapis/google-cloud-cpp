@@ -420,15 +420,19 @@ Status ValidateParallelFileUploadFileSize(std::uintmax_t file_size) {
 StatusOr<std::vector<std::uintmax_t>> ParseParallelFileUploadSplitPoints(
     std::string const& custom_data, std::uintmax_t file_size,
     std::size_t num_shards) {
+  if (num_shards == 0) {
+    return google::cloud::internal::InternalError(
+        "Parallel upload file state has no shards.", GCP_ERROR_INFO());
+  }
   StatusOr<std::vector<std::uintmax_t>> split_points =
       ParallelFileUploadSplitPointsFromString(custom_data);
   if (!split_points) return std::move(split_points).status();
-  if (num_shards == 0 || split_points->size() != num_shards - 1) {
+  if (split_points->size() != num_shards - 1) {
     return google::cloud::internal::InternalError(
         "Parallel upload file state expected " +
-            std::to_string(num_shards == 0 ? 0 : num_shards - 1) +
-            " split points for " + std::to_string(num_shards) +
-            " shards, got " + std::to_string(split_points->size()) + ".",
+            std::to_string(num_shards - 1) + " split points for " +
+            std::to_string(num_shards) + " shards, got " +
+            std::to_string(split_points->size()) + ".",
         GCP_ERROR_INFO());
   }
   // Require strictly increasing split points in (0, file_size) so shard

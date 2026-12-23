@@ -1996,6 +1996,8 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         InvalidSplitPointsCase{"NotJson", 1, "abcdefghi", "not-json",
                                "not a valid JSON"},
+        InvalidSplitPointsCase{"ZeroShards", 0, "abcdefghi", "[]",
+                               "has no shards"},
         InvalidSplitPointsCase{"MoreSplitPointsThanShards", 1, "abcdefghi",
                                "[1,2,3]",
                                "expected 0 split points for 1 shards, got 3"},
