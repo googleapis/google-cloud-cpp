@@ -20,6 +20,7 @@
 #include "google/cloud/storage/async/reader_connection.h"
 #include "google/cloud/storage/async/rewriter_connection.h"
 #include "google/cloud/storage/idempotency_policy.h"
+#include "google/cloud/storage/internal/async/dynamic_delay.h"
 #include "google/cloud/storage/internal/async/reader_connection_factory.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/options.h"
@@ -27,6 +28,7 @@
 #include "google/cloud/async_streaming_read_write_rpc.h"
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
+#include "google/cloud/internal/clock.h"
 #include "google/cloud/internal/invocation_id_generator.h"
 #include "google/cloud/version.h"
 #include "absl/strings/cord.h"
@@ -57,10 +59,13 @@ class AsyncConnectionImpl
     : public storage::AsyncConnection,
       public std::enable_shared_from_this<AsyncConnectionImpl> {
  public:
-  explicit AsyncConnectionImpl(CompletionQueue cq,
-                               std::shared_ptr<GrpcChannelRefresh> refresh,
-                               std::shared_ptr<StorageStub> stub,
-                               Options options);
+  AsyncConnectionImpl(CompletionQueue cq,
+                      std::shared_ptr<GrpcChannelRefresh> refresh,
+                      std::shared_ptr<StorageStub> stub, Options options);
+  AsyncConnectionImpl(
+      CompletionQueue cq, std::shared_ptr<GrpcChannelRefresh> refresh,
+      std::shared_ptr<StorageStub> stub, Options options,
+      std::shared_ptr<google::cloud::internal::SteadyClock> clock);
   ~AsyncConnectionImpl() override = default;
 
   Options options() const override { return options_; }
@@ -159,6 +164,8 @@ class AsyncConnectionImpl
   Options options_;
   std::shared_ptr<storage::internal::HedgeLimiter> hedge_limiter_;
   std::shared_ptr<storage::internal::HedgedReadMetrics> hedged_read_metrics_;
+  std::shared_ptr<BucketDelayManager> stall_delay_manager_;
+  std::shared_ptr<google::cloud::internal::SteadyClock> steady_clock_;
   google::cloud::internal::InvocationIdGenerator invocation_id_generator_;
 };
 

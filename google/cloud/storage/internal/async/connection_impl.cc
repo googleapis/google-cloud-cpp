@@ -66,6 +66,7 @@
 #include "google/cloud/internal/make_status.h"
 #include <grpcpp/grpcpp.h>
 #include <opentelemetry/metrics/provider.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -324,10 +325,22 @@ int MaxOpenHedges(Options const& current,
 AsyncConnectionImpl::AsyncConnectionImpl(
     CompletionQueue cq, std::shared_ptr<GrpcChannelRefresh> refresh,
     std::shared_ptr<StorageStub> stub, Options options)
+    : AsyncConnectionImpl(
+          std::move(cq), std::move(refresh), std::move(stub),
+          std::move(options),
+          std::make_shared<google::cloud::internal::SteadyClock>()) {}
+
+AsyncConnectionImpl::AsyncConnectionImpl(
+    CompletionQueue cq, std::shared_ptr<GrpcChannelRefresh> refresh,
+    std::shared_ptr<StorageStub> stub, Options options,
+    std::shared_ptr<google::cloud::internal::SteadyClock> clock)
     : cq_(std::move(cq)),
       refresh_(std::move(refresh)),
       stub_(std::move(stub)),
-      options_(std::move(options)) {
+      options_(std::move(options)),
+      steady_clock_(
+          clock ? std::move(clock)
+                : std::make_shared<google::cloud::internal::SteadyClock>()) {
   if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
     double const rate_limit =
         options_.get<storage_experimental::ReadHedgeRateLimitOption>();
@@ -341,6 +354,30 @@ AsyncConnectionImpl::AsyncConnectionImpl(
     hedged_read_metrics_ =
         std::make_shared<storage::internal::HedgedReadMetrics>(
             opentelemetry::metrics::Provider::GetMeterProvider());
+  }
+  std::chrono::milliseconds const stall_min_timeout =
+      options_.get<storage_experimental::ActiveReadStallTimeoutOption>();
+  if (stall_min_timeout > std::chrono::milliseconds(0)) {
+    std::chrono::milliseconds const download_stall_timeout =
+        ScaleDownloadStallTimeout(options_);
+    std::chrono::milliseconds const cap =
+        download_stall_timeout > std::chrono::milliseconds(0)
+            ? (std::min)(DynamicDelay::kHardMaxDelay, download_stall_timeout)
+            : DynamicDelay::kHardMaxDelay;
+    std::chrono::milliseconds const min_delay =
+        (std::min)(stall_min_timeout, cap);
+    std::chrono::milliseconds const max_delay =
+        min_delay > DynamicDelay::kDefaultMaxDelay
+            ? cap
+            : (std::min)(cap, DynamicDelay::kDefaultMaxDelay);
+    double const target_percentile =
+        options_.has<
+            storage_experimental::ActiveReadStallTargetPercentileOption>()
+            ? options_.get<
+                  storage_experimental::ActiveReadStallTargetPercentileOption>()
+            : DynamicDelay::kDefaultTargetPercentile;
+    stall_delay_manager_ = std::make_shared<BucketDelayManager>(
+        min_delay, max_delay, target_percentile);
   }
 }
 
@@ -476,6 +513,22 @@ AsyncConnectionImpl::Open(OpenParams p) {
   OpenStreamFactory clean_resume_factory =
       make_factory(OpenLogging::kDisabled, base_features);
 
+  StallRecoveryConfig stall_recovery;
+  if (stall_delay_manager_) {
+    std::chrono::milliseconds const call_timeout =
+        current->has<storage_experimental::ActiveReadStallTimeoutOption>()
+            ? current->get<storage_experimental::ActiveReadStallTimeoutOption>()
+            : options_
+                  .get<storage_experimental::ActiveReadStallTimeoutOption>();
+    if (call_timeout > std::chrono::milliseconds(0)) {
+      stall_recovery.min_stall_timeout =
+          (std::min)(DynamicDelay::kHardMaxDelay, call_timeout);
+      stall_recovery.bucket_delay =
+          stall_delay_manager_->GetDelay(p.read_spec.bucket());
+      stall_recovery.clock = steady_clock_;
+    }
+  }
+
   OpenStreamFactories factories;
   factories.make_stream = std::move(factory);
   factories.make_clean_resume_stream = std::move(clean_resume_factory);
@@ -484,7 +537,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
   return pending.then([cq = cq_, rp = std::move(resume_policy),
                        factories = std::move(factories),
                        rs = std::move(p.read_spec),
-                       options = std::move(p.options), refresh = refresh_](
+                       options = std::move(p.options), refresh = refresh_,
+                       stall_recovery = std::move(stall_recovery)](
                           auto f) mutable -> StatusOr<ReturnType> {
     auto result = f.get();
     if (!result) return std::move(result).status();
@@ -505,7 +559,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
     };
     auto impl = std::make_shared<ObjectDescriptorImpl>(
         std::move(cq), std::move(rp), std::move(factories), std::move(rs),
-        std::move(result->stream), std::move(options), std::move(transport_ok));
+        std::move(result->stream), std::move(options), std::move(transport_ok),
+        std::move(stall_recovery));
     impl->Start(std::move(result->first_response));
     return ReturnType(impl);
   });

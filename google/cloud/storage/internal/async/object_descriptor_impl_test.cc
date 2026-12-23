@@ -32,6 +32,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/testing_util/async_sequencer.h"
+#include "google/cloud/testing_util/fake_clock.h"
 #include "google/cloud/testing_util/fake_completion_queue_impl.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
@@ -76,6 +77,19 @@ struct ObjectDescriptorImplTestPeer {
       ids.push_back(r.read_id());
     }
     return ids;
+  }
+
+  static std::size_t RangeTimingCount(ObjectDescriptorImpl const& impl) {
+    std::lock_guard<std::mutex> lk(impl.mu_);
+    if (impl.stream_manager_->Empty()) return 0;
+    auto it = impl.stream_manager_->GetFirstStream();
+    return it->stream->range_timings.size();
+  }
+
+  static void SetCleanBytesForBackoffDecay(ObjectDescriptorImpl& impl,
+                                           std::size_t bytes) {
+    std::lock_guard<std::mutex> lk(impl.mu_);
+    impl.clean_bytes_for_backoff_decay_ = bytes;
   }
 };
 
@@ -5073,19 +5087,27 @@ class FakeTimers {
 
   CompletionQueue MakeQueue() {
     auto mock = std::make_shared<MockCompletionQueueImpl>();
-    EXPECT_CALL(*mock, MakeRelativeTimer).WillRepeatedly([this] {
-      std::lock_guard<std::mutex> lk(mu_);
-      int const id = ++id_generator_;
-      auto [it, inserted] = pending_.emplace(
-          id, promise<TimerResult>([this, id] { Cancel(id); }));
-      return it->second.get_future();
-    });
+    EXPECT_CALL(*mock, MakeRelativeTimer)
+        .WillRepeatedly([this](std::chrono::nanoseconds d) {
+          std::lock_guard<std::mutex> lk(mu_);
+          recorded_durations_.push_back(
+              std::chrono::duration_cast<std::chrono::milliseconds>(d));
+          int const id = ++id_generator_;
+          auto [it, inserted] = pending_.emplace(
+              id, promise<TimerResult>([this, id] { Cancel(id); }));
+          return it->second.get_future();
+        });
     return CompletionQueue(std::move(mock));
   }
 
   std::size_t pending() {
     std::lock_guard<std::mutex> lk(mu_);
     return pending_.size();
+  }
+
+  std::vector<std::chrono::milliseconds> recorded_durations() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return recorded_durations_;
   }
 
   void ExpireAll() { CompleteAll(std::chrono::system_clock::now()); }
@@ -5120,6 +5142,7 @@ class FakeTimers {
   std::mutex mu_;
   int id_generator_ = 0;
   std::map<int, promise<TimerResult>> pending_;
+  std::vector<std::chrono::milliseconds> recorded_durations_;
 };
 
 /// `Read()` calls parked on mock streams. As with gRPC, cancelling a stream
@@ -13099,6 +13122,1328 @@ TEST(ObjectDescriptorImpl,
   factory_call.first.set_value(false);
   read1.first.set_value(false);
   EXPECT_TRUE(weak.expired());
+}
+
+std::shared_ptr<OpenStream> MakeStallTestOpenStream(
+    CompletionQueue cq, ParkedReads& reads,
+    std::chrono::milliseconds read_timeout, Status finish_status) {
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*mock, Read).WillRepeatedly([&reads] { return reads.Park(); });
+  EXPECT_CALL(*mock, Cancel).WillRepeatedly([&reads] { reads.Cancel(); });
+  EXPECT_CALL(*mock, Finish).WillOnce([s = std::move(finish_status)] {
+    return make_ready_future(s);
+  });
+  return std::make_shared<OpenStream>(std::move(mock), std::move(cq),
+                                      read_timeout);
+}
+
+/// @test Adaptive active stall recovery re-opens a stalled stream without
+/// consuming `ResumePolicy`, logs `[gcs-stall-recovery]` (not `[gcs-retry]`),
+/// and resumes only the unread suffix.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryReopensWithoutChargingResumePolicy) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  ScopedLog log;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  // Use target_percentile = 0.50 so a spurious 0ns TTFB sample from
+  // `OnResume()`'s `first_response` would visibly drop `delay->Value()` back
+  // from 262ms to 250ms.
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60), 0.50);
+
+  Request reopen_request;
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const& req) {
+    reopen_request = req;
+    Response r;
+    auto* dr = r.add_object_data_ranges();
+    dr->mutable_read_range()->set_read_id(1);
+    dr->mutable_read_range()->set_read_offset(4);
+    dr->mutable_read_range()->set_read_length(5);
+    dr->mutable_checksummed_data()->set_content("world");
+    dr->set_range_end(true);
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers.MakeQueue(), reads), std::move(r)}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kNone);
+  google::storage::v2::BidiReadObjectSpec spec;
+  spec.set_bucket("projects/_/buckets/test-bucket");
+  spec.set_object("test-object");
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(), spec,
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+  tested->Start(Response{});
+  // Idle stream arms no active read timers beyond the initial open handshake.
+  EXPECT_EQ(timers.pending(), std::size_t{0});
+
+  auto reader = tested->Read({0, 9});
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  EXPECT_EQ(timers.recorded_durations().back(), ms(250));
+
+  // First chunk arrives, then stream stalls.
+  Response chunk1;
+  auto* dr1 = chunk1.add_object_data_ranges();
+  dr1->mutable_read_range()->set_read_id(1);
+  dr1->mutable_read_range()->set_read_offset(0);
+  dr1->mutable_read_range()->set_read_length(4);
+  dr1->mutable_checksummed_data()->set_content("data");
+  dr1->set_range_end(false);
+  reads.Complete(std::move(chunk1));
+  auto first = reader->Read().get();
+  ASSERT_TRUE(std::holds_alternative<storage::ReadPayload>(first));
+  EXPECT_EQ(std::get<storage::ReadPayload>(first).contents()[0], "data");
+
+  // Expire the active read timer -> triggers stall recovery with NoResume().
+  // Because `first_response` in `OnResume()` must not feed a ~0ns TTFB sample,
+  // `delay->Value()` must equal an exact single `Increase()` step.
+  DynamicDelay expected_after_stall(ms(250), std::chrono::seconds(60), 0.50);
+  expected_after_stall.Increase();
+  timers.ExpireAll();
+  ASSERT_EQ(reopen_request.read_ranges_size(), 1);
+  EXPECT_EQ(reopen_request.read_ranges(0).read_offset(), 4);
+  EXPECT_EQ(reopen_request.read_ranges(0).read_length(), 5);
+
+  auto second = reader->Read().get();
+  ASSERT_TRUE(std::holds_alternative<storage::ReadPayload>(second));
+  EXPECT_EQ(std::get<storage::ReadPayload>(second).contents()[0], "world");
+  EXPECT_THAT(reader->Read().get(), VariantWith<Status>(IsOk()));
+
+  auto const lines = log.ExtractLines();
+  EXPECT_THAT(lines, Contains(HasSubstr("[gcs-stall-recovery]")));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("[gcs-retry]"))));
+  EXPECT_EQ(delay->Value(), expected_after_stall.Value());
+  tested.reset();
+}
+
+/// @test Adaptive stall recovery follows the 3-level geometric backoff ladder
+/// (`1x`, `2x`, `4x`) before falling back to `DownloadStallTimeoutOption` and
+/// charging `ResumePolicy` on level-3 timeout. Also verifies
+/// `DownloadStallTimeoutOption(0s)` disarms the timer at level 3.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryThreeLevelGeometricBackoffAndFallback) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    int reopens = 0;
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).Times(3).WillRepeatedly([&](Request const&) {
+      ++reopens;
+      return make_ready_future(make_status_or(OpenStreamResult{
+          OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+    });
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+        [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+    tested->Start(Response{});
+
+    auto reader = tested->Read({0, 100});
+    auto const d0 = delay->Value();
+    EXPECT_EQ(timers.recorded_durations().back(), d0);
+
+    // Stall 1 -> level 1 (2x updated delay).
+    timers.ExpireAll();
+    EXPECT_EQ(reopens, 1);
+    auto const d1 = delay->Value();
+    EXPECT_GT(d1, d0);
+    EXPECT_EQ(timers.recorded_durations().back(), d1 * 2);
+
+    // Stall 2 -> level 2 (4x updated delay).
+    timers.ExpireAll();
+    EXPECT_EQ(reopens, 2);
+    auto const d2 = delay->Value();
+    EXPECT_GT(d2, d1);
+    EXPECT_EQ(timers.recorded_durations().back(), d2 * 4);
+
+    // Stall 3 -> level 3 (falls back to DownloadStallTimeoutOption = 60s).
+    timers.ExpireAll();
+    EXPECT_EQ(reopens, 3);
+    EXPECT_EQ(timers.recorded_durations().back(), std::chrono::seconds(60));
+
+    // Level-3 timeout falls through to ResumePolicy (NoResume -> fails range).
+    timers.ExpireAll();
+    EXPECT_EQ(reopens, 3);
+    EXPECT_THAT(reader->Read().get(),
+                VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+    tested.reset();
+  }
+
+  // With `DownloadStallTimeoutOption(0s)`, level 3 disarms the read timer.
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).Times(3).WillRepeatedly([&](Request const&) {
+      return make_ready_future(make_status_or(OpenStreamResult{
+          MakeStallTestOpenStream(timers.MakeQueue(), reads, ms(0),
+                                  Status(StatusCode::kCancelled, "cancelled")),
+          Response{}}));
+    });
+
+    auto initial_stream =
+        MakeStallTestOpenStream(timers.MakeQueue(), reads, ms(0),
+                                Status(StatusCode::kCancelled, "cancelled"));
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(0));
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{}, std::move(initial_stream),
+        options, [] { return true; },
+        StallRecoveryConfig{ms(250), delay, clock});
+    tested->Start(Response{});
+
+    auto reader = tested->Read({0, 100});
+    EXPECT_EQ(timers.pending(), std::size_t{1});
+    timers.ExpireAll();  // level 1
+    EXPECT_EQ(timers.pending(), std::size_t{1});
+    timers.ExpireAll();  // level 2
+    EXPECT_EQ(timers.pending(), std::size_t{1});
+    timers.ExpireAll();  // level 3 -> DownloadStallTimeout=0 -> disarmed!
+    EXPECT_EQ(timers.pending(), std::size_t{0});
+    tested.reset();
+  }
+}
+
+/// @test Backoff level decays by at most 1 per `OnRead` batch only on
+/// post-stall OK range completions (not pre-stall ranges).
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryBackoffDecaysBoundedOncePerBatchOnCleanRange) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(2).WillRepeatedly([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kNone);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+  tested->Start(Response{});
+
+  // Start pre-stall range 1, stall twice to reach backoff level 2 (4x).
+  auto reader1 = tested->Read({0, 4});
+  timers.ExpireAll();  // level 1
+  timers.ExpireAll();  // level 2
+  EXPECT_EQ(timers.recorded_durations().back(), delay->Value() * 4);
+
+  // Start two post-stall ranges (2 and 3) in the new epoch.
+  auto reader2 = tested->Read({4, 4});
+  auto reader3 = tested->Read({8, 4});
+
+  // Completing pre-stall range 1 must NOT decay backoff level (still 4x).
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(reader1->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader1->Read().get(), VariantWith<Status>(IsOk()));
+  EXPECT_EQ(timers.recorded_durations().back(), delay->Value() * 4);
+
+  // Completing BOTH post-stall ranges 2 and 3 in one response batch decays
+  // backoff by at most 1 (level 2 -> level 1, so next range arms 2x, not 1x).
+  Response both;
+  *both.add_object_data_ranges() = RangeData(2).object_data_ranges(0);
+  *both.add_object_data_ranges() = RangeData(3).object_data_ranges(0);
+  reads.Complete(std::move(both));
+  EXPECT_THAT(reader2->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader2->Read().get(), VariantWith<Status>(IsOk()));
+  EXPECT_THAT(reader3->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader3->Read().get(), VariantWith<Status>(IsOk()));
+
+  auto reader4 = tested->Read({12, 4});
+  EXPECT_EQ(timers.recorded_durations().back(), delay->Value() * 2);
+
+  // One more post-stall OK range decays level 1 -> level 0 (1x).
+  reads.Complete(RangeData(4));
+  EXPECT_THAT(reader4->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(reader4->Read().get(), VariantWith<Status>(IsOk()));
+
+  auto reader5 = tested->Read({16, 4});
+  EXPECT_EQ(timers.recorded_durations().back(), delay->Value());
+  tested.reset();
+}
+
+/// @test Correlated simultaneous stalls on descriptors sharing a `DynamicDelay`
+/// coalesce into a single multiplicative increase even when descriptors use a
+/// higher per-call `min_stall_timeout` override.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryCoalescesCorrelatedBurstWithPerCallFloor) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers1;
+  FakeTimers timers2;
+  ParkedReads reads1;
+  ParkedReads reads2;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto shared_delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  DynamicDelay reference(ms(250), std::chrono::seconds(60));
+  reference.Increase();
+  auto const expected_single_step = reference.Value();
+
+  MockFactory factory1;
+  EXPECT_CALL(factory1, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers1.MakeQueue(), reads1), Response{}}));
+  });
+  MockFactory factory2;
+  EXPECT_CALL(factory2, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers2.MakeQueue(), reads2), Response{}}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  // Both descriptors override `min_stall_timeout` to 2500ms while sharing a
+  // 250ms bucket delay.
+  auto d1 = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory1.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers1.MakeQueue(), reads1), options,
+      [] { return true; }, StallRecoveryConfig{ms(2500), shared_delay, clock});
+  auto d2 = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory2.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers2.MakeQueue(), reads2), options,
+      [] { return true; }, StallRecoveryConfig{ms(2500), shared_delay, clock});
+  d1->Start(Response{});
+  d2->Start(Response{});
+
+  auto r1 = d1->Read({0, 10});
+  auto r2 = d2->Read({0, 10});
+  EXPECT_EQ(timers1.recorded_durations().back(), ms(2500));
+  EXPECT_EQ(timers2.recorded_durations().back(), ms(2500));
+  // Expiring both must apply only ONE increase step to the shared bucket delay.
+  timers1.ExpireAll();
+  timers2.ExpireAll();
+  EXPECT_EQ(shared_delay->Value(), expected_single_step);
+
+  d1.reset();
+  d2.reset();
+}
+
+/// @test A failed `OnResume()` after a stall timeout does not re-enter stall
+/// recovery (avoiding infinite loops on `ReadTimedOutDelay()`) and consults
+/// `ResumePolicy::OnFinish()` exactly once.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryOnResumeFailureConsultsResumePolicyOnce) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  auto mock_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*mock_policy, clone).WillOnce([] {
+    auto cloned = std::make_unique<MockResumePolicy>();
+    EXPECT_CALL(*cloned, OnStartSuccess).Times(1);
+    EXPECT_CALL(*cloned, OnFinish(StatusIs(StatusCode::kUnavailable)))
+        .WillOnce(Return(storage::ResumePolicy::kStop));
+    return cloned;
+  });
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(
+        internal::UnavailableError("overloaded", GCP_ERROR_INFO())));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), std::move(mock_policy), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+  tested->Start(Response{});
+
+  auto reader = tested->Read({0, 100});
+  timers.ExpireAll();
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kUnavailable)));
+  tested.reset();
+}
+
+/// @test If the server terminates the stream with a non-cancelled error (e.g.
+/// `PERMISSION_DENIED`) racing with a local read timeout, the server error is
+/// propagated instead of being swallowed as stall recovery.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryDoesNotSwallowRacingServerError) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  auto open_stream = MakeStallTestOpenStream(
+      timers.MakeQueue(), reads, std::chrono::seconds(60),
+      internal::PermissionDeniedError("denied", GCP_ERROR_INFO()));
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{}, std::move(open_stream),
+      options, [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+  tested->Start(Response{});
+
+  auto reader = tested->Read({0, 100});
+  timers.ExpireAll();
+  EXPECT_THAT(reader->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kPermissionDenied)));
+  EXPECT_EQ(delay->Value(), ms(250));
+  tested.reset();
+}
+
+/// @test Slow inter-chunk near-misses at backoff level >= 1 adapt the bucket
+/// delay upward, while pre-warmed `first_response` chunks do not poison the
+/// delay with ~0ns TTFB samples.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryNearMissUpwardAdaptationAndNoFirstResponsePoisoning) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  // Use target_percentile = 0.50 so a single spurious 0ns `Update()` would
+  // visibly lower `delay->Value()` below `initial_elevated`.
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60), 0.50);
+  for (int i = 0; i < 10; ++i) delay->Increase();
+  auto const initial_elevated = delay->Value();
+  ASSERT_GT(initial_elevated, ms(350));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kNone);
+  options.set<ReadRangesOption>({ReadRangeConfig{0, 4}});
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+
+  // `Start()` delivers pre-warmed range 1 inside `first_response`; must NOT
+  // feed a ~0ns TTFB decrease sample.
+  tested->Start(RangeData(1));
+  EXPECT_EQ(delay->Value(), initial_elevated);
+  auto prewarmed_reader = tested->Read({0, 4});
+  EXPECT_THAT(prewarmed_reader->Read().get(),
+              VariantWith<storage::ReadPayload>(_));
+
+  // Start range 2, stall once to reach level 1 (2x bucket delay).
+  auto reader2 = tested->Read({4, 8});
+  timers.ExpireAll();
+  auto const after_stall = delay->Value();
+  EXPECT_GT(after_stall, initial_elevated);
+
+  // Deliver chunk 1 after 10ms (fast), then chunk 2 after `after_stall + 50ms`
+  // (below level-1's 2x timeout, but above raw `after_stall` -> near-miss!).
+  clock->AdvanceTime(ms(10));
+  Response chunk1;
+  auto* dr1 = chunk1.add_object_data_ranges();
+  dr1->mutable_read_range()->set_read_id(2);
+  dr1->mutable_read_range()->set_read_offset(4);
+  dr1->mutable_read_range()->set_read_length(4);
+  dr1->mutable_checksummed_data()->set_content("abcd");
+  dr1->set_range_end(false);
+  reads.Complete(std::move(chunk1));
+  EXPECT_THAT(reader2->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(delay->Value(), after_stall);
+
+  clock->AdvanceTime(after_stall + ms(50));
+  Response chunk2;
+  auto* dr2 = chunk2.add_object_data_ranges();
+  dr2->mutable_read_range()->set_read_id(2);
+  dr2->mutable_read_range()->set_read_offset(8);
+  dr2->mutable_read_range()->set_read_length(4);
+  dr2->mutable_checksummed_data()->set_content("efgh");
+  dr2->set_range_end(true);
+  reads.Complete(std::move(chunk2));
+  EXPECT_THAT(reader2->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_GT(delay->Value(), after_stall);
+
+  tested.reset();
+}
+
+/// @test `OnResume()` filters `range_timings` to surviving active ranges so
+/// failed ranges from a `BidiReadObjectError` do not leak across reconnects.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryRangeEpochDoesNotLeakAcrossBidiRangeErrorResume) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  google::storage::v2::BidiReadObjectError bidi_error;
+  auto* range_err = bidi_error.add_read_range_errors();
+  range_err->set_read_id(1);
+  range_err->mutable_status()->set_code(grpc::StatusCode::OUT_OF_RANGE);
+  range_err->mutable_status()->set_message("out of range");
+  google::rpc::Status rpc_status;
+  rpc_status.set_code(grpc::StatusCode::FAILED_PRECONDITION);
+  rpc_status.set_message("range error");
+  ASSERT_TRUE(rpc_status.add_details()->PackFrom(bidi_error));
+  std::string serialized;
+  ASSERT_TRUE(rpc_status.SerializeToString(&serialized));
+  Status const range_error_status = MakeStatusFromRpcError(grpc::Status(
+      grpc::StatusCode::FAILED_PRECONDITION, "range error", serialized));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      MakeStallTestOpenStream(timers.MakeQueue(), reads,
+                              std::chrono::seconds(60), range_error_status),
+      options, [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+  tested->Start(Response{});
+
+  auto r1 = tested->Read({0, 10});
+  auto r2 = tested->Read({10, 10});
+  EXPECT_EQ(ObjectDescriptorImplTestPeer::RangeTimingCount(*tested), 2u);
+
+  // Trigger stream 1 EOF -> `ClassifyFinish()` fails range 1 and re-opens for
+  // range 2 only.
+  reads.Cancel();
+  EXPECT_THAT(r1->Read().get(),
+              VariantWith<Status>(StatusIs(StatusCode::kOutOfRange)));
+  EXPECT_EQ(ObjectDescriptorImplTestPeer::RangeTimingCount(*tested), 1u);
+
+  tested.reset();
+}
+
+/// @test A read timeout whose cancellation completes after all active ranges
+/// were concurrently cancelled hits `!has_unfinished_range` in `OnFinish()` and
+/// replaces cleanly without charging `ResumePolicy` or bumping backoff.
+TEST(
+    ObjectDescriptorImpl,
+    AdaptiveStallRecoveryTimeoutWithNoUnfinishedRangesDoesNotChargeResumePolicy) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  promise<Status> finish_promise;
+  auto mock1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock1, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*mock1, Read).WillRepeatedly([&reads] { return reads.Park(); });
+  EXPECT_CALL(*mock1, Cancel).WillRepeatedly([&reads] { reads.Cancel(); });
+  EXPECT_CALL(*mock1, Finish).WillOnce([&finish_promise] {
+    return finish_promise.get_future();
+  });
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(mock1), timers.MakeQueue(),
+                                   std::chrono::seconds(60)),
+      options, [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+  tested->Start(Response{});
+
+  auto reader1 = tested->Read({0, 10});
+  // Fire the read timer first: `OnReadTimeout()` records
+  // `read_timed_out_delay_` and `DoFinish()` sets `finish_pending = true` while
+  // parked on `Finish()`.
+  timers.ExpireAll();
+  // Now cancel `reader1`: because `finish_pending == true`,
+  // `MaybeCancelDrainingStream()` does NOT set `self_cancelled`, so completing
+  // `Finish()` genuinely exercises `timed_out_delay && !has_unfinished_range`.
+  reader1->Cancel();
+  finish_promise.set_value(Status(StatusCode::kCancelled, "cancelled"));
+
+  EXPECT_TRUE(tested->IsOpen());
+  EXPECT_EQ(delay->Value(), ms(250));
+  tested.reset();
+}
+
+/// @test A concurrent `Read()` while a stream is already active (`!was_empty`)
+/// does not overwrite `stall_timer_snapshot`, preserving burst coalescing.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryConcurrentReadPreservesSnapshotForBurstCoalescing) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers1;
+  FakeTimers timers2;
+  ParkedReads reads1;
+  ParkedReads reads2;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto shared_delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  DynamicDelay reference(ms(250), std::chrono::seconds(60));
+  reference.Increase();
+  auto const expected_single_step = reference.Value();
+
+  MockFactory factory1;
+  EXPECT_CALL(factory1, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers1.MakeQueue(), reads1), Response{}}));
+  });
+  MockFactory factory2;
+  EXPECT_CALL(factory2, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers2.MakeQueue(), reads2), Response{}}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  auto d1 = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory1.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers1.MakeQueue(), reads1), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), shared_delay, clock});
+  auto d2 = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory2.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers2.MakeQueue(), reads2), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), shared_delay, clock});
+  d1->Start(Response{});
+  d2->Start(Response{});
+
+  // Both descriptors arm at generation 0.
+  auto r1 = d1->Read({0, 10});
+  auto r2a = d2->Read({0, 10});
+  // d1 stalls -> bumps shared_delay to generation 1.
+  timers1.ExpireAll();
+  EXPECT_EQ(shared_delay->Value(), expected_single_step);
+
+  // Concurrent `Read()` on already-active `d2` (`!was_empty`) must NOT refresh
+  // `stall_timer_snapshot` to generation 1.
+  auto r2b = d2->Read({10, 10});
+  timers2.ExpireAll();
+  EXPECT_EQ(shared_delay->Value(), expected_single_step);
+
+  d1.reset();
+  d2.reset();
+}
+
+/// @test At `kMaxStallBackoffLevel` (level 3), `EffectiveReadTimeoutLocked()`
+/// refreshes `stall_timer_snapshot` so fast chunks do not falsely increase
+/// `bucket_delay` while slow chunks (> raw bucket delay) do increase it.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryMaxBackoffLevelRefreshesSnapshot) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).Times(3).WillRepeatedly([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kNone);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+  tested->Start(Response{});
+
+  auto reader = tested->Read({0, 8});
+  timers.ExpireAll();  // level 1
+  timers.ExpireAll();  // level 2
+  timers.ExpireAll();  // level 3 (`kMaxStallBackoffLevel`, 60s timer)
+  auto const level3_delay = delay->Value();
+  EXPECT_EQ(timers.recorded_durations().back(), std::chrono::seconds(60));
+
+  // Fast chunk (10ms < level3_delay) must NOT increase `delay`.
+  clock->AdvanceTime(ms(10));
+  Response chunk1;
+  auto* dr1 = chunk1.add_object_data_ranges();
+  dr1->mutable_read_range()->set_read_id(1);
+  dr1->mutable_read_range()->set_read_offset(0);
+  dr1->mutable_read_range()->set_read_length(4);
+  dr1->mutable_checksummed_data()->set_content("abcd");
+  dr1->set_range_end(false);
+  reads.Complete(std::move(chunk1));
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(delay->Value(), level3_delay);
+
+  // Slow chunk (> level3_delay, < 60s) must trigger near-miss upward bump.
+  clock->AdvanceTime(level3_delay + ms(50));
+  Response chunk2;
+  auto* dr2 = chunk2.add_object_data_ranges();
+  dr2->mutable_read_range()->set_read_id(1);
+  dr2->mutable_read_range()->set_read_offset(4);
+  dr2->mutable_read_range()->set_read_length(4);
+  dr2->mutable_checksummed_data()->set_content("efgh");
+  dr2->set_range_end(true);
+  reads.Complete(std::move(chunk2));
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_GT(delay->Value(), level3_delay);
+
+  tested.reset();
+}
+
+/// @test Multi-stream stall recovery: (1) `OnSubsequentStreamFailure()` fails
+/// pending ranges over to an idle sibling and arms its read timer; (2) an
+/// excess stream timing out with no unfinished ranges is evicted without
+/// reopening (`StreamSize() == 1`).
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryMultiStreamFailoverAndExcessStreamEviction) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+
+  // Part 1: `OnSubsequentStreamFailure()` failover arms sibling timer.
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    promise<StatusOr<OpenStreamResult>> subsequent_open;
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+      return subsequent_open.get_future();
+    });
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    options.set<storage::EnableMultiStreamOptimizationOption>(true);
+    options.set<storage::DownloadChecksumValidationOption>(
+        storage::ChecksumAlgorithm::kNone);
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+        [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+    tested->Start(Response{});
+
+    // Make stream 1 busy so `MakeSubsequentStream()` opens a 2nd stream.
+    // Opening placeholders are excluded from `StreamSize()` until established.
+    auto r1 = tested->Read({0, 4});
+    tested->MakeSubsequentStream();
+    EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+    // Route r2 to opening placeholder stream 2.
+    auto r2 = tested->Read({4, 4});
+    // Finish r1 so stream 1 becomes idle (0 pending timers).
+    reads.Complete(RangeData(1));
+    EXPECT_THAT(r1->Read().get(), VariantWith<storage::ReadPayload>(_));
+    EXPECT_THAT(r1->Read().get(), VariantWith<Status>(IsOk()));
+    EXPECT_EQ(timers.pending(), std::size_t{0});
+
+    // Fail stream 2's open -> `OnSubsequentStreamFailure()` fails r2 over to
+    // idle stream 1, arms stream 1's active read timer, and delivers r2.
+    subsequent_open.set_value(
+        internal::UnavailableError("open failed", GCP_ERROR_INFO()));
+    EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+    EXPECT_EQ(timers.pending(), std::size_t{1});
+    EXPECT_EQ(timers.recorded_durations().back(), ms(250));
+    reads.Complete(RangeData(2));
+    EXPECT_THAT(r2->Read().get(), VariantWith<storage::ReadPayload>(_));
+    EXPECT_THAT(r2->Read().get(), VariantWith<Status>(IsOk()));
+    tested.reset();
+  }
+
+  // Part 2: Excess idle stream timing out with `!has_unfinished_range` is
+  // evicted in `OnFinish()` (`StreamSize() == 1`) with no reopen.
+  {
+    FakeTimers timers1;
+    FakeTimers timers2;
+    ParkedReads reads1;
+    ParkedReads reads2;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    promise<Status> stream2_finish;
+    auto mock2 = std::make_unique<MockStream>();
+    EXPECT_CALL(*mock2, Write).WillRepeatedly([] {
+      return make_ready_future(true);
+    });
+    EXPECT_CALL(*mock2, Read).WillRepeatedly([&reads2] {
+      return reads2.Park();
+    });
+    EXPECT_CALL(*mock2, Cancel).WillRepeatedly([&reads2] { reads2.Cancel(); });
+    EXPECT_CALL(*mock2, Finish).WillOnce([&stream2_finish] {
+      return stream2_finish.get_future();
+    });
+    auto stream2 = std::make_shared<OpenStream>(
+        std::move(mock2), timers2.MakeQueue(), std::chrono::seconds(60));
+
+    MockFactory factory;
+    // Called ONLY once to open stream 2; eviction must NOT reopen.
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+      return make_ready_future(
+          make_status_or(OpenStreamResult{std::move(stream2), Response{}}));
+    });
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    options.set<storage::EnableMultiStreamOptimizationOption>(true);
+    options.set<storage::DownloadChecksumValidationOption>(
+        storage::ChecksumAlgorithm::kNone);
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        OpenWithStallTimeout(timers1.MakeQueue(), reads1), options,
+        [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+    tested->Start(Response{});
+
+    auto r1 = tested->Read({0, 4});
+    tested->MakeSubsequentStream();
+    ASSERT_EQ(tested->StreamSize(), std::size_t{2});
+    // Stream 2 is least busy -> receives r2.
+    auto r2 = tested->Read({4, 4});
+    ASSERT_EQ(timers2.pending(), std::size_t{1});
+
+    // Timeout stream 2 while `Finish()` is parked, cancel r2, then finish.
+    timers2.ExpireAll();
+    r2->Cancel();
+    stream2_finish.set_value(Status(StatusCode::kCancelled, "cancelled"));
+
+    EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+    EXPECT_EQ(delay->Value(), ms(250));
+    tested.reset();
+  }
+}
+
+/// @test TTFB samples recorded via `Flush()` + `range_timings.sent_at` adapt
+/// `DynamicDelay` both upward (slow sample) and downward (fast sample).
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryFlushTtfbSamplesMoveDelayUpAndDown) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60), 0.50);
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kNone);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+  tested->Start(Response{});
+
+  // Slow TTFB sample (400ms > 250ms) moves delay upward.
+  auto r1 = tested->Read({0, 4});
+  clock->AdvanceTime(ms(400));
+  reads.Complete(RangeData(1));
+  EXPECT_THAT(r1->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(r1->Read().get(), VariantWith<Status>(IsOk()));
+  auto const after_slow = delay->Value();
+  EXPECT_GT(after_slow, ms(250));
+
+  // Fast TTFB sample (50ms < after_slow) moves delay downward.
+  auto r2 = tested->Read({4, 4});
+  clock->AdvanceTime(ms(50));
+  reads.Complete(RangeData(2));
+  EXPECT_THAT(r2->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_THAT(r2->Read().get(), VariantWith<Status>(IsOk()));
+  EXPECT_LT(delay->Value(), after_slow);
+
+  tested.reset();
+}
+
+/// @test Multi-chunk clean delivery reaching the clean-bytes threshold decays
+/// backoff even before `range_end`, whereas chunk-level (`kInvalidArgument`)
+/// and full-object (`kDataLoss`) checksum errors `>= threshold` do not decay.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryCleanBytesDecayAndChecksumErrorNonDecay) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  std::size_t constexpr kThreshold = 64;
+  std::size_t constexpr kHalf = kThreshold / 2;
+
+  // Part 1: >= threshold of clean chunks decays level 1 -> level 0 mid-range.
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+      return make_ready_future(make_status_or(OpenStreamResult{
+          OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+    });
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    options.set<storage::DownloadChecksumValidationOption>(
+        storage::ChecksumAlgorithm::kNone);
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+        [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+    ObjectDescriptorImplTestPeer::SetCleanBytesForBackoffDecay(*tested,
+                                                               kThreshold);
+    tested->Start(Response{});
+
+    auto reader = tested->Read({0, static_cast<std::int64_t>(kHalf * 3)});
+    timers.ExpireAll();  // level 1 (2x)
+    EXPECT_EQ(timers.recorded_durations().back(), delay->Value() * 2);
+
+    auto make_chunk = [&](std::int64_t offset) {
+      Response r;
+      auto* dr = r.add_object_data_ranges();
+      dr->mutable_read_range()->set_read_id(1);
+      dr->mutable_read_range()->set_read_offset(offset);
+      dr->mutable_read_range()->set_read_length(
+          static_cast<std::int64_t>(kHalf));
+      dr->mutable_checksummed_data()->set_content(std::string(kHalf, 'x'));
+      dr->set_range_end(false);
+      return r;
+    };
+
+    // First half chunk: still at level 1 (2x).
+    reads.Complete(make_chunk(0));
+    EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+    EXPECT_EQ(timers.recorded_durations().back(), delay->Value() * 2);
+
+    // Second half chunk reaches threshold -> decays to level 0 (1x).
+    reads.Complete(make_chunk(static_cast<std::int64_t>(kHalf)));
+    EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+    EXPECT_EQ(timers.recorded_durations().back(), delay->Value());
+    tested.reset();
+  }
+
+  // Part 2: Chunk-level CRC32C mismatch (`>= threshold`, `range_end = false`)
+  // does NOT count toward clean-bytes decay.
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+      return make_ready_future(make_status_or(OpenStreamResult{
+          OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+    });
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    options.set<storage::DownloadChecksumValidationOption>(
+        storage::ChecksumAlgorithm::kCrc32c);
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+        [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+    ObjectDescriptorImplTestPeer::SetCleanBytesForBackoffDecay(*tested,
+                                                               kThreshold);
+    tested->Start(Response{});
+
+    auto r1 = tested->Read({0, 4});
+    timers.ExpireAll();  // level 1 (2x)
+    ms const level1_timeout = delay->Value() * 2;
+    EXPECT_EQ(timers.recorded_durations().back(), level1_timeout);
+
+    auto r2 = tested->Read({4, static_cast<std::int64_t>(kThreshold * 2)});
+    Response bad;
+    auto* dr = bad.add_object_data_ranges();
+    dr->mutable_read_range()->set_read_id(2);
+    dr->mutable_read_range()->set_read_offset(4);
+    dr->mutable_read_range()->set_read_length(
+        static_cast<std::int64_t>(kThreshold));
+    dr->mutable_checksummed_data()->set_content(std::string(kThreshold, 'a'));
+    dr->mutable_checksummed_data()->set_crc32c(0xdeadbeefU);
+    dr->set_range_end(false);
+    reads.Complete(std::move(bad));
+    EXPECT_THAT(r2->Read().get(),
+                VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+    EXPECT_EQ(timers.recorded_durations().back(), level1_timeout);
+    tested.reset();
+  }
+
+  // Part 3: Full-object end-of-download checksum mismatch (`buffered == true`
+  // AND `range->HasError() == true`, `>= threshold`) does NOT decay backoff.
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+      return make_ready_future(make_status_or(OpenStreamResult{
+          OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+    });
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    options.set<storage::DownloadChecksumValidationOption>(
+        storage::ChecksumAlgorithm::kMD5);
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+        [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+    ObjectDescriptorImplTestPeer::SetCleanBytesForBackoffDecay(*tested,
+                                                               kThreshold);
+    Response initial;
+    initial.mutable_metadata()->set_size(static_cast<std::int64_t>(kThreshold));
+    initial.mutable_metadata()->mutable_finalize_time()->set_seconds(1);
+    // Wrong full-object MD5 while per-chunk delivery succeeds.
+    initial.mutable_metadata()->mutable_checksums()->set_md5_hash(
+        std::string(16, '\xab'));
+    tested->Start(std::move(initial));
+
+    auto r1 = tested->Read({0, 4});
+    timers.ExpireAll();  // level 1 (2x)
+    ms const level1_timeout = delay->Value() * 2;
+    EXPECT_EQ(timers.recorded_durations().back(), level1_timeout);
+
+    // Full-object read (`start = 0, length = 0`) triggers full-object CRC32C
+    // validation at `range_end = true`: `ReadRange::OnRead()` buffers the
+    // payload (`return true`) AND records `kDataLoss` (`HasError() == true`).
+    auto r2 = tested->Read({0, 0});
+    Response bad_full;
+    auto* dr = bad_full.add_object_data_ranges();
+    dr->mutable_read_range()->set_read_id(2);
+    dr->mutable_read_range()->set_read_offset(0);
+    dr->mutable_read_range()->set_read_length(
+        static_cast<std::int64_t>(kThreshold));
+    dr->mutable_checksummed_data()->set_content(std::string(kThreshold, 'z'));
+    dr->set_range_end(true);
+    reads.Complete(std::move(bad_full));
+    EXPECT_THAT(r2->Read().get(), VariantWith<storage::ReadPayload>(_));
+    EXPECT_THAT(r2->Read().get(),
+                VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
+    EXPECT_EQ(timers.recorded_durations().back(), level1_timeout);
+    tested.reset();
+  }
+}
+
+/// @test A descriptor with a higher per-call `min_stall_timeout` floor must
+/// not ratchet the shared bucket delay upward via near-miss checks on healthy
+/// chunks arriving below the descriptor's own floor.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryPerCallFloorDoesNotRatchetSharedBucket) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers;
+  ParkedReads reads;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto shared_delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kNone);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), NoReopen(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+      [] { return true; }, StallRecoveryConfig{ms(2500), shared_delay, clock});
+  tested->Start(Response{});
+
+  auto reader = tested->Read({0, 8});
+  EXPECT_EQ(timers.recorded_durations().back(), ms(2500));
+
+  // Chunk 1 arrives fast (10ms) and clears `sent_at` so chunk 2 exercises only
+  // the near-miss path (`read_armed_at`).
+  clock->AdvanceTime(ms(10));
+  Response chunk1;
+  auto* dr1 = chunk1.add_object_data_ranges();
+  dr1->mutable_read_range()->set_read_id(1);
+  dr1->mutable_read_range()->set_read_offset(0);
+  dr1->mutable_read_range()->set_read_length(4);
+  dr1->mutable_checksummed_data()->set_content("abcd");
+  dr1->set_range_end(false);
+  reads.Complete(std::move(chunk1));
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  ASSERT_EQ(shared_delay->Value(), ms(250));
+
+  // Chunk 2 arrives after 1000ms (> 250ms raw bucket delay, but < 2500ms
+  // descriptor floor): must NOT trigger a near-miss increase on shared bucket.
+  clock->AdvanceTime(ms(1000));
+  Response chunk2;
+  auto* dr2 = chunk2.add_object_data_ranges();
+  dr2->mutable_read_range()->set_read_id(1);
+  dr2->mutable_read_range()->set_read_offset(4);
+  dr2->mutable_read_range()->set_read_length(4);
+  dr2->mutable_checksummed_data()->set_content("efgh");
+  dr2->set_range_end(true);
+  reads.Complete(std::move(chunk2));
+  EXPECT_THAT(reader->Read().get(), VariantWith<storage::ReadPayload>(_));
+  EXPECT_EQ(shared_delay->Value(), ms(250));
+  tested.reset();
+}
+
+/// @test A concurrent `Read()` arriving while a stream is in `finish_pending`
+/// (even if `was_empty == true`) must not overwrite `stall_timer_snapshot`,
+/// preserving burst coalescing when `OnFinish()` completes.
+TEST(ObjectDescriptorImpl,
+     AdaptiveStallRecoveryFinishPendingReadPreservesSnapshot) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+  FakeTimers timers1;
+  FakeTimers timers2;
+  ParkedReads reads1;
+  ParkedReads reads2;
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto shared_delay =
+      std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+  DynamicDelay reference(ms(250), std::chrono::seconds(60));
+  reference.Increase();
+  ms const expected_single_step = reference.Value();
+
+  promise<Status> d2_finish;
+  auto mock2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock2, Write).WillRepeatedly([] {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*mock2, Read).WillRepeatedly([&reads2] { return reads2.Park(); });
+  EXPECT_CALL(*mock2, Cancel).WillRepeatedly([&reads2] { reads2.Cancel(); });
+  EXPECT_CALL(*mock2, Finish).WillOnce([&d2_finish] {
+    return d2_finish.get_future();
+  });
+  auto stream2 = std::make_shared<OpenStream>(
+      std::move(mock2), timers2.MakeQueue(), std::chrono::seconds(60));
+
+  MockFactory factory1;
+  EXPECT_CALL(factory1, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers1.MakeQueue(), reads1), Response{}}));
+  });
+  MockFactory factory2;
+  EXPECT_CALL(factory2, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(OpenStreamResult{
+        OpenWithStallTimeout(timers2.MakeQueue(), reads2), Response{}}));
+  });
+
+  Options options = StallTimeoutOptions();
+  options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+  auto d1 = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory1.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{},
+      OpenWithStallTimeout(timers1.MakeQueue(), reads1), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), shared_delay, clock});
+  auto d2 = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), factory2.AsStdFunction(),
+      google::storage::v2::BidiReadObjectSpec{}, std::move(stream2), options,
+      [] { return true; }, StallRecoveryConfig{ms(250), shared_delay, clock});
+  d1->Start(Response{});
+  d2->Start(Response{});
+
+  // Both arm at generation 0.
+  auto r1 = d1->Read({0, 10});
+  auto r2a = d2->Read({0, 10});
+  // d1 stalls -> bumps shared_delay to generation 1.
+  timers1.ExpireAll();
+  ASSERT_EQ(shared_delay->Value(), expected_single_step);
+
+  // d2's timer fires -> `finish_pending = true` while parked on `d2_finish`.
+  timers2.ExpireAll();
+  // Cancel r2a so `active_ranges` becomes empty (`was_empty == true`), then
+  // issue r2b while `finish_pending == true`: must NOT overwrite snapshot.
+  r2a->Cancel();
+  auto r2b = d2->Read({10, 10});
+
+  // Completing `d2_finish` must coalesce against generation 0 (no 2nd bump).
+  d2_finish.set_value(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_EQ(shared_delay->Value(), expected_single_step);
+
+  d1.reset();
+  d2.reset();
+}
+
+/// @test Verifies `OnFinish()` stall-recovery guards: (1) failed reopen with
+/// `kCancelled` does not re-enter stall recovery (`!resuming`); (2) non-timeout
+/// `Finish(kCancelled)` (`!timed_out_delay.has_value()`) does not enter stall
+/// recovery; (3) timed-out `Finish(kDeadlineExceeded)` enters stall recovery.
+TEST(
+    ObjectDescriptorImpl,
+    AdaptiveStallRecoveryGuardsAgainstReentryNonTimeoutCancelAndAcceptsDeadlineExceeded) {
+  using ::google::cloud::testing_util::FakeSteadyClock;
+  using ms = std::chrono::milliseconds;
+
+  // 1. Failed reopen returning `kCancelled` must not re-enter stall recovery.
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    auto mock_policy = std::make_unique<MockResumePolicy>();
+    EXPECT_CALL(*mock_policy, clone).WillOnce([] {
+      auto cloned = std::make_unique<MockResumePolicy>();
+      EXPECT_CALL(*cloned, OnStartSuccess).Times(1);
+      EXPECT_CALL(*cloned, OnFinish(StatusIs(StatusCode::kCancelled)))
+          .WillOnce(Return(storage::ResumePolicy::kStop));
+      return cloned;
+    });
+
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).WillOnce([](Request const&) {
+      return make_ready_future(StatusOr<OpenStreamResult>(
+          internal::CancelledError("reopen cancelled", GCP_ERROR_INFO())));
+    });
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), std::move(mock_policy), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        OpenWithStallTimeout(timers.MakeQueue(), reads), options,
+        [] { return true; }, StallRecoveryConfig{ms(250), delay, clock});
+    tested->Start(Response{});
+
+    auto reader = tested->Read({0, 100});
+    timers.ExpireAll();
+    EXPECT_THAT(reader->Read().get(),
+                VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+    tested.reset();
+  }
+
+  // 2. Non-timeout `Finish(kCancelled)` must NOT enter stall recovery.
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), NoReopen(),
+        google::storage::v2::BidiReadObjectSpec{},
+        MakeStallTestOpenStream(
+            timers.MakeQueue(), reads, std::chrono::seconds(60),
+            Status(StatusCode::kCancelled, "server cancel")),
+        options, [] { return true; },
+        StallRecoveryConfig{ms(250), delay, clock});
+    tested->Start(Response{});
+
+    auto reader = tested->Read({0, 100});
+    // End stream without firing the read timer
+    // (`!timed_out_delay.has_value()`).
+    reads.Cancel();
+    EXPECT_THAT(reader->Read().get(),
+                VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+    EXPECT_EQ(delay->Value(), ms(250));
+    tested.reset();
+  }
+
+  // 3. Timed-out `Finish(kDeadlineExceeded)` enters stall recovery.
+  {
+    FakeTimers timers;
+    ParkedReads reads;
+    auto clock = std::make_shared<FakeSteadyClock>();
+    auto delay =
+        std::make_shared<DynamicDelay>(ms(250), std::chrono::seconds(60));
+
+    MockFactory factory;
+    EXPECT_CALL(factory, Call).WillOnce([&](Request const&) {
+      return make_ready_future(make_status_or(OpenStreamResult{
+          OpenWithStallTimeout(timers.MakeQueue(), reads), Response{}}));
+    });
+
+    Options options = StallTimeoutOptions();
+    options.set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(60));
+    auto tested = std::make_shared<ObjectDescriptorImpl>(
+        IdleCompletionQueue(), NoResume(), factory.AsStdFunction(),
+        google::storage::v2::BidiReadObjectSpec{},
+        MakeStallTestOpenStream(
+            timers.MakeQueue(), reads, std::chrono::seconds(60),
+            Status(StatusCode::kDeadlineExceeded, "watchdog timeout")),
+        options, [] { return true; },
+        StallRecoveryConfig{ms(250), delay, clock});
+    tested->Start(Response{});
+
+    auto reader = tested->Read({0, 100});
+    timers.ExpireAll();
+    EXPECT_GT(delay->Value(), ms(250));
+    EXPECT_TRUE(tested->IsOpen());
+    tested.reset();
+  }
 }
 
 }  // namespace

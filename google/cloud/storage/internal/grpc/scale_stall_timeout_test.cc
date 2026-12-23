@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/grpc/scale_stall_timeout.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/testing_util/chrono_output.h"
 #include <gmock/gmock.h>
 #include <chrono>
@@ -50,6 +51,26 @@ TEST(ScaleStallTimeout, Simple) {
 TEST(ScaleStallTimeout, Unexpected) {
   EXPECT_EQ(ScaleStallTimeout(1s, 0, 1'000'000), 1'000ms);
   EXPECT_EQ(ScaleStallTimeout(1s, 1'000'000, 0), 0ms);
+}
+
+TEST(ScaleStallTimeout, ScaleDownloadStallTimeoutOptions) {
+  auto constexpr kMiB = std::size_t{1024} * 1024;
+  EXPECT_EQ(ScaleDownloadStallTimeout(
+                Options{}.set<storage::DownloadStallTimeoutOption>(0s)),
+            0ms);
+  EXPECT_EQ(ScaleDownloadStallTimeout(
+                Options{}.set<storage::DownloadStallTimeoutOption>(-5s)),
+            0ms);
+  EXPECT_EQ(ScaleDownloadStallTimeout(
+                Options{}
+                    .set<storage::DownloadStallTimeoutOption>(10s)
+                    .set<storage::DownloadStallMinimumRateOption>(20 * kMiB)),
+            1000ms);
+  EXPECT_EQ(ScaleDownloadStallTimeout(
+                Options{}
+                    .set<storage::DownloadStallTimeoutOption>(10s)
+                    .set<storage::DownloadStallMinimumRateOption>(0)),
+            10'000ms);
 }
 
 }  // namespace
