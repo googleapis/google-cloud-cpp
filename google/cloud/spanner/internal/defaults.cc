@@ -19,9 +19,12 @@
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/populate_common_options.h"
 #include "google/cloud/internal/populate_grpc_options.h"
+#include "google/cloud/log.h"
 #include "google/cloud/options.h"
+#include "absl/strings/match.h"
 #include <algorithm>
 #include <chrono>
+#include <optional>
 #include <string>
 
 namespace google {
@@ -32,6 +35,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 int constexpr kDefaultNumChannels = 4;
+std::chrono::seconds constexpr kDefaultMetricsExportPeriod =
+    std::chrono::seconds(60);
+std::chrono::seconds constexpr kMinMetricsExportPeriod =
+    std::chrono::seconds(5);
 
 // Sets basic defaults that apply to normal and admin connections.
 void SetBasicDefaults(Options& opts) {
@@ -131,6 +138,48 @@ Options DefaultOptions(Options opts) {
           break;
         }
       }
+    }
+  }
+
+  std::optional<std::string> const emulator =
+      internal::GetEnv("SPANNER_EMULATOR_HOST");
+  if (emulator && !emulator->empty()) {
+    opts.set<spanner::experimental::EnableMetricsOption>(false);
+  } else if (!opts.has<spanner::experimental::EnableMetricsOption>()) {
+    std::optional<std::string> const disable_metrics =
+        internal::GetEnv("SPANNER_DISABLE_BUILTIN_METRICS");
+    bool const disabled =
+        disable_metrics && absl::EqualsIgnoreCase(*disable_metrics, "true");
+    opts.set<spanner::experimental::EnableMetricsOption>(!disabled);
+  }
+
+  spanner::experimental::MetricsConfiguration& metrics_config =
+      opts.lookup<spanner::experimental::MetricsConfigurationOption>();
+  if (!metrics_config.export_period.has_value()) {
+    metrics_config.export_period = kDefaultMetricsExportPeriod;
+  } else if (*metrics_config.export_period < kMinMetricsExportPeriod) {
+    GCP_LOG(WARNING) << "MetricsConfiguration::export_period ("
+                     << metrics_config.export_period->count()
+                     << "s) is below the minimum of "
+                     << kMinMetricsExportPeriod.count()
+                     << "s; resetting to default ("
+                     << kDefaultMetricsExportPeriod.count() << "s).";
+    metrics_config.export_period = kDefaultMetricsExportPeriod;
+  }
+  if (!metrics_config.afe_server_timing.has_value()) {
+    std::optional<std::string> const disable_afe =
+        internal::GetEnv("SPANNER_DISABLE_AFE_SERVER_TIMING");
+    bool const afe_disabled =
+        disable_afe && absl::EqualsIgnoreCase(*disable_afe, "true");
+    metrics_config.afe_server_timing =
+        afe_disabled ? spanner::experimental::AfeServerTiming::kDisabled
+                     : spanner::experimental::AfeServerTiming::kEnabled;
+  }
+  if (!metrics_config.monitoring_endpoint.has_value()) {
+    std::optional<std::string> const monitoring_host =
+        internal::GetEnv("SPANNER_MONITORING_HOST");
+    if (monitoring_host && !monitoring_host->empty()) {
+      metrics_config.monitoring_endpoint = *monitoring_host;
     }
   }
 

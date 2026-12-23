@@ -21,6 +21,7 @@
 #include "google/cloud/internal/compiler_info.h"
 #include "google/cloud/testing_util/credentials.h"
 #include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/testing_util/scoped_log.h"
 #include <gmock/gmock.h>
 
 namespace google {
@@ -31,10 +32,12 @@ namespace {
 
 using ::google::cloud::testing_util::TestCredentialsVisitor;
 using ::testing::AllOf;
+using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
+using ::testing::Optional;
 using ::testing::StartsWith;
 
 // Returns a matcher that will match our user-agent string. This is a lambda so
@@ -61,6 +64,12 @@ TEST(Options, Defaults) {
       "GOOGLE_CLOUD_CPP_USER_PROJECT", std::nullopt);
   testing_util::ScopedEnvironment route_to_leader_env(
       "GOOGLE_CLOUD_CPP_SPANNER_ROUTE_TO_LEADER", std::nullopt);
+  testing_util::ScopedEnvironment disable_metrics_env(
+      "SPANNER_DISABLE_BUILTIN_METRICS", std::nullopt);
+  testing_util::ScopedEnvironment disable_afe_env(
+      "SPANNER_DISABLE_AFE_SERVER_TIMING", std::nullopt);
+  testing_util::ScopedEnvironment monitoring_host_env("SPANNER_MONITORING_HOST",
+                                                      std::nullopt);
   auto opts = spanner_internal::DefaultOptions();
 
   EXPECT_EQ(opts.get<EndpointOption>(), "spanner.googleapis.com");
@@ -87,6 +96,14 @@ TEST(Options, Defaults) {
   EXPECT_TRUE(opts.has<spanner_internal::SessionPoolClockOption>());
 
   EXPECT_FALSE(opts.has<spanner::RouteToLeaderOption>());
+
+  EXPECT_TRUE(opts.get<experimental::EnableMetricsOption>());
+  experimental::MetricsConfiguration const& metrics_config =
+      opts.get<experimental::MetricsConfigurationOption>();
+  EXPECT_THAT(metrics_config.export_period, Optional(std::chrono::seconds(60)));
+  EXPECT_THAT(metrics_config.afe_server_timing,
+              Optional(experimental::AfeServerTiming::kEnabled));
+  EXPECT_THAT(metrics_config.monitoring_endpoint, Eq(std::nullopt));
 }
 
 TEST(Options, AdminDefaults) {
@@ -128,6 +145,8 @@ TEST(Options, AdminDefaults) {
   EXPECT_FALSE(opts.has<SessionPoolActionOnExhaustionOption>());
   EXPECT_FALSE(opts.has<SessionPoolKeepAliveIntervalOption>());
   EXPECT_FALSE(opts.has<spanner_internal::SessionPoolClockOption>());
+  EXPECT_FALSE(opts.has<experimental::EnableMetricsOption>());
+  EXPECT_FALSE(opts.has<experimental::MetricsConfigurationOption>());
 }
 
 TEST(Options, EndpointFromEnv) {
@@ -172,6 +191,14 @@ TEST(Options, RouteToLeaderFromEnvOn) {
       "GOOGLE_CLOUD_CPP_SPANNER_ROUTE_TO_LEADER", "on");
   auto opts = spanner_internal::DefaultOptions();
   EXPECT_FALSE(opts.has<spanner::RouteToLeaderOption>());
+
+  EXPECT_TRUE(opts.get<experimental::EnableMetricsOption>());
+  experimental::MetricsConfiguration const& metrics_config =
+      opts.get<experimental::MetricsConfigurationOption>();
+  EXPECT_THAT(metrics_config.export_period, Optional(std::chrono::seconds(60)));
+  EXPECT_THAT(metrics_config.afe_server_timing,
+              Optional(experimental::AfeServerTiming::kEnabled));
+  EXPECT_THAT(metrics_config.monitoring_endpoint, Eq(std::nullopt));
 }
 
 TEST(Options, TracingComponentsFromEnv) {
@@ -345,6 +372,89 @@ TEST(Options, DefaultSessionPoolOptionsOnly) {
   EXPECT_THAT(clamped.get<SessionPoolMaxSessionsPerChannelOption>(), Eq(1));
   EXPECT_THAT(clamped.get<SessionPoolMinSessionsOption>(), Eq(1));
   EXPECT_THAT(clamped.get<SessionPoolMaxIdleSessionsOption>(), Eq(0));
+}
+
+TEST(Options, MetricsDisabledByEmulatorHost) {
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               "localhost:9010");
+  testing_util::ScopedEnvironment disable_metrics_env(
+      "SPANNER_DISABLE_BUILTIN_METRICS", std::nullopt);
+
+  // Even an explicit EnableMetricsOption(true) is overridden by emulator host.
+  Options const opts = spanner_internal::DefaultOptions(
+      Options{}.set<experimental::EnableMetricsOption>(true));
+  EXPECT_FALSE(opts.get<experimental::EnableMetricsOption>());
+}
+
+TEST(Options, MetricsDisabledByEnvCaseInsensitive) {
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               std::nullopt);
+  testing_util::ScopedEnvironment disable_metrics_env(
+      "SPANNER_DISABLE_BUILTIN_METRICS", "True");
+
+  Options const default_opts = spanner_internal::DefaultOptions();
+  EXPECT_FALSE(default_opts.get<experimental::EnableMetricsOption>());
+
+  // Explicit option overrides the env var when not using the emulator.
+  Options const explicit_opts = spanner_internal::DefaultOptions(
+      Options{}.set<experimental::EnableMetricsOption>(true));
+  EXPECT_TRUE(explicit_opts.get<experimental::EnableMetricsOption>());
+}
+
+TEST(Options, MetricsConfigurationEnvFallbacksAndPartialOverrides) {
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               std::nullopt);
+  testing_util::ScopedEnvironment disable_metrics_env(
+      "SPANNER_DISABLE_BUILTIN_METRICS", std::nullopt);
+  testing_util::ScopedEnvironment disable_afe_env(
+      "SPANNER_DISABLE_AFE_SERVER_TIMING", "TRUE");
+  testing_util::ScopedEnvironment monitoring_host_env(
+      "SPANNER_MONITORING_HOST", "monitoring.example.com:443");
+
+  // Caller overrides only export_period; remaining unset fields fall back to
+  // environment variables.
+  Options const opts = spanner_internal::DefaultOptions(
+      Options{}.set<experimental::MetricsConfigurationOption>(
+          experimental::MetricsConfiguration{}.set_export_period(
+              std::chrono::seconds(15))));
+  experimental::MetricsConfiguration const& config =
+      opts.get<experimental::MetricsConfigurationOption>();
+  EXPECT_THAT(config.export_period, Optional(std::chrono::seconds(15)));
+  EXPECT_THAT(config.afe_server_timing,
+              Optional(experimental::AfeServerTiming::kDisabled));
+  EXPECT_THAT(config.monitoring_endpoint,
+              Optional(Eq("monitoring.example.com:443")));
+
+  // Explicit caller overrides beat environment variables.
+  Options const explicit_opts = spanner_internal::DefaultOptions(
+      Options{}.set<experimental::MetricsConfigurationOption>(
+          experimental::MetricsConfiguration{}
+              .set_afe_server_timing(experimental::AfeServerTiming::kEnabled)
+              .set_monitoring_endpoint("custom.monitoring:443")));
+  experimental::MetricsConfiguration const& explicit_config =
+      explicit_opts.get<experimental::MetricsConfigurationOption>();
+  EXPECT_THAT(explicit_config.export_period,
+              Optional(std::chrono::seconds(60)));
+  EXPECT_THAT(explicit_config.afe_server_timing,
+              Optional(experimental::AfeServerTiming::kEnabled));
+  EXPECT_THAT(explicit_config.monitoring_endpoint,
+              Optional(Eq("custom.monitoring:443")));
+}
+
+TEST(Options, MetricsExportPeriodBelowMinimumResetsToDefaultWithWarning) {
+  testing_util::ScopedEnvironment emulator_env("SPANNER_EMULATOR_HOST",
+                                               std::nullopt);
+  testing_util::ScopedLog log;
+
+  Options const opts = spanner_internal::DefaultOptions(
+      Options{}.set<experimental::MetricsConfigurationOption>(
+          experimental::MetricsConfiguration{}.set_export_period(
+              std::chrono::seconds(4))));
+  EXPECT_THAT(
+      opts.get<experimental::MetricsConfigurationOption>().export_period,
+      Optional(std::chrono::seconds(60)));
+  EXPECT_THAT(log.ExtractLines(),
+              Contains(HasSubstr("MetricsConfiguration::export_period")));
 }
 
 }  // namespace

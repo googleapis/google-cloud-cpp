@@ -16,6 +16,8 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_SPANNER_INTERNAL_OPERATION_CONTEXT_H
 
 #include "google/cloud/spanner/version.h"
+#include "google/cloud/internal/builtin_metrics.h"
+#include "google/cloud/internal/clock.h"
 #include "google/cloud/internal/operation_context.h"
 #include <cstdint>
 #include <memory>
@@ -23,16 +25,33 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace google {
 namespace cloud {
+namespace spanner {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace experimental {
+enum class AfeServerTiming;
+}  // namespace experimental
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace spanner
 namespace spanner_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 class OperationContext : public google::cloud::internal::OperationContext {
  public:
+  using Clock = ::google::cloud::internal::SteadyClock;
+
   OperationContext(std::shared_ptr<std::string const> static_prefix,
                    std::uint64_t request_index, std::string_view rpc_name);
+
+  OperationContext(
+      std::shared_ptr<std::string const> static_prefix,
+      std::uint64_t request_index, std::string_view rpc_name,
+      std::vector<std::shared_ptr<google::cloud::internal::Metric>> metrics,
+      std::shared_ptr<Clock> clock,
+      spanner::experimental::AfeServerTiming afe_server_timing);
 
   OperationContext(OperationContext const&) = delete;
   OperationContext& operator=(OperationContext const&) = delete;
@@ -66,9 +85,13 @@ class OperationContext : public google::cloud::internal::OperationContext {
   std::shared_ptr<std::string const> const static_prefix_;
   std::uint64_t const request_index_;
   std::string_view const rpc_name_;
+  spanner::experimental::AfeServerTiming const afe_server_timing_;
+  std::vector<std::shared_ptr<google::cloud::internal::Metric>> cloned_metrics_;
+  std::shared_ptr<Clock> clock_;
   mutable std::mutex mu_;
   std::uint32_t channel_id_ = 0;
   std::uint32_t attempt_index_ = 0;
+  bool done_ = false;
   std::string current_request_id_;
 };
 

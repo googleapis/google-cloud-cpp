@@ -54,6 +54,9 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
+#include <utility>
 #include <variant>
 
 namespace google {
@@ -109,12 +112,114 @@ struct SpannerPollingPolicyOption {
   using Type = std::shared_ptr<spanner::PollingPolicy>;
 };
 
+namespace experimental {
+
+/**
+ * Controls whether Spanner API Frontend (AFE) server-timing headers and
+ * AFE built-in metrics are enabled on outgoing RPCs.
+ *
+ * @ingroup google-cloud-spanner-options
+ */
+enum class AfeServerTiming {
+  /// Send `x-goog-spanner-enable-afe-server-timing: true` and record AFE
+  /// latency and connectivity error metrics.
+  kEnabled,
+  /// Do not send the AFE server-timing header or record AFE metrics.
+  kDisabled,
+};
+
+/**
+ * Configuration settings for Cloud Spanner built-in client-side metrics.
+ *
+ * Unset (`std::nullopt`) fields fall back to their defaults (and corresponding
+ * environment variables) when constructing a `spanner::Connection`.
+ *
+ * @ingroup google-cloud-spanner-options
+ */
+struct MetricsConfiguration {
+  /// Periodic export interval to Cloud Monitoring. Defaults to 60 seconds;
+  /// values below 5 seconds are reset to 60 seconds. Cloud Monitoring
+  /// throttles or rejects production intervals shorter than 60 seconds, so
+  /// shorter intervals are intended for testing.
+  std::optional<std::chrono::seconds> export_period;
+
+  /// Controls AFE server-timing header injection and AFE metrics collection.
+  /// Defaults to `AfeServerTiming::kEnabled` unless
+  /// `SPANNER_DISABLE_AFE_SERVER_TIMING` is `"true"` (case-insensitive).
+  std::optional<AfeServerTiming> afe_server_timing;
+
+  /// Optional Cloud Monitoring endpoint override. Defaults to
+  /// `SPANNER_MONITORING_HOST` if set, otherwise the default Monitoring
+  /// endpoint for the client's universe domain.
+  std::optional<std::string> monitoring_endpoint;
+
+  MetricsConfiguration& set_export_period(std::chrono::seconds v) & {
+    export_period = v;
+    return *this;
+  }
+  MetricsConfiguration&& set_export_period(std::chrono::seconds v) && {
+    return std::move(set_export_period(v));
+  }
+
+  MetricsConfiguration& set_afe_server_timing(AfeServerTiming v) & {
+    afe_server_timing = v;
+    return *this;
+  }
+  MetricsConfiguration&& set_afe_server_timing(AfeServerTiming v) && {
+    return std::move(set_afe_server_timing(v));
+  }
+
+  MetricsConfiguration& set_monitoring_endpoint(std::string v) & {
+    monitoring_endpoint = std::move(v);
+    return *this;
+  }
+  MetricsConfiguration&& set_monitoring_endpoint(std::string v) && {
+    return std::move(set_monitoring_endpoint(std::move(v)));
+  }
+
+  friend bool operator==(MetricsConfiguration const& a,
+                         MetricsConfiguration const& b) {
+    return a.export_period == b.export_period &&
+           a.afe_server_timing == b.afe_server_timing &&
+           a.monitoring_endpoint == b.monitoring_endpoint;
+  }
+  friend bool operator!=(MetricsConfiguration const& a,
+                         MetricsConfiguration const& b) {
+    return !(a == b);
+  }
+};
+
+/**
+ * Enable built-in client-side metrics export to Google Cloud Monitoring.
+ *
+ * Defaults to `true` unless `SPANNER_EMULATOR_HOST` is set (which always
+ * disables export) or `SPANNER_DISABLE_BUILTIN_METRICS` is `"true"`
+ * (case-insensitive).
+ *
+ * @ingroup google-cloud-spanner-options
+ */
+struct EnableMetricsOption {
+  using Type = bool;
+};
+
+/**
+ * Configure built-in client-side metrics settings for `spanner::Connection`.
+ *
+ * @ingroup google-cloud-spanner-options
+ */
+struct MetricsConfigurationOption {
+  using Type = MetricsConfiguration;
+};
+
+}  // namespace experimental
+
 /**
  * List of all "policy" options.
  */
 using SpannerPolicyOptionList =
     OptionList<SpannerRetryPolicyOption, SpannerBackoffPolicyOption,
-               SpannerPollingPolicyOption>;
+               SpannerPollingPolicyOption, experimental::EnableMetricsOption,
+               experimental::MetricsConfigurationOption>;
 
 /**
  * Control "route to leader region" headers.
