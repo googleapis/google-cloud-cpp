@@ -43,10 +43,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ratio>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -2000,6 +2002,88 @@ TEST_F(OpenHedgingWiringTest, UnrepresentableHedgeDelaySkipsHedging) {
   ASSERT_THAT(result, IsOkAndHolds(NotNull()));
   EXPECT_THAT((*result)->metadata()->generation(), Eq(204));
   EXPECT_THAT(captured_metadata, Not(Contains(Key(kFeaturesHeader))));
+  result->reset();
+}
+
+/// @test Verifies a delay representable in `nanoseconds` whose
+/// `system_clock::now() + delay` deadline still overflows a 64-bit nanosecond
+/// `system_clock` skips hedging, omitting `kReadHedging` and arming no timer.
+TEST_F(OpenHedgingWiringTest, DeadlineOverflowHedgeDelaySkipsHedging) {
+  using std::chrono::system_clock;
+  bool constexpr kIs64BitNanosecondClock =
+      std::ratio_equal<system_clock::period, std::nano>::value &&
+      (std::numeric_limits<system_clock::rep>::max)() <=
+          (std::numeric_limits<std::chrono::nanoseconds::rep>::max)();
+  if constexpr (!kIs64BitNanosecondClock) {
+    GTEST_SKIP() << "Requires a 64-bit nanosecond system_clock";
+  } else {
+    ValidateMetadataFixture fixture;
+    std::multimap<std::string, std::string> captured_metadata;
+    EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+        .WillOnce([this, &fixture, &captured_metadata](
+                      CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      google::cloud::internal::ImmutableOptions const&) {
+          captured_metadata = fixture.GetMetadata(*context);
+          return MakeSequencedStream("PrimaryStart", 205);
+        });
+    ExpectNoHedgeTimers();
+
+    auto const delay = std::chrono::duration_cast<std::chrono::milliseconds>(
+        (std::chrono::nanoseconds::max)());
+    std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+        Options{}
+            .set<storage_experimental::EnableReadHedgingOption>(true)
+            .set<storage_experimental::ReadHedgeDelayOption>(delay)
+            .set<storage_experimental::MaxReadHedgesOption>(1));
+
+    OpenFuture pending = Open(conn);
+    PopStep("PrimaryStart").set_value(true);
+
+    OpenResult result = pending.get();
+    ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+    EXPECT_THAT((*result)->metadata()->generation(), Eq(205));
+    EXPECT_THAT(captured_metadata, Not(Contains(Key(kFeaturesHeader))));
+    result->reset();
+  }
+}
+
+/// @test Verifies `milliseconds::min()` passes `CanFormHedgeDeadline()`
+/// without overflow, includes `kReadHedging`, and arms a `0ms` hedge timer.
+TEST_F(OpenHedgingWiringTest, MinHedgeDelayClampsToZeroAndArmsTimer) {
+  ValidateMetadataFixture fixture;
+  std::multimap<std::string, std::string> captured_metadata;
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &fixture, &captured_metadata](
+                    CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const&) {
+        captured_metadata = fixture.GetMetadata(*context);
+        return MakeSequencedStream("PrimaryStart", 206);
+      });
+  ExpectHedgeTimers({"HedgeTimer"}, std::chrono::milliseconds(0));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              (std::chrono::milliseconds::min)())
+          .set<storage_experimental::MaxReadHedgesOption>(1));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  promise<bool> timer = PopStep("HedgeTimer");
+
+  primary_start.set_value(true);
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(206));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+  timer.set_value(false);
+  EXPECT_THAT(
+      captured_metadata,
+      Contains(Pair(kFeaturesHeader, EncodeFeatureMask(FeatureBit(
+                                         TrackedFeature::kReadHedging)))));
   result->reset();
 }
 
