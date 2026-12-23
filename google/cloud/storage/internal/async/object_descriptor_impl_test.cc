@@ -10436,6 +10436,18 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
     EXPECT_EQ(id3_count, 1);
     EXPECT_THAT(r2_offset,
                 Optional(::testing::AnyOf(std::int64_t{0}, kChunkSize)));
+    future<ReadResponse> pending2 = reader2->Read();
+    if (r2_offset == std::int64_t{0}) {
+      EXPECT_FALSE(pending2.is_ready());
+    } else if (r2_offset == kChunkSize) {
+      EXPECT_THAT(GetNow(std::move(pending2)),
+                  VariantWith<storage::ReadPayload>(ResultOf(
+                      "cord_contents",
+                      [](storage::ReadPayload const& payload) {
+                        return payload.cord_contents();
+                      },
+                      Eq(std::string_view{chunk}))));
+    }
     tested->Cancel();
     read2_p.set_value(std::nullopt);
   }
