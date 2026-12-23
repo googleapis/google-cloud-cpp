@@ -3039,55 +3039,87 @@ std::unique_ptr<MockAsyncWriterConnection> MakeResumedMock(
   return mock;
 }
 
+bool IsFlushTrigger(CloseFinalizedTrigger trigger) {
+  return trigger == CloseFinalizedTrigger::kQueuedBehindFlush ||
+         trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush;
+}
+
+bool IsPostResumeTrigger(CloseFinalizedTrigger trigger) {
+  return trigger == CloseFinalizedTrigger::kAfterResumeFinalized ||
+         trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
+         trigger == CloseFinalizedTrigger::kAfterResumeFinalizePayload;
+}
+
+char const* ExpectedTriggerOpName(CloseFinalizedTrigger trigger) {
+  if (IsFlushTrigger(trigger)) return "Flush";
+  if (trigger == CloseFinalizedTrigger::kAfterCloseFailed) return "Close";
+  if (trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) return "Finalize";
+  return "Write";
+}
+
+void ExpectFinalizedSizeMetadata(Status const& status,
+                                 std::int64_t expected_size,
+                                 std::int64_t finalized_size) {
+  if (status.code() != StatusCode::kDataLoss) return;
+  EXPECT_THAT(
+      status.error_info().metadata(),
+      AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.expected_size",
+                               std::to_string(expected_size)),
+                          Pair("gcloud-cpp.storage.finalized_size",
+                               std::to_string(finalized_size))}),
+            Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
+}
+
+void ConfigureResumedInitialMock(MockAsyncWriterConnection& mock,
+                                 CloseFinalizedTrigger trigger,
+                                 AsyncSequencer<bool>& sequencer) {
+  if (IsFlushTrigger(trigger)) {
+    EXPECT_CALL(mock, Flush).WillOnce([&](storage::WritePayload const&) {
+      return sequencer.PushBack("Flush").then(
+          [](future<bool>) { return TransientError(); });
+    });
+    return;
+  }
+  if (trigger == CloseFinalizedTrigger::kAfterCloseFailed) {
+    // Keep PersistedState() unchanged so the payload stays buffered on Close().
+    EXPECT_CALL(mock, Flush).WillOnce([](storage::WritePayload const&) {
+      return make_ready_future(Status{});
+    });
+    EXPECT_CALL(mock, Close).WillOnce([&](storage::WritePayload const&) {
+      return sequencer.PushBack("Close").then(
+          [](future<bool>) { return TransientError(); });
+    });
+    return;
+  }
+  if (trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) {
+    EXPECT_CALL(mock, Write).WillOnce([](storage::WritePayload const&) {
+      return make_ready_future(Status{});
+    });
+    EXPECT_CALL(mock, Finalize).WillOnce([&](storage::WritePayload const&) {
+      return sequencer.PushBack("Finalize").then([](future<bool>) {
+        return StatusOr<google::storage::v2::Object>(TransientError());
+      });
+    });
+    return;
+  }
+  EXPECT_CALL(mock, Write).WillOnce([&](storage::WritePayload const&) {
+    return sequencer.PushBack("Write").then(
+        [](future<bool>) { return TransientError(); });
+  });
+  if (IsPostResumeTrigger(trigger)) EXPECT_CALL(mock, Close).Times(0);
+}
+
 class WriterConnectionResumedCloseFinalizedOnResumeTest
     : public ::testing::TestWithParam<ResumedCloseFinalizedCase> {};
 
 TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
        CompletesCloseWithExpectedStatus) {
   ResumedCloseFinalizedCase const& param = GetParam();
-  bool const is_flush_trigger =
-      param.trigger == CloseFinalizedTrigger::kQueuedBehindFlush ||
-      param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush;
-  bool const is_post_resume_trigger =
-      param.trigger == CloseFinalizedTrigger::kAfterResumeFinalized ||
-      param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
-      param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizePayload;
   AsyncSequencer<bool> sequencer;
   google::storage::v2::BidiWriteObjectRequest initial_request;
   google::storage::v2::BidiWriteObjectResponse first_response;
   auto mock = MakeResumedMock(param.initial_offset);
-  if (is_flush_trigger) {
-    EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
-      return sequencer.PushBack("Flush").then(
-          [](future<bool>) { return TransientError(); });
-    });
-  } else if (param.trigger == CloseFinalizedTrigger::kAfterCloseFailed) {
-    // Keep PersistedState() unchanged so the payload stays buffered on Close().
-    EXPECT_CALL(*mock, Flush).WillOnce([](storage::WritePayload const&) {
-      return make_ready_future(Status{});
-    });
-    EXPECT_CALL(*mock, Close).WillOnce([&](storage::WritePayload const&) {
-      return sequencer.PushBack("Close").then(
-          [](future<bool>) { return TransientError(); });
-    });
-  } else if (param.trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) {
-    EXPECT_CALL(*mock, Write).WillOnce([](storage::WritePayload const&) {
-      return make_ready_future(Status{});
-    });
-    EXPECT_CALL(*mock, Finalize).WillOnce([&](storage::WritePayload const&) {
-      return sequencer.PushBack("Finalize").then([](future<bool>) {
-        return StatusOr<google::storage::v2::Object>(TransientError());
-      });
-    });
-  } else {
-    EXPECT_CALL(*mock, Write).WillOnce([&](storage::WritePayload const&) {
-      return sequencer.PushBack("Write").then(
-          [](future<bool>) { return TransientError(); });
-    });
-    if (is_post_resume_trigger) {
-      EXPECT_CALL(*mock, Close).Times(0);
-    }
-  }
+  ConfigureResumedInitialMock(*mock, param.trigger, sequencer);
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call)
@@ -3124,8 +3156,8 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
     finalize = connection->Finalize(TestPayload(1024));
     ASSERT_FALSE(finalize.is_ready());
   } else {
-    op = is_flush_trigger ? connection->Flush(TestPayload(1024))
-                          : connection->Write(TestPayload(1024));
+    op = IsFlushTrigger(param.trigger) ? connection->Flush(TestPayload(1024))
+                                       : connection->Write(TestPayload(1024));
     if (param.trigger ==
         CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush) {
       op = op.then([&](future<Status> f) {
@@ -3146,22 +3178,14 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
         return st;
       });
     } else if (param.trigger != CloseFinalizedTrigger::kCalledDuringResume &&
-               !is_post_resume_trigger) {
+               !IsPostResumeTrigger(param.trigger)) {
       close = connection->Close({});
       ASSERT_FALSE(close.is_ready());
     }
   }
 
   std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
-  char const* expected_op = "Write";
-  if (is_flush_trigger) {
-    expected_op = "Flush";
-  } else if (param.trigger == CloseFinalizedTrigger::kAfterCloseFailed) {
-    expected_op = "Close";
-  } else if (param.trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) {
-    expected_op = "Finalize";
-  }
-  EXPECT_EQ(next.second, expected_op);
+  EXPECT_EQ(next.second, ExpectedTriggerOpName(param.trigger));
   next.first.set_value(true);
 
   next = sequencer.PopFrontWithName();
@@ -3172,23 +3196,13 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   }
   next.first.set_value(true);
 
-  auto check_size_metadata = [&](Status const& status) {
-    if (param.expected_code != StatusCode::kDataLoss) return;
-    std::int64_t const expected_size = param.initial_offset + 1024;
-    EXPECT_THAT(
-        status.error_info().metadata(),
-        AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.expected_size",
-                                 std::to_string(expected_size)),
-                            Pair("gcloud-cpp.storage.finalized_size",
-                                 std::to_string(param.finalized_size))}),
-              Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
-  };
-
+  std::int64_t const expected_size = param.initial_offset + 1024;
   if (param.trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) {
     ASSERT_TRUE(finalize.is_ready());
     StatusOr<google::storage::v2::Object> res = finalize.get();
     EXPECT_THAT(res, StatusIs(param.expected_code));
-    check_size_metadata(res.status());
+    ExpectFinalizedSizeMetadata(res.status(), expected_size,
+                                param.finalized_size);
     return;
   }
   if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush) {
@@ -3219,7 +3233,8 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   ASSERT_TRUE(close.is_ready());
   Status close_status = close.get();
   EXPECT_THAT(close_status, StatusIs(param.expected_code));
-  check_size_metadata(close_status);
+  ExpectFinalizedSizeMetadata(close_status, expected_size,
+                              param.finalized_size);
   ASSERT_TRUE(op.is_ready());
   if (param.trigger == CloseFinalizedTrigger::kQueuedBehindFlush) {
     EXPECT_THAT(op.get(), StatusIs(param.expected_code));
