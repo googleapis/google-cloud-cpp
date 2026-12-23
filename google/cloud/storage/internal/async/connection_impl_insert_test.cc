@@ -401,14 +401,14 @@ TEST_F(AsyncConnectionImplTest, AsyncInsertObjectCallerChecksumsOnRetry) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, AsyncWriteObject)
       .WillOnce([&] {
-        return MakeChecksumCheckingInsertStream(
-            sequencer, kChunks, kChunkSize, caller_crc32c, caller_md5,
-            TransientError(), writes_seen);
+        return MakeChecksumCheckingInsertStream(sequencer, kChunks, kChunkSize,
+                                                caller_crc32c, caller_md5,
+                                                TransientError(), writes_seen);
       })
       .WillOnce([&] {
-        return MakeChecksumCheckingInsertStream(
-            sequencer, kChunks, kChunkSize, caller_crc32c, caller_md5,
-            ok_response, writes_seen);
+        return MakeChecksumCheckingInsertStream(sequencer, kChunks, kChunkSize,
+                                                caller_crc32c, caller_md5,
+                                                ok_response, writes_seen);
       });
 
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
@@ -418,7 +418,8 @@ TEST_F(AsyncConnectionImplTest, AsyncInsertObjectCallerChecksumsOnRetry) {
             std::chrono::system_clock::now() +
             std::chrono::duration_cast<std::chrono::system_clock::duration>(d);
         return sequencer.PushBack("MakeRelativeTimer")
-            .then([deadline](future<bool>) { return make_status_or(deadline); });
+            .then(
+                [deadline](future<bool>) { return make_status_or(deadline); });
       });
 
   std::shared_ptr<storage::AsyncConnection> connection =
