@@ -22,13 +22,24 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 ObjectDescriptorReader::ObjectDescriptorReader(std::shared_ptr<ReadRange> impl)
-    : impl_(std::move(impl)) {}
+    : ObjectDescriptorReader(std::move(impl), {}) {}
+
+ObjectDescriptorReader::ObjectDescriptorReader(std::shared_ptr<ReadRange> impl,
+                                               std::function<void()> on_cancel)
+    : impl_(std::move(impl)), on_cancel_(std::move(on_cancel)) {}
 
 void ObjectDescriptorReader::Cancel() {
+  // Extract `on_cancel_` before `OnFinish()`: `OnFinish()` can complete a
+  // pending `Read()` inline whose continuation destroys `this`.
+  std::function<void()> on_cancel = std::exchange(on_cancel_, nullptr);
   // BidiReadObject has no per-range wire cancel; terminate locally so pending
   // reads complete, subsequent chunks are dropped, and resumes skip this range.
+  // Notify the descriptor after recording cancellation (with `ReadRange::mu_`
+  // released) and before fulfilling a pending `Read()`, so an inline
+  // continuation cannot start a new range on the abandoned stream first.
   impl_->OnFinish(google::cloud::internal::CancelledError(
-      "range read cancelled", GCP_ERROR_INFO()));
+                      "range read cancelled", GCP_ERROR_INFO()),
+                  on_cancel);
 }
 
 future<ObjectDescriptorReader::ReadResponse> ObjectDescriptorReader::Read() {
