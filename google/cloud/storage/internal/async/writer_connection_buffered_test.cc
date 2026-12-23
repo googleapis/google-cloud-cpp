@@ -701,9 +701,7 @@ TEST_P(WriterConnectionBufferedNegativeOffsetTest,
   Status status = flush.get();
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
   EXPECT_THAT(status.error_info().metadata(),
-              IsSupersetOf({Pair("gcloud-cpp.storage.upload_id",
-                                 std::string("test-upload-id")),
-                            Pair("gcloud-cpp.storage.resend_offset",
+              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
                                  std::to_string(param.initial_offset)),
                             Pair("gcloud-cpp.storage.persisted_size",
                                  std::to_string(param.reported_offset))}));
@@ -750,9 +748,7 @@ TEST_P(WriterConnectionBufferedNegativeOffsetTest,
   Status status = flush.get();
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
   EXPECT_THAT(status.error_info().metadata(),
-              IsSupersetOf({Pair("gcloud-cpp.storage.upload_id",
-                                 std::string("test-upload-id")),
-                            Pair("gcloud-cpp.storage.resend_offset",
+              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
                                  std::to_string(param.initial_offset)),
                             Pair("gcloud-cpp.storage.persisted_size",
                                  std::to_string(param.reported_offset))}));
@@ -867,9 +863,7 @@ TEST_P(WriterConnectionBufferedResumedInvalidStateTest,
   Status status = pending.get();
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
   EXPECT_THAT(status.error_info().metadata(),
-              IsSupersetOf({Pair("gcloud-cpp.storage.upload_id",
-                                 std::string("test-upload-id")),
-                            Pair("gcloud-cpp.storage.resend_offset",
+              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
                                  std::to_string(param.initial_offset)),
                             Pair("gcloud-cpp.storage.persisted_size",
                                  std::to_string(param.resumed_value))}));

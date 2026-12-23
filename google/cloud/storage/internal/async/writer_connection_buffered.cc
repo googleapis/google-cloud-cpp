@@ -34,8 +34,7 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
-Status MakeNegativeOffsetError(std::string_view upload_id,
-                               std::int64_t resend_offset,
+Status MakeNegativeOffsetError(std::int64_t resend_offset,
                                std::int64_t persisted_size,
                                internal::ErrorInfoBuilder eib) {
   auto const previous = std::to_string(resend_offset);
@@ -44,7 +43,6 @@ Status MakeNegativeOffsetError(std::string_view upload_id,
       "server returned negative offset. This indicates a bug in the client"
       " library or the service.",
       std::move(eib)
-          .WithMetadata("gcloud-cpp.storage.upload_id", upload_id)
           .WithMetadata("gcloud-cpp.storage.resend_offset", previous)
           .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
 }
@@ -455,8 +453,8 @@ class AsyncWriterConnectionBufferedState
     // Reject negative offsets before checking order or subtracting, so signed
     // arithmetic cannot overflow and negative seeds cannot drop buffered bytes.
     if (buffer_offset_ < 0 || persisted_size < 0) {
-      return MakeNegativeOffsetError(UploadId(lk), buffer_offset_,
-                                     persisted_size, std::move(eib));
+      return MakeNegativeOffsetError(buffer_offset_, persisted_size,
+                                     std::move(eib));
     }
     if (persisted_size < buffer_offset_) {
       return MakeRewindError(UploadId(lk), buffer_offset_, persisted_size,
@@ -572,10 +570,9 @@ class AsyncWriterConnectionBufferedState
       std::int64_t const size =
           std::get<google::storage::v2::Object>(state).size();
       if (size < 0) {
-        std::string id = UploadId(lk);
         return SetError(std::move(lk),
-                        MakeNegativeOffsetError(std::move(id), buffer_offset_,
-                                                size, GCP_ERROR_INFO()));
+                        MakeNegativeOffsetError(buffer_offset_, size,
+                                                GCP_ERROR_INFO()));
       }
       impl_ = std::move(*impl);
       if (was_finalizing) {
