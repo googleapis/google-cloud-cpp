@@ -23,6 +23,7 @@
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <cstdint>
 #include <initializer_list>
 #include <type_traits>
 #include <utility>
@@ -371,20 +372,20 @@ class GrpcClientAclTest : public ::testing::Test {
             return resp;
           });
     } else {
-      bool constexpr kIsDefault =
+      bool const is_default =
           std::is_same_v<Request, PatchDefaultObjectAclRequest>;
       ExpectGetBucket(*mock, false);
       EXPECT_CALL(*mock, UpdateBucket)
-          .WillOnce([](grpc::ClientContext&, Options const&,
-                       v2::UpdateBucketRequest const& ureq) {
+          .WillOnce([is_default](grpc::ClientContext&, Options const&,
+                                 v2::UpdateBucketRequest const& ureq) {
             v2::Bucket resp;
             EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &resp));
             EXPECT_EQ(ureq.bucket().name(),
                       "projects/_/buckets/test-bucket-id");
             EXPECT_EQ(ureq.if_metageneration_match(), resp.metageneration());
             EXPECT_THAT(ureq.update_mask().paths(),
-                        ElementsAre(kIsDefault ? "default_object_acl" : "acl"));
-            if constexpr (kIsDefault) {
+                        ElementsAre(is_default ? "default_object_acl" : "acl"));
+            if (is_default) {
               CheckEmptyRoleAclUpdate(ureq.bucket().default_object_acl(),
                                       "test-entity3", "test-entity4",
                                       "test-role4",
