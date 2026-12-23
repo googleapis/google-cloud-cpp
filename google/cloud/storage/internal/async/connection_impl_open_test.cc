@@ -26,17 +26,29 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/background_threads_impl.h"
+#include "google/cloud/options.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include "absl/strings/match.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <opentelemetry/metrics/provider.h>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <ratio>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -54,15 +66,21 @@ using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::MockCompletionQueueImpl;
+using ::google::cloud::testing_util::MockCounter;
+using ::google::cloud::testing_util::MockMeter;
+using ::google::cloud::testing_util::MockMeterProvider;
 using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ValidateMetadataFixture;
 using ::google::protobuf::TextFormat;
+using ::testing::_;
 using ::testing::AllOf;
 using ::testing::AtLeast;
+using ::testing::ByMove;
 using ::testing::Contains;
 using ::testing::Each;
 using ::testing::ElementsAre;
+using ::testing::Eq;
 using ::testing::Ge;
 using ::testing::HasSubstr;
 using ::testing::InvokeWithoutArgs;
@@ -74,6 +92,7 @@ using ::testing::Not;
 using ::testing::NotNull;
 using ::testing::Optional;
 using ::testing::Pair;
+using ::testing::Return;
 using ::testing::SizeIs;
 using ::testing::VariantWith;
 
@@ -646,7 +665,11 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
     bucket: "test-only-invalid"
     object: "test-object"
   )pb";
+  std::string const expected_features =
+      EncodeFeatureMask(FeatureBit(TrackedFeature::kMultistreamInMrd));
 
+  ValidateMetadataFixture fixture;
+  std::vector<std::multimap<std::string, std::string>> metadata;
   AsyncSequencer<bool> sequencer;
 
   // The stream the caller opens on. It serves one response, then ends
@@ -698,21 +721,24 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
       // no resume ever happened, which is the bug it is meant to catch.
       .Times(AtLeast(3))
       .WillOnce([&](CompletionQueue const&,
-                    std::shared_ptr<grpc::ClientContext> const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const&) {
+        metadata.push_back(fixture.GetMetadata(*context));
         return closing_stream();
       })
       // The first re-open loses the race with teardown and fails transiently.
       .WillOnce([&](CompletionQueue const&,
-                    std::shared_ptr<grpc::ClientContext> const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const&) {
+        metadata.push_back(fixture.GetMetadata(*context));
         return teardown_stream();
       })
       // Its retry succeeds, so the resume completes and nothing has gone
       // wrong from the caller's point of view.
       .WillRepeatedly([&](CompletionQueue const&,
-                          std::shared_ptr<grpc::ClientContext> const&,
+                          std::shared_ptr<grpc::ClientContext> const& context,
                           google::cloud::internal::ImmutableOptions const&) {
+        metadata.push_back(fixture.GetMetadata(*context));
         return MakeParkedStream(sequencer);
       });
 
@@ -726,8 +752,11 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
   auto connection = std::make_shared<AsyncConnectionImpl>(
       CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
       // Allow a resume, which the default test options switch off.
-      TestOptions(Options{}.set<storage::ResumePolicyOption>(
-          storage::LimitedErrorCountResumePolicy(1))));
+      TestOptions(
+          Options{}
+              .set<storage::ResumePolicyOption>(
+                  storage::LimitedErrorCountResumePolicy(1))
+              .set<storage::EnableMultiStreamOptimizationOption>(true)));
 
   auto request = google::storage::v2::BidiReadObjectSpec{};
   ASSERT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &request));
@@ -741,6 +770,9 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
   EXPECT_EQ(next.second, "Read");
   next.first.set_value(false);
 
+  ASSERT_THAT(metadata, SizeIs(Ge(3)));
+  EXPECT_THAT(metadata,
+              Each(Contains(Pair(kFeaturesHeader, expected_features))));
   EXPECT_THAT(RetryRecords(log), IsEmpty());
 }
 
@@ -1451,6 +1483,1176 @@ TEST(AsyncConnectionImplTest, SubsequentOpenHonorsCustomRetryableCode) {
                                      HasSubstr("Retry policy exhausted"))));
     descriptor.reset();
   }
+}
+
+// Installs a global meter provider for the lifetime of this object, and
+// restores the previous one when it goes out of scope.
+class ScopedMeterProvider {
+ public:
+  explicit ScopedMeterProvider(
+      opentelemetry::nostd::shared_ptr<
+          opentelemetry::metrics::MeterProvider> const& provider)
+      : previous_(opentelemetry::metrics::Provider::GetMeterProvider()) {
+    opentelemetry::metrics::Provider::SetMeterProvider(provider);
+  }
+  ~ScopedMeterProvider() {
+    opentelemetry::metrics::Provider::SetMeterProvider(previous_);
+  }
+
+ private:
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+      previous_;
+};
+
+struct ParkedReadState {
+  using Response = google::storage::v2::BidiReadObjectResponse;
+  std::mutex mu;
+  bool cancelled = false;
+  bool waiting = false;
+  promise<std::optional<Response>> pending;
+
+  future<std::optional<Response>> Park() {
+    std::lock_guard<std::mutex> lock(mu);
+    if (cancelled || waiting) {
+      return make_ready_future(std::optional<Response>());
+    }
+    waiting = true;
+    return pending.get_future();
+  }
+
+  void Release() {
+    bool wake = false;
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      if (std::exchange(cancelled, true)) return;
+      wake = waiting;
+    }
+    if (wake) pending.set_value(std::nullopt);
+  }
+};
+
+void ExpectStreamStart(MockStream& stream,
+                       std::function<future<bool>()> on_start) {
+  EXPECT_CALL(stream, Start).WillOnce(std::move(on_start));
+}
+
+std::unique_ptr<BidiReadStream> MakeOpenStream(
+    std::function<future<bool>()> on_start,
+    std::function<
+        future<std::optional<google::storage::v2::BidiReadObjectResponse>>()>
+        after_first_read,
+    std::function<void()> on_cancel, std::int64_t generation,
+    Status finish_status = Status{}) {
+  using Response = google::storage::v2::BidiReadObjectResponse;
+  auto stream = std::make_unique<NiceMock<MockStream>>();
+  ExpectStreamStart(*stream, std::move(on_start));
+  ON_CALL(*stream, Write)
+      .WillByDefault(
+          [](google::storage::v2::BidiReadObjectRequest const&,
+             grpc::WriteOptions) { return make_ready_future(true); });
+  ON_CALL(*stream, Read)
+      .WillByDefault(
+          [generation, after = std::move(after_first_read), n = 0]() mutable {
+            if (n++ == 0) {
+              Response response;
+              response.mutable_metadata()->set_bucket(
+                  "projects/_/buckets/test-bucket");
+              response.mutable_metadata()->set_name("test-object");
+              response.mutable_metadata()->set_generation(generation);
+              response.mutable_read_handle()->set_handle("handle-123");
+              return make_ready_future(
+                  std::optional<Response>(std::move(response)));
+            }
+            return after();
+          });
+  ON_CALL(*stream, Cancel).WillByDefault(std::move(on_cancel));
+  ON_CALL(*stream, Finish)
+      .WillByDefault([finish_status = std::move(finish_status)] {
+        return make_ready_future(finish_status);
+      });
+  return std::unique_ptr<BidiReadStream>(std::move(stream));
+}
+
+std::unique_ptr<BidiReadStream> MakeParkedStreamWithStart(
+    std::function<future<bool>()> on_start, std::int64_t generation) {
+  auto parked = std::make_shared<ParkedReadState>();
+  return MakeOpenStream(
+      std::move(on_start), [parked] { return parked->Park(); },
+      [parked] { parked->Release(); }, generation);
+}
+
+google::storage::v2::BidiReadObjectSpec MakeTestReadSpec() {
+  google::storage::v2::BidiReadObjectSpec spec;
+  spec.set_bucket("projects/_/buckets/test-bucket");
+  spec.set_object("test-object");
+  spec.set_generation(42);
+  return spec;
+}
+
+class OpenHedgingWiringTest : public ::testing::Test {
+ protected:
+  using OpenResult =
+      StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>>;
+  using OpenFuture = future<OpenResult>;
+  using TimerFuture = future<StatusOr<std::chrono::system_clock::time_point>>;
+
+  void ExpectNoHedgeTimers() {
+    EXPECT_CALL(*mock_cq_, MakeRelativeTimer).Times(0);
+  }
+
+  void ExpectHedgeTimers(std::vector<std::string> names,
+                         std::chrono::milliseconds expected_delay) {
+    int const count = static_cast<int>(names.size());
+    EXPECT_CALL(*mock_cq_, MakeRelativeTimer)
+        .Times(count)
+        .WillRepeatedly([this, names = std::move(names),
+                         expected_delay](std::chrono::nanoseconds d) {
+          EXPECT_THAT(d, Eq(expected_delay));
+          std::size_t const idx = timer_count_++;
+          std::string const name =
+              idx < names.size() ? names[idx] : std::string("ExtraTimer");
+          future<bool> step = sequencer_.PushBack(name);
+          auto timer_promise = std::make_shared<
+              promise<StatusOr<std::chrono::system_clock::time_point>>>(
+              [this] { ++cancelled_timers_; });
+          TimerFuture timer_future = timer_promise->get_future();
+          step.then([timer_promise](future<bool> f) mutable {
+            if (!f.get()) {
+              return timer_promise->set_value(internal::CancelledError(
+                  "timer cancelled", GCP_ERROR_INFO()));
+            }
+            timer_promise->set_value(std::chrono::system_clock::now());
+          });
+          return timer_future;
+        });
+  }
+
+  promise<bool> PopStep(char const* expected) {
+    auto [p, name] = sequencer_.PopFrontWithName();
+    EXPECT_THAT(name, Eq(expected));
+    return std::move(p);
+  }
+
+  static std::unique_ptr<BidiReadStream> MakeImmediateStream(
+      std::int64_t generation) {
+    return MakeParkedStreamWithStart([] { return make_ready_future(true); },
+                                     generation);
+  }
+
+  std::unique_ptr<BidiReadStream> MakeSequencedStream(std::string step,
+                                                      std::int64_t generation) {
+    return MakeParkedStreamWithStart(
+        [this, s = std::move(step)] { return sequencer_.PushBack(s); },
+        generation);
+  }
+
+  std::unique_ptr<BidiReadStream> MakeStalledStream(
+      std::string start_step, std::string finish_step,
+      std::atomic<int>* cancel_count) {
+    auto stream = std::make_unique<NiceMock<MockStream>>();
+    ExpectStreamStart(*stream, [this, s = std::move(start_step)] {
+      return sequencer_.PushBack(s);
+    });
+    ON_CALL(*stream, Cancel).WillByDefault([cancel_count] {
+      if (cancel_count != nullptr) ++(*cancel_count);
+    });
+    EXPECT_CALL(*stream, Finish).WillOnce([this, f = std::move(finish_step)] {
+      return sequencer_.PushBack(f).then([](future<bool>) { return Status{}; });
+    });
+    return std::unique_ptr<BidiReadStream>(std::move(stream));
+  }
+
+  std::shared_ptr<AsyncConnectionImpl> MakeConnection(Options opts) {
+    opts = internal::MergeOptions(
+        std::move(opts),
+        Options{}.set<storage::EnableMultiStreamOptimizationOption>(false));
+    return std::make_shared<AsyncConnectionImpl>(
+        CompletionQueue(mock_cq_), std::shared_ptr<GrpcChannelRefresh>(),
+        mock_stub_, TestOptions(std::move(opts)));
+  }
+
+  static OpenFuture Open(std::shared_ptr<AsyncConnectionImpl> const& conn,
+                         Options opts) {
+    return conn->Open({MakeTestReadSpec(), std::move(opts)});
+  }
+
+  static OpenFuture Open(std::shared_ptr<AsyncConnectionImpl> const& conn) {
+    return Open(conn, conn->options());
+  }
+
+  AsyncSequencer<bool> sequencer_;
+  std::size_t timer_count_ = 0;
+  std::atomic<int> cancelled_timers_{0};
+  std::shared_ptr<storage::testing::MockStorageStub> mock_stub_ =
+      std::make_shared<storage::testing::MockStorageStub>();
+  std::shared_ptr<MockCompletionQueueImpl> mock_cq_ =
+      std::make_shared<MockCompletionQueueImpl>();
+};
+
+/// @test Verifies client-level gating and per-call opt-out for hedged `Open()`.
+TEST_F(OpenHedgingWiringTest, GatingAndPerCallOverrides) {
+  ExpectNoHedgeTimers();
+
+  ValidateMetadataFixture fixture;
+  std::vector<std::multimap<std::string, std::string>> metadata;
+  auto const capture_sequenced = [&](std::string step) {
+    return [this, &fixture, &metadata, s = std::move(step)](
+               CompletionQueue const&,
+               std::shared_ptr<grpc::ClientContext> const& context,
+               google::cloud::internal::ImmutableOptions const&) {
+      metadata.push_back(fixture.GetMetadata(*context));
+      return MakeSequencedStream(s, 42);
+    };
+  };
+
+  // Use `MakeSequencedStream()` so each primary stays pending while
+  // `ExpectNoHedgeTimers()` verifies `HedgedOpenStream` is never entered.
+  // 1. Disabled by default.
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce(capture_sequenced("Start1"));
+  std::shared_ptr<AsyncConnectionImpl> disabled_conn =
+      MakeConnection(Options{});
+  OpenFuture call1 = Open(disabled_conn);
+  PopStep("Start1").set_value(true);
+  OpenResult res1 = call1.get();
+  ASSERT_THAT(res1, IsOkAndHolds(NotNull()));
+  res1->reset();
+
+  // 2. Per-call opt-in without client-level opt-in is a no-op because
+  // `hedge_limiter_` is allocated only at connection creation.
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce(capture_sequenced("Start2"));
+  Options per_call_enable = disabled_conn->options();
+  per_call_enable.set<storage_experimental::EnableReadHedgingOption>(true);
+  OpenFuture call2 = Open(disabled_conn, std::move(per_call_enable));
+  PopStep("Start2").set_value(true);
+  OpenResult res2 = call2.get();
+  ASSERT_THAT(res2, IsOkAndHolds(NotNull()));
+  res2->reset();
+
+  // 3. Client enabled, suppressed per-call by setting
+  // `EnableReadHedgingOption` to `false`.
+  std::shared_ptr<AsyncConnectionImpl> enabled_conn = MakeConnection(
+      Options{}.set<storage_experimental::EnableReadHedgingOption>(true));
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce(capture_sequenced("Start3"));
+  Options disable_flag = enabled_conn->options();
+  disable_flag.set<storage_experimental::EnableReadHedgingOption>(false);
+  OpenFuture call3 = Open(enabled_conn, std::move(disable_flag));
+  PopStep("Start3").set_value(true);
+  OpenResult res3 = call3.get();
+  ASSERT_THAT(res3, IsOkAndHolds(NotNull()));
+  res3->reset();
+
+  // 4. Client enabled, suppressed per-call by setting `MaxReadHedgesOption`
+  // to `0`.
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce(capture_sequenced("Start4"));
+  Options disable_zero = enabled_conn->options();
+  disable_zero.set<storage_experimental::MaxReadHedgesOption>(0);
+  OpenFuture call4 = Open(enabled_conn, std::move(disable_zero));
+  PopStep("Start4").set_value(true);
+  OpenResult res4 = call4.get();
+  ASSERT_THAT(res4, IsOkAndHolds(NotNull()));
+  res4->reset();
+
+  ASSERT_THAT(metadata, SizeIs(4));
+  EXPECT_THAT(metadata, Each(Not(Contains(Key(kFeaturesHeader)))));
+}
+
+/// @test Verifies `kReadHedging` is sent only on hedged `Open()` attempts and
+/// omitted on MSO standby streams and once `MaxTotalHedgesOption` is spent.
+TEST_F(OpenHedgingWiringTest, FeatureHeaderSetOnlyOnHedgedOpenAttempts) {
+  std::string const both_features =
+      EncodeFeatureMask(FeatureBit(TrackedFeature::kMultistreamInMrd) |
+                        FeatureBit(TrackedFeature::kReadHedging));
+  std::string const mso_only =
+      EncodeFeatureMask(FeatureBit(TrackedFeature::kMultistreamInMrd));
+
+  ValidateMetadataFixture fixture;
+  std::vector<std::multimap<std::string, std::string>> metadata;
+  std::atomic<int> primary_cancel_count{0};
+  auto const capture_metadata_then = [&](auto make_stream) {
+    return [&, make = std::move(make_stream)](
+               CompletionQueue const&,
+               std::shared_ptr<grpc::ClientContext> const& context,
+               google::cloud::internal::ImmutableOptions const&) mutable {
+      metadata.push_back(fixture.GetMetadata(*context));
+      return make();
+    };
+  };
+
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce(capture_metadata_then([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      }))
+      .WillOnce(capture_metadata_then(
+          [this] { return MakeSequencedStream("HedgeStart", 701); }))
+      // MSO standby stream — unhedged descriptor stream (MSO bit only).
+      .WillOnce(capture_metadata_then([] { return MakeImmediateStream(701); }))
+      // Call 2 after `MaxTotalHedgesOption(1)` is exhausted (MSO false).
+      .WillOnce(capture_metadata_then([] { return MakeImmediateStream(702); }));
+  ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(500));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage::EnableMultiStreamOptimizationOption>(true)
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::MaxReadHedgesOption>(2)
+          .set<storage_experimental::MaxTotalHedgesOption>(1));
+
+  OpenFuture call1 = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  PopStep("HedgeStart").set_value(true);
+
+  OpenResult res1 = call1.get();
+  ASSERT_THAT(res1, IsOkAndHolds(NotNull()));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      (*res1)->Read({0, 100});
+  (*res1)->MakeSubsequentStream();
+  res1->reset();
+
+  Options no_mso = conn->options();
+  no_mso.set<storage::EnableMultiStreamOptimizationOption>(false);
+  OpenResult res2 = Open(conn, std::move(no_mso)).get();
+  ASSERT_THAT(res2, IsOkAndHolds(NotNull()));
+  res2->reset();
+
+  // `metadata[2]` is the lazy subsequent MSO stream opened by
+  // `MakeSubsequentStream()` while stream 1 has an active read.
+  ASSERT_THAT(metadata, SizeIs(4));
+  EXPECT_THAT(metadata[0], Contains(Pair(kFeaturesHeader, both_features)));
+  EXPECT_THAT(metadata[1], Contains(Pair(kFeaturesHeader, both_features)));
+  EXPECT_THAT(metadata[2], Contains(Pair(kFeaturesHeader, mso_only)));
+  EXPECT_THAT(metadata[3], Not(Contains(Key(kFeaturesHeader))));
+}
+
+/// @test Verifies a hedge wins against a stalled primary, cancels the loser
+/// silently, and leaves subsequent descriptor resumes unhedged.
+TEST_F(OpenHedgingWiringTest, SlowPrimaryHedgeWinsAndResumeIsUnhedged) {
+  using Response = google::storage::v2::BidiReadObjectResponse;
+  ScopedLog log;
+  ValidateMetadataFixture fixture;
+  std::multimap<std::string, std::string> resume_metadata;
+  std::atomic<int> primary_cancel_count{0};
+
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      })
+      .WillOnce([this] {
+        return MakeOpenStream(
+            [this] { return sequencer_.PushBack("HedgeStart"); },
+            [this] {
+              return sequencer_.PushBack("HedgeStreamEnd")
+                  .then([](future<bool>) { return std::optional<Response>(); });
+            },
+            [] {}, 202);
+      })
+      .WillOnce([this, &fixture, &resume_metadata](
+                    CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const&) {
+        resume_metadata = fixture.GetMetadata(*context);
+        return MakeSequencedStream("ResumeStart", 202);
+      });
+  // Only 2 timers for `max_hedges = 2`; background resume must not arm any.
+  ExpectHedgeTimers({"HedgeTimer1", "HedgeTimer2"},
+                    std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage::ResumePolicyOption>(
+              storage::LimitedErrorCountResumePolicy(1))
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(2));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  promise<bool> hedge_start = PopStep("HedgeStart");
+  promise<bool> timer2 = PopStep("HedgeTimer2");
+
+  hedge_start.set_value(true);
+  promise<bool> hedge_stream_end = PopStep("HedgeStreamEnd");
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(202));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+  timer2.set_value(false);
+
+  // Cancelled losing primary winds down silently without `[gcs-retry]` logs.
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+
+  hedge_stream_end.set_value(true);
+  PopStep("ResumeStart").set_value(true);
+
+  result->reset();
+  EXPECT_THAT(resume_metadata, Not(Contains(Key(kFeaturesHeader))));
+  EXPECT_THAT(RetryRecords(log), IsEmpty());
+}
+
+/// @test Verifies an error resume after a hedged open (selecting `make_stream_`
+/// rather than `make_clean_resume_stream_`) omits `kReadHedging` and arms no
+/// hedge timer.
+TEST_F(OpenHedgingWiringTest, HedgeWinsAndErrorResumeIsUnhedged) {
+  using Response = google::storage::v2::BidiReadObjectResponse;
+  ValidateMetadataFixture fixture;
+  std::multimap<std::string, std::string> resume_metadata;
+  std::atomic<int> primary_cancel_count{0};
+
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      })
+      .WillOnce([this] {
+        return MakeOpenStream(
+            [this] { return sequencer_.PushBack("HedgeStart"); },
+            [this] {
+              return sequencer_.PushBack("HedgeStreamEnd")
+                  .then([](future<bool>) { return std::optional<Response>(); });
+            },
+            [] {}, 203, TransientError());
+      })
+      .WillOnce([this, &fixture, &resume_metadata](
+                    CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const&) {
+        resume_metadata = fixture.GetMetadata(*context);
+        return MakeSequencedStream("ResumeStart", 203);
+      });
+  // Only 2 timers for `max_hedges = 2`; error resume must not arm any.
+  ExpectHedgeTimers({"HedgeTimer1", "HedgeTimer2"},
+                    std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage::ResumePolicyOption>(
+              storage::LimitedErrorCountResumePolicy(1))
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(2));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  promise<bool> hedge_start = PopStep("HedgeStart");
+  promise<bool> timer2 = PopStep("HedgeTimer2");
+
+  hedge_start.set_value(true);
+  promise<bool> hedge_stream_end = PopStep("HedgeStreamEnd");
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(203));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+  timer2.set_value(false);
+
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+
+  hedge_stream_end.set_value(true);
+  PopStep("ResumeStart").set_value(true);
+
+  result->reset();
+  EXPECT_THAT(resume_metadata, Not(Contains(Key(kFeaturesHeader))));
+}
+
+/// @test Verifies unrepresentable `ReadHedgeDelayOption` values (such as
+/// `milliseconds::max()`) skip hedging so `MakeRelativeTimer()` cannot overflow
+/// signed 64-bit arithmetic, omitting `kReadHedging` and arming no timer.
+TEST_F(OpenHedgingWiringTest, UnrepresentableHedgeDelaySkipsHedging) {
+  ValidateMetadataFixture fixture;
+  std::multimap<std::string, std::string> captured_metadata;
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &fixture, &captured_metadata](
+                    CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const&) {
+        captured_metadata = fixture.GetMetadata(*context);
+        return MakeSequencedStream("PrimaryStart", 204);
+      });
+  ExpectNoHedgeTimers();
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds::max())
+          .set<storage_experimental::MaxReadHedgesOption>(1));
+
+  OpenFuture pending = Open(conn);
+  PopStep("PrimaryStart").set_value(true);
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(204));
+  EXPECT_THAT(captured_metadata, Not(Contains(Key(kFeaturesHeader))));
+  result->reset();
+}
+
+/// @test Verifies a delay representable in `nanoseconds` whose
+/// `system_clock::now() + delay` deadline still overflows a 64-bit nanosecond
+/// `system_clock` skips hedging, omitting `kReadHedging` and arming no timer.
+TEST_F(OpenHedgingWiringTest, DeadlineOverflowHedgeDelaySkipsHedging) {
+  using std::chrono::system_clock;
+  int constexpr kNanosecondsDigits =
+      std::numeric_limits<std::chrono::nanoseconds::rep>::digits;
+  bool constexpr kIs64BitNanosecondClock =
+      std::ratio_equal<system_clock::period, std::nano>::value &&
+      std::numeric_limits<system_clock::rep>::is_integer &&
+      std::numeric_limits<system_clock::rep>::digits <= kNanosecondsDigits;
+  if constexpr (!kIs64BitNanosecondClock) {
+    GTEST_SKIP() << "Requires a 64-bit nanosecond system_clock";
+  } else {
+    ValidateMetadataFixture fixture;
+    std::multimap<std::string, std::string> captured_metadata;
+    EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+        .WillOnce([this, &fixture, &captured_metadata](
+                      CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      google::cloud::internal::ImmutableOptions const&) {
+          captured_metadata = fixture.GetMetadata(*context);
+          return MakeSequencedStream("PrimaryStart", 205);
+        });
+    ExpectNoHedgeTimers();
+
+    auto const delay = std::chrono::duration_cast<std::chrono::milliseconds>(
+        (std::chrono::nanoseconds::max)());
+    std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+        Options{}
+            .set<storage_experimental::EnableReadHedgingOption>(true)
+            .set<storage_experimental::ReadHedgeDelayOption>(delay)
+            .set<storage_experimental::MaxReadHedgesOption>(1));
+
+    OpenFuture pending = Open(conn);
+    PopStep("PrimaryStart").set_value(true);
+
+    OpenResult result = pending.get();
+    ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+    EXPECT_THAT((*result)->metadata()->generation(), Eq(205));
+    EXPECT_THAT(captured_metadata, Not(Contains(Key(kFeaturesHeader))));
+    result->reset();
+  }
+}
+
+/// @test Verifies `milliseconds::min()` passes `CanFormHedgeDeadline()`
+/// without overflow, includes `kReadHedging`, and arms a `0ms` hedge timer.
+TEST_F(OpenHedgingWiringTest, MinHedgeDelayClampsToZeroAndArmsTimer) {
+  ValidateMetadataFixture fixture;
+  std::multimap<std::string, std::string> captured_metadata;
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &fixture, &captured_metadata](
+                    CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const&) {
+        captured_metadata = fixture.GetMetadata(*context);
+        return MakeSequencedStream("PrimaryStart", 206);
+      });
+  ExpectHedgeTimers({"HedgeTimer"}, std::chrono::milliseconds(0));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              (std::chrono::milliseconds::min)())
+          .set<storage_experimental::MaxReadHedgesOption>(1));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  promise<bool> timer = PopStep("HedgeTimer");
+
+  primary_start.set_value(true);
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(206));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+  timer.set_value(false);
+  EXPECT_THAT(
+      captured_metadata,
+      Contains(Pair(kFeaturesHeader, EncodeFeatureMask(FeatureBit(
+                                         TrackedFeature::kReadHedging)))));
+  result->reset();
+}
+
+/// @test Verifies per-call `ReadHedgeDelayOption` and `MaxReadHedgesOption`
+/// overrides and `ReadRangesOption` propagation across hedged open attempts.
+TEST_F(OpenHedgingWiringTest, PerCallOverridesAndInitialReadRanges) {
+  using Request = google::storage::v2::BidiReadObjectRequest;
+  using Response = google::storage::v2::BidiReadObjectResponse;
+
+  std::vector<Request> captured_requests;
+  std::atomic<int> primary_cancel_count{0};
+
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &captured_requests, &primary_cancel_count] {
+        auto stream = std::make_unique<NiceMock<MockStream>>();
+        ExpectStreamStart(*stream, [] { return make_ready_future(true); });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce(
+                [&captured_requests](Request const& req, grpc::WriteOptions) {
+                  captured_requests.push_back(req);
+                  return make_ready_future(true);
+                });
+        // Stall primary on its first Read after Write so we capture its
+        // initial request before the hedge fires and cancels it.
+        EXPECT_CALL(*stream, Read).WillOnce([this] {
+          return sequencer_.PushBack("PrimaryRead").then([](future<bool>) {
+            return std::optional<Response>();
+          });
+        });
+        ON_CALL(*stream, Cancel).WillByDefault([&primary_cancel_count] {
+          ++primary_cancel_count;
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([this] {
+          return sequencer_.PushBack("PrimaryFinish").then([](future<bool>) {
+            return Status{};
+          });
+        });
+        return std::unique_ptr<BidiReadStream>(std::move(stream));
+      })
+      .WillOnce([this, &captured_requests] {
+        auto parked = std::make_shared<ParkedReadState>();
+        auto stream = std::make_unique<NiceMock<MockStream>>();
+        ExpectStreamStart(*stream,
+                          [this] { return sequencer_.PushBack("HedgeStart"); });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce(
+                [&captured_requests](Request const& req, grpc::WriteOptions) {
+                  captured_requests.push_back(req);
+                  return make_ready_future(true);
+                });
+        ON_CALL(*stream, Read).WillByDefault([parked, n = 0]() mutable {
+          if (n++ == 0) {
+            Response response;
+            response.mutable_metadata()->set_bucket(
+                "projects/_/buckets/test-bucket");
+            response.mutable_metadata()->set_name("test-object");
+            response.mutable_metadata()->set_generation(303);
+            response.mutable_read_handle()->set_handle("handle-123");
+            return make_ready_future(
+                std::optional<Response>(std::move(response)));
+          }
+          return parked->Park();
+        });
+        ON_CALL(*stream, Cancel).WillByDefault([parked] { parked->Release(); });
+        ON_CALL(*stream, Finish).WillByDefault([] {
+          return make_ready_future(Status{});
+        });
+        return std::unique_ptr<BidiReadStream>(std::move(stream));
+      });
+  // Per-call overrides: delay 75ms (vs client 500ms) and max_hedges 2 (vs
+  // client 1), so firing HedgeTimer1 arms HedgeTimer2 at 75ms.
+  ExpectHedgeTimers({"HedgeTimer1", "HedgeTimer2"},
+                    std::chrono::milliseconds(75));
+  // Destroying the descriptor cancels its two pre-warmed ranges, which no
+  // reader has claimed.
+  EXPECT_CALL(*mock_cq_, RunAsyncOrInline)
+      .WillOnce([](std::unique_ptr<google::cloud::internal::RunAsyncBase> f) {
+        f->exec();
+      });
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(500))
+          .set<storage_experimental::MaxReadHedgesOption>(1));
+
+  Options call_opts = conn->options();
+  call_opts
+      .set<storage_experimental::ReadHedgeDelayOption>(
+          std::chrono::milliseconds(75))
+      .set<storage_experimental::MaxReadHedgesOption>(2)
+      .set<ReadRangesOption>({{0, 1024}, {2048, 4096}});
+
+  OpenFuture pending = Open(conn, std::move(call_opts));
+  promise<bool> primary_read = PopStep("PrimaryRead");
+  PopStep("HedgeTimer1").set_value(true);
+  promise<bool> hedge_start = PopStep("HedgeStart");
+  promise<bool> timer2 = PopStep("HedgeTimer2");
+
+  hedge_start.set_value(true);
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(303));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+
+  timer2.set_value(false);
+  primary_read.set_value(false);
+  PopStep("PrimaryFinish").set_value(true);
+  result->reset();
+
+  Request expected_request;
+  *expected_request.mutable_read_object_spec() = MakeTestReadSpec();
+  auto* range1 = expected_request.add_read_ranges();
+  range1->set_read_offset(0);
+  range1->set_read_length(1024);
+  range1->set_read_id(1);
+  auto* range2 = expected_request.add_read_ranges();
+  range2->set_read_offset(2048);
+  range2->set_read_length(4096);
+  range2->set_read_id(2);
+
+  ASSERT_THAT(captured_requests, SizeIs(2));
+  EXPECT_THAT(captured_requests[0], IsProtoEqual(expected_request));
+  EXPECT_THAT(captured_requests[1], IsProtoEqual(expected_request));
+}
+
+/// @test Verifies caller cancellation on `AsyncConnectionImpl::Open()` cancels
+/// the in-flight primary stream and armed hedge timer, resolving `kCancelled`.
+TEST_F(OpenHedgingWiringTest, CallerCancelPropagatesToPrimaryAndTimer) {
+  std::atomic<int> primary_cancel_count{0};
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      });
+  ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(2));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  promise<bool> timer1 = PopStep("HedgeTimer1");
+
+  pending.cancel();
+  EXPECT_FALSE(pending.is_ready());
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+
+  timer1.set_value(false);
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+
+  EXPECT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+/// @test Verifies hedged `Open()` records `hedges_dispatched` and `hedge_won`
+/// counters through the global OpenTelemetry meter provider installed before
+/// connection creation.
+TEST_F(OpenHedgingWiringTest, HedgedOpenRecordsMetricsOnGlobalMeterProvider) {
+  auto dispatched = std::make_unique<MockCounter<std::uint64_t>>();
+  auto won = std::make_unique<MockCounter<std::uint64_t>>();
+  EXPECT_CALL(*dispatched, Add(std::uint64_t{1})).Times(1);
+  EXPECT_CALL(*won, Add(std::uint64_t{1})).Times(1);
+
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter, CreateUInt64Counter(
+                          Eq("storage.read_hedging.hedges_dispatched"), _, _))
+      .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                              opentelemetry::metrics::Counter<std::uint64_t>>(
+          dispatched.release()))));
+  EXPECT_CALL(*meter,
+              CreateUInt64Counter(Eq("storage.read_hedging.hedge_won"), _, _))
+      .WillOnce(Return(ByMove(
+          opentelemetry::nostd::unique_ptr<
+              opentelemetry::metrics::Counter<std::uint64_t>>(won.release()))));
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter).WillOnce(Return(meter));
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+      global_provider{
+          std::shared_ptr<opentelemetry::metrics::MeterProvider>(provider)};
+
+  std::atomic<int> primary_cancel_count{0};
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      })
+      .WillOnce([this] { return MakeSequencedStream("HedgeStart", 404); });
+  ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(100));
+
+  // Scope `ScopedMeterProvider` strictly around connection creation so `Open()`
+  // runs after the global provider is restored, verifying
+  // `hedged_read_metrics_` is initialized in `AsyncConnectionImpl`'s
+  // constructor.
+  std::shared_ptr<AsyncConnectionImpl> conn = [&] {
+    ScopedMeterProvider const scoped_provider{global_provider};
+    return MakeConnection(
+        Options{}
+            .set<storage_experimental::EnableReadHedgingOption>(true)
+            .set<storage_experimental::ReadHedgeDelayOption>(
+                std::chrono::milliseconds(100))
+            .set<storage_experimental::MaxReadHedgesOption>(1));
+  }();
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  PopStep("HedgeStart").set_value(true);
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(404));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+  result->reset();
+}
+
+/// @test Verifies `ReadHedgeRateLimitOption` is wired into `hedge_limiter_`.
+TEST_F(OpenHedgingWiringTest, RateLimitOptionWiredToHedgeLimiter) {
+  std::atomic<int> primary_cancel_count{0};
+  // Only 2 RPCs (primary + 1st hedge); the 2nd hedge is denied by rate limit.
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      })
+      .WillOnce([this] { return MakeSequencedStream("Hedge1Start", 501); });
+  // Timer1 spawns Hedge1 (spending the 1-token initial burst); Timer2 is
+  // denied by the 0.001/s rate limit and re-arms Timer2Retry instead of
+  // dispatching a 2nd hedge.
+  ExpectHedgeTimers({"HedgeTimer1", "HedgeTimer2", "HedgeTimer2Retry"},
+                    std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(2)
+          .set<storage_experimental::ReadHedgeRateLimitOption>(0.001)
+          .set<storage_experimental::MaxConcurrentHedgesOption>(0)
+          .set<storage_experimental::MaxTotalHedgesOption>(0));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  promise<bool> hedge1_start = PopStep("Hedge1Start");
+  PopStep("HedgeTimer2").set_value(true);
+  promise<bool> retry_timer = PopStep("HedgeTimer2Retry");
+
+  hedge1_start.set_value(true);
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(501));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+
+  retry_timer.set_value(false);
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+  result->reset();
+}
+
+/// @test Verifies `ReadHedgeRateLimitOption` also configures `hedge_limiter_`
+/// burst capacity (allowing a 1-second burst without retry timers).
+TEST_F(OpenHedgingWiringTest, RateLimitBurstCapacityWiredToHedgeLimiter) {
+  std::atomic<int> primary_cancel_count{0};
+  std::atomic<int> hedge1_cancel_count{0};
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      })
+      .WillOnce([this, &hedge1_cancel_count] {
+        return MakeStalledStream("Hedge1Start", "Hedge1Finish",
+                                 &hedge1_cancel_count);
+      })
+      .WillOnce([this] { return MakeSequencedStream("Hedge2Start", 502); });
+  // With burst capacity 2.0, both Timer1 and Timer2 dispatch hedges directly
+  // without arming any rate-limit retry timer.
+  ExpectHedgeTimers({"HedgeTimer1", "HedgeTimer2"},
+                    std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(2)
+          .set<storage_experimental::ReadHedgeRateLimitOption>(2.0)
+          .set<storage_experimental::MaxConcurrentHedgesOption>(0)
+          .set<storage_experimental::MaxTotalHedgesOption>(0));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  promise<bool> hedge1_start = PopStep("Hedge1Start");
+  PopStep("HedgeTimer2").set_value(true);
+  PopStep("Hedge2Start").set_value(true);
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(502));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+  EXPECT_THAT(hedge1_cancel_count.load(), Eq(1));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(0));
+
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+  hedge1_start.set_value(true);
+  PopStep("Hedge1Finish").set_value(true);
+  result->reset();
+}
+
+/// @test Verifies `MaxConcurrentHedgesOption` is wired into `hedge_limiter_`.
+TEST_F(OpenHedgingWiringTest, MaxConcurrentHedgesOptionWiredToHedgeLimiter) {
+  std::atomic<int> primary1_cancel_count{0};
+  std::atomic<int> primary2_cancel_count{0};
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary1_cancel_count] {
+        return MakeStalledStream("Primary1Start", "Primary1Finish",
+                                 &primary1_cancel_count);
+      })
+      .WillOnce([this, &primary2_cancel_count] {
+        return MakeStalledStream("Primary2Start", "Primary2Finish",
+                                 &primary2_cancel_count);
+      })
+      .WillOnce([this] { return MakeSequencedStream("Hedge1Start", 601); })
+      .WillOnce([this] { return MakeSequencedStream("Hedge2Start", 602); });
+  // Call 1 takes the single concurrency slot on Timer1; Call 2's Timer2 is
+  // denied while Hedge1 is active and re-arms Timer2Retry, which succeeds once
+  // Hedge1 finishes and releases the slot.
+  ExpectHedgeTimers({"Timer1", "Timer2", "Timer2Retry"},
+                    std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(1)
+          .set<storage_experimental::MaxConcurrentHedgesOption>(1)
+          .set<storage_experimental::ReadHedgeRateLimitOption>(0.0)
+          .set<storage_experimental::MaxTotalHedgesOption>(0));
+
+  OpenFuture call1 = Open(conn);
+  promise<bool> primary1_start = PopStep("Primary1Start");
+  promise<bool> timer1 = PopStep("Timer1");
+
+  OpenFuture call2 = Open(conn);
+  promise<bool> primary2_start = PopStep("Primary2Start");
+  promise<bool> timer2 = PopStep("Timer2");
+
+  // Call 1 acquires the only concurrent hedge slot.
+  timer1.set_value(true);
+  promise<bool> hedge1_start = PopStep("Hedge1Start");
+
+  // Call 2's timer fires while Hedge1 is in-flight: denied, re-arms retry.
+  timer2.set_value(true);
+  promise<bool> timer2_retry = PopStep("Timer2Retry");
+
+  // Complete Call 1 via Hedge1, releasing the concurrency slot.
+  hedge1_start.set_value(true);
+  OpenResult res1 = call1.get();
+  ASSERT_THAT(res1, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*res1)->metadata()->generation(), Eq(601));
+  EXPECT_THAT(primary1_cancel_count.load(), Eq(1));
+  primary1_start.set_value(true);
+  PopStep("Primary1Finish").set_value(true);
+  res1->reset();
+
+  // Retry timer now acquires the released slot and dispatches Hedge2.
+  timer2_retry.set_value(true);
+  PopStep("Hedge2Start").set_value(true);
+  OpenResult res2 = call2.get();
+  ASSERT_THAT(res2, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*res2)->metadata()->generation(), Eq(602));
+  EXPECT_THAT(primary2_cancel_count.load(), Eq(1));
+  primary2_start.set_value(true);
+  PopStep("Primary2Finish").set_value(true);
+  res2->reset();
+}
+
+/// @test Verifies a permanent failure on the primary aborts in-flight hedges
+/// immediately (confirming the retry policy is wired into `HedgedOpenStream`).
+TEST_F(OpenHedgingWiringTest, PrimaryPermanentFailureAbortsInFlightHedge) {
+  std::atomic<int> hedge_cancel_count{0};
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this] {
+        auto stream = std::make_unique<NiceMock<MockStream>>();
+        ExpectStreamStart(
+            *stream, [this] { return sequencer_.PushBack("PrimaryStart"); });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(PermanentError());
+        });
+        return std::unique_ptr<BidiReadStream>(std::move(stream));
+      })
+      .WillOnce([this, &hedge_cancel_count] {
+        return MakeStalledStream("HedgeStart", "HedgeFinish",
+                                 &hedge_cancel_count);
+      });
+  ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(1));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  promise<bool> hedge_start = PopStep("HedgeStart");
+
+  // Primary fails permanently -> aborts in-flight hedge without waiting for it.
+  primary_start.set_value(false);
+  ASSERT_TRUE(pending.is_ready());
+  OpenResult result = pending.get();
+  EXPECT_THAT(result, StatusIs(PermanentError().code()));
+  EXPECT_THAT(hedge_cancel_count.load(), Eq(1));
+
+  hedge_start.set_value(true);
+  PopStep("HedgeFinish").set_value(true);
+}
+
+/// @test Verifies transient failures on the hedged open factory emit
+/// `[gcs-retry]` log records (confirming `OpenLogging::kEnabled`).
+TEST_F(OpenHedgingWiringTest, HedgedPrimaryTransientErrorLogsRetry) {
+  ScopedLog log;
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this] {
+        auto stream = std::make_unique<NiceMock<MockStream>>();
+        ExpectStreamStart(*stream, [this] {
+          return sequencer_.PushBack("PrimaryAttempt1Start");
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(TransientError());
+        });
+        return std::unique_ptr<BidiReadStream>(std::move(stream));
+      })
+      .WillOnce(
+          [this] { return MakeSequencedStream("PrimaryAttempt2Start", 801); });
+
+  // First timer is the 500ms hedge timer; second timer is the retry backoff
+  // timer after PrimaryAttempt1 fails transiently.
+  int timer_calls = 0;
+  EXPECT_CALL(*mock_cq_, MakeRelativeTimer)
+      .Times(2)
+      .WillRepeatedly([this, &timer_calls](std::chrono::nanoseconds d) {
+        int const n = ++timer_calls;
+        if (n == 1) {
+          EXPECT_THAT(d, Eq(std::chrono::milliseconds(500)));
+        }
+        std::string const name = (n == 1) ? "HedgeTimer1" : "RetryBackoff";
+        future<bool> step = sequencer_.PushBack(name);
+        auto timer_promise = std::make_shared<
+            promise<StatusOr<std::chrono::system_clock::time_point>>>(
+            [this] { ++cancelled_timers_; });
+        TimerFuture timer_future = timer_promise->get_future();
+        step.then([timer_promise](future<bool> f) mutable {
+          if (!f.get()) {
+            return timer_promise->set_value(
+                internal::CancelledError("timer cancelled", GCP_ERROR_INFO()));
+          }
+          timer_promise->set_value(std::chrono::system_clock::now());
+        });
+        return timer_future;
+      });
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(500))
+          .set<storage_experimental::MaxReadHedgesOption>(1));
+
+  OpenFuture pending = Open(conn);
+  promise<bool> attempt1 = PopStep("PrimaryAttempt1Start");
+  promise<bool> hedge_timer = PopStep("HedgeTimer1");
+
+  attempt1.set_value(false);
+  PopStep("RetryBackoff").set_value(true);
+  PopStep("PrimaryAttempt2Start").set_value(true);
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(801));
+  EXPECT_THAT(cancelled_timers_.load(), Eq(1));
+  hedge_timer.set_value(false);
+  result->reset();
+
+  EXPECT_THAT(RetryRecords(log), Not(IsEmpty()));
+}
+
+/// @test Verifies `AsyncConnectionImpl::Open()` passes `current` to
+/// `HedgedOpenStream()`, so a continuation on the returned future observes the
+/// call options even when resolved under a different `OptionsSpan`.
+TEST_F(OpenHedgingWiringTest, HedgedOpenRestoresCallerOptionsInContinuation) {
+  struct TestContextOption {
+    using Type = std::string;
+  };
+
+  std::atomic<int> primary_cancel_count{0};
+  EXPECT_CALL(*mock_stub_, AsyncBidiReadObject)
+      .WillOnce([this, &primary_cancel_count] {
+        return MakeStalledStream("PrimaryStart", "PrimaryFinish",
+                                 &primary_cancel_count);
+      })
+      .WillOnce([this] { return MakeSequencedStream("HedgeStart", 901); });
+  ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(100));
+
+  std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
+      Options{}
+          .set<storage_experimental::EnableReadHedgingOption>(true)
+          .set<storage_experimental::ReadHedgeDelayOption>(
+              std::chrono::milliseconds(100))
+          .set<storage_experimental::MaxReadHedgesOption>(1));
+
+  Options call_opts = conn->options();
+  call_opts.set<TestContextOption>("call-context");
+
+  bool continuation_ran = false;
+  std::string observed_context;
+  OpenFuture pending =
+      Open(conn, std::move(call_opts)).then([&](OpenFuture f) -> OpenResult {
+        continuation_ran = true;
+        observed_context = internal::CurrentOptions().get<TestContextOption>();
+        return f.get();
+      });
+
+  promise<bool> primary_start = PopStep("PrimaryStart");
+  PopStep("HedgeTimer1").set_value(true);
+  promise<bool> hedge_start = PopStep("HedgeStart");
+
+  {
+    internal::OptionsSpan decoy(
+        Options{}.set<TestContextOption>("decoy-context"));
+    EXPECT_THAT(internal::CurrentOptions().get<TestContextOption>(),
+                Eq("decoy-context"));
+    hedge_start.set_value(true);
+    EXPECT_THAT(internal::CurrentOptions().get<TestContextOption>(),
+                Eq("decoy-context"));
+  }
+
+  EXPECT_TRUE(continuation_ran);
+  EXPECT_THAT(observed_context, Eq("call-context"));
+
+  OpenResult result = pending.get();
+  ASSERT_THAT(result, IsOkAndHolds(NotNull()));
+  EXPECT_THAT((*result)->metadata()->generation(), Eq(901));
+  EXPECT_THAT(primary_cancel_count.load(), Eq(1));
+
+  primary_start.set_value(true);
+  PopStep("PrimaryFinish").set_value(true);
+  result->reset();
 }
 
 }  // namespace

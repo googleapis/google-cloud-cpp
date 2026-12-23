@@ -76,7 +76,6 @@ std::optional<Options> PrepareAclGetOptions(GetRequest& get_request,
                                    storage::Fields());
   return StripFieldMaskOption(options);
 }
-
 template <typename AccessControl>
 StatusOr<google::protobuf::RepeatedPtrField<AccessControl>> UpsertAcl(
     google::protobuf::RepeatedPtrField<AccessControl> acl,
@@ -903,15 +902,13 @@ StatusOr<storage::BucketAccessControl> GrpcStub::CreateBucketAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_multiple_options(storage::Projection("full"),
-                                   storage::Fields());
   auto updater = [&request](BucketAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
   auto const bucket_self_link =
       SyntheticSelfLinkBucket(options, request.bucket_name());
   return FindBucketAccessControl(
-      ModifyBucketAccessControl(options, get_request, updater),
+      ModifyBucketAccessControl(options, std::move(get_request), updater),
       request.entity(), bucket_self_link);
 }
 
@@ -921,8 +918,6 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteBucketAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_multiple_options(storage::Projection("full"),
-                                   storage::Fields());
   auto updater =
       [&request](
           BucketAccessControlList acl) -> StatusOr<BucketAccessControlList> {
@@ -939,7 +934,8 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteBucketAcl(
     acl.erase(i, acl.end());
     return acl;
   };
-  auto response = ModifyBucketAccessControl(options, get_request, updater);
+  auto response =
+      ModifyBucketAccessControl(options, std::move(get_request), updater);
   if (!response) return std::move(response).status();
   return storage::internal::EmptyResponse{};
 }
@@ -950,15 +946,13 @@ StatusOr<storage::BucketAccessControl> GrpcStub::UpdateBucketAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_multiple_options(storage::Projection("full"),
-                                   storage::Fields());
   auto updater = [&request](BucketAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
   auto const bucket_self_link =
       SyntheticSelfLinkBucket(options, request.bucket_name());
   return FindBucketAccessControl(
-      ModifyBucketAccessControl(options, get_request, updater),
+      ModifyBucketAccessControl(options, std::move(get_request), updater),
       request.entity(), bucket_self_link);
 }
 
@@ -968,7 +962,6 @@ StatusOr<storage::BucketAccessControl> GrpcStub::PatchBucketAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_multiple_options(storage::Projection("full"));
   StatusOr<std::optional<std::string>> role = Role(request.patch());
   if (!role) return std::move(role).status();
   auto const bucket_self_link =
@@ -985,7 +978,7 @@ StatusOr<storage::BucketAccessControl> GrpcStub::PatchBucketAcl(
     return UpsertAcl(std::move(acl), request.entity(), **role);
   };
   return FindBucketAccessControl(
-      ModifyBucketAccessControl(options, get_request, updater),
+      ModifyBucketAccessControl(options, std::move(get_request), updater),
       request.entity(), bucket_self_link);
 }
 
@@ -1009,14 +1002,13 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::CreateObjectAcl(
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
   auto const object_self_link = SyntheticSelfLinkObject(
       options, request.bucket_name(), request.object_name());
   return FindObjectAccessControl(
-      ModifyObjectAccessControl(options, get_request, updater),
+      ModifyObjectAccessControl(options, std::move(get_request), updater),
       request.entity(), object_self_link);
 }
 
@@ -1026,7 +1018,6 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteObjectAcl(
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
   auto updater =
       [&request](
           ObjectAccessControlList acl) -> StatusOr<ObjectAccessControlList> {
@@ -1043,7 +1034,8 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteObjectAcl(
     acl.erase(i, acl.end());
     return acl;
   };
-  auto response = ModifyObjectAccessControl(options, get_request, updater);
+  auto response =
+      ModifyObjectAccessControl(options, std::move(get_request), updater);
   if (!response) return std::move(response).status();
   return storage::internal::EmptyResponse{};
 }
@@ -1068,14 +1060,13 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::UpdateObjectAcl(
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
   auto const object_self_link = SyntheticSelfLinkObject(
       options, request.bucket_name(), request.object_name());
   return FindObjectAccessControl(
-      ModifyObjectAccessControl(options, get_request, updater),
+      ModifyObjectAccessControl(options, std::move(get_request), updater),
       request.entity(), object_self_link);
 }
 
@@ -1085,7 +1076,6 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchObjectAcl(
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
   StatusOr<std::optional<std::string>> role = Role(request.patch());
   if (!role) return std::move(role).status();
   auto const object_self_link = SyntheticSelfLinkObject(
@@ -1102,7 +1092,7 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchObjectAcl(
     return UpsertAcl(std::move(acl), request.entity(), **role);
   };
   return FindObjectAccessControl(
-      ModifyObjectAccessControl(options, get_request, updater),
+      ModifyObjectAccessControl(options, std::move(get_request), updater),
       request.entity(), object_self_link);
 }
 
@@ -1127,12 +1117,11 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::CreateDefaultObjectAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
   return FindDefaultObjectAccessControl(
-      ModifyDefaultAccessControl(options, get_request, updater),
+      ModifyDefaultAccessControl(options, std::move(get_request), updater),
       request.entity());
 }
 
@@ -1142,7 +1131,6 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteDefaultObjectAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
   auto updater =
       [&request](
           ObjectAccessControlList acl) -> StatusOr<ObjectAccessControlList> {
@@ -1159,7 +1147,8 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteDefaultObjectAcl(
     acl.erase(i, acl.end());
     return acl;
   };
-  auto response = ModifyDefaultAccessControl(options, get_request, updater);
+  auto response =
+      ModifyDefaultAccessControl(options, std::move(get_request), updater);
   if (!response) return std::move(response).status();
   return storage::internal::EmptyResponse{};
 }
@@ -1181,12 +1170,11 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::UpdateDefaultObjectAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
   auto updater = [&request](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), request.role());
   };
   return FindDefaultObjectAccessControl(
-      ModifyDefaultAccessControl(options, get_request, updater),
+      ModifyDefaultAccessControl(options, std::move(get_request), updater),
       request.entity());
 }
 
@@ -1196,7 +1184,6 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchDefaultObjectAcl(
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  get_request.set_option(storage::Projection("full"));
   StatusOr<std::optional<std::string>> role = Role(request.patch());
   if (!role) return std::move(role).status();
   if (!role->has_value()) {
@@ -1211,7 +1198,7 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchDefaultObjectAcl(
     return UpsertAcl(std::move(acl), request.entity(), **role);
   };
   return FindDefaultObjectAccessControl(
-      ModifyDefaultAccessControl(options, get_request, updater),
+      ModifyDefaultAccessControl(options, std::move(get_request), updater),
       request.entity());
 }
 
@@ -1343,17 +1330,21 @@ StatusOr<google::storage::v2::Object> GrpcStub::PatchObjectImpl(
 }
 
 StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyBucketAccessControl(
-    Options const& options,
-    storage::internal::GetBucketMetadataRequest const& request,
+    Options const& options, storage::internal::GetBucketMetadataRequest request,
     BucketAclUpdater const& updater) {
+  // Read-modify-write needs the full ACL and metageneration, so ignore any
+  // caller field mask on the internal Get/Update RPCs.
+  request.set_multiple_options(storage::Projection("full"), storage::Fields());
+  std::optional<Options> const filtered = StripFieldMaskOption(options);
+  Options const& rpc_options = filtered ? *filtered : options;
   auto context = rest_internal::RestContext{};
-  auto response = GetBucketMetadataImpl(context, options, request);
+  auto response = GetBucketMetadataImpl(context, rpc_options, request);
   if (!response) return std::move(response).status();
   auto acl = updater(std::move(*response->mutable_acl()));
   if (!acl) return std::move(acl).status();
 
   auto const bucket_self_link =
-      SyntheticSelfLinkBucket(options, request.bucket_name());
+      SyntheticSelfLinkBucket(rpc_options, request.bucket_name());
   std::vector<storage::BucketAccessControl> updated(acl->size());
   std::transform(acl->begin(), acl->end(), updated.begin(),
                  [&request, &bucket_self_link](auto const& p) {
@@ -1365,7 +1356,7 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyBucketAccessControl(
   request.ForEachOption(CopyCommonOptions(patch_request));
   patch_request.set_option(
       storage::IfMetagenerationMatch(response->metageneration()));
-  auto patch = PatchBucketImpl(context, options, patch_request);
+  auto patch = PatchBucketImpl(context, rpc_options, patch_request);
   // Retry on failed preconditions
   if (patch.status().code() == StatusCode::kFailedPrecondition) {
     return google::cloud::internal::UnavailableError(
@@ -1377,18 +1368,22 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyBucketAccessControl(
 }
 
 StatusOr<google::storage::v2::Object> GrpcStub::ModifyObjectAccessControl(
-    Options const& options,
-    storage::internal::GetObjectMetadataRequest const& request,
+    Options const& options, storage::internal::GetObjectMetadataRequest request,
     ObjectAclUpdater const& updater) {
+  // Read-modify-write needs the full ACL, generation, and metageneration, so
+  // ignore any caller field mask on the internal Get/Update RPCs.
+  request.set_multiple_options(storage::Projection("full"), storage::Fields());
+  std::optional<Options> const filtered = StripFieldMaskOption(options);
+  Options const& rpc_options = filtered ? *filtered : options;
   auto context = rest_internal::RestContext{};
-  auto response = GetObjectMetadataImpl(context, options, request);
+  auto response = GetObjectMetadataImpl(context, rpc_options, request);
   if (!response) return std::move(response).status();
   auto acl = updater(std::move(*response->mutable_acl()));
   if (!acl) return std::move(acl).status();
 
   std::vector<storage::ObjectAccessControl> updated(acl->size());
   auto const object_self_link = SyntheticSelfLinkObject(
-      options, request.bucket_name(), request.object_name());
+      rpc_options, request.bucket_name(), request.object_name());
   std::transform(acl->begin(), acl->end(), updated.begin(), [&](auto const& p) {
     return FromProto(p, request.bucket_name(), response->name(),
                      response->generation(), object_self_link);
@@ -1400,7 +1395,7 @@ StatusOr<google::storage::v2::Object> GrpcStub::ModifyObjectAccessControl(
   patch_request.set_multiple_options(
       storage::Generation(response->generation()),
       storage::IfMetagenerationMatch(response->metageneration()));
-  auto patch = PatchObjectImpl(context, options, patch_request);
+  auto patch = PatchObjectImpl(context, rpc_options, patch_request);
   // Retry on failed preconditions
   if (patch.status().code() == StatusCode::kFailedPrecondition) {
     return google::cloud::internal::UnavailableError(
@@ -1412,11 +1407,15 @@ StatusOr<google::storage::v2::Object> GrpcStub::ModifyObjectAccessControl(
 }
 
 StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyDefaultAccessControl(
-    Options const& options,
-    storage::internal::GetBucketMetadataRequest const& request,
+    Options const& options, storage::internal::GetBucketMetadataRequest request,
     DefaultObjectAclUpdater const& updater) {
+  // Read-modify-write needs the full default ACL and metageneration, so ignore
+  // any caller field mask on the internal Get/Update RPCs.
+  request.set_multiple_options(storage::Projection("full"), storage::Fields());
+  std::optional<Options> const filtered = StripFieldMaskOption(options);
+  Options const& rpc_options = filtered ? *filtered : options;
   auto context = rest_internal::RestContext{};
-  auto response = GetBucketMetadataImpl(context, options, request);
+  auto response = GetBucketMetadataImpl(context, rpc_options, request);
   if (!response) return std::move(response).status();
   auto acl = updater(std::move(*response->mutable_default_object_acl()));
   if (!acl) return std::move(acl).status();
@@ -1432,7 +1431,7 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyDefaultAccessControl(
   request.ForEachOption(CopyCommonOptions(patch_request));
   patch_request.set_option(
       storage::IfMetagenerationMatch(response->metageneration()));
-  auto patch = PatchBucketImpl(context, options, patch_request);
+  auto patch = PatchBucketImpl(context, rpc_options, patch_request);
   // Retry on failed preconditions
   if (patch.status().code() == StatusCode::kFailedPrecondition) {
     return google::cloud::internal::UnavailableError(
