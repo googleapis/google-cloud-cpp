@@ -3133,9 +3133,9 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
         EXPECT_STATUS_OK(st);
         google::storage::v2::Object expected = TestObject();
         expected.set_size(param.finalized_size);
-        EXPECT_THAT(connection->PersistedState(),
-                    VariantWith<google::storage::v2::Object>(
-                        IsProtoEqual(expected)));
+        EXPECT_THAT(
+            connection->PersistedState(),
+            VariantWith<google::storage::v2::Object>(IsProtoEqual(expected)));
         future<StatusOr<std::int64_t>> q = connection->Query();
         EXPECT_TRUE(q.is_ready());
         EXPECT_THAT(q.get(), IsOkAndHolds(param.finalized_size));
@@ -3451,9 +3451,9 @@ TEST(WriterConnectionResumed, CancelReachesSecondFactoryAndInsideFactory) {
           EXPECT_CALL(*stream, Cancel).WillRepeatedly(Return());
           google::storage::v2::BidiWriteObjectResponse response;
           response.set_persisted_size(0);
-          return make_ready_future(StatusOr<WriteObject::WriteResult>(
-              WriteObject::WriteResult{std::move(stream),
-                                       std::move(response)}));
+          return make_ready_future(
+              StatusOr<WriteObject::WriteResult>(WriteObject::WriteResult{
+                  std::move(stream), std::move(response)}));
         })
         .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&) {
           return sequencer.PushBack("Resume2").then([](future<bool>) {
