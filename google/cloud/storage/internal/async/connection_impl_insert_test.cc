@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "google/cloud/internal/disable_deprecation_warnings.inc"
 #include "google/cloud/storage/async/idempotency_policy.h"
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/async/retry_policy.h"
@@ -30,6 +29,8 @@
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <optional>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -466,13 +467,29 @@ TEST_F(AsyncConnectionImplTest, AsyncInsertObjectCallerChecksumsOnRetry) {
   EXPECT_THAT(pending.get(), IsOkAndHolds(IsProtoEqual(MakeTestObject())));
 }
 
+#include "google/cloud/internal/disable_deprecation_warnings.inc"
 TEST_F(AsyncConnectionImplTest, AsyncInsertObjectCallerChecksumsWithOptions) {
   static constexpr std::size_t kChunkSize = 2 * 1024 * 1024L;
   static constexpr std::size_t kChunks = 2;
   std::string const data(2 * kChunkSize, 'a');
   std::uint32_t const option_crc32c = Crc32c(data) ^ 1U;
+  ASSERT_NE(option_crc32c, 0U);
   std::string const option_md5(16, 'o');
   std::string const caller_md5(16, 'm');
+
+  struct Case {
+    std::string label;
+    std::optional<std::uint32_t> request_crc32c;
+    std::optional<std::string> request_md5;
+    std::uint32_t expected_crc32c;
+    std::string expected_md5;
+  };
+  std::vector<Case> const cases = {
+      {"CallerMd5OverridesOptionMd5", std::nullopt, caller_md5, option_crc32c,
+       caller_md5},
+      {"CallerZeroCrc32cOverridesOptionCrc32c", 0U, std::nullopt, 0U,
+       option_md5},
+  };
 
   google::storage::v2::WriteObjectResponse ok_response;
   *ok_response.mutable_resource() = MakeTestObject();
@@ -480,11 +497,16 @@ TEST_F(AsyncConnectionImplTest, AsyncInsertObjectCallerChecksumsWithOptions) {
   AsyncSequencer<bool> sequencer;
   std::size_t writes_seen = 0;
   auto mock = std::make_shared<MockStorageStub>();
-  EXPECT_CALL(*mock, AsyncWriteObject).WillOnce([&] {
-    return MakeChecksumCheckingInsertStream(sequencer, kChunks, kChunkSize,
-                                            option_crc32c, caller_md5,
-                                            ok_response, writes_seen);
-  });
+  {
+    ::testing::InSequence seq;
+    for (Case const& tc : cases) {
+      EXPECT_CALL(*mock, AsyncWriteObject).WillOnce([&, tc] {
+        return MakeChecksumCheckingInsertStream(
+            sequencer, kChunks, kChunkSize, tc.expected_crc32c, tc.expected_md5,
+            ok_response, writes_seen);
+      });
+    }
+  }
 
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
   std::shared_ptr<storage::AsyncConnection> connection = MakeTestConnection(
@@ -493,36 +515,47 @@ TEST_F(AsyncConnectionImplTest, AsyncInsertObjectCallerChecksumsWithOptions) {
           .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(0))
           .set<storage::UseCrc32cValueOption>(option_crc32c)
           .set<storage::UseMD5ValueOption>(option_md5));
-  google::storage::v2::WriteObjectRequest request;
-  request.mutable_write_object_spec()->mutable_resource()->set_bucket(
-      "projects/_/buckets/test-bucket");
-  request.mutable_write_object_spec()->mutable_resource()->set_name(
-      "test-object");
-  request.mutable_write_object_spec()->set_if_generation_match(0);
-  request.mutable_object_checksums()->set_md5_hash(caller_md5);
 
-  future<StatusOr<google::storage::v2::Object>> pending =
-      connection->InsertObject({std::move(request), storage::WritePayload(data),
-                                connection->options()});
+  for (Case const& tc : cases) {
+    SCOPED_TRACE(tc.label);
+    google::storage::v2::WriteObjectRequest request;
+    request.mutable_write_object_spec()->mutable_resource()->set_bucket(
+        "projects/_/buckets/test-bucket");
+    request.mutable_write_object_spec()->mutable_resource()->set_name(
+        "test-object");
+    request.mutable_write_object_spec()->set_if_generation_match(0);
+    if (tc.request_crc32c.has_value()) {
+      request.mutable_object_checksums()->set_crc32c(*tc.request_crc32c);
+    }
+    if (tc.request_md5.has_value()) {
+      request.mutable_object_checksums()->set_md5_hash(*tc.request_md5);
+    }
 
-  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
-  ASSERT_EQ(next.second, "Start");
-  next.first.set_value(true);
+    future<StatusOr<google::storage::v2::Object>> pending =
+        connection->InsertObject({std::move(request),
+                                  storage::WritePayload(data),
+                                  connection->options()});
 
-  for (std::size_t i = 0; i < kChunks; ++i) {
-    next = sequencer.PopFrontWithName();
-    ASSERT_EQ(next.second, "Write");
+    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, "Start");
     next.first.set_value(true);
+
+    for (std::size_t i = 0; i < kChunks; ++i) {
+      next = sequencer.PopFrontWithName();
+      ASSERT_EQ(next.second, "Write");
+      next.first.set_value(true);
+    }
+
+    next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, "Finish");
+    next.first.set_value(true);
+
+    ASSERT_TRUE(pending.is_ready());
+    EXPECT_THAT(pending.get(), IsOkAndHolds(IsProtoEqual(MakeTestObject())));
   }
-
-  next = sequencer.PopFrontWithName();
-  ASSERT_EQ(next.second, "Finish");
-  next.first.set_value(true);
-
-  EXPECT_EQ(writes_seen, kChunks);
-  ASSERT_TRUE(pending.is_ready());
-  EXPECT_THAT(pending.get(), IsOkAndHolds(IsProtoEqual(MakeTestObject())));
+  EXPECT_EQ(writes_seen, cases.size() * kChunks);
 }
+#include "google/cloud/internal/diagnostics_pop.inc"
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
