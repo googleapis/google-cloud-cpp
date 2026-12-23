@@ -1511,8 +1511,14 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMidStreamPermanentError) {
 }
 
 TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadFinalized) {
-  google::storage::v2::QueryWriteStatusRequest const expected =
-      TestResumeRequest();
+  auto constexpr kRequestText = R"pb(
+    upload_id: "test-upload-id"
+    common_object_request_params {
+      encryption_algorithm: "test-ea"
+      encryption_key_bytes: "test-ekb"
+      encryption_key_sha256_bytes: "test-eksb"
+    }
+  )pb";
 
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
@@ -1526,6 +1532,8 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadFinalized) {
       .WillOnce(
           [&](auto&, auto, auto,
               google::storage::v2::QueryWriteStatusRequest const& request) {
+            auto expected = google::storage::v2::QueryWriteStatusRequest{};
+            EXPECT_TRUE(TextFormat::ParseFromString(kRequestText, &expected));
             EXPECT_THAT(request, IsProtoEqual(expected));
 
             return sequencer.PushBack("QueryWriteStatus(2)").then([](auto) {
@@ -1538,7 +1546,8 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadFinalized) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = MakeTestConnection(pool.cq(), mock);
-  google::storage::v2::QueryWriteStatusRequest request = expected;
+  auto request = google::storage::v2::QueryWriteStatusRequest{};
+  ASSERT_TRUE(TextFormat::ParseFromString(kRequestText, &request));
   auto pending = connection->ResumeBufferedUpload(
       {std::move(request), connection->options()});
 
