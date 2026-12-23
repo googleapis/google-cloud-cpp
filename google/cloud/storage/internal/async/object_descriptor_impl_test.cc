@@ -11979,6 +11979,7 @@ TEST(ObjectDescriptorImpl, SatisfiedRangeWithoutRangeEndDoesNotCancelStream) {
   EXPECT_EQ(cancel_count, 0);
   EXPECT_TRUE(tested->IsOpen());
 
+  reads.Cancel();
   tested->Cancel();
   finish_p.set_value(Status{});
 }
