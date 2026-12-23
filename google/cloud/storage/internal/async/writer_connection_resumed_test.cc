@@ -3061,13 +3061,12 @@ void ExpectFinalizedSizeMetadata(Status const& status,
                                  std::int64_t expected_size,
                                  std::int64_t finalized_size) {
   if (status.code() != StatusCode::kDataLoss) return;
-  EXPECT_THAT(
-      status.error_info().metadata(),
-      AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.expected_size",
-                               std::to_string(expected_size)),
-                          Pair("gcloud-cpp.storage.finalized_size",
-                               std::to_string(finalized_size))}),
-            Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
+  EXPECT_THAT(status.error_info().metadata(),
+              AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.expected_size",
+                                       std::to_string(expected_size)),
+                                  Pair("gcloud-cpp.storage.finalized_size",
+                                       std::to_string(finalized_size))}),
+                    Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
 }
 
 void ConfigureResumedInitialMock(MockAsyncWriterConnection& mock,
