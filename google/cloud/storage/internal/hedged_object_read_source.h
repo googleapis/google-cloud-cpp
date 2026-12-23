@@ -136,7 +136,7 @@ class HedgedObjectReadSource : public ObjectReadSource {
   bool is_gunzipped_ = false;
   // Hedges dispatched over the life of this stream, bounded so a uniformly
   // slow stream cannot race forever.
-  int total_hedges_ = 0;
+  std::int64_t total_hedges_ = 0;
 
   // The staging buffer of the last winning attempt, reused by the next race.
   std::unique_ptr<char[]> staging_buffer_;
