@@ -155,6 +155,23 @@ class MultiStreamManager {
     return ranges;
   }
 
+  template <typename Pred>
+  std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
+  RemoveStreamsAndExtractRangesIf(Pred pred) {
+    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> ranges;
+    for (auto it = streams_.begin(); it != streams_.end();) {
+      if (!pred(*it)) {
+        ++it;
+        continue;
+      }
+      for (auto& [id, range] : it->active_ranges) {
+        ranges.emplace(id, std::move(range));
+      }
+      it = streams_.erase(it);
+    }
+    return ranges;
+  }
+
   void MoveActiveRanges(StreamIterator from, StreamIterator to) {
     to->active_ranges = std::move(from->active_ranges);
   }
@@ -192,9 +209,25 @@ class MultiStreamManager {
     return streams_.end();
   }
 
+  StreamIterator FindByRangeId(std::int64_t id) {
+    for (auto it = streams_.begin(); it != streams_.end(); ++it) {
+      if (it->active_ranges.count(id) != 0) return it;
+    }
+    return streams_.end();
+  }
+
   bool Empty() const { return streams_.empty(); }
   ConstStreamIterator End() const { return streams_.end(); }
   std::size_t Size() const { return streams_.size(); }
+
+  template <typename Pred>
+  std::size_t CountIf(Pred pred) const {
+    std::size_t count = 0;
+    for (Stream const& s : streams_) {
+      if (pred(s)) ++count;
+    }
+    return count;
+  }
 
  private:
   std::list<Stream> streams_;

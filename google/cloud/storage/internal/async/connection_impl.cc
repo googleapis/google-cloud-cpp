@@ -150,6 +150,47 @@ std::unique_ptr<storage::internal::HashValidator> CreateHashValidator(
 /// Whether the retry loop opening a bidi read stream reports its retries.
 enum class OpenLogging { kEnabled, kDisabled };
 
+// Cap retries on subsequent multi-stream opens so a range parked on an
+// `opening` placeholder fails over to an existing established stream after at
+// most three attempts instead of waiting through the default 15-minute retry
+// budget. When each attempt fails fast, failover happens within seconds; an
+// attempt that hangs is still bounded per attempt by the watchdogs set in
+// `OpenObject::CreateStream()` (`DownloadStallTimeoutOption`, 120 seconds by
+// default). Two retries (three attempts total) leave room for a
+// `BidiReadObjectRedirectedError` redirect plus one transient failure.
+int constexpr kMaxSubsequentOpenRetries = 2;
+
+class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
+ public:
+  BoundedAsyncRetryPolicy(std::unique_ptr<storage::AsyncRetryPolicy> primary,
+                          int max_retries)
+      : primary_(std::move(primary)), max_retries_(max_retries) {}
+
+  bool OnFailure(Status const& status) override {
+    if (!primary_->OnFailure(status)) return false;
+    ++failure_count_;
+    return !IsExhausted();
+  }
+
+  bool IsExhausted() const override {
+    return failure_count_ > max_retries_ || primary_->IsExhausted();
+  }
+
+  bool IsPermanentFailure(Status const& status) const override {
+    return primary_->IsPermanentFailure(status);
+  }
+
+  std::unique_ptr<storage::AsyncRetryPolicy> clone() const override {
+    return std::make_unique<BoundedAsyncRetryPolicy>(primary_->clone(),
+                                                     max_retries_);
+  }
+
+ private:
+  std::unique_ptr<storage::AsyncRetryPolicy> primary_;
+  int max_retries_;
+  int failure_count_ = 0;
+};
+
 /**
  * Creates the factory that opens a bidi read stream.
  *
@@ -162,13 +203,15 @@ enum class OpenLogging { kEnabled, kDisabled };
  * `ObjectDescriptorImpl::MakeSubsequentStream()` opens. A silent retry in any
  * of those is exactly the stall worth reporting.
  *
- * The `OpenLogging::kDisabled` factory is used for one case:
- * `ObjectDescriptorImpl` re-opening a stream that ended *cleanly*. It does that
- * because `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, and
- * that re-open routinely races with descriptor teardown and fails with an
- * internal "stream closed successfully" error, which this policy counts as
- * transient. Reporting it would put a warning on a download that in fact
- * succeeded, and there is no failure behind it to report.
+ * The `OpenLogging::kDisabled` factory is used for idle re-opens (carrying
+ * no live ranges) when `ObjectDescriptorImpl` re-opens a stream that ended
+ * *cleanly* or was self-cancelled to stop draining abandoned ranges. A clean
+ * close re-opens because `ResumePolicy::OnFinish()` returns `kContinue` for an
+ * OK status, and that re-open routinely races with descriptor teardown and
+ * fails with an internal "stream closed successfully" error, which this policy
+ * counts as transient. Reporting it would put a warning on a download that in
+ * fact succeeded, and there is no failure behind it (or behind an idle
+ * self-cancelled draining stream) to report.
  */
 OpenStreamFactory MakeOpenStreamFactory(
     std::shared_ptr<StorageStub> stub, CompletionQueue cq,
@@ -336,44 +379,55 @@ AsyncConnectionImpl::Open(OpenParams p) {
   // are the descriptor's, with one exception below.
   auto factory = MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
                                        function_name, OpenLogging::kEnabled);
-  // Used only when the descriptor re-opens a stream that ended cleanly: see
-  // `MakeOpenStreamFactory()` and `ObjectDescriptorImpl`.
+  // Subsequent multi-stream opens intersect the user's retry policy with a
+  // small error-count cap so a range parked on an opening placeholder fails
+  // over to an established stream promptly on transient open errors.
+  auto subsequent_retry = std::make_shared<BoundedAsyncRetryPolicy>(
+      retry->clone(), kMaxSubsequentOpenRetries);
+  OpenStreamFactory subsequent_factory =
+      MakeOpenStreamFactory(stub_, cq_, std::move(subsequent_retry), backoff,
+                            current, function_name, OpenLogging::kEnabled);
+  // Used only for idle re-opens (no live ranges) of a stream that ended
+  // cleanly or was self-cancelled: see `MakeOpenStreamFactory()` and
+  // `ObjectDescriptorImpl`.
   auto clean_resume_factory = MakeOpenStreamFactory(
       stub_, cq_, std::move(retry), std::move(backoff), std::move(current),
       function_name, OpenLogging::kDisabled);
 
   auto pending = factory(std::move(initial_request));
+  OpenStreamFactories factories;
+  factories.make_stream = std::move(factory);
+  factories.make_clean_resume_stream = std::move(clean_resume_factory);
+  factories.make_subsequent_stream = std::move(subsequent_factory);
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
-  return pending.then(
-      [cq = cq_, rp = std::move(resume_policy), fa = std::move(factory),
-       qfa = std::move(clean_resume_factory), rs = std::move(p.read_spec),
-       options = std::move(p.options),
-       refresh = refresh_](auto f) mutable -> StatusOr<ReturnType> {
-        auto result = f.get();
-        if (!result) return std::move(result).status();
+  return pending.then([cq = cq_, rp = std::move(resume_policy),
+                       factories = std::move(factories),
+                       rs = std::move(p.read_spec),
+                       options = std::move(p.options), refresh = refresh_](
+                          auto f) mutable -> StatusOr<ReturnType> {
+    auto result = f.get();
+    if (!result) return std::move(result).status();
 
-        // The descriptor remains open if at least one gRPC channel is in a
-        // functional state. We consider READY, IDLE, and CONNECTING to be
-        // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
-        // they indicate a definitive loss of connectivity or terminal closure.
-        auto transport_ok = [refresh] {
-          if (!refresh) return true;
-          auto const& channels = refresh->channels();
-          return std::any_of(channels.begin(), channels.end(),
-                             [](auto const& channel) {
-                               auto state = channel->GetState(false);
-                               return state == GRPC_CHANNEL_READY ||
-                                      state == GRPC_CHANNEL_IDLE ||
-                                      state == GRPC_CHANNEL_CONNECTING;
-                             });
-        };
-        auto impl = std::make_shared<ObjectDescriptorImpl>(
-            std::move(cq), std::move(rp), std::move(fa), std::move(qfa),
-            std::move(rs), std::move(result->stream), std::move(options),
-            std::move(transport_ok));
-        impl->Start(std::move(result->first_response));
-        return ReturnType(impl);
-      });
+    // The descriptor remains open if at least one gRPC channel is in a
+    // functional state. We consider READY, IDLE, and CONNECTING to be
+    // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
+    // they indicate a definitive loss of connectivity or terminal closure.
+    auto transport_ok = [refresh] {
+      if (!refresh) return true;
+      auto const& channels = refresh->channels();
+      return std::any_of(
+          channels.begin(), channels.end(), [](auto const& channel) {
+            auto state = channel->GetState(false);
+            return state == GRPC_CHANNEL_READY || state == GRPC_CHANNEL_IDLE ||
+                   state == GRPC_CHANNEL_CONNECTING;
+          });
+    };
+    auto impl = std::make_shared<ObjectDescriptorImpl>(
+        std::move(cq), std::move(rp), std::move(factories), std::move(rs),
+        std::move(result->stream), std::move(options), std::move(transport_ok));
+    impl->Start(std::move(result->first_response));
+    return ReturnType(impl);
+  });
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>
