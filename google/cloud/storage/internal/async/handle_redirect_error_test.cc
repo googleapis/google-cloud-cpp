@@ -144,6 +144,22 @@ TEST(ApplyWriteRedirectErrors, NoWriteHandleWhenOmittedOnBothSides) {
   EXPECT_EQ(spec.routing_token(), "test-token");
 }
 
+TEST(ApplyWriteRedirectErrors, UsesFirstRedirectError) {
+  google::storage::v2::AppendObjectSpec spec;
+  google::rpc::Status rpc_status;
+  google::storage::v2::BidiWriteObjectRedirectedError first;
+  first.mutable_write_handle()->set_handle("first-handle");
+  first.set_routing_token("first-token");
+  (void)rpc_status.add_details()->PackFrom(first);
+  // A second redirect without a routing token must not clear the first one.
+  google::storage::v2::BidiWriteObjectRedirectedError second;
+  (void)rpc_status.add_details()->PackFrom(second);
+
+  ApplyWriteRedirectErrors(spec, rpc_status);
+  EXPECT_EQ(spec.write_handle().handle(), "first-handle");
+  EXPECT_EQ(spec.routing_token(), "first-token");
+}
+
 TEST(HandleBidiWriteRedirect, NoRedirect) {
   google::storage::v2::BidiWriteObjectRequest request;
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
