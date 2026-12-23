@@ -469,7 +469,6 @@ enum class HashKind {
   kNull,
   kCrc32c,
   kMd5,
-  kPrecomputedInvalid,
 };
 
 struct CallerChecksumCase {
@@ -491,11 +490,6 @@ std::unique_ptr<storage::internal::HashFunction> MakeHashFunction(
       return std::make_unique<storage::internal::Crc32cHashFunction>();
     case HashKind::kMd5:
       return storage::internal::MD5HashFunction::Create();
-    case HashKind::kPrecomputedInvalid:
-      return std::make_unique<storage::internal::PrecomputedHashFunction>(
-          // Invalid option value is overridden by caller crc32c before
-          // validation.
-          storage::internal::HashValues{"invalid", ""});
   }
   return nullptr;
 }
@@ -622,9 +616,6 @@ INSTANTIATE_TEST_SUITE_P(
         CallerChecksumCase{"ThreeChunksCallerZeroCrc32c",
                            2 * kExpectedChunkSize + 1024, 3, false, 0U,
                            std::nullopt, HashKind::kCrc32c},
-        CallerChecksumCase{"SingleChunkCallerOverridesPrecomputed", 1024, 1,
-                           false, 0x12345678U, std::nullopt,
-                           HashKind::kPrecomputedInvalid},
         CallerChecksumCase{"ThreeChunksEmptyObjectChecksums",
                            2 * kExpectedChunkSize + 1024, 3, true, std::nullopt,
                            std::nullopt, HashKind::kCrc32c},
