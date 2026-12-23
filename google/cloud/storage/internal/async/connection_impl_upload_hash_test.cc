@@ -57,6 +57,15 @@ std::string ChecksummedContent(BidiWriteObjectRequest const& request) {
   return std::string(GetContent(request.checksummed_data()));
 }
 
+future<std::optional<google::storage::v2::BidiWriteObjectResponse>>
+MakeReadFlush(AsyncSequencer<bool>& sequencer, std::int64_t persisted_size) {
+  return sequencer.PushBack("ReadFlush").then([persisted_size](future<bool>) {
+    google::storage::v2::BidiWriteObjectResponse response;
+    response.set_persisted_size(persisted_size);
+    return std::make_optional(std::move(response));
+  });
+}
+
 using AsyncBidiWriteObjectStream = ::google::cloud::AsyncStreamingReadWriteRpc<
     google::storage::v2::BidiWriteObjectRequest,
     google::storage::v2::BidiWriteObjectResponse>;
@@ -677,34 +686,30 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
-        .WillOnce([&](BidiWriteObjectRequest const& request,
-                      grpc::WriteOptions) {
-          EXPECT_EQ(request.upload_id(), "resume-upload-id");
-          EXPECT_EQ(request.write_offset(), 0);
-          EXPECT_EQ(ChecksummedContent(request), kQuickFox);
-          EXPECT_TRUE(request.flush());
-          EXPECT_FALSE(request.finish_write());
-          return sequencer.PushBack("WriteFlush");
-        })
-        .WillOnce([&](BidiWriteObjectRequest const& request,
-                      grpc::WriteOptions wopt) {
-          EXPECT_FALSE(request.has_upload_id());
-          EXPECT_EQ(request.write_offset(), 43);
-          EXPECT_THAT(ChecksummedContent(request), IsEmpty());
-          EXPECT_TRUE(request.finish_write());
-          EXPECT_THAT(request.object_checksums(),
-                      IsProtoEqual(expected_checksums));
-          EXPECT_TRUE(wopt.is_last_message());
-          return sequencer.PushBack("Write");
-        });
+        .WillOnce(
+            [&](google::storage::v2::BidiWriteObjectRequest const& request,
+                grpc::WriteOptions) {
+              EXPECT_EQ(request.upload_id(), "resume-upload-id");
+              EXPECT_EQ(request.write_offset(), 0);
+              EXPECT_EQ(ChecksummedContent(request), kQuickFox);
+              EXPECT_TRUE(request.flush());
+              EXPECT_FALSE(request.finish_write());
+              return sequencer.PushBack("WriteFlush");
+            })
+        .WillOnce(
+            [&](google::storage::v2::BidiWriteObjectRequest const& request,
+                grpc::WriteOptions wopt) {
+              EXPECT_FALSE(request.has_upload_id());
+              EXPECT_EQ(request.write_offset(), 43);
+              EXPECT_THAT(ChecksummedContent(request), IsEmpty());
+              EXPECT_TRUE(request.finish_write());
+              EXPECT_THAT(request.object_checksums(),
+                          IsProtoEqual(expected_checksums));
+              EXPECT_TRUE(wopt.is_last_message());
+              return sequencer.PushBack("Write");
+            });
     EXPECT_CALL(*stream, Read)
-        .WillOnce([&] {
-          return sequencer.PushBack("ReadFlush").then([](future<bool>) {
-            google::storage::v2::BidiWriteObjectResponse response;
-            response.set_persisted_size(43);
-            return std::make_optional(std::move(response));
-          });
-        })
+        .WillOnce([&] { return MakeReadFlush(sequencer, 43); })
         .WillOnce([&] {
           return sequencer.PushBack("Read1").then([](auto) {
             auto response = google::storage::v2::BidiWriteObjectResponse{};
@@ -810,34 +815,30 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
-        .WillOnce([&](BidiWriteObjectRequest const& request,
-                      grpc::WriteOptions) {
-          EXPECT_EQ(request.upload_id(), "resume-upload-id");
-          EXPECT_EQ(request.write_offset(), 256 * 1024);
-          EXPECT_EQ(ChecksummedContent(request), kQuickFox);
-          EXPECT_TRUE(request.flush());
-          EXPECT_FALSE(request.finish_write());
-          return sequencer.PushBack("WriteFlush");
-        })
-        .WillOnce([&](BidiWriteObjectRequest const& request,
-                      grpc::WriteOptions wopt) {
-          EXPECT_FALSE(request.has_upload_id());
-          EXPECT_EQ(request.write_offset(), 256 * 1024 + 43);
-          EXPECT_THAT(ChecksummedContent(request), IsEmpty());
-          EXPECT_TRUE(request.finish_write());
-          EXPECT_THAT(request.object_checksums(),
-                      IsProtoEqual(google::storage::v2::ObjectChecksums{}));
-          EXPECT_TRUE(wopt.is_last_message());
-          return sequencer.PushBack("Write");
-        });
+        .WillOnce(
+            [&](google::storage::v2::BidiWriteObjectRequest const& request,
+                grpc::WriteOptions) {
+              EXPECT_EQ(request.upload_id(), "resume-upload-id");
+              EXPECT_EQ(request.write_offset(), 256 * 1024);
+              EXPECT_EQ(ChecksummedContent(request), kQuickFox);
+              EXPECT_TRUE(request.flush());
+              EXPECT_FALSE(request.finish_write());
+              return sequencer.PushBack("WriteFlush");
+            })
+        .WillOnce(
+            [&](google::storage::v2::BidiWriteObjectRequest const& request,
+                grpc::WriteOptions wopt) {
+              EXPECT_FALSE(request.has_upload_id());
+              EXPECT_EQ(request.write_offset(), 256 * 1024 + 43);
+              EXPECT_THAT(ChecksummedContent(request), IsEmpty());
+              EXPECT_TRUE(request.finish_write());
+              EXPECT_THAT(request.object_checksums(),
+                          IsProtoEqual(google::storage::v2::ObjectChecksums{}));
+              EXPECT_TRUE(wopt.is_last_message());
+              return sequencer.PushBack("Write");
+            });
     EXPECT_CALL(*stream, Read)
-        .WillOnce([&] {
-          return sequencer.PushBack("ReadFlush").then([](future<bool>) {
-            google::storage::v2::BidiWriteObjectResponse response;
-            response.set_persisted_size(256 * 1024 + 43);
-            return std::make_optional(std::move(response));
-          });
-        })
+        .WillOnce([&] { return MakeReadFlush(sequencer, 256 * 1024 + 43); })
         .WillOnce([&] {
           return sequencer.PushBack("Read1").then([](auto) {
             auto response = google::storage::v2::BidiWriteObjectResponse{};
