@@ -2010,10 +2010,12 @@ TEST_F(OpenHedgingWiringTest, UnrepresentableHedgeDelaySkipsHedging) {
 /// `system_clock` skips hedging, omitting `kReadHedging` and arming no timer.
 TEST_F(OpenHedgingWiringTest, DeadlineOverflowHedgeDelaySkipsHedging) {
   using std::chrono::system_clock;
+  int constexpr kNanosecondsDigits =
+      std::numeric_limits<std::chrono::nanoseconds::rep>::digits;
   bool constexpr kIs64BitNanosecondClock =
       std::ratio_equal<system_clock::period, std::nano>::value &&
-      (std::numeric_limits<system_clock::rep>::max)() <=
-          (std::numeric_limits<std::chrono::nanoseconds::rep>::max)();
+      std::numeric_limits<system_clock::rep>::is_integer &&
+      std::numeric_limits<system_clock::rep>::digits <= kNanosecondsDigits;
   if constexpr (!kIs64BitNanosecondClock) {
     GTEST_SKIP() << "Requires a 64-bit nanosecond system_clock";
   } else {
