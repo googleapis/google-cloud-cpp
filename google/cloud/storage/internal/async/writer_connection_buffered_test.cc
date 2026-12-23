@@ -3928,22 +3928,21 @@ TEST_P(WriterConnectionBufferedCancelResumeTest,
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&]() {
-    return sequencer.PushBack("Resume").then(
-        [return_finalized](future<bool>) {
-          std::variant<std::int64_t, google::storage::v2::Object> state =
-              MakePersistedState(0);
-          if (return_finalized) {
-            google::storage::v2::Object object = TestObject();
-            object.set_size(1024);
-            state = std::move(object);
-          }
-          auto resumed = MakeBufferedMock(std::move(state));
-          EXPECT_CALL(*resumed, Write).Times(0);
-          EXPECT_CALL(*resumed, Flush).Times(0);
-          EXPECT_CALL(*resumed, Close).Times(0);
-          return make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
-              std::move(resumed)));
-        });
+    return sequencer.PushBack("Resume").then([return_finalized](future<bool>) {
+      std::variant<std::int64_t, google::storage::v2::Object> state =
+          MakePersistedState(0);
+      if (return_finalized) {
+        google::storage::v2::Object object = TestObject();
+        object.set_size(1024);
+        state = std::move(object);
+      }
+      auto resumed = MakeBufferedMock(std::move(state));
+      EXPECT_CALL(*resumed, Write).Times(0);
+      EXPECT_CALL(*resumed, Flush).Times(0);
+      EXPECT_CALL(*resumed, Close).Times(0);
+      return make_status_or(
+          std::unique_ptr<storage::AsyncWriterConnection>(std::move(resumed)));
+    });
   });
 
   std::unique_ptr<storage::AsyncWriterConnection> connection =
