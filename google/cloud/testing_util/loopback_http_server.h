@@ -107,6 +107,11 @@ class LoopbackHttpServer {
     if (listen_fd_ >= 0) close(listen_fd_);
   }
 
+  LoopbackHttpServer(LoopbackHttpServer const&) = delete;
+  LoopbackHttpServer& operator=(LoopbackHttpServer const&) = delete;
+  LoopbackHttpServer(LoopbackHttpServer&&) = delete;
+  LoopbackHttpServer& operator=(LoopbackHttpServer&&) = delete;
+
   bool is_valid() const { return listen_fd_ >= 0 && port_ != 0; }
   std::string endpoint() const {
     return "http://127.0.0.1:" + std::to_string(port_);
@@ -145,10 +150,20 @@ class LoopbackHttpServer {
         std::scoped_lock<std::mutex> lk(mu_);
         last_request_ = std::move(req);
       }
+#ifdef SO_NOSIGPIPE
+      int const no_sigpipe = 1;
+      setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
+                 sizeof(no_sigpipe));
+#endif
+#ifdef MSG_NOSIGNAL
+      int const send_flags = MSG_NOSIGNAL;
+#else
+      int const send_flags = 0;
+#endif
       std::size_t written = 0;
       while (written < response_.size()) {
-        ssize_t const n = write(client_fd, response_.data() + written,
-                                response_.size() - written);
+        ssize_t const n = send(client_fd, response_.data() + written,
+                               response_.size() - written, send_flags);
         if (n < 0) {
           if (errno == EINTR) continue;
           break;
