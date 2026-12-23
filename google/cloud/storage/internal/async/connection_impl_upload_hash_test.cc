@@ -667,19 +667,41 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
     });
     EXPECT_CALL(*stream, Write)
         .WillOnce(
-            [&](google::storage::v2::BidiWriteObjectRequest const& request,
-                grpc::WriteOptions wopt) {
+            [&](BidiWriteObjectRequest const& request, grpc::WriteOptions) {
               EXPECT_EQ(request.upload_id(), "resume-upload-id");
-              EXPECT_TRUE(request.finish_write());
-              EXPECT_THAT(request.object_checksums(),
-                          IsProtoEqual(expected_checksums));
-              EXPECT_TRUE(wopt.is_last_message());
-              return sequencer.PushBack("Write");
-            });
+              EXPECT_EQ(request.write_offset(), 0);
+              EXPECT_TRUE(request.flush());
+              EXPECT_FALSE(request.finish_write());
+              return sequencer.PushBack("Write(1)");
+            })
+        .WillOnce([&](BidiWriteObjectRequest const& request,
+                      grpc::WriteOptions wopt) {
+          EXPECT_FALSE(request.has_upload_id());
+          EXPECT_TRUE(request.finish_write());
+          EXPECT_THAT(request.object_checksums(),
+                      IsProtoEqual(expected_checksums));
+          EXPECT_TRUE(wopt.is_last_message());
+          return sequencer.PushBack("Write(2)");
+        });
     EXPECT_CALL(*stream, Read)
         .WillOnce([&] {
-          return sequencer.PushBack("Read1").then([](auto) {
-            auto response = google::storage::v2::BidiWriteObjectResponse{};
+          return sequencer.PushBack("Read(1)").then([](future<bool> f) {
+            if (!f.get()) {
+              return std::optional<
+                  google::storage::v2::BidiWriteObjectResponse>{};
+            }
+            google::storage::v2::BidiWriteObjectResponse response;
+            response.set_persisted_size(43);
+            return std::make_optional(std::move(response));
+          });
+        })
+        .WillOnce([&] {
+          return sequencer.PushBack("Read(2)").then([](future<bool> f) {
+            if (!f.get()) {
+              return std::optional<
+                  google::storage::v2::BidiWriteObjectResponse>{};
+            }
+            google::storage::v2::BidiWriteObjectResponse response;
             response.mutable_resource()->set_bucket(
                 "projects/_/buckets/test-bucket");
             response.mutable_resource()->set_name("test-object");
@@ -688,9 +710,9 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
           });
         })
         .WillOnce([&] {
-          return sequencer.PushBack("Read2").then([](auto) {
+          return sequencer.PushBack("Read(3)").then([](future<bool>) {
             return std::optional<
-                google::storage::v2::BidiWriteObjectResponse>();
+                google::storage::v2::BidiWriteObjectResponse>{};
           });
         });
     EXPECT_CALL(*stream, Cancel).Times(1);
@@ -712,7 +734,7 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
                                         std::move(mock), std::move(options));
   auto request = google::storage::v2::QueryWriteStatusRequest{};
   request.set_upload_id("resume-upload-id");
-  auto pending = connection->ResumeUnbufferedUpload(
+  auto pending = connection->ResumeBufferedUpload(
       {std::move(request), connection->options()});
 
   auto next = sequencer.PopFrontWithName();
@@ -730,14 +752,21 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
   EXPECT_EQ(std::get<std::int64_t>(writer->PersistedState()), 0);
 
   auto w2 = writer->Finalize(storage::WritePayload(kQuickFox));
+  // The `Finalize()` call triggers a `Flush()` first.
   next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Write");
+  EXPECT_EQ(next.second, "Write(1)");
   next.first.set_value(true);
   next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read1");
+  EXPECT_EQ(next.second, "Read(1)");
   next.first.set_value(true);
   next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read2");
+  EXPECT_EQ(next.second, "Write(2)");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read(2)");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read(3)");
   next.first.set_value(true);
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
@@ -775,19 +804,41 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
     });
     EXPECT_CALL(*stream, Write)
         .WillOnce(
-            [&](google::storage::v2::BidiWriteObjectRequest const& request,
-                grpc::WriteOptions wopt) {
+            [&](BidiWriteObjectRequest const& request, grpc::WriteOptions) {
               EXPECT_EQ(request.upload_id(), "resume-upload-id");
-              EXPECT_TRUE(request.finish_write());
-              EXPECT_THAT(request.object_checksums(),
-                          IsProtoEqual(google::storage::v2::ObjectChecksums{}));
-              EXPECT_TRUE(wopt.is_last_message());
-              return sequencer.PushBack("Write");
-            });
+              EXPECT_EQ(request.write_offset(), 256 * 1024);
+              EXPECT_TRUE(request.flush());
+              EXPECT_FALSE(request.finish_write());
+              return sequencer.PushBack("Write(1)");
+            })
+        .WillOnce([&](BidiWriteObjectRequest const& request,
+                      grpc::WriteOptions wopt) {
+          EXPECT_FALSE(request.has_upload_id());
+          EXPECT_TRUE(request.finish_write());
+          EXPECT_THAT(request.object_checksums(),
+                      IsProtoEqual(google::storage::v2::ObjectChecksums{}));
+          EXPECT_TRUE(wopt.is_last_message());
+          return sequencer.PushBack("Write(2)");
+        });
     EXPECT_CALL(*stream, Read)
         .WillOnce([&] {
-          return sequencer.PushBack("Read1").then([](auto) {
-            auto response = google::storage::v2::BidiWriteObjectResponse{};
+          return sequencer.PushBack("Read(1)").then([](future<bool> f) {
+            if (!f.get()) {
+              return std::optional<
+                  google::storage::v2::BidiWriteObjectResponse>{};
+            }
+            google::storage::v2::BidiWriteObjectResponse response;
+            response.set_persisted_size(256 * 1024 + 43);
+            return std::make_optional(std::move(response));
+          });
+        })
+        .WillOnce([&] {
+          return sequencer.PushBack("Read(2)").then([](future<bool> f) {
+            if (!f.get()) {
+              return std::optional<
+                  google::storage::v2::BidiWriteObjectResponse>{};
+            }
+            google::storage::v2::BidiWriteObjectResponse response;
             response.mutable_resource()->set_bucket(
                 "projects/_/buckets/test-bucket");
             response.mutable_resource()->set_name("test-object");
@@ -796,9 +847,9 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
           });
         })
         .WillOnce([&] {
-          return sequencer.PushBack("Read2").then([](auto) {
+          return sequencer.PushBack("Read(3)").then([](future<bool>) {
             return std::optional<
-                google::storage::v2::BidiWriteObjectResponse>();
+                google::storage::v2::BidiWriteObjectResponse>{};
           });
         });
     EXPECT_CALL(*stream, Cancel).Times(1);
@@ -820,7 +871,7 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
                                         std::move(mock), std::move(options));
   auto request = google::storage::v2::QueryWriteStatusRequest{};
   request.set_upload_id("resume-upload-id");
-  auto pending = connection->ResumeUnbufferedUpload(
+  auto pending = connection->ResumeBufferedUpload(
       {std::move(request), connection->options()});
 
   auto next = sequencer.PopFrontWithName();
@@ -838,14 +889,21 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
   EXPECT_EQ(std::get<std::int64_t>(writer->PersistedState()), 256 * 1024);
 
   auto w2 = writer->Finalize(storage::WritePayload(kQuickFox));
+  // The `Finalize()` call triggers a `Flush()` first.
   next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Write");
+  EXPECT_EQ(next.second, "Write(1)");
   next.first.set_value(true);
   next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read1");
+  EXPECT_EQ(next.second, "Read(1)");
   next.first.set_value(true);
   next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read2");
+  EXPECT_EQ(next.second, "Write(2)");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read(2)");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read(3)");
   next.first.set_value(true);
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
