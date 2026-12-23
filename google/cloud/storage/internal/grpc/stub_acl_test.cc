@@ -372,25 +372,26 @@ class GrpcClientAclTest : public ::testing::Test {
             return resp;
           });
     } else {
-      bool const is_default =
-          std::is_same_v<Request, PatchDefaultObjectAclRequest>;
       ExpectGetBucket(*mock, false);
       EXPECT_CALL(*mock, UpdateBucket)
-          .WillOnce([is_default](grpc::ClientContext&, Options const&,
-                                 v2::UpdateBucketRequest const& ureq) {
+          .WillOnce([](grpc::ClientContext&, Options const&,
+                       v2::UpdateBucketRequest const& ureq) {
+            bool constexpr kIsDefault =
+                std::is_same_v<Request, PatchDefaultObjectAclRequest>;
             v2::Bucket resp;
             EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &resp));
             EXPECT_EQ(ureq.bucket().name(),
                       "projects/_/buckets/test-bucket-id");
             EXPECT_EQ(ureq.if_metageneration_match(), resp.metageneration());
-            EXPECT_THAT(ureq.update_mask().paths(),
-                        ElementsAre(is_default ? "default_object_acl" : "acl"));
-            if (is_default) {
+            if constexpr (kIsDefault) {
+              EXPECT_THAT(ureq.update_mask().paths(),
+                          ElementsAre("default_object_acl"));
               CheckEmptyRoleAclUpdate(ureq.bucket().default_object_acl(),
                                       "test-entity3", "test-entity4",
                                       "test-role4",
                                       resp.mutable_default_object_acl());
             } else {
+              EXPECT_THAT(ureq.update_mask().paths(), ElementsAre("acl"));
               CheckEmptyRoleAclUpdate(ureq.bucket().acl(), "test-entity1",
                                       "test-entity2", "test-role2",
                                       resp.mutable_acl());
