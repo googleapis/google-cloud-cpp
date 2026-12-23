@@ -1697,9 +1697,9 @@ TEST_F(GrpcClientAclTest, PatchObjectAclMissingEntityWithoutRoleFails) {
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclDeleteRoleFails) {
-  ExpectDeleteRoleFails(PatchObjectAclRequest(
-      "test-bucket-id", "test-object-id", "test-entity1",
-      ObjectAccessControlPatchBuilder().delete_role()));
+  ExpectDeleteRoleFails(
+      PatchObjectAclRequest("test-bucket-id", "test-object-id", "test-entity1",
+                            ObjectAccessControlPatchBuilder().delete_role()));
 }
 
 TEST_F(GrpcClientAclTest, ListDefaultObjectAclFailure) {
@@ -2315,11 +2315,10 @@ TEST_F(GrpcClientAclTest,
 }
 
 TEST_F(GrpcClientAclTest, PatchDefaultObjectAclEmptyRoleUpdatesAcl) {
-  ExpectEmptyRoleUpdate(
-      "test-entity3",
-      PatchDefaultObjectAclRequest(
-          "test-bucket-id", "test-entity3",
-          ObjectAccessControlPatchBuilder().set_role("")));
+  ExpectEmptyRoleUpdate("test-entity3",
+                        PatchDefaultObjectAclRequest(
+                            "test-bucket-id", "test-entity3",
+                            ObjectAccessControlPatchBuilder().set_role("")));
 }
 
 TEST_F(GrpcClientAclTest, PatchDefaultObjectAclMissingEntityWithoutRoleFails) {
