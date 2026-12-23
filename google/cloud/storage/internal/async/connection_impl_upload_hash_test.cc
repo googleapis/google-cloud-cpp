@@ -666,15 +666,15 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
-        .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&
-                          request,
-                      grpc::WriteOptions) {
-          EXPECT_EQ(request.upload_id(), "resume-upload-id");
-          EXPECT_EQ(request.write_offset(), 0);
-          EXPECT_TRUE(request.flush());
-          EXPECT_FALSE(request.finish_write());
-          return sequencer.PushBack("WriteFlush");
-        })
+        .WillOnce(
+            [&](google::storage::v2::BidiWriteObjectRequest const& request,
+                grpc::WriteOptions) {
+              EXPECT_EQ(request.upload_id(), "resume-upload-id");
+              EXPECT_EQ(request.write_offset(), 0);
+              EXPECT_TRUE(request.flush());
+              EXPECT_FALSE(request.finish_write());
+              return sequencer.PushBack("WriteFlush");
+            })
         .WillOnce(
             [&](google::storage::v2::BidiWriteObjectRequest const& request,
                 grpc::WriteOptions wopt) {
@@ -797,15 +797,15 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
-        .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&
-                          request,
-                      grpc::WriteOptions) {
-          EXPECT_EQ(request.upload_id(), "resume-upload-id");
-          EXPECT_EQ(request.write_offset(), 256 * 1024);
-          EXPECT_TRUE(request.flush());
-          EXPECT_FALSE(request.finish_write());
-          return sequencer.PushBack("WriteFlush");
-        })
+        .WillOnce(
+            [&](google::storage::v2::BidiWriteObjectRequest const& request,
+                grpc::WriteOptions) {
+              EXPECT_EQ(request.upload_id(), "resume-upload-id");
+              EXPECT_EQ(request.write_offset(), 256 * 1024);
+              EXPECT_TRUE(request.flush());
+              EXPECT_FALSE(request.finish_write());
+              return sequencer.PushBack("WriteFlush");
+            })
         .WillOnce(
             [&](google::storage::v2::BidiWriteObjectRequest const& request,
                 grpc::WriteOptions wopt) {
