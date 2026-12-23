@@ -13,19 +13,39 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/open_stream.h"
+#include <algorithm>
 #include <utility>
 
 namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace {
+
+// Maps non-positive or unrepresentably large read timeouts to `0ms` (disabled)
+// so `read_timeout_ > 0ms` is an exact invariant for "timer can be armed", and
+// `CompletionQueue::MakeRelativeTimer(timeout)` can never overflow signed
+// 64-bit nanosecond or `system_clock` deadline arithmetic.
+std::chrono::milliseconds SanitizeReadTimeout(
+    std::chrono::milliseconds timeout) {
+  std::chrono::milliseconds constexpr kMaxReadTimeout =
+      std::chrono::hours(24 * 365 * 100);
+  if (timeout <= std::chrono::milliseconds(0) || timeout > kMaxReadTimeout) {
+    return std::chrono::milliseconds(0);
+  }
+  return timeout;
+}
+
+}  // namespace
 
 OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc)
     : rpc_(std::move(rpc)) {}
 
 OpenStream::OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
                        std::chrono::milliseconds read_timeout)
-    : cq_(std::move(cq)), read_timeout_(read_timeout), rpc_(std::move(rpc)) {}
+    : cq_(std::move(cq)),
+      read_timeout_(SanitizeReadTimeout(read_timeout)),
+      rpc_(std::move(rpc)) {}
 
 void OpenStream::Cancel() { Cancel(std::unique_lock<std::mutex>(mu_)); }
 
@@ -89,32 +109,50 @@ future<OpenStream::ReadType> OpenStream::Read() {
 }
 
 void OpenStream::SetReadActive(bool active, std::uint64_t sequence) {
+  SetReadActive(active, sequence, std::nullopt);
+}
+
+void OpenStream::SetReadActive(
+    bool active, std::uint64_t sequence,
+    std::optional<std::chrono::milliseconds> read_timeout) {
   std::unique_lock<std::mutex> lk(mu_);
   if (sequence <= read_active_sequence_) return;
   read_active_sequence_ = sequence;
-  if (read_active_ == active) return;
+  bool const was_enabled =
+      read_active_ && read_timeout_ > std::chrono::milliseconds(0);
+  if (read_timeout.has_value()) {
+    read_timeout_ = SanitizeReadTimeout(*read_timeout);
+  }
   read_active_ = active;
-  if (active) return ArmReadTimer(std::move(lk));
+  bool const is_enabled =
+      read_active_ && read_timeout_ > std::chrono::milliseconds(0);
+  if (is_enabled == was_enabled) return;
+  if (is_enabled) return ArmReadTimer(std::move(lk));
   DisarmReadTimer(std::move(lk));
 }
 
+std::optional<std::chrono::milliseconds> OpenStream::ReadTimedOutDelay() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return read_timed_out_delay_;
+}
+
 void OpenStream::ArmReadTimer(std::unique_lock<std::mutex> lk) {
-  if (cancel_ || !read_pending_ || !read_active_ || !cq_ ||
-      read_timeout_ == std::chrono::milliseconds(0)) {
+  if (cancel_ || finish_issued_ || !read_pending_ || !read_active_ || !cq_ ||
+      read_timeout_ <= std::chrono::milliseconds(0)) {
     return;
   }
   std::uint64_t const timer_id = ++read_timer_id_;
+  std::chrono::milliseconds const timeout = read_timeout_;
   // The timer callback acquires `mu_`, and it may run inline. If it does, it
   // cancels the stream, which may release the last reference to `*this`.
   std::shared_ptr<OpenStream> self = shared_from_this();
   lk.unlock();
-  future<void> timer =
-      cq_->MakeRelativeTimer(read_timeout_)
-          .then([w = weak_from_this(), timer_id](
-                    future<StatusOr<std::chrono::system_clock::time_point>> f) {
-            std::shared_ptr<OpenStream> self = w.lock();
-            if (self && f.get().ok()) self->OnReadTimeout(timer_id);
-          });
+  future<void> timer = cq_->MakeRelativeTimer(timeout).then(
+      [w = weak_from_this(), timer_id,
+       timeout](future<StatusOr<std::chrono::system_clock::time_point>> f) {
+        std::shared_ptr<OpenStream> self = w.lock();
+        if (self && f.get().ok()) self->OnReadTimeout(timer_id, timeout);
+      });
   lk.lock();
   if (timer_id == read_timer_id_) std::swap(read_timer_, timer);
   lk.unlock();
@@ -130,25 +168,36 @@ void OpenStream::DisarmReadTimer(std::unique_lock<std::mutex> lk) {
   if (timer.valid()) timer.cancel();
 }
 
-void OpenStream::OnReadTimeout(std::uint64_t timer_id) {
+void OpenStream::OnReadTimeout(std::uint64_t timer_id,
+                               std::chrono::milliseconds timeout) {
   std::unique_lock<std::mutex> lk(mu_);
   // Check and cancel without releasing `mu_`, so a `Read()` that completes
-  // first is never cancelled.
-  if (timer_id != read_timer_id_) return;
+  // first or a `Finish()` already in progress is never misattributed as a
+  // read timeout.
+  if (timer_id != read_timer_id_ || cancel_ || finish_issued_) return;
+  read_timed_out_delay_ = timeout;
   Cancel(std::move(lk));
 }
 
 future<Status> OpenStream::Finish() {
+  future<void> timer;
+  future<Status> deferred;
+  bool has_deferred = false;
   {
     std::lock_guard<std::mutex> lk(mu_);
     if (finish_issued_) return std::move(finish_);
     finish_issued_ = true;
+    ++read_timer_id_;
+    timer = std::move(read_timer_);
     if (pending_ops_ > 0) {
       finish_deferred_ = true;
       finish_promise_ = promise<Status>{};
-      return finish_promise_.get_future();
+      deferred = finish_promise_.get_future();
+      has_deferred = true;
     }
   }
+  if (timer.valid()) timer.cancel();
+  if (has_deferred) return deferred;
   return rpc_->Finish().then(
       [s = shared_from_this()](future<Status> f) mutable {
         s.reset();

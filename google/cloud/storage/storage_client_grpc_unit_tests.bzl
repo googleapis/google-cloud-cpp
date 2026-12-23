@@ -40,6 +40,7 @@ storage_client_grpc_unit_tests = [
     "internal/async/connection_metrics_test.cc",
     "internal/async/connection_tracing_test.cc",
     "internal/async/default_options_test.cc",
+    "internal/async/dynamic_delay_test.cc",
     "internal/async/handle_redirect_error_test.cc",
     "internal/async/hedged_open_stream_test.cc",
     "internal/async/insert_object_test.cc",
