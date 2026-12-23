@@ -32,16 +32,20 @@ TEST(Random, Basic) {
 }
 
 TEST(Random, RandomDataStdStringAndStdByte) {
-  auto g = google::cloud::internal::MakeDefaultPRNG();
-  auto const str = google::cloud::internal::RandomData<std::string>(g, 32);
-  EXPECT_EQ(str.size(), 32);
-
+  google::cloud::internal::DefaultPRNG g1(42);
+  google::cloud::internal::DefaultPRNG g2(42);
+  auto const str = google::cloud::internal::RandomData<std::string>(g1, 32);
   auto const bytes =
-      google::cloud::internal::RandomData<std::vector<std::byte>>(g, 32);
-  EXPECT_EQ(bytes.size(), 32);
+      google::cloud::internal::RandomData<std::vector<std::byte>>(g2, 32);
+  ASSERT_EQ(str.size(), 32);
+  ASSERT_EQ(bytes.size(), 32);
+  for (std::size_t i = 0; i != str.size(); ++i) {
+    EXPECT_EQ(static_cast<std::byte>(static_cast<unsigned char>(str[i])),
+              bytes[i]);
+  }
 
   auto const empty =
-      google::cloud::internal::RandomData<std::vector<std::byte>>(g, 0);
+      google::cloud::internal::RandomData<std::vector<std::byte>>(g2, 0);
   EXPECT_TRUE(empty.empty());
 }
 

@@ -65,25 +65,41 @@ struct HasStdByteValueType : std::false_type {};
 
 template <typename Container>
 struct HasStdByteValueType<
-    Container,
-    std::enable_if_t<std::is_same_v<
-        std::remove_cv_t<typename Container::value_type>, std::byte>>>
-    : std::true_type {};
+    Container, std::enable_if_t<std::is_same_v<
+                   std::remove_cv_t<typename std::remove_cv_t<
+                       std::remove_reference_t<Container>>::value_type>,
+                   std::byte>>> : std::true_type {};
 ///@}
+
+namespace byte_traits_detail {
+
+template <typename T, bool IsPointer = std::is_pointer_v<T>, typename = void>
+struct IsStdByteIteratorImpl : std::false_type {};
+
+template <typename T>
+struct IsStdByteIteratorImpl<
+    T, true,
+    std::enable_if_t<std::is_same_v<
+        std::remove_const_t<std::remove_pointer_t<T>>, std::byte>>>
+    : std::true_type {};
+
+template <typename T>
+struct IsStdByteIteratorImpl<
+    T, false,
+    std::enable_if_t<std::is_same_v<
+        std::remove_cv_t<typename std::iterator_traits<T>::value_type>,
+        std::byte>>> : std::true_type {};
+
+}  // namespace byte_traits_detail
 
 ///@{
 /**
  * A helper to detect if an iterator's `value_type` is `std::byte`.
  */
-template <typename InputIt, typename = void>
-struct IsStdByteIterator : std::false_type {};
-
 template <typename InputIt>
-struct IsStdByteIterator<
-    InputIt,
-    std::enable_if_t<std::is_same_v<
-        std::remove_cv_t<typename std::iterator_traits<InputIt>::value_type>,
-        std::byte>>> : std::true_type {};
+struct IsStdByteIterator
+    : byte_traits_detail::IsStdByteIteratorImpl<
+          std::remove_cv_t<std::remove_reference_t<InputIt>>> {};
 ///@}
 
 ///@{
@@ -102,7 +118,7 @@ struct IsContiguousByteRange<
                std::declval<std::add_lvalue_reference_t<
                    std::add_const_t<std::remove_reference_t<T>>>>()))> &&
            std::is_same_v<
-               std::remove_cv_t<std::remove_pointer_t<decltype(std::data(
+               std::remove_const_t<std::remove_pointer_t<decltype(std::data(
                    std::declval<std::add_lvalue_reference_t<
                        std::add_const_t<std::remove_reference_t<T>>>>()))>>,
                std::byte> &&

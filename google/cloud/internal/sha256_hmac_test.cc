@@ -14,6 +14,7 @@
 
 #include "google/cloud/internal/sha256_hmac.h"
 #include "google/cloud/internal/sha256_hash.h"
+#include "google/cloud/internal/type_traits.h"
 #include <gmock/gmock.h>
 #include <cstddef>
 #include <vector>
@@ -96,6 +97,33 @@ TEST(Sha256Hmac, StdByte) {
       "f61f354e69e4e35dd936913f098993f4a07254ef9c156e26842f07e998d6e61e";
   Sha256Type const key = Sha256Hmac(key_str, byte_data);
   EXPECT_EQ(expected_rehash, HexEncode(Sha256Hmac(key, byte_data)));
+
+  // Empty std::byte key and data (including nullptr spans) match std::string{}.
+  std::string const empty_str;
+  std::vector<std::byte> const empty_bytes;
+  absl::Span<std::byte const> const null_span(nullptr, 0);
+  EXPECT_EQ("b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad",
+            HexEncode(Sha256Hmac(empty_str, empty_str)));
+  EXPECT_EQ(HexEncode(Sha256Hmac(empty_str, data)),
+            HexEncode(Sha256Hmac(empty_bytes, data)));
+  EXPECT_EQ(HexEncode(Sha256Hmac(empty_str, data)),
+            HexEncode(Sha256Hmac(null_span, data)));
+  EXPECT_EQ(HexEncode(Sha256Hmac(empty_str, data)),
+            HexEncode(Sha256Hmac(null_span, u8_data)));
+  EXPECT_EQ(HexEncode(Sha256Hmac(empty_str, data)),
+            HexEncode(Sha256Hmac(null_span, byte_data)));
+  EXPECT_EQ(HexEncode(Sha256Hmac(key_str, empty_str)),
+            HexEncode(Sha256Hmac(key_str, empty_bytes)));
+  EXPECT_EQ(HexEncode(Sha256Hmac(key_str, empty_str)),
+            HexEncode(Sha256Hmac(key_str, null_span)));
+  EXPECT_EQ(HexEncode(Sha256Hmac(empty_str, empty_str)),
+            HexEncode(Sha256Hmac(null_span, null_span)));
+  EXPECT_EQ(HexEncode(Sha256Hmac(key, empty_str)),
+            HexEncode(Sha256Hmac(key, null_span)));
+
+  // Verify IsContiguousByteRange accepts absl::Span directly.
+  static_assert(IsContiguousByteRange<absl::Span<std::byte>>::value);
+  static_assert(IsContiguousByteRange<absl::Span<std::byte const>>::value);
 }
 
 }  // namespace

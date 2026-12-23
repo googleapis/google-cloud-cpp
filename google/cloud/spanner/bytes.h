@@ -39,7 +39,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * A representation of the Spanner BYTES type: variable-length binary data.
  *
  * A `Bytes` value can be constructed from, and converted to any sequence of
- * octets. `Bytes` values can be compared for equality.
+ * octets (including `std::byte` containers such as `std::vector<std::byte>`).
+ * `Bytes` values can be compared for equality.
  */
 class Bytes {
  public:
@@ -58,8 +59,9 @@ class Bytes {
   explicit Bytes(Container const& c) : Bytes(std::begin(c), std::end(c)) {}
   ///@}
 
-  /// Conversion to a sequence of octets.  The `Container` must support
-  /// construction from a range specified as a pair of input iterators.
+  /// Conversion to a sequence of octets (including `std::byte` containers).
+  /// The `Container` must support construction from a range specified as a
+  /// pair of input iterators.
   template <typename Container>
   Container get() const {
     google::cloud::internal::Base64Decoder decoder(base64_rep_);

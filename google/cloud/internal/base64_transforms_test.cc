@@ -240,6 +240,7 @@ TEST(Base64, StdByteEmptyRoundTrip) {
 
 TEST(ByteTypeTraits, DetectionAndAsStringView) {
   static_assert(HasStdByteValueType<std::vector<std::byte>>::value);
+  static_assert(HasStdByteValueType<std::vector<std::byte> const&>::value);
   static_assert(HasStdByteValueType<std::deque<std::byte>>::value);
   static_assert(HasStdByteValueType<std::list<std::byte>>::value);
   static_assert(!HasStdByteValueType<std::string>::value);
@@ -248,8 +249,15 @@ TEST(ByteTypeTraits, DetectionAndAsStringView) {
 
   static_assert(IsStdByteIterator<std::byte*>::value);
   static_assert(IsStdByteIterator<std::byte const*>::value);
+  static_assert(IsStdByteIterator<std::byte* const>::value);
+  static_assert(IsStdByteIterator<std::byte const* const&>::value);
   static_assert(IsStdByteIterator<std::vector<std::byte>::iterator>::value);
+  static_assert(
+      IsStdByteIterator<std::vector<std::byte>::iterator const&>::value);
   static_assert(IsStdByteIterator<std::list<std::byte>::const_iterator>::value);
+  static_assert(!IsStdByteIterator<std::byte volatile*>::value);
+  static_assert(!IsStdByteIterator<void*>::value);
+  static_assert(!IsStdByteIterator<void const*>::value);
   static_assert(!IsStdByteIterator<char const*>::value);
   static_assert(!IsStdByteIterator<int>::value);
 
@@ -271,8 +279,15 @@ TEST(ByteTypeTraits, DetectionAndAsStringView) {
     std::byte const* data() const { return ptr; }
     std::size_t size() const { return n; }
   };
+  struct VolatileSpanLike {
+    std::byte volatile* ptr = nullptr;
+    std::size_t n = 0;
+    std::byte volatile* data() const { return ptr; }
+    std::size_t size() const { return n; }
+  };
   static_assert(IsContiguousByteRange<MutableSpanLike>::value);
   static_assert(IsContiguousByteRange<ConstSpanLike>::value);
+  static_assert(!IsContiguousByteRange<VolatileSpanLike>::value);
   static_assert(!IsContiguousByteRange<std::list<std::byte>>::value);
   static_assert(!IsContiguousByteRange<std::deque<std::byte>>::value);
   static_assert(!IsContiguousByteRange<std::string>::value);
