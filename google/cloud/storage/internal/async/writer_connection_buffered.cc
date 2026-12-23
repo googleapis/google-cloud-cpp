@@ -570,9 +570,9 @@ class AsyncWriterConnectionBufferedState
       std::int64_t const size =
           std::get<google::storage::v2::Object>(state).size();
       if (size < 0) {
-        return SetError(std::move(lk),
-                        MakeNegativeOffsetError(buffer_offset_, size,
-                                                GCP_ERROR_INFO()));
+        return SetError(
+            std::move(lk),
+            MakeNegativeOffsetError(buffer_offset_, size, GCP_ERROR_INFO()));
       }
       impl_ = std::move(*impl);
       if (was_finalizing) {

@@ -603,47 +603,45 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
       });
 
   auto pending = factory(std::move(request));
-  return pending.then(
-      [current, request = std::move(p.request), hash = std::move(hash_function),
-       fa = std::move(factory)](auto f) mutable
-      -> future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> {
-        auto rpc = f.get();
-        if (!rpc) {
-          return make_ready_future(
-              StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
-                  std::move(rpc).status()));
-        }
-        std::unique_ptr<AsyncWriterConnectionImpl> impl;
-        if (rpc->first_response.has_resource()) {
-          std::int64_t const size = rpc->first_response.resource().size();
-          if (size < 0) {
-            return CloseInvalidStream(
-                std::move(rpc->stream),
-                MakeNegativePersistedSizeError("object size", size,
-                                               GCP_ERROR_INFO()));
-          }
-          impl = std::make_unique<AsyncWriterConnectionImpl>(
-              current, request, std::move(rpc->stream), hash,
-              rpc->first_response.resource(), false);
-        } else {
-          std::int64_t const persisted_size =
-              rpc->first_response.persisted_size();
-          if (persisted_size < 0) {
-            return CloseInvalidStream(
-                std::move(rpc->stream),
-                MakeNegativePersistedSizeError("persisted_size", persisted_size,
-                                               GCP_ERROR_INFO()));
-          }
-          impl = std::make_unique<AsyncWriterConnectionImpl>(
-              current, request, std::move(rpc->stream), hash, persisted_size,
-              false);
-        }
-        return make_ready_future(
-            StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
-                MakeWriterConnectionResumed(std::move(fa), std::move(impl),
-                                            std::move(request), std::move(hash),
-                                            rpc->first_response, *current)));
-      });
+  return pending.then([current, request = std::move(p.request),
+                       hash = std::move(hash_function),
+                       fa = std::move(factory)](auto f) mutable {
+    auto rpc = f.get();
+    if (!rpc) {
+      return make_ready_future(
+          StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+              std::move(rpc).status()));
+    }
+    std::unique_ptr<AsyncWriterConnectionImpl> impl;
+    if (rpc->first_response.has_resource()) {
+      std::int64_t const size = rpc->first_response.resource().size();
+      if (size < 0) {
+        return CloseInvalidStream(
+            std::move(rpc->stream),
+            MakeNegativePersistedSizeError("object size", size,
+                                           GCP_ERROR_INFO()));
+      }
+      impl = std::make_unique<AsyncWriterConnectionImpl>(
+          current, request, std::move(rpc->stream), hash,
+          rpc->first_response.resource(), false);
+    } else {
+      std::int64_t const persisted_size = rpc->first_response.persisted_size();
+      if (persisted_size < 0) {
+        return CloseInvalidStream(
+            std::move(rpc->stream),
+            MakeNegativePersistedSizeError("persisted_size", persisted_size,
+                                           GCP_ERROR_INFO()));
+      }
+      impl = std::make_unique<AsyncWriterConnectionImpl>(
+          current, request, std::move(rpc->stream), hash, persisted_size,
+          false);
+    }
+    return make_ready_future(
+        StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+            MakeWriterConnectionResumed(std::move(fa), std::move(impl),
+                                        std::move(request), std::move(hash),
+                                        rpc->first_response, *current)));
+  });
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
