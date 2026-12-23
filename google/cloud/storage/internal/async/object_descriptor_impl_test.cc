@@ -12095,12 +12095,13 @@ TEST(ObjectDescriptorImpl, OldBatchSkipsDeliveryAndCleanupAfterResumeStarts) {
   auto tested = std::make_shared<ObjectDescriptorImpl>(
       IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
       factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
-      std::make_shared<OpenStream>(
-          MakeParkedRpc(reads1, finish1_p,
-                        [&write_calls, &write3_p] {
-                          if (++write_calls < 3) return make_ready_future(true);
-                          return write3_p.get_future();
-                        })),
+      std::make_shared<OpenStream>(MakeParkedRpc(reads1, finish1_p,
+                                                 [&write_calls, &write3_p] {
+                                                   if (++write_calls < 3)
+                                                     return make_ready_future(
+                                                         true);
+                                                   return write3_p.get_future();
+                                                 })),
       options);
   tested->Start(Response{});
 
@@ -12281,8 +12282,7 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
   chunk2->mutable_read_range()->set_read_offset(0);
   SetContent(*chunk2->mutable_checksummed_data(), absl::Cord(kChunk));
 
-  std::thread on_read_thread(
-      [&] { first_read_p.set_value(std::move(batch)); });
+  std::thread on_read_thread([&] { first_read_p.set_value(std::move(batch)); });
   delivery_entered.wait();
 
   // Trigger `Resume()` while `ApplyReadChunk()` holds `active_deliveries == 1`,
@@ -12314,15 +12314,14 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
   EXPECT_THAT(stream2_written_ids, IsEmpty());
   using ::testing::Property;
   using ReadRangeProto = google::storage::v2::ReadRange;
-  EXPECT_THAT(
-      resume_request.read_ranges(),
-      ::testing::UnorderedElementsAre(
-          AllOf(Property(&ReadRangeProto::read_id, 2),
-                Property(&ReadRangeProto::read_offset,
-                         static_cast<std::int64_t>(kChunk.size()))),
-          AllOf(Property(&ReadRangeProto::read_id, 3),
-                Property(&ReadRangeProto::read_offset, 20),
-                Property(&ReadRangeProto::read_length, 10))));
+  EXPECT_THAT(resume_request.read_ranges(),
+              ::testing::UnorderedElementsAre(
+                  AllOf(Property(&ReadRangeProto::read_id, 2),
+                        Property(&ReadRangeProto::read_offset,
+                                 static_cast<std::int64_t>(kChunk.size()))),
+                  AllOf(Property(&ReadRangeProto::read_id, 3),
+                        Property(&ReadRangeProto::read_offset, 20),
+                        Property(&ReadRangeProto::read_length, 10))));
   EXPECT_THAT(ReadNow(*reader2), IsData(kChunk));
 
   tested->Cancel();
