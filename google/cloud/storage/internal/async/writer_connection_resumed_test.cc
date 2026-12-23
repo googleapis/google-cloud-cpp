@@ -3071,7 +3071,7 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
           [](future<bool>) { return TransientError(); });
     });
   } else if (param.trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) {
-    EXPECT_CALL(*mock, Flush).WillOnce([](storage::WritePayload const&) {
+    EXPECT_CALL(*mock, Write).WillOnce([](storage::WritePayload const&) {
       return make_ready_future(Status{});
     });
     EXPECT_CALL(*mock, Finalize).WillOnce([&](storage::WritePayload const&) {

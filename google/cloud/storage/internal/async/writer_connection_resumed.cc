@@ -256,7 +256,11 @@ class AsyncWriterConnectionResumedState
     if (!stream) return;
     auto shared = std::shared_ptr<WriteObject::StreamingRpc>(std::move(stream));
     shared->Cancel();
-    (void)shared->Finish().then([shared](future<Status>) {});
+    (void)shared->Finish().then([shared](future<Status>) mutable {
+      // Break any cycle with `shared_state_->continuation_` and release the
+      // stream as soon as `Finish()` completes.
+      shared.reset();
+    });
   }
 
   std::weak_ptr<AsyncWriterConnectionResumedState> WeakFromThis() {
