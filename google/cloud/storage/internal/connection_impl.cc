@@ -421,6 +421,12 @@ StatusOr<ObjectMetadata> StorageConnectionImpl::GetObjectMetadata(
 
 StatusOr<std::unique_ptr<ObjectReadSource>> StorageConnectionImpl::ReadObject(
     ReadObjectRangeRequest const& request) {
+  // Validate before returning `HedgedObjectReadSource` (which opens lazily) so
+  // `Client::ReadObjectImpl` never constructs `ObjectReadStreambuf` and negates
+  // a non-positive `ReadLast` in `InitialOffset()`. Also guards REST reads.
+  Status status = ValidateReadLast(request);
+  if (!status.ok()) return status;
+
   auto current = google::cloud::internal::SaveCurrentOptions();
 
   bool const enable_hedging =
@@ -792,7 +798,8 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
   auto reset = Action([&reset_count, &request, this](std::uint64_t) {
     QueryResumableUploadRequest query(request.upload_session_url());
     query.set_multiple_options(request.GetOption<QuotaUser>(),
-                               request.GetOption<UserIp>());
+                               request.GetOption<UserIp>(),
+                               request.GetOption<UserProject>());
     ++reset_count;
     return this->QueryResumableUpload(query);
   });
