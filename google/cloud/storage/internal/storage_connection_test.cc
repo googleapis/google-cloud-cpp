@@ -180,6 +180,41 @@ TEST(StorageConnectionTest, ExecuteParallelUploadFileUnimplemented) {
   EXPECT_THAT(response, StatusIs(StatusCode::kUnimplemented));
 }
 
+TEST(StorageConnectionTest, CreateOrResumeForwardsUserProject) {
+  TestStorageConnection connection;
+  EXPECT_CALL(connection, QueryResumableUpload)
+      .WillOnce([](QueryResumableUploadRequest const& query) {
+        EXPECT_EQ(query.upload_session_url(), "test-session-id");
+        EXPECT_TRUE(query.HasOption<UserProject>());
+        EXPECT_EQ(query.GetOption<UserProject>().value(), "my-billing-project");
+        return QueryResumableUploadResponse{1234, std::nullopt};
+      })
+      .WillOnce([](QueryResumableUploadRequest const& query) {
+        EXPECT_EQ(query.upload_session_url(), "test-session-id");
+        EXPECT_FALSE(query.HasOption<UserProject>());
+        return QueryResumableUploadResponse{1234, std::nullopt};
+      });
+
+  ResumableUploadRequest with_user_project("test-bucket", "test-object");
+  with_user_project.set_multiple_options(
+      RestoreResumableUploadSession("test-session-id"),
+      UserProject("my-billing-project"));
+  StatusOr<CreateOrResumeResponse> with_response =
+      CreateOrResume(connection, with_user_project);
+  ASSERT_STATUS_OK(with_response);
+  EXPECT_EQ(with_response->upload_id, "test-session-id");
+  EXPECT_EQ(with_response->committed_size, 1234);
+
+  ResumableUploadRequest without_user_project("test-bucket", "test-object");
+  without_user_project.set_option(
+      RestoreResumableUploadSession("test-session-id"));
+  StatusOr<CreateOrResumeResponse> without_response =
+      CreateOrResume(connection, without_user_project);
+  ASSERT_STATUS_OK(without_response);
+  EXPECT_EQ(without_response->upload_id, "test-session-id");
+  EXPECT_EQ(without_response->committed_size, 1234);
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
