@@ -254,8 +254,7 @@ class AsyncWriterConnectionResumedState
  private:
   static void AbandonStream(std::unique_ptr<WriteObject::StreamingRpc> stream) {
     if (!stream) return;
-    auto shared =
-        std::shared_ptr<WriteObject::StreamingRpc>(std::move(stream));
+    auto shared = std::shared_ptr<WriteObject::StreamingRpc>(std::move(stream));
     shared->Cancel();
     (void)shared->Finish().then([shared](future<Status>) {});
   }
@@ -666,8 +665,8 @@ class AsyncWriterConnectionResumedState
     // Check cancellation before acting on any resume response so a cancelled
     // upload never replays or reports success.
     if (cancelled_) {
-      SetError(std::move(lk), internal::CancelledError("upload cancelled",
-                                                       GCP_ERROR_INFO()));
+      SetError(std::move(lk),
+               internal::CancelledError("upload cancelled", GCP_ERROR_INFO()));
       AbandonStream(std::move(stream));
       return;
     }

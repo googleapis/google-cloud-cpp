@@ -3092,21 +3092,20 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call)
       .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&) {
-        return sequencer.PushBack("Resume").then(
-            [size = param.finalized_size](future<bool>) {
-              auto stream = std::make_unique<MockStream>();
-              EXPECT_CALL(*stream, Cancel).Times(1);
-              EXPECT_CALL(*stream, Finish).WillOnce([] {
-                return make_ready_future(Status{});
-              });
-              google::storage::v2::BidiWriteObjectResponse response;
-              google::storage::v2::Object object = TestObject();
-              object.set_size(size);
-              *response.mutable_resource() = std::move(object);
-              return StatusOr<WriteObject::WriteResult>(
-                  WriteObject::WriteResult{std::move(stream),
-                                           std::move(response)});
-            });
+        return sequencer.PushBack("Resume").then([size = param.finalized_size](
+                                                     future<bool>) {
+          auto stream = std::make_unique<MockStream>();
+          EXPECT_CALL(*stream, Cancel).Times(1);
+          EXPECT_CALL(*stream, Finish).WillOnce([] {
+            return make_ready_future(Status{});
+          });
+          google::storage::v2::BidiWriteObjectResponse response;
+          google::storage::v2::Object object = TestObject();
+          object.set_size(size);
+          *response.mutable_resource() = std::move(object);
+          return StatusOr<WriteObject::WriteResult>(
+              WriteObject::WriteResult{std::move(stream), std::move(response)});
+        });
       });
 
   std::unique_ptr<storage::AsyncWriterConnection> connection =
