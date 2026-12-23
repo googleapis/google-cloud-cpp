@@ -16,6 +16,8 @@
 #include "google/cloud/internal/opentelemetry.h"
 #include <opentelemetry/semconv/incubating/thread_attributes.h>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -27,19 +29,76 @@ namespace {
 
 namespace sc = ::opentelemetry::semconv;
 
+class SpanState {
+ public:
+  explicit SpanState(
+      opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span)
+      : span_(std::move(span)) {}
+
+  opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> const& span()
+      const {
+    return span_;
+  }
+
+  std::int64_t StartSentOp() {
+    std::lock_guard<std::mutex> lk(mu_);
+    ++in_flight_;
+    return ++sent_count_;
+  }
+
+  std::int64_t StartRecvOp() {
+    std::lock_guard<std::mutex> lk(mu_);
+    ++in_flight_;
+    return ++recv_count_;
+  }
+
+  void FinishOp(bool terminal, Status const& status) {
+    bool should_end = false;
+    Status final_status;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      --in_flight_;
+      if (terminal || !status.ok()) {
+        end_requested_ = true;
+        if (end_status_.ok() && !status.ok()) end_status_ = status;
+      }
+      if (in_flight_ == 0 && end_requested_ && !ended_) {
+        ended_ = true;
+        should_end = true;
+        final_status = end_status_;
+      }
+    }
+    if (should_end) (void)internal::EndSpan(*span_, std::move(final_status));
+  }
+
+ private:
+  opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> const span_;
+  // Buffered and appendable/resumed writers synchronize entry points and allow
+  // concurrent Write/Flush/Query/Finalize/Close calls on the outer tracing
+  // wrapper.
+  std::mutex mu_;
+  std::int64_t sent_count_ = 0;
+  std::int64_t recv_count_ = 0;
+  std::int64_t in_flight_ = 0;
+  bool end_requested_ = false;
+  bool ended_ = false;
+  Status end_status_;
+};
+
 class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
  public:
   explicit AsyncWriterConnectionTracing(
       opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span,
       std::unique_ptr<storage::AsyncWriterConnection> impl)
-      : span_(std::move(span)), impl_(std::move(impl)) {}
+      : state_(std::make_shared<SpanState>(std::move(span))),
+        impl_(std::move(impl)) {}
 
   void Cancel() override {
-    auto scope = opentelemetry::trace::Scope(span_);
-    span_->AddEvent("gl-cpp.cancel",
-                    {
-                        {sc::thread::kThreadId, internal::CurrentThreadId()},
-                    });
+    auto scope = opentelemetry::trace::Scope(state_->span());
+    state_->span()->AddEvent("gl-cpp.cancel", {
+                                                  {sc::thread::kThreadId,
+                                                   internal::CurrentThreadId()},
+                                              });
     return impl_->Cancel();
   }
 
@@ -61,11 +120,12 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
   }
 
   future<Status> Write(storage::WritePayload p) override {
-    internal::OTelScope scope(span_);
+    internal::OTelScope scope(state_->span());
     auto size = static_cast<std::uint64_t>(p.size());
+    std::int64_t const count = state_->StartSentOp();
     return impl_->Write(std::move(p))
-        .then([count = ++sent_count_, span = span_, size](auto f) {
-          span->AddEvent(
+        .then([count, state = state_, size](auto f) {
+          state->span()->AddEvent(
               "gl-cpp.write",
               {
                   {/*sc::kRpcMessageType=*/"rpc.message.type", "SENT"},
@@ -73,19 +133,20 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
                   {sc::thread::kThreadId, internal::CurrentThreadId()},
                   {"gl-cpp.size", size},
               });
-          auto status = f.get();
-          if (!status.ok()) return internal::EndSpan(*span, std::move(status));
+          Status status = f.get();
+          state->FinishOp(false, status);
           return status;
         });
   }
 
   future<StatusOr<google::storage::v2::Object>> Finalize(
       storage::WritePayload p) override {
-    internal::OTelScope scope(span_);
+    internal::OTelScope scope(state_->span());
     auto size = static_cast<std::uint64_t>(p.size());
+    std::int64_t const count = state_->StartSentOp();
     return impl_->Finalize(std::move(p))
-        .then([count = ++sent_count_, span = span_, size](auto f) {
-          span->AddEvent(
+        .then([count, state = state_, size](auto f) {
+          state->span()->AddEvent(
               "gl-cpp.finalize",
               {
                   {/*sc::kRpcMessageType=*/"rpc.message.type", "SENT"},
@@ -93,16 +154,19 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
                   {sc::thread::kThreadId, internal::CurrentThreadId()},
                   {"gl-cpp.size", size},
               });
-          return internal::EndSpan(*span, f.get());
+          StatusOr<google::storage::v2::Object> response = f.get();
+          state->FinishOp(true, response.status());
+          return response;
         });
   }
 
   future<Status> Flush(storage::WritePayload p) override {
-    internal::OTelScope scope(span_);
+    internal::OTelScope scope(state_->span());
     auto size = static_cast<std::uint64_t>(p.size());
+    std::int64_t const count = state_->StartSentOp();
     return impl_->Flush(std::move(p))
-        .then([count = ++sent_count_, span = span_, size](auto f) {
-          span->AddEvent(
+        .then([count, state = state_, size](auto f) {
+          state->span()->AddEvent(
               "gl-cpp.flush",
               {
                   {/*sc::kRpcMessageType=*/"rpc.message.type", "SENT"},
@@ -110,18 +174,19 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
                   {sc::thread::kThreadId, internal::CurrentThreadId()},
                   {"gl-cpp.size", size},
               });
-          auto status = f.get();
-          if (!status.ok()) return internal::EndSpan(*span, std::move(status));
+          Status status = f.get();
+          state->FinishOp(false, status);
           return status;
         });
   }
 
   future<Status> Close(storage::WritePayload p) override {
-    internal::OTelScope scope(span_);
+    internal::OTelScope scope(state_->span());
     auto size = static_cast<std::uint64_t>(p.size());
+    std::int64_t const count = state_->StartSentOp();
     return impl_->Close(std::move(p))
-        .then([count = ++sent_count_, span = span_, size](auto f) {
-          span->AddEvent(
+        .then([count, state = state_, size](auto f) {
+          state->span()->AddEvent(
               "gl-cpp.close",
               {
                   {/*sc::kRpcMessageType=*/"rpc.message.type", "SENT"},
@@ -129,22 +194,25 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
                   {sc::thread::kThreadId, internal::CurrentThreadId()},
                   {"gl-cpp.size", size},
               });
-          return internal::EndSpan(*span, f.get());
+          Status status = f.get();
+          state->FinishOp(true, status);
+          return status;
         });
   }
 
   future<StatusOr<std::int64_t>> Query() override {
-    internal::OTelScope scope(span_);
-    return impl_->Query().then([count = ++recv_count_, span = span_](auto f) {
-      span->AddEvent(
+    internal::OTelScope scope(state_->span());
+    std::int64_t const count = state_->StartRecvOp();
+    return impl_->Query().then([count, state = state_](auto f) {
+      state->span()->AddEvent(
           "gl-cpp.query",
           {
               {/*sc::kRpcMessageType=*/"rpc.message.type", "RECEIVE"},
               {/*sc::kRpcMessageId=*/"rpc.message.id", count},
               {sc::thread::kThreadId, internal::CurrentThreadId()},
           });
-      auto response = f.get();
-      if (!response) return internal::EndSpan(*span, std::move(response));
+      StatusOr<std::int64_t> response = f.get();
+      state->FinishOp(false, response.status());
       return response;
     });
   }
@@ -154,10 +222,8 @@ class AsyncWriterConnectionTracing : public storage::AsyncWriterConnection {
   }
 
  private:
-  opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span_;
+  std::shared_ptr<SpanState> state_;
   std::unique_ptr<storage::AsyncWriterConnection> impl_;
-  std::int64_t sent_count_ = 0;
-  std::int64_t recv_count_ = 0;
 };
 
 }  // namespace

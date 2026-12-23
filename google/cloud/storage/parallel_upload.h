@@ -108,15 +108,21 @@ std::optional<T> ExtractFirstOccurrenceOfType(Tuple const& tuple) {
  */
 class ParallelUploadExtraPersistentState {
  public:
+  using Validator = std::function<Status(std::string const&, std::size_t)>;
+
   std::string payload() && { return std::move(payload_); }
   std::string payload() const& { return payload_; }
+  Validator validator() && { return std::move(validator_); }
+  Validator const& validator() const& { return validator_; }
 
  private:
   friend struct CreateParallelUploadShards;
-  explicit ParallelUploadExtraPersistentState(std::string payload)
-      : payload_(std::move(payload)) {}
+  explicit ParallelUploadExtraPersistentState(std::string payload,
+                                              Validator validator)
+      : payload_(std::move(payload)), validator_(std::move(validator)) {}
 
   std::string payload_;
+  Validator validator_;
 };
 
 class ParallelObjectWriteStreambuf;
@@ -498,6 +504,14 @@ class ResumableParallelUploadState {
       std::string const& prefix, std::string resumable_session_id,
       std::tuple<Options...> options);
 
+  template <typename... Options>
+  static StatusOr<ResumableParallelUploadState> Resume(
+      Client client, std::string const& bucket_name,
+      std::string const& object_name, std::size_t num_shards,
+      std::string const& prefix, std::string resumable_session_id,
+      std::tuple<Options...> options,
+      ParallelUploadExtraPersistentState::Validator const& validator);
+
   /**
    * Retrieve the resumable session id.
    *
@@ -651,7 +665,9 @@ StatusOr<ResumableParallelUploadState> PrepareParallelUpload(
   }
   return ResumableParallelUploadState::Resume(
       std::move(client), bucket_name, object_name, num_shards, prefix,
-      resumable_session_id, std::move(forwarded_args));
+      resumable_session_id, std::move(forwarded_args),
+      extra_state_arg ? (*std::move(extra_state_arg)).validator()
+                      : ParallelUploadExtraPersistentState::Validator{});
 }
 
 template <typename... Options>
@@ -855,6 +871,18 @@ StatusOr<ResumableParallelUploadState> ResumableParallelUploadState::Resume(
     std::string const& object_name, std::size_t num_shards,
     std::string const& prefix, std::string resumable_session_id,
     std::tuple<Options...> options) {
+  return Resume(std::move(client), bucket_name, object_name, num_shards, prefix,
+                std::move(resumable_session_id), std::move(options),
+                ParallelUploadExtraPersistentState::Validator{});
+}
+
+template <typename... Options>
+StatusOr<ResumableParallelUploadState> ResumableParallelUploadState::Resume(
+    Client client, std::string const& bucket_name,
+    std::string const& object_name, std::size_t num_shards,
+    std::string const& prefix, std::string resumable_session_id,
+    std::tuple<Options...> options,
+    ParallelUploadExtraPersistentState::Validator const& validator) {
   using internal::StaticTupleFilter;
 
   auto state_and_gen = ParseResumableSessionId(resumable_session_id);
@@ -896,6 +924,13 @@ StatusOr<ResumableParallelUploadState> ResumableParallelUploadState::Resume(
             std::to_string(persistent_state->streams.size()) + ")",
         GCP_ERROR_INFO());
   }
+  if (validator) {
+    Status validation_status = validator(persistent_state->custom_data,
+                                         persistent_state->streams.size());
+    if (!validation_status.ok()) {
+      return validation_status;
+    }
+  }
 
   auto deleter = CreateDeleter(client, bucket_name, options);
   deleter->Add(state_and_gen->first, state_and_gen->second);
@@ -928,6 +963,12 @@ StatusOr<ResumableParallelUploadState> ResumableParallelUploadState::Resume(
     auto stream = internal_state->CreateStream(
         internal::ClientImplDetails::GetConnection(client), request);
     if (!stream) {
+      // Suspend (not finalize) already-opened resumed streams on failure:
+      // destroying an open ObjectWriteStream would finalize it with partial
+      // data.
+      for (ObjectWriteStream& open_stream : streams) {
+        std::move(open_stream).Suspend();
+      }
       internal_state->AllowFinishing();
       return stream.status();
     }
@@ -982,6 +1023,12 @@ std::string ParallelFileUploadSplitPointsToString(
 
 StatusOr<std::vector<std::uintmax_t>> ParallelFileUploadSplitPointsFromString(
     std::string const& s);
+
+Status ValidateParallelFileUploadFileSize(std::uintmax_t file_size);
+
+StatusOr<std::vector<std::uintmax_t>> ParseParallelFileUploadSplitPoints(
+    std::string const& custom_data, std::uintmax_t file_size,
+    std::size_t num_shards);
 
 /**
  * Helper functor to call `PrepareParallelUpload` via `apply`.
@@ -1076,6 +1123,10 @@ struct CreateParallelUploadShards {
       return google::cloud::internal::NotFoundError(size_err.message(),
                                                     GCP_ERROR_INFO());
     }
+    Status file_size_status = ValidateParallelFileUploadFileSize(file_size);
+    if (!file_size_status.ok()) {
+      return file_size_status;
+    }
 
     auto const resumable_session_id_arg =
         ExtractFirstOccurrenceOfType<UseResumableUploadSession>(
@@ -1094,6 +1145,17 @@ struct CreateParallelUploadShards {
       num_shards = file_split_points.size() + 1;
     }
 
+    auto validate_split_points = [&file_split_points, file_size](
+                                     std::string const& custom_data,
+                                     std::size_t shard_count) {
+      StatusOr<std::vector<std::uintmax_t>> parsed =
+          ParseParallelFileUploadSplitPoints(custom_data, file_size,
+                                             shard_count);
+      if (!parsed) return std::move(parsed).status();
+      file_split_points = *std::move(parsed);
+      return Status{};
+    };
+
     // Create the upload state.
     auto state = google::cloud::internal::apply(
         PrepareParallelUploadApplyHelper{client, bucket_name, object_name,
@@ -1101,20 +1163,10 @@ struct CreateParallelUploadShards {
         std::tuple_cat(
             std::move(upload_options),
             std::make_tuple(ParallelUploadExtraPersistentState(
-                ParallelFileUploadSplitPointsToString(file_split_points)))));
+                ParallelFileUploadSplitPointsToString(file_split_points),
+                std::move(validate_split_points)))));
     if (!state) {
       return state.status();
-    }
-
-    if (!new_session) {
-      // We need to recreate the split points of the file.
-      auto maybe_split_points =
-          ParallelFileUploadSplitPointsFromString(state->impl_->custom_data());
-      if (!maybe_split_points) {
-        state->Fail(maybe_split_points.status());
-        return std::move(maybe_split_points).status();
-      }
-      file_split_points = *std::move(maybe_split_points);
     }
 
     // Everything ready - we've got the shared state and the files open, let's

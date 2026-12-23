@@ -227,13 +227,15 @@ class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
  * `ObjectDescriptorImpl::MakeSubsequentStream()` opens. A silent retry in any
  * of those is exactly the stall worth reporting.
  *
- * The `OpenLogging::kDisabled` factory is used for one case:
- * `ObjectDescriptorImpl` re-opening a stream that ended *cleanly*. It does that
- * because `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, and
- * that re-open routinely races with descriptor teardown and fails with an
- * internal "stream closed successfully" error, which this policy counts as
- * transient. Reporting it would put a warning on a download that in fact
- * succeeded, and there is no failure behind it to report.
+ * The `OpenLogging::kDisabled` factory is used for idle re-opens (carrying
+ * no live ranges) when `ObjectDescriptorImpl` re-opens a stream that ended
+ * *cleanly* or was self-cancelled to stop draining abandoned ranges. A clean
+ * close re-opens because `ResumePolicy::OnFinish()` returns `kContinue` for an
+ * OK status, and that re-open routinely races with descriptor teardown and
+ * fails with an internal "stream closed successfully" error, which this policy
+ * counts as transient. Reporting it would put a warning on a download that in
+ * fact succeeded, and there is no failure behind it (or behind an idle
+ * self-cancelled draining stream) to report.
  */
 OpenStreamFactory MakeOpenStreamFactory(
     std::shared_ptr<StorageStub> stub, CompletionQueue cq,
@@ -409,8 +411,9 @@ AsyncConnectionImpl::Open(OpenParams p) {
   OpenStreamFactory subsequent_factory =
       MakeOpenStreamFactory(stub_, cq_, std::move(subsequent_retry), backoff,
                             current, function_name, OpenLogging::kEnabled);
-  // Used only when the descriptor re-opens a stream that ended cleanly: see
-  // `MakeOpenStreamFactory()` and `ObjectDescriptorImpl`.
+  // Used only for idle re-opens (no live ranges) of a stream that ended
+  // cleanly or was self-cancelled: see `MakeOpenStreamFactory()` and
+  // `ObjectDescriptorImpl`.
   auto clean_resume_factory = MakeOpenStreamFactory(
       stub_, cq_, std::move(retry), std::move(backoff), std::move(current),
       function_name, OpenLogging::kDisabled);
