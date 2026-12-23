@@ -36,6 +36,7 @@
 #include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/storage_stub_factory.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/internal/big_endian.h"
 #include "google/cloud/internal/invoke_result.h"
 #include "google/cloud/internal/make_status.h"
@@ -58,6 +59,19 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
+
+// Strip caller field masks and request full projection so ACL lookups receive
+// the full ACL entries.
+template <typename GetRequest>
+std::optional<Options> PrepareAclGetOptions(GetRequest& get_request,
+                                            Options const& options) {
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
+  if (!options.has<FieldMaskOption>()) return std::nullopt;
+  Options filtered = options;
+  filtered.unset<FieldMaskOption>();
+  return filtered;
+}
 
 template <typename AccessControl>
 StatusOr<google::protobuf::RepeatedPtrField<AccessControl>> UpsertAcl(
@@ -883,9 +897,12 @@ StatusOr<storage::BucketAccessControl> GrpcStub::PatchBucketAcl(
   auto const bucket_self_link =
       SyntheticSelfLinkBucket(options, request.bucket_name());
   if (!role->has_value()) {
+    std::optional<Options> const filtered =
+        PrepareAclGetOptions(get_request, options);
     return FindBucketAccessControl(
-        GetBucketMetadataImpl(context, options, get_request), request.entity(),
-        bucket_self_link);
+        GetBucketMetadataImpl(context, filtered ? *filtered : options,
+                              get_request),
+        request.entity(), bucket_self_link);
   }
   auto updater = [&request, &role](BucketAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), **role);
@@ -997,9 +1014,12 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchObjectAcl(
   auto const object_self_link = SyntheticSelfLinkObject(
       options, request.bucket_name(), request.object_name());
   if (!role->has_value()) {
+    std::optional<Options> const filtered =
+        PrepareAclGetOptions(get_request, options);
     return FindObjectAccessControl(
-        GetObjectMetadataImpl(context, options, get_request), request.entity(),
-        object_self_link);
+        GetObjectMetadataImpl(context, filtered ? *filtered : options,
+                              get_request),
+        request.entity(), object_self_link);
   }
   auto updater = [&request, &role](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), **role);
@@ -1103,8 +1123,12 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::PatchDefaultObjectAcl(
   StatusOr<std::optional<std::string>> role = Role(request.patch());
   if (!role) return std::move(role).status();
   if (!role->has_value()) {
+    std::optional<Options> const filtered =
+        PrepareAclGetOptions(get_request, options);
     return FindDefaultObjectAccessControl(
-        GetBucketMetadataImpl(context, options, get_request), request.entity());
+        GetBucketMetadataImpl(context, filtered ? *filtered : options,
+                              get_request),
+        request.entity());
   }
   auto updater = [&request, &role](ObjectAccessControlList acl) {
     return UpsertAcl(std::move(acl), request.entity(), **role);

@@ -15,6 +15,7 @@
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
@@ -22,6 +23,7 @@
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <type_traits>
 #include <utility>
 
 // Must be included last.
@@ -179,6 +181,59 @@ class GrpcClientAclTest : public ::testing::Test {
       grpc::ClientContext& context) {
     return validate_metadata_fixture_.GetMetadata(context);
   }
+
+  void ExpectStrippedFieldMasks(grpc::ClientContext& context,
+                                Options const& options) {
+    EXPECT_FALSE(options.has<FieldMaskOption>());
+    EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
+    EXPECT_THAT(
+        GetMetadata(context),
+        UnorderedElementsAre(Pair(kIdempotencyTokenHeader, "test-token-1234"),
+                             Pair("x-goog-quota-user", "test-quota-user")));
+  }
+
+  void ExpectGetBucket(MockStorageStub& mock, bool check_stripped_fields) {
+    EXPECT_CALL(mock, GetBucket)
+        .WillOnce([this, check_stripped_fields](
+                      grpc::ClientContext& ctx, Options const& opts,
+                      v2::GetBucketRequest const& request) {
+          if (check_stripped_fields) ExpectStrippedFieldMasks(ctx, opts);
+          EXPECT_TRUE(request.has_read_mask());
+          EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
+          v2::Bucket response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &response));
+          return response;
+        });
+  }
+
+  void ExpectGetObject(MockStorageStub& mock, bool check_stripped_fields) {
+    EXPECT_CALL(mock, GetObject)
+        .WillOnce([this, check_stripped_fields](
+                      grpc::ClientContext& ctx, Options const& opts,
+                      v2::GetObjectRequest const& request) {
+          if (check_stripped_fields) ExpectStrippedFieldMasks(ctx, opts);
+          EXPECT_TRUE(request.has_read_mask());
+          EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
+          v2::Object response;
+          EXPECT_TRUE(TextFormat::ParseFromString(kObjectProtoText, &response));
+          return response;
+        });
+  }
+
+  template <typename Request>
+  void ExpectDeleteRoleFails(Request const& req);
+
+  template <typename Request>
+  void ExpectPatchAclReadOnly(Options const& options,
+                              bool check_stripped_fields,
+                              char const* expected_entity,
+                              char const* expected_role, Request const& req);
+
+  template <typename ExpectMock, typename Request>
+  void RunEmptyRoleUpdate(ExpectMock expect_mock, char const* entity,
+                          Request const& req);
+
+  void ExpectEmptyRoleBucketUpdate(MockStorageStub& mock, bool is_default);
 
  private:
   ValidateMetadataFixture validate_metadata_fixture_;
@@ -792,80 +847,63 @@ TEST_F(GrpcClientAclTest, PatchBucketAclPatchFails) {
   EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
 }
 
-template <typename AccessControl>
-AccessControl MakeAclEntry(std::string const& entity, std::string const& role) {
-  AccessControl entry;
-  entry.set_entity(entity);
-  entry.set_role(role);
-  return entry;
+StatusOr<BucketAccessControl> CallPatchAcl(
+    GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts,
+    storage::internal::PatchBucketAclRequest const& req) {
+  return c.PatchBucketAcl(ctx, opts, req);
 }
 
-void ExpectGetBucket(MockStorageStub& mock) {
-  EXPECT_CALL(mock, GetBucket)
-      .WillOnce([](grpc::ClientContext&, Options const&,
-                   v2::GetBucketRequest const& request) {
-        EXPECT_TRUE(request.has_read_mask());
-        EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
-        v2::Bucket response;
-        EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &response));
-        return response;
-      });
+StatusOr<ObjectAccessControl> CallPatchAcl(
+    GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts,
+    storage::internal::PatchObjectAclRequest const& req) {
+  return c.PatchObjectAcl(ctx, opts, req);
 }
 
-void ExpectGetObject(MockStorageStub& mock) {
-  EXPECT_CALL(mock, GetObject)
-      .WillOnce([](grpc::ClientContext&, Options const&,
-                   v2::GetObjectRequest const& request) {
-        EXPECT_TRUE(request.has_read_mask());
-        EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
-        v2::Object response;
-        EXPECT_TRUE(TextFormat::ParseFromString(kObjectProtoText, &response));
-        return response;
-      });
+StatusOr<ObjectAccessControl> CallPatchAcl(
+    GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts,
+    storage::internal::PatchDefaultObjectAclRequest const& req) {
+  return c.PatchDefaultObjectAcl(ctx, opts, req);
 }
 
-void ExpectGetBucketNoUpdate(MockStorageStub& mock) {
-  ExpectGetBucket(mock);
-  EXPECT_CALL(mock, UpdateBucket).Times(0);
-}
-
-void ExpectGetObjectNoUpdate(MockStorageStub& mock) {
-  ExpectGetObject(mock);
-  EXPECT_CALL(mock, UpdateObject).Times(0);
-}
-
-void ExpectNoBucketRpc(MockStorageStub& mock) {
-  EXPECT_CALL(mock, GetBucket).Times(0);
-  EXPECT_CALL(mock, UpdateBucket).Times(0);
-}
-
-void ExpectNoObjectRpc(MockStorageStub& mock) {
-  EXPECT_CALL(mock, GetObject).Times(0);
-  EXPECT_CALL(mock, UpdateObject).Times(0);
-}
-
-template <typename Response, typename Call>
-void ExpectDeleteRoleFails(void (*expect_rpc)(MockStorageStub&), Call call) {
+template <typename Request>
+void GrpcClientAclTest::ExpectDeleteRoleFails(Request const& req) {
   auto mock = std::make_shared<MockStorageStub>();
-  expect_rpc(*mock);
+  if constexpr (std::is_same_v<Request,
+                               storage::internal::PatchObjectAclRequest>) {
+    EXPECT_CALL(*mock, GetObject).Times(0);
+    EXPECT_CALL(*mock, UpdateObject).Times(0);
+  } else {
+    EXPECT_CALL(*mock, GetBucket).Times(0);
+    EXPECT_CALL(*mock, UpdateBucket).Times(0);
+  }
   std::shared_ptr<GrpcStub> client = CreateTestClient(mock);
   rest_internal::RestContext context = TestContext();
   Options const options = TestOptions();
-  StatusOr<Response> response = call(*client, context, options);
+  using Response = decltype(CallPatchAcl(*client, context, options, req));
+  Response response = CallPatchAcl(*client, context, options, req);
   EXPECT_THAT(response, StatusIs(StatusCode::kInvalidArgument,
                                  HasSubstr("cannot remove 'role'")));
 }
 
-template <typename Response, typename Call>
-void ExpectPatchAclReadOnly(void (*expect_rpc)(MockStorageStub&),
-                            char const* expected_entity,
-                            char const* expected_role, Call call) {
+template <typename Request>
+void GrpcClientAclTest::ExpectPatchAclReadOnly(Options const& options,
+                                               bool check_stripped_fields,
+                                               char const* expected_entity,
+                                               char const* expected_role,
+                                               Request const& req) {
   auto mock = std::make_shared<MockStorageStub>();
-  expect_rpc(*mock);
+  if constexpr (std::is_same_v<Request,
+                               storage::internal::PatchObjectAclRequest>) {
+    ExpectGetObject(*mock, check_stripped_fields);
+    EXPECT_CALL(*mock, UpdateObject).Times(0);
+  } else {
+    ExpectGetBucket(*mock, check_stripped_fields);
+    EXPECT_CALL(*mock, UpdateBucket).Times(0);
+  }
   std::shared_ptr<GrpcStub> client = CreateTestClient(mock);
   rest_internal::RestContext context = TestContext();
-  Options const options = TestOptions();
-  StatusOr<Response> response = call(*client, context, options);
+  using Response = decltype(CallPatchAcl(*client, context, options, req));
+  Response response = CallPatchAcl(*client, context, options, req);
   if (expected_role == nullptr) {
     EXPECT_THAT(response,
                 StatusIs(StatusCode::kNotFound, HasSubstr(expected_entity)));
@@ -876,23 +914,25 @@ void ExpectPatchAclReadOnly(void (*expect_rpc)(MockStorageStub&),
   EXPECT_EQ(response->role(), expected_role);
 }
 
+template <typename AccessControl>
+AccessControl MakeAclEntry(std::string const& entity, std::string const& role) {
+  AccessControl entry;
+  entry.set_entity(entity);
+  entry.set_role(role);
+  return entry;
+}
+
 TEST_F(GrpcClientAclTest, PatchBucketAclWithoutRolePreservesExistingRole) {
-  for (std::pair<char const*, BucketAccessControlPatchBuilder> const& tc : {
-           std::pair{"test-entity1", BucketAccessControlPatchBuilder{}},
-           std::pair{"test-alt1", BucketAccessControlPatchBuilder{}},
-           std::pair{
-               "test-entity1",
-               BucketAccessControlPatchBuilder().set_entity("test-entity1")},
+  using Patch = BucketAccessControlPatchBuilder;
+  for (std::pair<char const*, Patch> const& tc : {
+           std::pair{"test-entity1", Patch{}},
+           std::pair{"test-alt1", Patch{}},
+           std::pair{"test-entity1", Patch().set_entity("test-entity1")},
        }) {
     SCOPED_TRACE(tc.first);
-    ExpectPatchAclReadOnly<BucketAccessControl>(
-        ExpectGetBucketNoUpdate, "test-entity1", "test-role1",
-        [&tc](GrpcStub& c, rest_internal::RestContext& ctx,
-              Options const& opts) {
-          return c.PatchBucketAcl(ctx, opts,
-                                  storage::internal::PatchBucketAclRequest(
-                                      "test-bucket-id", tc.first, tc.second));
-        });
+    ExpectPatchAclReadOnly(TestOptions(), false, "test-entity1", "test-role1",
+                           storage::internal::PatchBucketAclRequest(
+                               "test-bucket-id", tc.first, tc.second));
   }
 }
 
@@ -910,8 +950,9 @@ void CheckEmptyRoleAclUpdate(
   }
 }
 
-void ExpectEmptyRoleBucketUpdate(MockStorageStub& mock, bool is_default) {
-  ExpectGetBucket(mock);
+void GrpcClientAclTest::ExpectEmptyRoleBucketUpdate(MockStorageStub& mock,
+                                                    bool is_default) {
+  ExpectGetBucket(mock, false);
   EXPECT_CALL(mock, UpdateBucket)
       .WillOnce([is_default](grpc::ClientContext&, Options const&,
                              v2::UpdateBucketRequest const& req) {
@@ -935,60 +976,47 @@ void ExpectEmptyRoleBucketUpdate(MockStorageStub& mock, bool is_default) {
       });
 }
 
-template <typename Response, typename ExpectMock, typename Call>
-void RunEmptyRoleUpdate(ExpectMock expect_mock, char const* entity, Call call) {
+template <typename ExpectMock, typename Request>
+void GrpcClientAclTest::RunEmptyRoleUpdate(ExpectMock expect_mock,
+                                           char const* entity,
+                                           Request const& req) {
   auto mock = std::make_shared<MockStorageStub>();
   expect_mock(*mock);
   std::shared_ptr<GrpcStub> client = CreateTestClient(mock);
   rest_internal::RestContext context = TestContext();
   Options const options = TestOptions();
-  StatusOr<Response> response = call(*client, context, options);
+  using Response = decltype(CallPatchAcl(*client, context, options, req));
+  Response response = CallPatchAcl(*client, context, options, req);
   ASSERT_STATUS_OK(response);
   EXPECT_EQ(response->entity(), entity);
   EXPECT_EQ(response->role(), "");
 }
 
 TEST_F(GrpcClientAclTest, PatchBucketAclEmptyRoleUpdatesAcl) {
-  RunEmptyRoleUpdate<BucketAccessControl>(
-      [](MockStorageStub& mock) { ExpectEmptyRoleBucketUpdate(mock, false); },
+  RunEmptyRoleUpdate(
+      [this](MockStorageStub& mock) {
+        ExpectEmptyRoleBucketUpdate(mock, false);
+      },
       "test-entity1",
-      [](GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts) {
-        return c.PatchBucketAcl(
-            ctx, opts,
-            storage::internal::PatchBucketAclRequest(
-                "test-bucket-id", "test-entity1",
-                BucketAccessControlPatchBuilder().set_role("")));
-      });
+      storage::internal::PatchBucketAclRequest(
+          "test-bucket-id", "test-entity1",
+          BucketAccessControlPatchBuilder().set_role("")));
 }
 
 TEST_F(GrpcClientAclTest, PatchBucketAclMissingEntityWithoutRoleFails) {
-  BucketAccessControlPatchBuilder const patches[] = {
-      BucketAccessControlPatchBuilder().set_entity("missing-entity"),
-      BucketAccessControlPatchBuilder{},
-  };
-  for (BucketAccessControlPatchBuilder const& patch : patches) {
-    ExpectPatchAclReadOnly<BucketAccessControl>(
-        ExpectGetBucketNoUpdate, "missing-entity", nullptr,
-        [&patch](GrpcStub& c, rest_internal::RestContext& ctx,
-                 Options const& opts) {
-          return c.PatchBucketAcl(
-              ctx, opts,
-              storage::internal::PatchBucketAclRequest(
-                  "test-bucket-id", "missing-entity", patch));
-        });
+  for (BucketAccessControlPatchBuilder const& patch :
+       {BucketAccessControlPatchBuilder().set_entity("missing-entity"),
+        BucketAccessControlPatchBuilder{}}) {
+    ExpectPatchAclReadOnly(TestOptions(), false, "missing-entity", nullptr,
+                           storage::internal::PatchBucketAclRequest(
+                               "test-bucket-id", "missing-entity", patch));
   }
 }
 
 TEST_F(GrpcClientAclTest, PatchBucketAclDeleteRoleFails) {
-  ExpectDeleteRoleFails<BucketAccessControl>(
-      ExpectNoBucketRpc,
-      [](GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts) {
-        return c.PatchBucketAcl(
-            ctx, opts,
-            storage::internal::PatchBucketAclRequest(
-                "test-bucket-id", "test-entity1",
-                BucketAccessControlPatchBuilder().delete_role()));
-      });
+  ExpectDeleteRoleFails(storage::internal::PatchBucketAclRequest(
+      "test-bucket-id", "test-entity1",
+      BucketAccessControlPatchBuilder().delete_role()));
 }
 
 TEST_F(GrpcClientAclTest, ListObjectAclFailure) {
@@ -1609,30 +1637,24 @@ TEST_F(GrpcClientAclTest, PatchObjectAclPatchFails) {
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclWithoutRolePreservesExistingRole) {
-  for (std::pair<char const*, ObjectAccessControlPatchBuilder> const& tc : {
-           std::pair{"test-entity1", ObjectAccessControlPatchBuilder{}},
-           std::pair{"test-alt1", ObjectAccessControlPatchBuilder{}},
-           std::pair{
-               "test-entity1",
-               ObjectAccessControlPatchBuilder().set_entity("test-entity1")},
+  using Patch = ObjectAccessControlPatchBuilder;
+  for (std::pair<char const*, Patch> const& tc : {
+           std::pair{"test-entity1", Patch{}},
+           std::pair{"test-alt1", Patch{}},
+           std::pair{"test-entity1", Patch().set_entity("test-entity1")},
        }) {
     SCOPED_TRACE(tc.first);
-    ExpectPatchAclReadOnly<ObjectAccessControl>(
-        ExpectGetObjectNoUpdate, "test-entity1", "test-role1",
-        [&tc](GrpcStub& c, rest_internal::RestContext& ctx,
-              Options const& opts) {
-          return c.PatchObjectAcl(
-              ctx, opts,
-              storage::internal::PatchObjectAclRequest(
-                  "test-bucket-id", "test-object-id", tc.first, tc.second));
-        });
+    ExpectPatchAclReadOnly(TestOptions(), false, "test-entity1", "test-role1",
+                           storage::internal::PatchObjectAclRequest(
+                               "test-bucket-id", "test-object-id", tc.first,
+                               tc.second));
   }
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclEmptyRoleUpdatesAcl) {
-  RunEmptyRoleUpdate<ObjectAccessControl>(
-      [](MockStorageStub& mock) {
-        ExpectGetObject(mock);
+  RunEmptyRoleUpdate(
+      [this](MockStorageStub& mock) {
+        ExpectGetObject(mock, false);
         EXPECT_CALL(mock, UpdateObject)
             .WillOnce([](grpc::ClientContext&, Options const&,
                          v2::UpdateObjectRequest const& req) {
@@ -1649,43 +1671,26 @@ TEST_F(GrpcClientAclTest, PatchObjectAclEmptyRoleUpdatesAcl) {
             });
       },
       "test-entity1",
-      [](GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts) {
-        return c.PatchObjectAcl(
-            ctx, opts,
-            storage::internal::PatchObjectAclRequest(
-                "test-bucket-id", "test-object-id", "test-entity1",
-                ObjectAccessControlPatchBuilder().set_role("")));
-      });
+      storage::internal::PatchObjectAclRequest(
+          "test-bucket-id", "test-object-id", "test-entity1",
+          ObjectAccessControlPatchBuilder().set_role("")));
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclMissingEntityWithoutRoleFails) {
-  ObjectAccessControlPatchBuilder const patches[] = {
-      ObjectAccessControlPatchBuilder().set_entity("missing-entity"),
-      ObjectAccessControlPatchBuilder{},
-  };
-  for (ObjectAccessControlPatchBuilder const& patch : patches) {
-    ExpectPatchAclReadOnly<ObjectAccessControl>(
-        ExpectGetObjectNoUpdate, "missing-entity", nullptr,
-        [&patch](GrpcStub& c, rest_internal::RestContext& ctx,
-                 Options const& opts) {
-          return c.PatchObjectAcl(
-              ctx, opts,
-              storage::internal::PatchObjectAclRequest(
-                  "test-bucket-id", "test-object-id", "missing-entity", patch));
-        });
+  for (ObjectAccessControlPatchBuilder const& patch :
+       {ObjectAccessControlPatchBuilder().set_entity("missing-entity"),
+        ObjectAccessControlPatchBuilder{}}) {
+    ExpectPatchAclReadOnly(TestOptions(), false, "missing-entity", nullptr,
+                           storage::internal::PatchObjectAclRequest(
+                               "test-bucket-id", "test-object-id",
+                               "missing-entity", patch));
   }
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclDeleteRoleFails) {
-  ExpectDeleteRoleFails<ObjectAccessControl>(
-      ExpectNoObjectRpc,
-      [](GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts) {
-        return c.PatchObjectAcl(
-            ctx, opts,
-            storage::internal::PatchObjectAclRequest(
-                "test-bucket-id", "test-object-id", "test-entity1",
-                ObjectAccessControlPatchBuilder().delete_role()));
-      });
+  ExpectDeleteRoleFails(storage::internal::PatchObjectAclRequest(
+      "test-bucket-id", "test-object-id", "test-entity1",
+      ObjectAccessControlPatchBuilder().delete_role()));
 }
 
 TEST_F(GrpcClientAclTest, ListDefaultObjectAclFailure) {
@@ -2285,67 +2290,67 @@ TEST_F(GrpcClientAclTest, PatchDefaultObjectAclPatchFails) {
 
 TEST_F(GrpcClientAclTest,
        PatchDefaultObjectAclWithoutRolePreservesExistingRole) {
-  for (std::pair<char const*, ObjectAccessControlPatchBuilder> const& tc : {
-           std::pair{"test-entity3", ObjectAccessControlPatchBuilder{}},
-           std::pair{"test-alt3", ObjectAccessControlPatchBuilder{}},
-           std::pair{
-               "test-entity3",
-               ObjectAccessControlPatchBuilder().set_entity("test-entity3")},
+  using Patch = ObjectAccessControlPatchBuilder;
+  for (std::pair<char const*, Patch> const& tc : {
+           std::pair{"test-entity3", Patch{}},
+           std::pair{"test-alt3", Patch{}},
+           std::pair{"test-entity3", Patch().set_entity("test-entity3")},
        }) {
     SCOPED_TRACE(tc.first);
-    ExpectPatchAclReadOnly<ObjectAccessControl>(
-        ExpectGetBucketNoUpdate, "test-entity3", "test-role3",
-        [&tc](GrpcStub& c, rest_internal::RestContext& ctx,
-              Options const& opts) {
-          return c.PatchDefaultObjectAcl(
-              ctx, opts,
-              storage::internal::PatchDefaultObjectAclRequest(
-                  "test-bucket-id", tc.first, tc.second));
-        });
+    ExpectPatchAclReadOnly(TestOptions(), false, "test-entity3", "test-role3",
+                           storage::internal::PatchDefaultObjectAclRequest(
+                               "test-bucket-id", tc.first, tc.second));
   }
 }
 
 TEST_F(GrpcClientAclTest, PatchDefaultObjectAclEmptyRoleUpdatesAcl) {
-  RunEmptyRoleUpdate<ObjectAccessControl>(
-      [](MockStorageStub& mock) { ExpectEmptyRoleBucketUpdate(mock, true); },
+  RunEmptyRoleUpdate(
+      [this](MockStorageStub& mock) {
+        ExpectEmptyRoleBucketUpdate(mock, true);
+      },
       "test-entity3",
-      [](GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts) {
-        return c.PatchDefaultObjectAcl(
-            ctx, opts,
-            storage::internal::PatchDefaultObjectAclRequest(
-                "test-bucket-id", "test-entity3",
-                ObjectAccessControlPatchBuilder().set_role("")));
-      });
+      storage::internal::PatchDefaultObjectAclRequest(
+          "test-bucket-id", "test-entity3",
+          ObjectAccessControlPatchBuilder().set_role("")));
 }
 
 TEST_F(GrpcClientAclTest, PatchDefaultObjectAclMissingEntityWithoutRoleFails) {
-  ObjectAccessControlPatchBuilder const patches[] = {
-      ObjectAccessControlPatchBuilder().set_entity("missing-entity"),
-      ObjectAccessControlPatchBuilder{},
-  };
-  for (ObjectAccessControlPatchBuilder const& patch : patches) {
-    ExpectPatchAclReadOnly<ObjectAccessControl>(
-        ExpectGetBucketNoUpdate, "missing-entity", nullptr,
-        [&patch](GrpcStub& c, rest_internal::RestContext& ctx,
-                 Options const& opts) {
-          return c.PatchDefaultObjectAcl(
-              ctx, opts,
-              storage::internal::PatchDefaultObjectAclRequest(
-                  "test-bucket-id", "missing-entity", patch));
-        });
+  for (ObjectAccessControlPatchBuilder const& patch :
+       {ObjectAccessControlPatchBuilder().set_entity("missing-entity"),
+        ObjectAccessControlPatchBuilder{}}) {
+    ExpectPatchAclReadOnly(TestOptions(), false, "missing-entity", nullptr,
+                           storage::internal::PatchDefaultObjectAclRequest(
+                               "test-bucket-id", "missing-entity", patch));
   }
 }
 
 TEST_F(GrpcClientAclTest, PatchDefaultObjectAclDeleteRoleFails) {
-  ExpectDeleteRoleFails<ObjectAccessControl>(
-      ExpectNoBucketRpc,
-      [](GrpcStub& c, rest_internal::RestContext& ctx, Options const& opts) {
-        return c.PatchDefaultObjectAcl(
-            ctx, opts,
-            storage::internal::PatchDefaultObjectAclRequest(
-                "test-bucket-id", "test-entity3",
-                ObjectAccessControlPatchBuilder().delete_role()));
-      });
+  ExpectDeleteRoleFails(storage::internal::PatchDefaultObjectAclRequest(
+      "test-bucket-id", "test-entity3",
+      ObjectAccessControlPatchBuilder().delete_role()));
+}
+
+TEST_F(GrpcClientAclTest, PatchAclWithoutRoleIgnoresFieldMasks) {
+  Options const options = TestOptions()
+                              .set<FieldMaskOption>("metageneration")
+                              .set<UserProjectOption>("test-user-project");
+  ExpectPatchAclReadOnly(
+      options, true, "test-entity1", "test-role1",
+      storage::internal::PatchBucketAclRequest(
+          "test-bucket-id", "test-entity1", BucketAccessControlPatchBuilder{})
+          .set_multiple_options(Fields("role"), QuotaUser("test-quota-user")));
+  ExpectPatchAclReadOnly(
+      options, true, "test-entity1", "test-role1",
+      storage::internal::PatchObjectAclRequest(
+          "test-bucket-id", "test-object-id", "test-entity1",
+          ObjectAccessControlPatchBuilder{})
+          .set_multiple_options(Fields("role"), QuotaUser("test-quota-user")));
+  ExpectPatchAclReadOnly(
+      options, true, "test-entity3", "test-role3",
+      storage::internal::PatchDefaultObjectAclRequest(
+          "test-bucket-id", "test-entity3", ObjectAccessControlPatchBuilder{})
+          .set_multiple_options(Fields("metageneration"),
+                                QuotaUser("test-quota-user")));
 }
 
 }  // namespace
