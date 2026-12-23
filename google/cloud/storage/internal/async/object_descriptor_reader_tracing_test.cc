@@ -195,26 +195,36 @@ TEST(ObjectDescriptorReaderTracing,
                   "gl-cpp.initial-read-ranges.cache-status", "TEST")))));
 }
 
-TEST(ObjectDescriptorReaderTracing, CancelInvokesCallback) {
+TEST(ObjectDescriptorReaderTracing, CancelInvokesOnCancelOnce) {
   auto span_catcher = InstallSpanCatcher();
-  auto impl = std::make_shared<ReadRange>(0, 20);
   auto parent_span = internal::MakeSpan("test-parent-span");
-  int callback_count = 0;
-  bool was_done_in_callback = false;
-  std::unique_ptr<storage::AsyncReaderConnection> reader =
-      MakeTracingObjectDescriptorReader(
-          impl, "HIT",
-          [&] {
-            ++callback_count;
-            was_done_in_callback = impl->IsDone();
-          },
-          parent_span);
+  auto impl = std::make_shared<ReadRange>(0, 10);
+  int cancel_calls = 0;
+  auto reader = MakeTracingObjectDescriptorReader(
+      impl, "TEST", [&cancel_calls] { ++cancel_calls; }, parent_span);
 
   reader->Cancel();
+  reader->Cancel();
+  EXPECT_EQ(cancel_calls, 1);
+  EXPECT_TRUE(impl->IsDone());
 
-  EXPECT_EQ(callback_count, 1);
-  EXPECT_TRUE(was_done_in_callback);
+  future<storage::AsyncReaderConnection::ReadResponse> f = reader->Read();
+  ASSERT_TRUE(f.is_ready());
+  EXPECT_THAT(f.get(),
+              ::testing::VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
   internal::EndSpan(*parent_span);
+
+  EXPECT_THAT(
+      span_catcher->GetSpans(),
+      ElementsAre(
+          AllOf(
+              SpanNamed("storage::AsyncConnection::ReadRange"),
+              SpanWithParent(parent_span),
+              SpanHasAttributes(
+                  OTelAttribute<std::string>("gl-cpp.status_code", "CANCELLED"),
+                  OTelAttribute<std::string>(
+                      "gl-cpp.initial-read-ranges.cache-status", "TEST"))),
+          SpanNamed("test-parent-span")));
 }
 
 }  // namespace

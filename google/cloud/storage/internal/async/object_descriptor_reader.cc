@@ -29,19 +29,17 @@ ObjectDescriptorReader::ObjectDescriptorReader(std::shared_ptr<ReadRange> impl,
     : impl_(std::move(impl)), on_cancel_(std::move(on_cancel)) {}
 
 void ObjectDescriptorReader::Cancel() {
-  // Snapshot `on_cancel_` before `impl_->OnFinish()` in case an inline read
-  // continuation destroys `*this`.
-  std::function<void()> const on_cancel = on_cancel_;
+  // Extract `on_cancel_` before `OnFinish()`: `OnFinish()` can complete a
+  // pending `Read()` inline whose continuation destroys `this`.
+  std::function<void()> on_cancel = std::exchange(on_cancel_, nullptr);
   // BidiReadObject has no per-range wire cancel; terminate locally so pending
   // reads complete, subsequent chunks are dropped, and resumes skip this range.
-  // Notify the descriptor only if this call transitioned the range to done,
-  // and after `impl_->OnFinish()` releases `ReadRange::mu_` so lock order
-  // stays `ObjectDescriptorImpl::mu_` -> `ReadRange::mu_`.
-  if (impl_->OnFinish(google::cloud::internal::CancelledError(
-          "range read cancelled", GCP_ERROR_INFO())) &&
-      on_cancel) {
-    on_cancel();
-  }
+  // Notify the descriptor after recording cancellation (with `ReadRange::mu_`
+  // released) and before fulfilling a pending `Read()`, so an inline
+  // continuation cannot start a new range on the abandoned stream first.
+  impl_->OnFinish(google::cloud::internal::CancelledError(
+                      "range read cancelled", GCP_ERROR_INFO()),
+                  on_cancel);
 }
 
 future<ObjectDescriptorReader::ReadResponse> ObjectDescriptorReader::Read() {

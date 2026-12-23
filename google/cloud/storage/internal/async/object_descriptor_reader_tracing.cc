@@ -92,7 +92,8 @@ std::unique_ptr<storage::AsyncReaderConnection>
 MakeTracingObjectDescriptorReader(
     std::shared_ptr<ReadRange> impl, std::string_view cache_status,
     opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> parent_span) {
-  return MakeTracingObjectDescriptorReader(std::move(impl), cache_status, {},
+  return MakeTracingObjectDescriptorReader(std::move(impl), cache_status,
+                                           std::function<void()>{},
                                            std::move(parent_span));
 }
 

@@ -24,6 +24,7 @@
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -81,6 +82,8 @@ class ReadRange {
                   std::move(hash_validator), {}, {}) {}
 
   bool IsDone() const;
+  bool IsCancelled() const;
+  bool HasError() const;
 
   std::optional<google::storage::v2::ReadRange> RangeForResume(
       std::int64_t read_id) const;
@@ -90,9 +93,14 @@ class ReadRange {
   // completing any pending `Read()`. Returns `true` if this call transitioned
   // the range to finished, or `false` if it was already finished.
   bool OnFinish(Status status);
+  // As above, invoking @p before_notify after recording @p status (with `mu_`
+  // released) and before fulfilling any pending `Read()`. Not invoked if the
+  // range had already finished.
+  bool OnFinish(Status status, std::function<void()> const& before_notify);
 
   struct ReadChunkResult {
     bool buffered = false;
+    bool checksum_error = false;
     std::optional<promise<ReadResponse>> wait;
     std::optional<ReadResponse> response;
     // Completes the waiting `Read()` without holding any locks.
@@ -113,6 +121,11 @@ class ReadRange {
   bool OnRead(google::storage::v2::ObjectRangeData data,
               bool is_transcoded = false,
               std::optional<std::int64_t> object_size = std::nullopt);
+  // As above, invoking @p before_error_notify after recording a chunk checksum
+  // error (with `mu_` released) and before fulfilling any pending `Read()`.
+  bool OnRead(google::storage::v2::ObjectRangeData data, bool is_transcoded,
+              std::optional<std::int64_t> object_size,
+              std::function<void()> const& before_error_notify);
 
   // Upgrades a range to perform full-object checksum validation once object
   // metadata is available. No-op if data has already been received or the

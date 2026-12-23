@@ -321,19 +321,26 @@ TEST(MultiStreamManagerTest, FindTracksStreamMembership) {
   EXPECT_NE(mgr.Find(s2), mgr.End());
 }
 
-TEST(MultiStreamManagerTest, FindByRangeIdLocatesOwningStream) {
-  Manager mgr = MultiStreamManagerTest::MakeManager();
-  auto const it1 = mgr.GetFirstStream();
-  auto const it2 = mgr.AddStream(std::make_shared<FakeStream>());
-  it1->active_ranges.emplace(10, std::make_shared<FakeRange>());
-  it2->active_ranges.emplace(20, std::make_shared<FakeRange>());
+TEST(MultiStreamManagerTest, FindByRangeIdTracksActiveRangesAcrossStreams) {
+  auto mgr = MultiStreamManagerTest::MakeManager();
+  auto it1 = mgr.GetFirstStream();
+  it1->active_ranges.emplace(1, std::make_shared<FakeRange>());
+  it1->active_ranges.emplace(2, std::make_shared<FakeRange>());
 
-  EXPECT_EQ(mgr.FindByRangeId(10), it1);
-  EXPECT_EQ(mgr.FindByRangeId(20), it2);
-  EXPECT_EQ(mgr.FindByRangeId(99), mgr.End());
+  auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
+  it2->active_ranges.emplace(3, std::make_shared<FakeRange>());
 
-  it1->active_ranges.erase(10);
-  EXPECT_EQ(mgr.FindByRangeId(10), mgr.End());
+  EXPECT_EQ(mgr.FindByRangeId(1), it1);
+  EXPECT_EQ(mgr.FindByRangeId(2), it1);
+  EXPECT_EQ(mgr.FindByRangeId(3), it2);
+  EXPECT_EQ(mgr.FindByRangeId(999), mgr.End());
+
+  mgr.RemoveStreamAndExtractRanges(it1);
+  EXPECT_EQ(mgr.FindByRangeId(1), mgr.End());
+  EXPECT_EQ(mgr.FindByRangeId(3), it2);
+
+  it2->active_ranges.erase(3);
+  EXPECT_EQ(mgr.FindByRangeId(3), mgr.End());
 }
 
 /// @test Verifies RemoveStreamsAndExtractRangesIf leaves streams and ranges

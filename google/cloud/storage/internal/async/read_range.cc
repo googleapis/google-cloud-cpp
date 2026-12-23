@@ -49,6 +49,16 @@ bool ReadRange::IsDone() const {
   return status_.has_value();
 }
 
+bool ReadRange::IsCancelled() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return status_.has_value() && status_->code() == StatusCode::kCancelled;
+}
+
+bool ReadRange::HasError() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return status_.has_value() && !status_->ok();
+}
+
 std::optional<google::storage::v2::ReadRange> ReadRange::RangeForResume(
     std::int64_t read_id) const {
   auto range = google::storage::v2::ReadRange{};
@@ -81,15 +91,24 @@ future<ReadRange::ReadResponse> ReadRange::Read() {
 }
 
 bool ReadRange::OnFinish(Status status) {
+  return OnFinish(std::move(status), {});
+}
+
+bool ReadRange::OnFinish(Status status,
+                         std::function<void()> const& before_notify) {
   std::unique_lock<std::mutex> lk(mu_);
   if (status_) return false;
   status_ = std::move(status);
   CheckOverrun();
-  if (!wait_) return true;
-  auto p = std::move(*wait_);
-  wait_.reset();
+  Status const final_status = *status_;
+  std::optional<promise<ReadResponse>> p;
+  if (wait_) {
+    p.emplace(std::move(*wait_));
+    wait_.reset();
+  }
   lk.unlock();
-  p.set_value(*status_);
+  if (before_notify) before_notify();
+  if (p) p->set_value(final_status);
   return true;
 }
 
@@ -115,6 +134,7 @@ ReadRange::ReadChunkResult ReadRange::ApplyReadChunk(
     // `Read()` is called, and `Read()` drains any previously buffered valid
     // payload and then returns `*status_`.
     status_ = std::move(status);
+    out.checksum_error = true;
     if (!wait_) return out;
     out.wait = std::move(*wait_);
     wait_.reset();
@@ -177,8 +197,16 @@ ReadRange::ReadChunkResult ReadRange::ApplyReadChunk(
 bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
                        bool is_transcoded,
                        std::optional<std::int64_t> object_size) {
+  return OnRead(std::move(data), is_transcoded, object_size, {});
+}
+
+bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
+                       bool is_transcoded,
+                       std::optional<std::int64_t> object_size,
+                       std::function<void()> const& before_error_notify) {
   ReadChunkResult result =
       ApplyReadChunk(std::move(data), is_transcoded, object_size);
+  if (result.checksum_error && before_error_notify) before_error_notify();
   result.Notify();
   return result.buffered;
 }

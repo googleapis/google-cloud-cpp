@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -1145,6 +1146,80 @@ TEST(ReadRange, EnableFullObjectValidationObjectSizeDetectsMismatch) {
               VariantWith<Status>(StatusIs(StatusCode::kDataLoss)));
 }
 
+TEST(ReadRange, IsCancelledTracksCancellationState) {
+  ReadRange pending(0, 10);
+  EXPECT_FALSE(pending.IsCancelled());
+
+  ReadRange ok_range(0, 10);
+  ok_range.OnFinish(Status{});
+  EXPECT_FALSE(ok_range.IsCancelled());
+
+  ReadRange failed(0, 10);
+  failed.OnFinish(PermanentError());
+  EXPECT_FALSE(failed.IsCancelled());
+
+  ReadRange cancelled(0, 10);
+  cancelled.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_TRUE(cancelled.IsCancelled());
+
+  ReadRange completed(0, 10);
+  google::storage::v2::ObjectRangeData data;
+  constexpr char const* kChunk = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kChunk, &data));
+  EXPECT_TRUE(completed.OnRead(std::move(data)));
+  completed.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_FALSE(completed.IsCancelled());
+}
+
+TEST(ReadRange, HasErrorTracksErrorState) {
+  ReadRange pending(0, 10);
+  EXPECT_FALSE(pending.HasError());
+
+  ReadRange ok_range(0, 10);
+  ok_range.OnFinish(Status{});
+  EXPECT_FALSE(ok_range.HasError());
+
+  ReadRange failed(0, 10);
+  failed.OnFinish(PermanentError());
+  EXPECT_TRUE(failed.HasError());
+
+  ReadRange cancelled(0, 10);
+  cancelled.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_TRUE(cancelled.HasError());
+
+  ReadRange crc_failed(
+      0, 10,
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+  google::storage::v2::ObjectRangeData corrupt;
+  constexpr char const* kCorruptChunk = R"pb(
+    checksummed_data { content: "0123456789" crc32c: 999999 }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: false
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kCorruptChunk, &corrupt));
+  EXPECT_FALSE(crc_failed.OnRead(std::move(corrupt)));
+  EXPECT_TRUE(crc_failed.HasError());
+  EXPECT_FALSE(crc_failed.IsCancelled());
+
+  ReadRange completed(0, 10);
+  google::storage::v2::ObjectRangeData data;
+  constexpr char const* kChunk = R"pb(
+    checksummed_data { content: "0123456789" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kChunk, &data));
+  EXPECT_TRUE(completed.OnRead(std::move(data)));
+  completed.OnFinish(Status(StatusCode::kCancelled, "cancelled"));
+  EXPECT_FALSE(completed.HasError());
+}
+
 /// @test Verify `OnFinish()` unlocks `mu_` before running a pending `Read()`
 /// continuation so re-entering `ReadRange` does not deadlock.
 TEST(ReadRange, OnFinishUnlocksBeforeRunningContinuation) {
@@ -1166,6 +1241,31 @@ TEST(ReadRange, OnFinishUnlocksBeforeRunningContinuation) {
   EXPECT_TRUE(callback_ran);
   EXPECT_TRUE(saw_done);
   EXPECT_TRUE(saw_no_resume);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(PermanentError().code())));
+}
+
+/// @test Verify the `OnFinish()` callback runs after recording status and
+/// before fulfilling a pending `Read()`, and is skipped if already finished.
+TEST(ReadRange, OnFinishInvokesCallbackBeforeContinuationAndSkipsWhenDone) {
+  ReadRange actual = MakeNullHashReadRange(10000, 40, {}, {});
+  std::vector<std::string> events;
+  bool saw_done = false;
+  future<ReadRange::ReadResponse> pending =
+      actual.Read().then([&](future<ReadRange::ReadResponse> f) {
+        events.emplace_back("read_done");
+        return f.get();
+      });
+
+  actual.OnFinish(PermanentError(), [&] {
+    saw_done = actual.IsDone();
+    events.emplace_back("before_notify");
+  });
+  actual.OnFinish(Status{}, [&] { events.emplace_back("second_callback"); });
+
+  EXPECT_TRUE(saw_done);
+  EXPECT_THAT(events, ElementsAre("before_notify", "read_done"));
+  ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(PermanentError().code())));
 }
@@ -1204,6 +1304,64 @@ TEST(ReadRange, OnReadChecksumMismatchUnlocksBeforeRunningContinuation) {
   EXPECT_TRUE(callback_ran);
   EXPECT_TRUE(saw_done);
   EXPECT_TRUE(saw_no_resume);
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
+/// @test Verify the `OnRead()` `before_error_notify` callback runs after
+/// recording a chunk checksum error and before fulfilling a pending `Read()`,
+/// and is skipped on valid chunks or once already finished.
+TEST(ReadRange,
+     OnReadBeforeErrorNotifyRunsBeforeContinuationAndSkipsOtherwise) {
+  ReadRange actual(
+      0, 40,
+      std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+  std::vector<std::string> events;
+  bool saw_error = false;
+
+  google::storage::v2::ObjectRangeData valid_chunk;
+  std::string_view constexpr kValidChunk = R"pb(
+    checksummed_data { content: "Pre-warmed data" crc32c: 1170211193 }
+    read_range { read_offset: 0 read_length: 40 read_id: 1 }
+    range_end: false
+  )pb";
+  ASSERT_TRUE(
+      TextFormat::ParseFromString(std::string(kValidChunk), &valid_chunk));
+  EXPECT_TRUE(actual.OnRead(std::move(valid_chunk), /*is_transcoded=*/false,
+                            /*object_size=*/std::nullopt,
+                            [&] { events.emplace_back("unexpected_valid"); }));
+  future<ReadRange::ReadResponse> first = actual.Read();
+  ASSERT_TRUE(first.is_ready());
+  EXPECT_THAT(first.get(), VariantWith<ReadPayload>(_));
+
+  future<ReadRange::ReadResponse> pending =
+      actual.Read().then([&](future<ReadRange::ReadResponse> f) {
+        events.emplace_back("read_done");
+        return f.get();
+      });
+
+  google::storage::v2::ObjectRangeData corrupt_chunk;
+  std::string_view constexpr kCorruptChunk = R"pb(
+    checksummed_data { content: "Pre-warmed data" crc32c: 999999 }
+    read_range { read_offset: 15 read_length: 25 read_id: 1 }
+    range_end: false
+  )pb";
+  ASSERT_TRUE(
+      TextFormat::ParseFromString(std::string(kCorruptChunk), &corrupt_chunk));
+  EXPECT_FALSE(actual.OnRead(corrupt_chunk, /*is_transcoded=*/false,
+                             /*object_size=*/std::nullopt, [&] {
+                               saw_error = actual.HasError();
+                               events.emplace_back("before_error_notify");
+                             }));
+  EXPECT_FALSE(actual.OnRead(std::move(corrupt_chunk), /*is_transcoded=*/false,
+                             /*object_size=*/std::nullopt,
+                             [&] { events.emplace_back("second_callback"); }));
+
+  EXPECT_TRUE(saw_error);
+  EXPECT_THAT(events, ElementsAre("before_error_notify", "read_done"));
+  ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
 }

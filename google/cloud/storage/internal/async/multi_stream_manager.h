@@ -198,11 +198,9 @@ class MultiStreamManager {
     return streams_.end();
   }
 
-  StreamIterator FindByRangeId(std::int64_t read_id) {
+  StreamIterator FindByRangeId(std::int64_t id) {
     for (auto it = streams_.begin(); it != streams_.end(); ++it) {
-      if (it->active_ranges.find(read_id) != it->active_ranges.end()) {
-        return it;
-      }
+      if (it->active_ranges.count(id) != 0) return it;
     }
     return streams_.end();
   }
