@@ -1225,6 +1225,12 @@ TEST(ValidateParallelFileUploadFileSizeTest, ChecksInt64MaxBoundary) {
                HasSubstr("File size exceeds the maximum supported size")));
 }
 
+TEST(ParseParallelFileUploadSplitPointsTest, RejectsZeroShards) {
+  StatusOr<std::vector<std::uintmax_t>> res =
+      ParseParallelFileUploadSplitPoints("[]", 9, 0);
+  EXPECT_THAT(res, StatusIs(StatusCode::kInternal, HasSubstr("has no shards")));
+}
+
 TEST_F(ParallelUploadTest, ResumableSuccess) {
   int const num_shards = 3;
   // The expectations need to be reversed.
@@ -1996,8 +2002,6 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         InvalidSplitPointsCase{"NotJson", 1, "abcdefghi", "not-json",
                                "not a valid JSON"},
-        InvalidSplitPointsCase{"ZeroShards", 0, "abcdefghi", "[]",
-                               "has no shards"},
         InvalidSplitPointsCase{"MoreSplitPointsThanShards", 1, "abcdefghi",
                                "[1,2,3]",
                                "expected 0 split points for 1 shards, got 3"},
