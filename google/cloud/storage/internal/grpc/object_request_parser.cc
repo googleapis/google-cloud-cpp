@@ -19,6 +19,7 @@
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/metadata_parser.h"
 #include "google/cloud/storage/internal/object_access_control_parser.h"
+#include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/storage/internal/patch_builder_details.h"
 #include "google/cloud/internal/invoke_result.h"
 #include "google/cloud/internal/make_status.h"
@@ -427,17 +428,12 @@ google::storage::v2::GetObjectRequest ToProto(
 
 StatusOr<google::storage::v2::ReadObjectRequest> ToProto(
     storage::internal::ReadObjectRangeRequest const& request) {
-  // With the REST API this condition was detected by the server as an error.
   // Generally we prefer the server to detect errors because its answers are
   // authoritative, but in this case it cannot. With gRPC, '0' is the same as
-  // "not set" so the server would send back the full file, and that is unlikely
-  // to be the customer's intent.
-  if (request.HasOption<storage::ReadLast>() &&
-      request.GetOption<storage::ReadLast>().value() == 0) {
-    return internal::OutOfRangeError(
-        "ReadLast(0) is invalid in REST and produces incorrect output in gRPC",
-        GCP_ERROR_INFO());
-  }
+  // "not set" so the server would send back the full file, negating a negative
+  // value turns it into a forward offset, and negating INT64_MIN overflows.
+  Status read_last_status = storage::internal::ValidateReadLast(request);
+  if (!read_last_status.ok()) return read_last_status;
   // We should not guess the intent in this case.
   if (request.HasOption<storage::ReadLast>() &&
       request.HasOption<storage::ReadRange>()) {

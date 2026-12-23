@@ -368,6 +368,25 @@ TEST(MultiStreamManagerTest, FindTracksStreamMembership) {
   EXPECT_NE(mgr.Find(s2), mgr.End());
 }
 
+TEST(MultiStreamManagerTest, FindByRangeIdTracksActiveRangesAcrossStreams) {
+  auto mgr = MultiStreamManagerTest::MakeManager();
+  auto it1 = mgr.GetFirstStream();
+  it1->active_ranges.emplace(1, std::make_shared<FakeRange>());
+  it1->active_ranges.emplace(2, std::make_shared<FakeRange>());
+
+  auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
+  it2->active_ranges.emplace(3, std::make_shared<FakeRange>());
+
+  EXPECT_EQ(mgr.FindByRangeId(1), it1);
+  EXPECT_EQ(mgr.FindByRangeId(2), it1);
+  EXPECT_EQ(mgr.FindByRangeId(3), it2);
+  EXPECT_EQ(mgr.FindByRangeId(999), mgr.End());
+
+  mgr.RemoveStreamAndExtractRanges(it1);
+  EXPECT_EQ(mgr.FindByRangeId(1), mgr.End());
+  EXPECT_EQ(mgr.FindByRangeId(3), it2);
+}
+
 /// @test Verifies RemoveStreamsAndExtractRangesIf leaves streams and ranges
 /// untouched when no stream matches (including on an empty manager).
 TEST(MultiStreamManagerTest, RemoveStreamsAndExtractRangesIfNoMatch) {

@@ -16,6 +16,7 @@
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/network_metrics.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/internal/http_payload.h"
@@ -43,10 +44,12 @@
 #include <opentelemetry/nostd/variant.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -77,6 +80,7 @@ using ::google::cloud::testing_util::MockRestResponse;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::ByMove;
+using ::testing::DoubleNear;
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::Ge;
@@ -1021,8 +1025,14 @@ TEST(MetricsRestClientTest, RetryTrackerFifoEvictionAndPartialConfig) {
         MakeMetricsRestClient(mock_client, partial);
     RestContext ctx;
     ctx.AddHeader("x-goog-gcs-idempotency-token", "tok-partial");
+    ctx.set_namelookup_time(std::chrono::microseconds(11));
+    ctx.set_connect_time(std::chrono::microseconds(22));
+    ctx.set_appconnect_time(std::chrono::microseconds(33));
     RestRequest req("storage/v1/b/b1/o/o1");
     { ASSERT_STATUS_OK(client->Get(ctx, req)); }
+    EXPECT_EQ(ctx.namelookup_time(), std::chrono::microseconds(11));
+    EXPECT_EQ(ctx.connect_time(), std::chrono::microseconds(22));
+    EXPECT_EQ(ctx.appconnect_time(), std::chrono::microseconds(33));
     EXPECT_EQ(h->http_durations.size(), 1U);
     EXPECT_TRUE(h->attempts.empty());
     EXPECT_TRUE(h->ttfbs.empty());
@@ -1038,6 +1048,326 @@ TEST(MetricsRestClientTest, FactoryReturnsChildWhenDisabledOrNull) {
             mock_client);
 }
 
+struct TimingSample {
+  double seconds;
+  std::map<std::string, std::string> attrs;
+  std::int64_t marker;
+};
+
+struct NetworkTimingCase {
+  std::string name;
+  std::optional<std::int64_t> dns_us;
+  std::optional<std::int64_t> connect_us;
+  std::optional<std::int64_t> appconnect_us;
+  StatusCode status_code = StatusCode::kOk;
+  std::string status_message;
+  std::int64_t trace_marker = 0;
+  std::optional<double> expected_dns_s;
+  std::optional<double> expected_tcp_s;
+  std::optional<double> expected_tls_s;
+};
+
+std::shared_ptr<NetworkMetrics> MakeRecordingNetworkMetrics(
+    std::vector<TimingSample>* dns_samples,
+    std::vector<TimingSample>* tcp_samples,
+    std::vector<TimingSample>* tls_samples) {
+  auto make_hist = [](std::vector<TimingSample>* out) {
+    auto hist = std::make_unique<MockHistogram<double>>();
+    EXPECT_CALL(*hist, Record(_, _, _))
+        .WillRepeatedly([out](double v,
+                              opentelemetry::common::KeyValueIterable const& kv,
+                              opentelemetry::context::Context const& ctx) {
+          out->push_back(TimingSample{v, ExtractStringMetricAttrs(kv),
+                                      ExtractMarker(ctx)});
+        });
+    return DoubleHistPtr(hist.release());
+  };
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
+  EXPECT_CALL(*meter, CreateDoubleHistogram(
+                          Eq("gcp.storage.client.network.dns.lookup.duration"),
+                          _, Eq("s")))
+      .WillOnce(Return(ByMove(make_hist(dns_samples))));
+  EXPECT_CALL(*meter, CreateDoubleHistogram(
+                          Eq("gcp.storage.client.network.tcp.connect.duration"),
+                          _, Eq("s")))
+      .WillOnce(Return(ByMove(make_hist(tcp_samples))));
+  EXPECT_CALL(
+      *meter,
+      CreateDoubleHistogram(
+          Eq("gcp.storage.client.network.tls.handshake.duration"), _, Eq("s")))
+      .WillOnce(Return(ByMove(make_hist(tls_samples))));
+  auto network_io = std::make_unique<StrictMock<MockCounter<std::uint64_t>>>();
+  EXPECT_CALL(*meter, CreateUInt64Counter(Eq("gcp.storage.client.network.io"),
+                                          _, Eq("By")))
+      .WillOnce(Return(ByMove(CounterPtr(network_io.release()))));
+  return std::make_shared<NetworkMetrics>(MakeProvider(std::move(meter)),
+                                          "storage.googleapis.com");
+}
+
+class HttpNetworkTimingsTest
+    : public ::testing::TestWithParam<NetworkTimingCase> {};
+
+TEST_P(HttpNetworkTimingsTest, RecordsExpectedPhases) {
+  NetworkTimingCase const& tc = GetParam();
+  std::vector<TimingSample> dns_samples;
+  std::vector<TimingSample> tcp_samples;
+  std::vector<TimingSample> tls_samples;
+  RestAttemptMetricsConfig net_only;
+  net_only.network_metrics =
+      MakeRecordingNetworkMetrics(&dns_samples, &tcp_samples, &tls_samples);
+  auto mock_client = std::make_shared<MockRestClient>();
+  std::shared_ptr<RestClient> client =
+      MakeMetricsRestClient(mock_client, net_only);
+  ASSERT_NE(client, mock_client);
+
+  using std::chrono::microseconds;
+  EXPECT_CALL(*mock_client, Get)
+      .WillOnce(
+          [&tc](RestContext& c,
+                RestRequest const&) -> StatusOr<std::unique_ptr<RestResponse>> {
+            if (tc.dns_us) c.set_namelookup_time(microseconds(*tc.dns_us));
+            if (tc.connect_us) c.set_connect_time(microseconds(*tc.connect_us));
+            if (tc.appconnect_us) {
+              c.set_appconnect_time(microseconds(*tc.appconnect_us));
+            }
+            if (tc.status_code != StatusCode::kOk) {
+              return Status(tc.status_code, tc.status_message);
+            }
+            return MakeMockResponse(HttpStatusCode::kOk);
+          });
+
+  RestContext ctx;
+  RestRequest req("storage/v1/b/b1/o/o1");
+  opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+      opentelemetry::context::RuntimeContext::Attach(
+          opentelemetry::context::Context("trace_marker", tc.trace_marker));
+  StatusOr<std::unique_ptr<RestResponse>> r = client->Get(ctx, req);
+  if (tc.status_code == StatusCode::kOk) {
+    ASSERT_STATUS_OK(r);
+  } else {
+    EXPECT_THAT(r, StatusIs(tc.status_code));
+  }
+
+  auto check = [&](std::vector<TimingSample> const& samples,
+                   std::optional<double> expected, bool has_network_path) {
+    if (!expected) {
+      EXPECT_TRUE(samples.empty());
+      return;
+    }
+    ASSERT_EQ(samples.size(), 1U);
+    EXPECT_THAT(samples[0].seconds, DoubleNear(*expected, 1e-9));
+    EXPECT_EQ(samples[0].attrs.at("rpc.system.name"), "http");
+    EXPECT_EQ(samples[0].marker, tc.trace_marker);
+    if (has_network_path) {
+      EXPECT_EQ(samples[0].attrs.at("network.path"), "cloudpath");
+    } else {
+      EXPECT_EQ(samples[0].attrs.count("network.path"), 0U);
+    }
+  };
+  check(dns_samples, tc.expected_dns_s, /*has_network_path=*/false);
+  check(tcp_samples, tc.expected_tcp_s, /*has_network_path=*/true);
+  check(tls_samples, tc.expected_tls_s, /*has_network_path=*/true);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    MetricsRestClientTest, HttpNetworkTimingsTest,
+    ::testing::Values(
+        NetworkTimingCase{"NewHttps", 5000, 12000, 30000, StatusCode::kOk, "",
+                          42, 0.005, 0.007, 0.018},
+        NetworkTimingCase{"ReusedWithCachedDns", 50, 0, 0, StatusCode::kOk, "",
+                          0, std::nullopt, std::nullopt, std::nullopt},
+        NetworkTimingCase{"CachedDnsNewConnection", 0, 10000, 25000,
+                          StatusCode::kOk, "", 0, std::nullopt, 0.010, 0.015},
+        NetworkTimingCase{"ConnectOnlyUnsetDnsAndTls", std::nullopt, 11000,
+                          std::nullopt, StatusCode::kOk, "", 0, std::nullopt,
+                          0.011, std::nullopt},
+        NetworkTimingCase{"PlainHttpZeroAppconnect", 3000, 9000, 0,
+                          StatusCode::kOk, "", 0, 0.003, 0.006, std::nullopt},
+        NetworkTimingCase{"ConnectUnsetWithDns", 4000, std::nullopt, 20000,
+                          StatusCode::kOk, "", 0, 0.004, std::nullopt,
+                          std::nullopt},
+        NetworkTimingCase{"DnsFailureSkipsAll", 5000, 10000, std::nullopt,
+                          StatusCode::kUnavailable,
+                          "CURL error [6]=Could not resolve host", 0,
+                          std::nullopt, std::nullopt, std::nullopt},
+        NetworkTimingCase{"ConnectErrorZeroConnectRecordsDns", 6000, 0,
+                          std::nullopt, StatusCode::kUnavailable,
+                          "CURL error [7]=Couldn't connect to server", 0, 0.006,
+                          std::nullopt, std::nullopt},
+        NetworkTimingCase{"ConnectErrorPositiveConnectRecordsDns", 7000, 15000,
+                          20000, StatusCode::kUnavailable,
+                          "CURL error [7]=Couldn't connect to server", 0, 0.007,
+                          std::nullopt, std::nullopt},
+        NetworkTimingCase{"TlsFailureRecordsDnsAndTcp", 2000, 8000, 19000,
+                          StatusCode::kUnavailable,
+                          "CURL error [35]=SSL connect error", 0, 0.002, 0.006,
+                          std::nullopt},
+        NetworkTimingCase{"ReusedRecvErrorSkipsAll", 50, 0, std::nullopt,
+                          StatusCode::kUnavailable,
+                          "CURL error [56]=Failure when receiving data", 0,
+                          std::nullopt, std::nullopt, std::nullopt},
+        NetworkTimingCase{"ReusedTimeoutSkipsAll", 50, 0, std::nullopt,
+                          StatusCode::kDeadlineExceeded,
+                          "CURL error [28]=Timeout was reached", 0,
+                          std::nullopt, std::nullopt, std::nullopt},
+        NetworkTimingCase{"PostHandshakeRecvErrorFullTimings", 1000, 4000,
+                          10000, StatusCode::kUnavailable,
+                          "CURL error [56]=Failure when receiving data", 99,
+                          0.001, 0.003, 0.006},
+        NetworkTimingCase{"NegativeConnectSkipsAll", 1000, -1, 5000,
+                          StatusCode::kOk, "", 0, std::nullopt, std::nullopt,
+                          std::nullopt},
+        NetworkTimingCase{"NegativeDnsDoesNotInflateTcp", -500, 4000, 9000,
+                          StatusCode::kOk, "", 0, std::nullopt, 0.004, 0.005},
+        NetworkTimingCase{"NegativeAppconnectSkipsTls", 1000, 4000, -1,
+                          StatusCode::kOk, "", 0, 0.001, 0.003, std::nullopt},
+        NetworkTimingCase{"InvertedTcpDeltaSkipped", 8000, 4000, 10000,
+                          StatusCode::kOk, "", 0, 0.008, std::nullopt, 0.006},
+        NetworkTimingCase{"InvertedTlsDeltaSkipped", 1000, 8000, 4000,
+                          StatusCode::kOk, "", 0, 0.001, 0.007, std::nullopt},
+        NetworkTimingCase{"EqualDnsAndConnectRecordsZeroTcp", 5000, 5000, 12000,
+                          StatusCode::kOk, "", 0, 0.005, 0.0, 0.007},
+        NetworkTimingCase{"EqualConnectAndAppconnectRecordsZeroTls", 2000, 8000,
+                          8000, StatusCode::kOk, "", 0, 0.002, 0.006, 0.0}),
+    [](::testing::TestParamInfo<NetworkTimingCase> const& info) {
+      return info.param.name;
+    });
+
+TEST(MetricsRestClientTest, EarlyFailureClearsReusedRestContext) {
+  std::vector<TimingSample> dns_samples;
+  std::vector<TimingSample> tcp_samples;
+  std::vector<TimingSample> tls_samples;
+  RestAttemptMetricsConfig net_only;
+  net_only.network_metrics =
+      MakeRecordingNetworkMetrics(&dns_samples, &tcp_samples, &tls_samples);
+  auto mock_client = std::make_shared<MockRestClient>();
+  std::shared_ptr<RestClient> client =
+      MakeMetricsRestClient(mock_client, net_only);
+
+  using std::chrono::microseconds;
+  RestContext ctx;
+  ctx.set_namelookup_time(microseconds(1000));
+  ctx.set_connect_time(microseconds(4000));
+  ctx.set_appconnect_time(microseconds(10000));
+  EXPECT_CALL(*mock_client, Get)
+      .WillOnce([](RestContext& c, RestRequest const&) {
+        EXPECT_FALSE(c.namelookup_time().has_value());
+        EXPECT_FALSE(c.connect_time().has_value());
+        EXPECT_FALSE(c.appconnect_time().has_value());
+        return Status(StatusCode::kUnauthenticated, "no token");
+      });
+  EXPECT_THAT(client->Get(ctx, RestRequest("storage/v1/b/b1/o/o1")),
+              StatusIs(StatusCode::kUnauthenticated));
+  EXPECT_FALSE(ctx.namelookup_time().has_value());
+  EXPECT_FALSE(ctx.connect_time().has_value());
+  EXPECT_FALSE(ctx.appconnect_time().has_value());
+  EXPECT_TRUE(dns_samples.empty());
+  EXPECT_TRUE(tcp_samples.empty());
+  EXPECT_TRUE(tls_samples.empty());
+}
+
+TEST(MetricsRestClientTest, OkNullptrResponseSkipsNetworkTimings) {
+  std::vector<TimingSample> dns_samples;
+  std::vector<TimingSample> tcp_samples;
+  std::vector<TimingSample> tls_samples;
+  RestAttemptMetricsConfig net_only;
+  net_only.network_metrics =
+      MakeRecordingNetworkMetrics(&dns_samples, &tcp_samples, &tls_samples);
+  auto mock_client = std::make_shared<MockRestClient>();
+  std::shared_ptr<RestClient> client =
+      MakeMetricsRestClient(mock_client, net_only);
+
+  using std::chrono::microseconds;
+  EXPECT_CALL(*mock_client, Get)
+      .WillOnce([](RestContext& c, RestRequest const&) {
+        c.set_namelookup_time(microseconds(5000));
+        c.set_connect_time(microseconds(10000));
+        c.set_appconnect_time(microseconds(20000));
+        return StatusOr<std::unique_ptr<RestResponse>>(nullptr);
+      });
+  RestContext ctx;
+  StatusOr<std::unique_ptr<RestResponse>> r =
+      client->Get(ctx, RestRequest("storage/v1/b/b1/o/o1"));
+  ASSERT_STATUS_OK(r);
+  EXPECT_EQ(*r, nullptr);
+  EXPECT_TRUE(dns_samples.empty());
+  EXPECT_TRUE(tcp_samples.empty());
+  EXPECT_TRUE(tls_samples.empty());
+}
+
+TEST(MetricsRestClientTest, Http503RecordsNetworkTimingsAndFailedAttempt) {
+  std::unique_ptr<MetricsHarness> h = MakeHarness();
+  std::vector<TimingSample> dns_samples;
+  std::vector<TimingSample> tcp_samples;
+  std::vector<TimingSample> tls_samples;
+  RestAttemptMetricsConfig cfg;
+  cfg.attempt_metrics = h->config.attempt_metrics;
+  cfg.network_metrics =
+      MakeRecordingNetworkMetrics(&dns_samples, &tcp_samples, &tls_samples);
+  auto mock_client = std::make_shared<MockRestClient>();
+  std::shared_ptr<RestClient> client = MakeMetricsRestClient(mock_client, cfg);
+
+  using std::chrono::microseconds;
+  EXPECT_CALL(*mock_client, Get)
+      .WillOnce([](RestContext& c, RestRequest const&) {
+        c.set_namelookup_time(microseconds(3000));
+        c.set_connect_time(microseconds(8000));
+        c.set_appconnect_time(microseconds(20000));
+        auto mock_payload = std::make_unique<MockHttpPayload>();
+        EXPECT_CALL(*mock_payload, Read)
+            .WillOnce([](absl::Span<char> buffer) {
+              std::string_view constexpr kBody = "unavailable";
+              std::copy(kBody.begin(), kBody.end(), buffer.begin());
+              return kBody.size();
+            })
+            .WillOnce(Return(std::size_t{0}));
+        EXPECT_CALL(*mock_payload, HasUnreadData).WillOnce(Return(true));
+        return MakeMockResponse(HttpStatusCode::kServiceUnavailable, {},
+                                std::move(mock_payload));
+      });
+
+  RestContext ctx;
+  StatusOr<std::unique_ptr<RestResponse>> r;
+  {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{55}));
+    r = client->Get(ctx, RestRequest("storage/v1/b/b1/o/o1"));
+  }
+  ASSERT_STATUS_OK(r);
+  EXPECT_EQ((*r)->StatusCode(), HttpStatusCode::kServiceUnavailable);
+  EXPECT_TRUE(h->attempts.empty());
+
+  std::unique_ptr<HttpPayload> payload = std::move(**r).ExtractPayload();
+  std::array<char, 32> buf{};
+  StatusOr<std::size_t> const n1 = payload->Read(absl::MakeSpan(buf));
+  ASSERT_STATUS_OK(n1);
+  EXPECT_EQ(*n1, 11U);
+  StatusOr<std::size_t> const n2 = payload->Read(absl::MakeSpan(buf));
+  ASSERT_STATUS_OK(n2);
+  EXPECT_EQ(*n2, 0U);
+
+  ASSERT_EQ(dns_samples.size(), 1U);
+  EXPECT_THAT(dns_samples[0].seconds, DoubleNear(0.003, 1e-9));
+  EXPECT_EQ(dns_samples[0].attrs.at("rpc.system.name"), "http");
+  EXPECT_EQ(dns_samples[0].marker, 55);
+  ASSERT_EQ(tcp_samples.size(), 1U);
+  EXPECT_THAT(tcp_samples[0].seconds, DoubleNear(0.005, 1e-9));
+  EXPECT_EQ(tcp_samples[0].attrs.at("network.path"), "cloudpath");
+  EXPECT_EQ(tcp_samples[0].marker, 55);
+  ASSERT_EQ(tls_samples.size(), 1U);
+  EXPECT_THAT(tls_samples[0].seconds, DoubleNear(0.012, 1e-9));
+  EXPECT_EQ(tls_samples[0].attrs.at("network.path"), "cloudpath");
+  EXPECT_EQ(tls_samples[0].marker, 55);
+
+  ASSERT_EQ(h->attempts.size(), 1U);
+  EXPECT_EQ(h->attempts[0].strings["error.type"], "UNAVAILABLE");
+  EXPECT_EQ(h->attempts[0].ints["http.response.status_code"], 503);
+  ASSERT_EQ(h->errors.size(), 1U);
+  EXPECT_EQ(h->errors[0].at("error.type"), "UNAVAILABLE");
+  EXPECT_TRUE(h->server_unreached.empty());
+}
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
