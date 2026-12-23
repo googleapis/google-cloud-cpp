@@ -585,7 +585,7 @@ std::ostream& operator<<(std::ostream& os, UploadChunkRequest const& r);
  * A request to query the status of a resumable upload.
  */
 class QueryResumableUploadRequest
-    : public GenericRequest<QueryResumableUploadRequest> {
+    : public GenericRequest<QueryResumableUploadRequest, UserProject> {
  public:
   QueryResumableUploadRequest() = default;
   explicit QueryResumableUploadRequest(std::string upload_session_url)

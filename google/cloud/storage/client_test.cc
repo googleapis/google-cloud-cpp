@@ -54,6 +54,7 @@ using ::google::cloud::storage::testing::canonical_errors::TransientError;
 using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::TestCredentialsVisitor;
 using ::testing::ElementsAre;
+using ::testing::Eq;
 using ::testing::NotNull;
 using ::testing::Return;
 using ::testing::UnorderedElementsAre;
@@ -708,6 +709,21 @@ TEST_F(ClientTest, ConnectTimeout) {
           std::chrono::milliseconds(1500)));
   EXPECT_EQ(std::chrono::milliseconds(1500),
             options.get<rest::HttpConnectTimeoutOption>());
+}
+
+/// @test Verifies default read-hedging options in `DefaultOptions()`,
+/// including `MaxReadHedgesOption` defaulting to 1 and honoring overrides.
+TEST_F(ClientTest, DefaultReadHedgingOptions) {
+  Options const defaults = internal::DefaultOptions();
+  EXPECT_FALSE(defaults.get<storage_experimental::EnableReadHedgingOption>());
+  EXPECT_THAT(defaults.get<storage_experimental::MaxReadHedgesOption>(), Eq(1));
+  EXPECT_THAT(defaults.get<storage_experimental::ReadHedgeDelayOption>(),
+              Eq(std::chrono::milliseconds(500)));
+
+  Options const overridden = internal::DefaultOptions(
+      Options{}.set<storage_experimental::MaxReadHedgesOption>(3));
+  EXPECT_THAT(overridden.get<storage_experimental::MaxReadHedgesOption>(),
+              Eq(3));
 }
 
 }  // namespace

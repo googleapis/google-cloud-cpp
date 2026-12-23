@@ -798,7 +798,8 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
   auto reset = Action([&reset_count, &request, this](std::uint64_t) {
     QueryResumableUploadRequest query(request.upload_session_url());
     query.set_multiple_options(request.GetOption<QuotaUser>(),
-                               request.GetOption<UserIp>());
+                               request.GetOption<UserIp>(),
+                               request.GetOption<UserProject>());
     ++reset_count;
     return this->QueryResumableUpload(query);
   });
