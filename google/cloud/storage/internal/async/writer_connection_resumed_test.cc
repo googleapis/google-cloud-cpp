@@ -2898,6 +2898,35 @@ TEST(WriteConnectionResumed, ResumeReplaysUnpersistedFlushedData) {
   EXPECT_STATUS_OK(f2.get());
 }
 
+TEST(WriteConnectionResumed, FlushAfterPermanentErrorReturnsStoredError) {
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, WriteHandle).WillRepeatedly(Return(std::nullopt));
+  EXPECT_CALL(*mock, PersistedState)
+      .WillRepeatedly(Return(MakePersistedState(0)));
+  EXPECT_CALL(*mock, Flush).WillOnce([](storage::WritePayload const&) {
+    return make_ready_future(PermanentError());
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionResumed(
+          mock_factory.AsStdFunction(), std::move(mock),
+          google::storage::v2::BidiWriteObjectRequest{}, nullptr,
+          google::storage::v2::BidiWriteObjectResponse{}, WatermarkOptions());
+
+  future<Status> f1 = connection->Flush(TestPayload(1024));
+  ASSERT_TRUE(f1.is_ready());
+  EXPECT_THAT(f1.get(),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+
+  future<Status> f2 = connection->Flush(TestPayload(512));
+  ASSERT_TRUE(f2.is_ready());
+  EXPECT_THAT(f2.get(),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
 class WriterConnectionResumedDestroyTest
     : public ::testing::TestWithParam<bool> {};
 

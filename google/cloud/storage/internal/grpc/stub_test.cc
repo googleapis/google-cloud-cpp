@@ -16,9 +16,11 @@
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/storage_metadata_decorator.h"
 #include "google/cloud/storage/internal/tracked_features.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/options.h"
@@ -40,6 +42,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -58,13 +61,16 @@ using ::google::cloud::storage::BucketMetadata;
 using ::google::cloud::storage::DestinationKmsKeyName;
 using ::google::cloud::storage::Fields;
 using ::google::cloud::storage::ObjectMetadata;
+using ::google::cloud::storage::Projection;
 using ::google::cloud::storage::QuotaUser;
+using ::google::cloud::storage::UserProject;
 using ::google::cloud::storage::internal::CreateNullHashFunction;
 using ::google::cloud::storage::testing::MockInsertStream;
 using ::google::cloud::storage::testing::MockStorageStub;
 using ::google::cloud::testing_util::StatusIs;
 using ::google::cloud::testing_util::ValidateMetadataFixture;
 using ::testing::Contains;
+using ::testing::ElementsAre;
 using ::testing::Pair;
 using ::testing::Return;
 using ::testing::UnorderedElementsAre;
@@ -100,6 +106,23 @@ std::unique_ptr<GrpcStub> CreateTestClient(
   std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> unused;
   return std::make_unique<GrpcStub>(std::move(stub), /*iam=*/unused,
                                     TestOptions());
+}
+
+std::unique_ptr<GrpcStub> CreateMetadataTestClient(
+    std::shared_ptr<storage_internal::StorageStub> mock) {
+  auto stub = std::make_shared<StorageMetadata>(
+      std::move(mock), std::multimap<std::string, std::string>{},
+      "test-api-client");
+  return CreateTestClient(std::move(stub));
+}
+
+std::vector<std::string> UserProjectHeaders(
+    std::multimap<std::string, std::string> const& metadata) {
+  std::vector<std::string> values;
+  for (auto const& [key, value] : metadata) {
+    if (key == "x-goog-user-project") values.push_back(value);
+  }
+  return values;
 }
 
 TEST_F(GrpcClientTest, QueryResumableUpload) {
@@ -733,6 +756,34 @@ TEST_F(GrpcClientTest, ListObjects) {
       storage::internal::ListObjectsRequest("test-bucket")
           .set_multiple_options(Fields("field1,field2"),
                                 QuotaUser("test-quota-user")));
+  EXPECT_EQ(response.status(), PermanentError());
+}
+
+TEST_F(GrpcClientTest, ListObjectsProjectionFull) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, ListObjects)
+      .WillOnce([this](grpc::ClientContext& context, Options const&,
+                       v2::ListObjectsRequest const& request) {
+        std::multimap<std::string, std::string> metadata = GetMetadata(context);
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair(kIdempotencyTokenHeader, "test-token-1234"),
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(request.parent(), "projects/_/buckets/test-bucket");
+        EXPECT_TRUE(request.has_read_mask());
+        EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
+        return PermanentError();
+      });
+  std::unique_ptr<GrpcStub> client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  StatusOr<storage::internal::ListObjectsResponse> response =
+      client->ListObjects(
+          context, TestOptions(),
+          storage::internal::ListObjectsRequest("test-bucket")
+              .set_multiple_options(Fields("field1,field2"),
+                                    QuotaUser("test-quota-user"),
+                                    Projection::Full()));
   EXPECT_EQ(response.status(), PermanentError());
 }
 
@@ -1384,6 +1435,240 @@ TEST(GrpcStubTest, LoopbackPeerRecordsCloudpathNetworkPath) {
       StatusIs(StatusCode::kDeadlineExceeded));
   EXPECT_THAT(recorded_paths,
               testing::ElementsAre("cloudpath", "cloudpath", "cloudpath"));
+}
+
+TEST_F(GrpcClientTest, UserProjectHeaderPrecedenceAndDeduplication) {
+  struct TestCase {
+    std::optional<std::string> option_value;
+    std::optional<std::string> request_value;
+    std::string expected;
+  };
+  std::array<TestCase, 4> const cases{{
+      {std::nullopt, "req-proj", "req-proj"},
+      {"opt-proj", std::nullopt, "opt-proj"},
+      {"opt-proj", "req-proj", "req-proj"},
+      {"opt-proj", "", ""},
+  }};
+
+  for (TestCase const& tc : cases) {
+    SCOPED_TRACE("opt=" + tc.option_value.value_or("<unset>") +
+                 ", req=" + tc.request_value.value_or("<unset>"));
+    Options options = TestOptions();
+    if (tc.option_value) options.set<UserProjectOption>(*tc.option_value);
+    auto mock = std::make_shared<MockStorageStub>();
+    auto make_write_stream =
+        [this, expected = tc.expected](
+            std::shared_ptr<grpc::ClientContext> const& ctx, Options const&) {
+          EXPECT_THAT(UserProjectHeaders(GetMetadata(*ctx)),
+                      ElementsAre(expected));
+          ::testing::InSequence sequence;
+          auto stream = std::make_unique<MockInsertStream>();
+          EXPECT_CALL(*stream, Write).WillOnce(Return(false));
+          EXPECT_CALL(*stream, Close).WillOnce(Return(PermanentError()));
+          return stream;
+        };
+    EXPECT_CALL(*mock, GetBucket)
+        .WillOnce([this, expected = tc.expected](grpc::ClientContext& ctx,
+                                                 Options const&,
+                                                 v2::GetBucketRequest const&) {
+          EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)),
+                      ElementsAre(expected));
+          return PermanentError();
+        });
+    EXPECT_CALL(*mock, ReadObject)
+        .WillOnce([this, expected = tc.expected](
+                      std::shared_ptr<grpc::ClientContext> const& ctx,
+                      Options const&, v2::ReadObjectRequest const&) {
+          EXPECT_THAT(UserProjectHeaders(GetMetadata(*ctx)),
+                      ElementsAre(expected));
+          return std::make_unique<storage::testing::MockObjectMediaStream>();
+        });
+    EXPECT_CALL(*mock, WriteObject)
+        .WillOnce(make_write_stream)
+        .WillOnce(make_write_stream);
+    EXPECT_CALL(*mock, StartResumableWrite)
+        .WillOnce([this, expected = tc.expected](
+                      grpc::ClientContext& ctx, Options const&,
+                      v2::StartResumableWriteRequest const&) {
+          EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)),
+                      ElementsAre(expected));
+          return PermanentError();
+        });
+    EXPECT_CALL(*mock, QueryWriteStatus)
+        .WillOnce([this, expected = tc.expected](
+                      grpc::ClientContext& ctx, Options const&,
+                      v2::QueryWriteStatusRequest const&) {
+          EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)),
+                      ElementsAre(expected));
+          return PermanentError();
+        });
+    EXPECT_CALL(*mock, CancelResumableWrite)
+        .WillOnce([this, expected = tc.expected](
+                      grpc::ClientContext& ctx, Options const&,
+                      v2::CancelResumableWriteRequest const&) {
+          EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)),
+                      ElementsAre(expected));
+          return PermanentError();
+        });
+
+    std::unique_ptr<GrpcStub> client = CreateMetadataTestClient(mock);
+    rest_internal::RestContext context = TestContext();
+
+    storage::internal::GetBucketMetadataRequest get_bucket("test-bucket");
+    storage::internal::ReadObjectRangeRequest read_object("test-bucket",
+                                                          "test-object");
+    storage::internal::InsertObjectMediaRequest insert_object(
+        "test-bucket", "test-object", "payload");
+    storage::internal::ResumableUploadRequest create_upload("test-bucket",
+                                                            "test-object");
+    storage::internal::QueryResumableUploadRequest query_upload(
+        "test-upload-id");
+    storage::internal::UploadChunkRequest upload_chunk(
+        "projects/_/buckets/test-bucket/test-upload-id", 0, {},
+        CreateNullHashFunction());
+    storage::internal::DeleteResumableUploadRequest delete_upload(
+        "test-upload-id");
+    if (tc.request_value) {
+      get_bucket.set_option(UserProject(*tc.request_value));
+      read_object.set_option(UserProject(*tc.request_value));
+      insert_object.set_option(UserProject(*tc.request_value));
+      create_upload.set_option(UserProject(*tc.request_value));
+      query_upload.set_option(UserProject(*tc.request_value));
+      upload_chunk.set_option(UserProject(*tc.request_value));
+      delete_upload.set_option(UserProject(*tc.request_value));
+    }
+
+    EXPECT_EQ(client->GetBucketMetadata(context, options, get_bucket).status(),
+              PermanentError());
+    StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> read_src =
+        client->ReadObject(context, options, read_object);
+    EXPECT_STATUS_OK(read_src);
+    EXPECT_EQ(
+        client->InsertObjectMedia(context, options, insert_object).status(),
+        PermanentError());
+    EXPECT_EQ(
+        client->CreateResumableUpload(context, options, create_upload).status(),
+        PermanentError());
+    EXPECT_EQ(
+        client->QueryResumableUpload(context, options, query_upload).status(),
+        PermanentError());
+    EXPECT_EQ(client->UploadChunk(context, options, upload_chunk).status(),
+              PermanentError());
+    EXPECT_EQ(
+        client->DeleteResumableUpload(context, options, delete_upload).status(),
+        PermanentError());
+  }
+}
+
+TEST_F(GrpcClientTest, UserProjectHeaderOverrideAllUnaryMethods) {
+  auto mock = std::make_shared<MockStorageStub>();
+  auto expect_override = [this](grpc::ClientContext& ctx, Options const&,
+                                auto const&) {
+    EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)), ElementsAre("req-proj"));
+    return PermanentError();
+  };
+  EXPECT_CALL(*mock, ListBuckets).WillOnce(expect_override);
+  EXPECT_CALL(*mock, CreateBucket).WillOnce(expect_override);
+  EXPECT_CALL(*mock, DeleteBucket).WillOnce(expect_override);
+  EXPECT_CALL(*mock, UpdateBucket)
+      .WillOnce(expect_override)
+      .WillOnce(expect_override);
+  EXPECT_CALL(*mock, GetIamPolicy).WillOnce(expect_override);
+  EXPECT_CALL(*mock, SetIamPolicy).WillOnce(expect_override);
+  EXPECT_CALL(*mock, TestIamPermissions).WillOnce(expect_override);
+  EXPECT_CALL(*mock, LockBucketRetentionPolicy).WillOnce(expect_override);
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce(expect_override)
+      .WillOnce(expect_override);
+  EXPECT_CALL(*mock, GetObject).WillOnce(expect_override);
+  EXPECT_CALL(*mock, ListObjects).WillOnce(expect_override);
+  EXPECT_CALL(*mock, DeleteObject).WillOnce(expect_override);
+  EXPECT_CALL(*mock, UpdateObject)
+      .WillOnce(expect_override)
+      .WillOnce(expect_override);
+  EXPECT_CALL(*mock, ComposeObject).WillOnce(expect_override);
+  EXPECT_CALL(*mock, RestoreObject).WillOnce(expect_override);
+
+  std::unique_ptr<GrpcStub> client = CreateMetadataTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  Options const options = TestOptions().set<UserProjectOption>("opt-proj");
+  auto call = [&](auto method, auto request) {
+    request.set_option(UserProject("req-proj"));
+    EXPECT_EQ((client.get()->*method)(context, options, request).status(),
+              PermanentError());
+  };
+
+  call(&GrpcStub::ListBuckets,
+       storage::internal::ListBucketsRequest("test-project"));
+  call(&GrpcStub::CreateBucket,
+       storage::internal::CreateBucketRequest(
+           "test-project", BucketMetadata().set_name("test-bucket")));
+  call(&GrpcStub::DeleteBucket,
+       storage::internal::DeleteBucketRequest("test-bucket"));
+  call(&GrpcStub::UpdateBucket, storage::internal::UpdateBucketRequest(
+                                    BucketMetadata{}.set_name("test-bucket")));
+  call(&GrpcStub::PatchBucket,
+       storage::internal::PatchBucketRequest(
+           "test-bucket",
+           storage::BucketMetadataPatchBuilder{}.SetLabel("l0", "v0")));
+  call(&GrpcStub::GetNativeBucketIamPolicy,
+       storage::internal::GetBucketIamPolicyRequest("test-bucket"));
+  call(&GrpcStub::SetNativeBucketIamPolicy,
+       storage::internal::SetNativeBucketIamPolicyRequest(
+           "test-bucket",
+           storage::NativeIamPolicy(/*bindings=*/{}, /*etag=*/{})));
+  call(&GrpcStub::TestBucketIamPermissions,
+       storage::internal::TestBucketIamPermissionsRequest(
+           "test-bucket", {"test.permission.1"}));
+  call(&GrpcStub::LockBucketRetentionPolicy,
+       storage::internal::LockBucketRetentionPolicyRequest(
+           "test-bucket", /*metageneration=*/7));
+  call(&GrpcStub::CopyObject,
+       storage::internal::CopyObjectRequest("src-bucket", "src-object",
+                                            "dst-bucket", "dst-object"));
+  call(&GrpcStub::GetObjectMetadata,
+       storage::internal::GetObjectMetadataRequest("test-bucket",
+                                                   "test-object"));
+  call(&GrpcStub::ListObjects,
+       storage::internal::ListObjectsRequest("test-bucket"));
+  call(&GrpcStub::DeleteObject,
+       storage::internal::DeleteObjectRequest("test-bucket", "test-object"));
+  call(&GrpcStub::UpdateObject,
+       storage::internal::UpdateObjectRequest("test-bucket", "test-object",
+                                              ObjectMetadata{}));
+  call(&GrpcStub::PatchObject,
+       storage::internal::PatchObjectRequest(
+           "test-bucket", "test-object",
+           storage::ObjectMetadataPatchBuilder{}.SetCacheControl("no-cache")));
+  call(&GrpcStub::ComposeObject, storage::internal::ComposeObjectRequest(
+                                     "test-bucket", {}, "dst-object"));
+  call(&GrpcStub::RewriteObject, storage::internal::RewriteObjectRequest(
+                                     "src-bucket", "src-object", "dst-bucket",
+                                     "dst-object", "test-token"));
+  call(&GrpcStub::RestoreObject,
+       storage::internal::RestoreObjectRequest("test-bucket", "test-object",
+                                               /*generation=*/1234));
+}
+
+TEST_F(GrpcClientTest, UserProjectOptionForwardedForUnsupportedRequests) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, MoveObject)
+      .WillOnce([this](grpc::ClientContext& ctx, Options const&,
+                       v2::MoveObjectRequest const&) {
+        EXPECT_THAT(UserProjectHeaders(GetMetadata(ctx)),
+                    ElementsAre("opt-proj"));
+        return PermanentError();
+      });
+
+  std::unique_ptr<GrpcStub> client = CreateMetadataTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  Options const options = TestOptions().set<UserProjectOption>("opt-proj");
+  EXPECT_EQ(client
+                ->MoveObject(context, options,
+                             storage::internal::MoveObjectRequest("test-bucket",
+                                                                  "src", "dst"))
+                .status(),
+            PermanentError());
 }
 
 }  // namespace
