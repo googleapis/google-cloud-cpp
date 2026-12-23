@@ -206,6 +206,16 @@ PatchAclResponse<Request> RunPatchAcl(std::shared_ptr<MockStorageStub> mock,
   }
 }
 
+template <typename Request, typename... Args>
+Request MakePatchAclRequest(char const* entity, Args&&... args) {
+  if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
+    return Request("test-bucket-id", "test-object-id", entity,
+                   std::forward<Args>(args)...);
+  } else {
+    return Request("test-bucket-id", entity, std::forward<Args>(args)...);
+  }
+}
+
 template <typename AccessControl>
 AccessControl MakeAclEntry(std::string const& entity, std::string const& role) {
   AccessControl entry;
@@ -317,6 +327,28 @@ class GrpcClientAclTest : public ::testing::Test {
       EXPECT_EQ(response->entity(), expected_entity);
       EXPECT_EQ(response->role(), expected_role);
     }
+  }
+
+  template <typename Request, typename Patch, typename Acl>
+  void ExpectWithoutRoleCases(char const* entity, char const* alt,
+                              char const* role) {
+    ExpectPatchAclReadOnly<Request>(
+        TestOptions(), false, entity, role,
+        {MakePatchAclRequest<Request>(entity, Patch{}),
+         MakePatchAclRequest<Request>(alt, Patch{}),
+         MakePatchAclRequest<Request>(entity, Patch().set_entity(entity)),
+         MakePatchAclRequest<Request>(
+             entity, MakeAclEntry<Acl>(entity, role),
+             MakeAclEntry<Acl>("other-entity", role))});
+  }
+
+  template <typename Request, typename Patch>
+  void ExpectMissingEntityWithoutRoleFails() {
+    ExpectPatchAclReadOnly<Request>(
+        TestOptions(), false, "missing-entity", nullptr,
+        {MakePatchAclRequest<Request>("missing-entity",
+                                      Patch().set_entity("missing-entity")),
+         MakePatchAclRequest<Request>("missing-entity", Patch{})});
   }
 
   template <typename Request>
@@ -997,19 +1029,9 @@ TEST_F(GrpcClientAclTest, PatchBucketAclPatchFails) {
 }
 
 TEST_F(GrpcClientAclTest, PatchBucketAclWithoutRolePreservesExistingRole) {
-  using Patch = BucketAccessControlPatchBuilder;
-  ExpectPatchAclReadOnly<PatchBucketAclRequest>(
-      TestOptions(), false, "test-entity1", "test-role1",
-      {
-          PatchBucketAclRequest("test-bucket-id", "test-entity1", Patch{}),
-          PatchBucketAclRequest("test-bucket-id", "test-alt1", Patch{}),
-          PatchBucketAclRequest("test-bucket-id", "test-entity1",
-                                Patch().set_entity("test-entity1")),
-          PatchBucketAclRequest(
-              "test-bucket-id", "test-entity1",
-              MakeAclEntry<BucketAccessControl>("test-entity1", "test-role1"),
-              MakeAclEntry<BucketAccessControl>("other-entity", "test-role1")),
-      });
+  ExpectWithoutRoleCases<PatchBucketAclRequest, BucketAccessControlPatchBuilder,
+                         BucketAccessControl>("test-entity1", "test-alt1",
+                                              "test-role1");
 }
 
 TEST_F(GrpcClientAclTest, PatchBucketAclEmptyRoleUpdatesAcl) {
@@ -1020,14 +1042,8 @@ TEST_F(GrpcClientAclTest, PatchBucketAclEmptyRoleUpdatesAcl) {
 }
 
 TEST_F(GrpcClientAclTest, PatchBucketAclMissingEntityWithoutRoleFails) {
-  using Patch = BucketAccessControlPatchBuilder;
-  ExpectPatchAclReadOnly<PatchBucketAclRequest>(
-      TestOptions(), false, "missing-entity", nullptr,
-      {
-          PatchBucketAclRequest("test-bucket-id", "missing-entity",
-                                Patch().set_entity("missing-entity")),
-          PatchBucketAclRequest("test-bucket-id", "missing-entity", Patch{}),
-      });
+  ExpectMissingEntityWithoutRoleFails<PatchBucketAclRequest,
+                                      BucketAccessControlPatchBuilder>();
 }
 
 TEST_F(GrpcClientAclTest, PatchBucketAclDeleteRoleFails) {
@@ -1664,22 +1680,9 @@ TEST_F(GrpcClientAclTest, PatchObjectAclPatchFails) {
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclWithoutRolePreservesExistingRole) {
-  using Patch = ObjectAccessControlPatchBuilder;
-  ExpectPatchAclReadOnly<PatchObjectAclRequest>(
-      TestOptions(), false, "test-entity1", "test-role1",
-      {
-          PatchObjectAclRequest("test-bucket-id", "test-object-id",
-                                "test-entity1", Patch{}),
-          PatchObjectAclRequest("test-bucket-id", "test-object-id", "test-alt1",
-                                Patch{}),
-          PatchObjectAclRequest("test-bucket-id", "test-object-id",
-                                "test-entity1",
-                                Patch().set_entity("test-entity1")),
-          PatchObjectAclRequest(
-              "test-bucket-id", "test-object-id", "test-entity1",
-              MakeAclEntry<ObjectAccessControl>("test-entity1", "test-role1"),
-              MakeAclEntry<ObjectAccessControl>("other-entity", "test-role1")),
-      });
+  ExpectWithoutRoleCases<PatchObjectAclRequest, ObjectAccessControlPatchBuilder,
+                         ObjectAccessControl>("test-entity1", "test-alt1",
+                                              "test-role1");
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclEmptyRoleUpdatesAcl) {
@@ -1690,16 +1693,8 @@ TEST_F(GrpcClientAclTest, PatchObjectAclEmptyRoleUpdatesAcl) {
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclMissingEntityWithoutRoleFails) {
-  using Patch = ObjectAccessControlPatchBuilder;
-  ExpectPatchAclReadOnly<PatchObjectAclRequest>(
-      TestOptions(), false, "missing-entity", nullptr,
-      {
-          PatchObjectAclRequest("test-bucket-id", "test-object-id",
-                                "missing-entity",
-                                Patch().set_entity("missing-entity")),
-          PatchObjectAclRequest("test-bucket-id", "test-object-id",
-                                "missing-entity", Patch{}),
-      });
+  ExpectMissingEntityWithoutRoleFails<PatchObjectAclRequest,
+                                      ObjectAccessControlPatchBuilder>();
 }
 
 TEST_F(GrpcClientAclTest, PatchObjectAclDeleteRoleFails) {
@@ -2315,20 +2310,9 @@ TEST_F(GrpcClientAclTest, PatchDefaultObjectAclPatchFails) {
 
 TEST_F(GrpcClientAclTest,
        PatchDefaultObjectAclWithoutRolePreservesExistingRole) {
-  using Patch = ObjectAccessControlPatchBuilder;
-  ExpectPatchAclReadOnly<PatchDefaultObjectAclRequest>(
-      TestOptions(), false, "test-entity3", "test-role3",
-      {
-          PatchDefaultObjectAclRequest("test-bucket-id", "test-entity3",
-                                       Patch{}),
-          PatchDefaultObjectAclRequest("test-bucket-id", "test-alt3", Patch{}),
-          PatchDefaultObjectAclRequest("test-bucket-id", "test-entity3",
-                                       Patch().set_entity("test-entity3")),
-          PatchDefaultObjectAclRequest(
-              "test-bucket-id", "test-entity3",
-              MakeAclEntry<ObjectAccessControl>("test-entity3", "test-role3"),
-              MakeAclEntry<ObjectAccessControl>("other-entity", "test-role3")),
-      });
+  ExpectWithoutRoleCases<PatchDefaultObjectAclRequest,
+                         ObjectAccessControlPatchBuilder, ObjectAccessControl>(
+      "test-entity3", "test-alt3", "test-role3");
 }
 
 TEST_F(GrpcClientAclTest, PatchDefaultObjectAclEmptyRoleUpdatesAcl) {
@@ -2340,15 +2324,8 @@ TEST_F(GrpcClientAclTest, PatchDefaultObjectAclEmptyRoleUpdatesAcl) {
 }
 
 TEST_F(GrpcClientAclTest, PatchDefaultObjectAclMissingEntityWithoutRoleFails) {
-  using Patch = ObjectAccessControlPatchBuilder;
-  ExpectPatchAclReadOnly<PatchDefaultObjectAclRequest>(
-      TestOptions(), false, "missing-entity", nullptr,
-      {
-          PatchDefaultObjectAclRequest("test-bucket-id", "missing-entity",
-                                       Patch().set_entity("missing-entity")),
-          PatchDefaultObjectAclRequest("test-bucket-id", "missing-entity",
-                                       Patch{}),
-      });
+  ExpectMissingEntityWithoutRoleFails<PatchDefaultObjectAclRequest,
+                                      ObjectAccessControlPatchBuilder>();
 }
 
 TEST_F(GrpcClientAclTest, PatchDefaultObjectAclDeleteRoleFails) {
