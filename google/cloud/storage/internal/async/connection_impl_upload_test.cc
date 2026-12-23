@@ -1354,8 +1354,8 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMidStreamResume) {
                 });
         EXPECT_CALL(*stream, Read)
             .WillOnce([&] {
-              return sequencer.PushBack("ReadFlush").then(
-                  [final_size](future<bool>) {
+              return sequencer.PushBack("ReadFlush")
+                  .then([final_size](future<bool>) {
                     google::storage::v2::BidiWriteObjectResponse response;
                     response.set_persisted_size(final_size);
                     return std::make_optional(std::move(response));
@@ -1385,11 +1385,11 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMidStreamResume) {
       });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  std::shared_ptr<storage::AsyncConnection> connection = MakeTestConnection(
-      pool.cq(), mock,
-      Options{}
-          .set<storage::BufferedUploadLwmOption>(kLwm)
-          .set<storage::BufferedUploadHwmOption>(kHwm));
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock,
+                         Options{}
+                             .set<storage::BufferedUploadLwmOption>(kLwm)
+                             .set<storage::BufferedUploadHwmOption>(kHwm));
   google::storage::v2::QueryWriteStatusRequest request = expected;
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
       connection->ResumeBufferedUpload(
