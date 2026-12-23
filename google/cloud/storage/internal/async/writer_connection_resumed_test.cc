@@ -3154,14 +3154,15 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   }
 
   std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, is_flush_trigger ? "Flush"
-                         : param.trigger ==
-                                 CloseFinalizedTrigger::kAfterCloseFailed
-                             ? "Close"
-                         : param.trigger ==
-                                 CloseFinalizedTrigger::kAfterFinalizeFailed
-                             ? "Finalize"
-                             : "Write");
+  char const* expected_op = "Write";
+  if (is_flush_trigger) {
+    expected_op = "Flush";
+  } else if (param.trigger == CloseFinalizedTrigger::kAfterCloseFailed) {
+    expected_op = "Close";
+  } else if (param.trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) {
+    expected_op = "Finalize";
+  }
+  EXPECT_EQ(next.second, expected_op);
   next.first.set_value(true);
 
   next = sequencer.PopFrontWithName();

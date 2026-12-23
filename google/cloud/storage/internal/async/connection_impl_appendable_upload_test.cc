@@ -782,16 +782,17 @@ TEST_F(AsyncConnectionImplAppendableTest,
   std::unique_ptr<storage::AsyncWriterConnection> writer =
       *std::move(writer_or);
 
-  future<Status> close = writer->Close(storage::WritePayload(std::string(1024, 'A')));
+  future<Status> close =
+      writer->Close(storage::WritePayload(std::string(1024, 'A')));
   ASSERT_FALSE(close.is_ready());
 
   std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Write(Data1)");
   next.first.set_value(false);
-  for (char const* step : {"Finish(1)", "Start(2)", "Write(StateLookup2)",
-                           "Read(HandleOnly2)", "Read(EOF2)", "Finish(2)",
-                           "Start(3)", "Write(StateLookup3)", "Read(State3)",
-                           "Write(Close3)", "Read(CloseEOF3)", "Finish(3)"}) {
+  for (char const* step :
+       {"Finish(1)", "Start(2)", "Write(StateLookup2)", "Read(HandleOnly2)",
+        "Read(EOF2)", "Finish(2)", "Start(3)", "Write(StateLookup3)",
+        "Read(State3)", "Write(Close3)", "Read(CloseEOF3)", "Finish(3)"}) {
     next = sequencer.PopFrontWithName();
     EXPECT_EQ(next.second, step);
     next.first.set_value(true);
