@@ -15,6 +15,7 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_GRPC_SCALE_STALL_TIMEOUT_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_GRPC_SCALE_STALL_TIMEOUT_H
 
+#include "google/cloud/options.h"
 #include "google/cloud/version.h"
 #include <chrono>
 #include <cstddef>
@@ -49,6 +50,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 std::chrono::milliseconds ScaleStallTimeout(std::chrono::seconds stall_duration,
                                             std::size_t stall_size,
                                             std::size_t maximum_message_size);
+
+/// Scales `DownloadStallTimeoutOption` and `DownloadStallMinimumRateOption` in
+/// @p options for `MAX_READ_CHUNK_BYTES`, clamped to `>= 0ms`.
+std::chrono::milliseconds ScaleDownloadStallTimeout(Options const& options);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

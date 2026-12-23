@@ -141,6 +141,33 @@ TEST(DefaultOptionsAsync, ReadHedgingDefaults) {
               Eq(3));
 }
 
+TEST(DefaultOptionsAsync, ActiveReadStallTimeoutOption) {
+  Options const defaults = DefaultOptionsAsync({});
+  EXPECT_TRUE(
+      defaults.has<storage_experimental::ActiveReadStallTimeoutOption>());
+  EXPECT_EQ(defaults.get<storage_experimental::ActiveReadStallTimeoutOption>(),
+            std::chrono::milliseconds(0));
+  EXPECT_TRUE(
+      defaults
+          .has<storage_experimental::ActiveReadStallTargetPercentileOption>());
+  EXPECT_DOUBLE_EQ(
+      defaults
+          .get<storage_experimental::ActiveReadStallTargetPercentileOption>(),
+      0.99);
+
+  Options const custom = DefaultOptionsAsync(
+      Options{}
+          .set<storage_experimental::ActiveReadStallTimeoutOption>(
+              std::chrono::milliseconds(250))
+          .set<storage_experimental::ActiveReadStallTargetPercentileOption>(
+              0.95));
+  EXPECT_EQ(custom.get<storage_experimental::ActiveReadStallTimeoutOption>(),
+            std::chrono::milliseconds(250));
+  EXPECT_DOUBLE_EQ(
+      custom.get<storage_experimental::ActiveReadStallTargetPercentileOption>(),
+      0.95);
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

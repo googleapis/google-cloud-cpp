@@ -17,6 +17,7 @@
 
 #include "google/cloud/storage/async/object_descriptor_connection.h"
 #include "google/cloud/storage/async/resume_policy.h"
+#include "google/cloud/storage/internal/async/dynamic_delay.h"
 #include "google/cloud/storage/internal/async/multi_stream_manager.h"
 #include "google/cloud/storage/internal/async/object_descriptor_reader.h"
 #include "google/cloud/storage/internal/async/open_stream.h"
@@ -24,10 +25,12 @@
 #include "google/cloud/storage/options.h"
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
+#include "google/cloud/internal/clock.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -90,6 +93,32 @@ struct ReadStream : public storage_internal::StreamBase {
   // dropped unsent in `Flush()`, or when `OnResume()` creates a new
   // `ReadStream`. Guarded by the descriptor's `mu_`.
   std::unordered_set<std::int64_t> cancelled_read_ids;
+
+  struct RangeTiming {
+    std::uint64_t epoch_at_add = 0;
+    std::optional<std::chrono::steady_clock::time_point> sent_at;
+  };
+
+  // Adaptive active-only mid-stream stall recovery state. Guarded by the
+  // descriptor's `mu_`.
+  int stall_backoff_level = 0;
+  std::uint64_t slow_epoch = 0;
+  std::size_t clean_bytes = 0;
+  std::optional<std::chrono::steady_clock::time_point> read_armed_at;
+  std::unordered_map<std::int64_t, RangeTiming> range_timings;
+  DynamicDelay::Snapshot stall_timer_snapshot;
+};
+
+struct StallRecoveryConfig {
+  /// Minimum active-read stall timeout floor. `<= 0ms` (or null `bucket_delay`)
+  /// disables adaptive active stall recovery.
+  std::chrono::milliseconds min_stall_timeout{0};
+  /// Shared per-bucket MIMD adaptive delay. Must be non-null to enable
+  /// adaptive active stall recovery.
+  std::shared_ptr<DynamicDelay> bucket_delay;
+  /// Monotonic clock for first-byte latency sampling. Defaults to
+  /// `google::cloud::internal::SteadyClock` when null.
+  std::shared_ptr<google::cloud::internal::SteadyClock> clock;
 };
 
 struct OpenStreamFactories {
@@ -110,6 +139,14 @@ class ObjectDescriptorImpl
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
                        std::shared_ptr<OpenStream> stream, Options options = {},
                        std::function<bool()> transport_ok = {});
+
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
+                       OpenStreamFactory make_stream,
+                       google::storage::v2::BidiReadObjectSpec read_object_spec,
+                       std::shared_ptr<OpenStream> stream, Options options,
+                       std::function<bool()> transport_ok,
+                       StallRecoveryConfig stall_recovery);
 
   /**
    * As above, but idle re-opens (carrying no live ranges) that follow a clean
@@ -143,6 +180,14 @@ class ObjectDescriptorImpl
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
                        std::shared_ptr<OpenStream> stream, Options options,
                        std::function<bool()> transport_ok);
+
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
+                       OpenStreamFactories factories,
+                       google::storage::v2::BidiReadObjectSpec read_object_spec,
+                       std::shared_ptr<OpenStream> stream, Options options,
+                       std::function<bool()> transport_ok,
+                       StallRecoveryConfig stall_recovery);
 
   ~ObjectDescriptorImpl() override;
 
@@ -208,6 +253,9 @@ class ObjectDescriptorImpl
   // `stream_manager_` non-empty.
   StreamIterator SelectStreamForFailover(std::unique_lock<std::mutex> const&);
 
+  void FlushAndActivateRead(std::unique_lock<std::mutex> lk,
+                            std::shared_ptr<ReadStream> const& read_stream,
+                            bool was_empty);
   void Flush(std::unique_lock<std::mutex> lk,
              std::shared_ptr<ReadStream> const& read_stream);
   void OnWrite(std::shared_ptr<ReadStream> const& read_stream,
@@ -242,7 +290,65 @@ class ObjectDescriptorImpl
     // cancelled or evicted ranges with no healthy active ranges left. Re-open
     // cleanly without charging the resume policy or logging a transient retry.
     kSelfCancelled,
+    // `OpenStream`'s active read timer fired while ranges were waiting for
+    // bytes. Re-open cleanly on the bounded adaptive backoff ladder without
+    // charging the resume policy.
+    kStallRecovery,
   };
+
+  static constexpr int kMaxStallBackoffLevel = 3;
+  static constexpr std::size_t kCleanBytesForBackoffDecay = 64 * 1024 * 1024;
+
+  struct ResponseMetadata {
+    bool is_transcoded = false;
+    std::optional<std::int64_t> object_size;
+  };
+  struct StallRecoveryFeedback {
+    std::optional<std::chrono::nanoseconds> first_ttfb_sample;
+    std::vector<std::chrono::nanoseconds> extra_ttfb_samples;
+    std::optional<std::uint64_t> near_miss_generation;
+  };
+  struct DeliveredBatch {
+    std::vector<std::int64_t> ended_ids;
+    std::size_t batch_bytes = 0;
+  };
+
+  bool StallRecoveryEnabled() const { return bucket_delay_ != nullptr; }
+  // Computes the read timeout to pass to `OpenStream::SetReadActive()`,
+  // refreshing `rs.stall_timer_snapshot` from the raw bucket delay. Returns
+  // `std::nullopt` when adaptive stall recovery is disabled (preserving
+  // `OpenStream`'s default `DownloadStallTimeoutOption` timeout). Must be
+  // invoked while holding `mu_`.
+  std::optional<std::chrono::milliseconds> EffectiveReadTimeoutLocked(
+      ReadStream& rs, std::unique_lock<std::mutex> const&);
+  ResponseMetadata ApplyResponseMetadataLocked(
+      google::storage::v2::BidiReadObjectResponse& response,
+      std::unique_lock<std::mutex> const& lk);
+  StallRecoveryFeedback CollectStallRecoveryFeedbackLocked(
+      ReadStream& rs,
+      google::storage::v2::BidiReadObjectResponse const& response,
+      std::unique_lock<std::mutex> const&) const;
+  void ApplyStallRecoveryFeedback(StallRecoveryFeedback const& feedback) const;
+  DeliveredBatch DeliverResponseRanges(
+      std::shared_ptr<ReadStream> const& read_stream,
+      std::shared_ptr<OpenStream> const& stream,
+      google::storage::v2::BidiReadObjectResponse& response,
+      std::unordered_map<std::int64_t, std::shared_ptr<ReadRange>> const&
+          active_ranges,
+      ResponseMetadata const& meta, bool track_clean_bytes);
+  void RecordCleanBackoffProgressLocked(
+      ReadStream& rs, bool clean_range_done, std::size_t batch_bytes,
+      std::unique_lock<std::mutex> const&) const;
+  bool HasOtherLiveStreamLocked(std::shared_ptr<ReadStream> const& read_stream,
+                                std::unique_lock<std::mutex> const&) const;
+  // Handles an active-only read stall timeout if eligible. Returns `true` when
+  // the finish was fully handled (either removing an idle excess stream or
+  // unlocking `lk` and initiating `Resume()`), or `false` with `lk` still
+  // locked otherwise.
+  bool TryHandleStallTimeout(
+      std::unique_lock<std::mutex>& lk, StreamIterator it,
+      std::shared_ptr<ReadStream> const& read_stream, Status const& status,
+      std::optional<std::chrono::milliseconds> timed_out_delay);
 
   void Resume(std::shared_ptr<ReadStream> const& read_stream,
               Status const& status, google::rpc::Status const& proto_status,
@@ -253,7 +359,7 @@ class ObjectDescriptorImpl
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
-  static void RecordAndCleanupDoneRanges(
+  static bool RecordAndCleanupDoneRanges(
       StreamIterator it, std::vector<std::int64_t> const& ended_ids);
   void OnRangeCancelled(std::int64_t id);
   // Cancels `it->stream->stream` (releasing `lk`) if no active or queued ranges
@@ -274,14 +380,17 @@ class ObjectDescriptorImpl
       std::optional<std::int64_t> object_size);
   // Acquires `mu_`, so it must be invoked without holding it. Returns `false`
   // if `stream` is no longer active (removed, replaced, finishing, or resuming)
-  // so `OnRead()` stops delivering remaining chunks from the old batch.
+  // so `OnRead()` stops delivering remaining chunks from the old batch. Sets
+  // `*delivered_clean` to `true` when the chunk was delivered without eviction
+  // or checksum/validation failure.
   bool DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
                         std::shared_ptr<OpenStream> const& stream,
                         std::int64_t id,
                         std::shared_ptr<ReadRange> const& range,
                         google::storage::v2::ObjectRangeData range_data,
                         bool is_transcoded,
-                        std::optional<std::int64_t> object_size);
+                        std::optional<std::int64_t> object_size,
+                        bool* delivered_clean);
 
   std::shared_ptr<storage::internal::HashFunction> CreateHashFunction(
       bool is_full_read) const;
@@ -352,6 +461,11 @@ class ObjectDescriptorImpl
   bool cancelled_ = false;
   bool has_initial_read_ranges_ = false;
   std::function<bool()> transport_ok_;
+  std::chrono::milliseconds const download_stall_timeout_;
+  std::chrono::milliseconds const min_stall_timeout_;
+  std::shared_ptr<DynamicDelay> const bucket_delay_;
+  std::shared_ptr<google::cloud::internal::SteadyClock> const clock_;
+  std::size_t clean_bytes_for_backoff_decay_ = kCleanBytesForBackoffDecay;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

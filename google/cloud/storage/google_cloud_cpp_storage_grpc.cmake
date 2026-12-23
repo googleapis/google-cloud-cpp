@@ -429,6 +429,7 @@ set(storage_client_grpc_unit_tests
     internal/async/connection_impl_open_test.cc
     internal/async/connection_impl_read_hash_test.cc
     internal/async/connection_impl_read_test.cc
+    internal/async/connection_impl_stall_recovery_test.cc
     internal/async/connection_impl_test.cc
     internal/async/connection_impl_upload_hash_test.cc
     internal/async/connection_impl_upload_test.cc
