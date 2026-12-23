@@ -71,6 +71,10 @@ extend-exclude = [
     "google/cloud/ports_undef.inc"
 ]
 
+[default.extend-words]
+# Application Frontend (AFE), used in server-timing headers and client metrics.
+afe = "afe"
+
 [default]
 extend-ignore-re = [
   # Bigtable peer info Application Frontend ID fallback header.

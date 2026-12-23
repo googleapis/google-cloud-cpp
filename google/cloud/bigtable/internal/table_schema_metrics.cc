@@ -16,14 +16,10 @@
 
 #include "google/cloud/bigtable/internal/table_schema_metrics.h"
 #include "google/cloud/bigtable/version.h"
+#include "google/cloud/internal/builtin_metrics.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "absl/strings/ascii.h"
-#include "absl/strings/charconv.h"
 #include "absl/strings/escaping.h"
-#include "absl/strings/match.h"
-#include "absl/strings/numbers.h"
-#include "absl/strings/str_split.h"
-#include "absl/strings/strip.h"
 #include <opentelemetry/context/runtime_context.h>
 #include <opentelemetry/metrics/meter.h>
 #include <algorithm>
@@ -120,9 +116,8 @@ LabelMap IntoLabelMap(TableResourceLabels const& r, TableDataLabels const& d,
 }
 
 bool HasServerTiming(grpc::ClientContext const& client_context) {
-  auto const& initial_metadata = client_context.GetServerInitialMetadata();
-  auto it = initial_metadata.find("server-timing");
-  return it != initial_metadata.end();
+  return google::cloud::internal::HasServerTimingInMetadata(
+      client_context.GetServerInitialMetadata());
 }
 
 bool IsConnectivityError(google::cloud::Status const& status,
@@ -175,57 +170,20 @@ std::optional<google::bigtable::v2::PeerInfo> GetPeerInfoFromServerMetadata(
 
 std::optional<double> GetServerLatencyFromInitialMetadata(
     grpc::ClientContext const& client_context) {
-  auto const& initial_metadata = client_context.GetServerInitialMetadata();
-  auto it = initial_metadata.find("server-timing");
-  if (it == initial_metadata.end()) {
-    return std::nullopt;
-  }
-
-  std::string_view value(it->second.data(), it->second.length());
-
-  for (std::string_view entry : absl::StrSplit(value, ',')) {
-    entry = absl::StripAsciiWhitespace(entry);
-    std::vector<std::string_view> parts = absl::StrSplit(entry, ';');
-    if (parts.empty()) {
-      continue;
-    }
-
-    std::string_view metric_name = absl::StripAsciiWhitespace(parts[0]);
-    if (metric_name == "gfet4t7") {
-      // Look for the "dur" parameter within its parts.
-      for (size_t i = 1; i < parts.size(); ++i) {
-        std::string_view param = absl::StripAsciiWhitespace(parts[i]);
-        if (absl::ConsumePrefix(&param, "dur=")) {
-          double dur_value;
-          auto result = absl::from_chars(
-              param.data(), param.data() + param.size(), dur_value);
-          if (result.ec == std::errc()) {
-            return dur_value;
-          }
-          return std::nullopt;
-        }
-      }
-    }
-  }
-
-  return std::nullopt;
+  return google::cloud::internal::ParseServerTimingFromMetadata(
+      client_context.GetServerInitialMetadata(), "gfet4t7");
 }
 
 OperationLatency::OperationLatency(
     std::string const& instrumentation_scope,
     opentelemetry::nostd::shared_ptr<
         opentelemetry::metrics::MeterProvider> const& provider)
-    : operation_latencies_(provider
-                               ->GetMeter(instrumentation_scope,
-                                          kMeterInstrumentationScopeVersion)
-                               ->CreateDoubleHistogram("operation_latencies")) {
-}
+    : latency_helper_(instrumentation_scope, kMeterInstrumentationScopeVersion,
+                      "operation_latencies", "", "", provider) {}
 
 void OperationLatency::PreCall(opentelemetry::context::Context const&,
                                PreCallParams const& p) {
-  if (p.first_attempt) {
-    operation_start_ = p.attempt_start;
-  }
+  latency_helper_.OnPreCall(p);
 }
 
 void OperationLatency::PostCall(opentelemetry::context::Context const&,
@@ -241,11 +199,8 @@ void OperationLatency::PostCall(opentelemetry::context::Context const&,
 void OperationLatency::OnDone(opentelemetry::context::Context const& context,
                               OnDoneParams const& p) {
   data_labels_.status = StatusCodeToString(p.operation_status.code());
-  auto operation_elapsed = std::chrono::duration_cast<LatencyDuration>(
-      p.operation_end - operation_start_);
-  operation_latencies_->Record(operation_elapsed.count(),
-                               IntoLabelMap(resource_labels_, data_labels_),
-                               context);
+  latency_helper_.Record(context, p,
+                         IntoLabelMap(resource_labels_, data_labels_));
 }
 
 std::unique_ptr<TableSchemaMetric> OperationLatency::clone(
@@ -261,14 +216,12 @@ AttemptLatency::AttemptLatency(
     std::string const& instrumentation_scope,
     opentelemetry::nostd::shared_ptr<
         opentelemetry::metrics::MeterProvider> const& provider)
-    : attempt_latencies_(provider
-                             ->GetMeter(instrumentation_scope,
-                                        kMeterInstrumentationScopeVersion)
-                             ->CreateDoubleHistogram("attempt_latencies")) {}
+    : latency_helper_(instrumentation_scope, kMeterInstrumentationScopeVersion,
+                      "attempt_latencies", "", "", provider) {}
 
 void AttemptLatency::PreCall(opentelemetry::context::Context const&,
                              PreCallParams const& p) {
-  attempt_start_ = p.attempt_start;
+  latency_helper_.OnPreCall(p);
 }
 
 void AttemptLatency::PostCall(opentelemetry::context::Context const& context,
@@ -279,11 +232,8 @@ void AttemptLatency::PostCall(opentelemetry::context::Context const& context,
       GetResponseParamsFromTrailingMetadata(client_context);
   UpdateResourceLabels(resource_labels_, std::move(response_params));
 
-  auto attempt_elapsed = std::chrono::duration_cast<LatencyDuration>(
-      p.attempt_end - attempt_start_);
-  attempt_latencies_->Record(attempt_elapsed.count(),
-                             IntoLabelMap(resource_labels_, data_labels_),
-                             context);
+  latency_helper_.Record(context, p,
+                         IntoLabelMap(resource_labels_, data_labels_));
 }
 
 std::unique_ptr<TableSchemaMetric> AttemptLatency::clone(
@@ -299,14 +249,12 @@ AttemptLatency2::AttemptLatency2(
     std::string const& instrumentation_scope,
     opentelemetry::nostd::shared_ptr<
         opentelemetry::metrics::MeterProvider> const& provider)
-    : attempt_latencies2_(provider
-                              ->GetMeter(instrumentation_scope,
-                                         kMeterInstrumentationScopeVersion)
-                              ->CreateDoubleHistogram("attempt_latencies2")) {}
+    : latency_helper_(instrumentation_scope, kMeterInstrumentationScopeVersion,
+                      "attempt_latencies2", "", "", provider) {}
 
 void AttemptLatency2::PreCall(opentelemetry::context::Context const&,
                               PreCallParams const& p) {
-  attempt_start_ = p.attempt_start;
+  latency_helper_.OnPreCall(p);
 }
 
 void AttemptLatency2::PostCall(opentelemetry::context::Context const& context,
@@ -335,12 +283,9 @@ void AttemptLatency2::PostCall(opentelemetry::context::Context const& context,
     peer_info_labels_.transport_subzone.clear();
   }
 
-  auto attempt_elapsed = std::chrono::duration_cast<LatencyDuration>(
-      p.attempt_end - attempt_start_);
-  attempt_latencies2_->Record(
-      attempt_elapsed.count(),
-      IntoLabelMap(resource_labels_, data_labels_, {}, peer_info_labels_),
-      context);
+  latency_helper_.Record(
+      context, p,
+      IntoLabelMap(resource_labels_, data_labels_, {}, peer_info_labels_));
 }
 
 std::unique_ptr<TableSchemaMetric> AttemptLatency2::clone(
