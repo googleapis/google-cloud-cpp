@@ -17,13 +17,14 @@ github:
   name: google-cloud-cpp
   owner: googleapis
   push:
-    branch: main
+    branch: ^main$
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 name: xsan-storage-ci
 substitutions:
   _BUILD_NAME: xsan
   _DISTRO: fedora-latest-bazel
   _INTEGRATION_LIBRARIES: storage
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: ci
 tags:
 - ci
