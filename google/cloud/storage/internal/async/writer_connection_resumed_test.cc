@@ -19,10 +19,11 @@
 #include "google/cloud/storage/mocks/mock_async_writer_connection.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_hash_function.h"
-#include "google/cloud/internal/status_payload_keys.h"
+#include "google/cloud/grpc_error_delegate.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/rpc/status.pb.h"
 #include "google/storage/v2/storage.pb.h"
 #include <gmock/gmock.h>
 #include <chrono>
@@ -50,6 +51,7 @@ using ::testing::_;
 using ::testing::An;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::ResultOf;
 using ::testing::Return;
 using ::testing::VariantWith;
@@ -569,11 +571,7 @@ TEST(WriteConnectionResumed, ResumeKeepsWriteHandleWhenRedirectOmitsIt) {
   google::storage::v2::BidiWriteObjectRedirectedError redirect;
   redirect.set_routing_token("redirect-token");
   (void)rpc_status.add_details()->PackFrom(redirect);
-  std::string rpc_status_payload;
-  ASSERT_TRUE(rpc_status.SerializeToString(&rpc_status_payload));
-  Status redirect_status(StatusCode::kAborted, "redirect");
-  internal::SetPayload(redirect_status, internal::StatusPayloadGrpcProto(),
-                       rpc_status_payload);
+  auto const redirect_status = MakeStatusFromRpcError(rpc_status);
 
   EXPECT_CALL(*mock, PersistedState)
       .WillRepeatedly(Return(MakePersistedState(0)));
@@ -610,7 +608,8 @@ TEST(WriteConnectionResumed, ResumeKeepsWriteHandleWhenRedirectOmitsIt) {
   EXPECT_EQ(next.second, "Factory");
   next.first.set_value(true);
 
-  EXPECT_THAT(write.get(), StatusIs(StatusCode::kAborted));
+  EXPECT_THAT(write.get(),
+              StatusIs(StatusCode::kAborted, HasSubstr("stop test")));
 
   // The resumed request keeps the cached handle and uses the new routing token.
   auto const& spec = captured_request.append_object_spec();
@@ -618,6 +617,75 @@ TEST(WriteConnectionResumed, ResumeKeepsWriteHandleWhenRedirectOmitsIt) {
   EXPECT_EQ(spec.write_handle().handle(), "test-handle");
   EXPECT_EQ(spec.routing_token(), "redirect-token");
   EXPECT_EQ(spec.generation(), 12345);
+}
+
+TEST(WriteConnectionResumed, ResumeUsesWriteHandleAndGenerationFromRedirect) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  auto initial_request = google::storage::v2::BidiWriteObjectRequest{};
+  initial_request.mutable_write_object_spec()->mutable_resource()->set_bucket(
+      "projects/_/buckets/test-bucket");
+  initial_request.mutable_write_object_spec()->mutable_resource()->set_name(
+      "test-object");
+
+  google::storage::v2::BidiWriteObjectResponse first_response;
+  first_response.mutable_write_handle()->set_handle("test-handle");
+  first_response.mutable_resource()->set_generation(12345);
+
+  // A redirect error that carries a new write handle and generation.
+  google::rpc::Status rpc_status;
+  rpc_status.set_code(static_cast<int>(StatusCode::kAborted));
+  rpc_status.set_message("redirect");
+  google::storage::v2::BidiWriteObjectRedirectedError redirect;
+  redirect.mutable_write_handle()->set_handle("redirect-handle");
+  redirect.set_generation(67890);
+  redirect.set_routing_token("redirect-token");
+  (void)rpc_status.add_details()->PackFrom(redirect);
+  auto const redirect_status = MakeStatusFromRpcError(rpc_status);
+
+  EXPECT_CALL(*mock, PersistedState)
+      .WillRepeatedly(Return(MakePersistedState(0)));
+
+  // Fail the Flush() with the redirect error to trigger Resume().
+  EXPECT_CALL(*mock, Flush(_)).WillOnce([&](auto) {
+    return sequencer.PushBack("Flush").then(
+        [redirect_status](auto) { return redirect_status; });
+  });
+
+  MockFactory mock_factory;
+  google::storage::v2::BidiWriteObjectRequest captured_request;
+  EXPECT_CALL(mock_factory, Call(_))
+      .WillOnce([&](google::storage::v2::BidiWriteObjectRequest request) {
+        captured_request = std::move(request);
+        return sequencer.PushBack("Factory").then([](auto) {
+          return StatusOr<WriteObject::WriteResult>(
+              internal::AbortedError("stop test", GCP_ERROR_INFO()));
+        });
+      });
+
+  auto connection = MakeWriterConnectionResumed(
+      mock_factory.AsStdFunction(), std::move(mock), initial_request, nullptr,
+      first_response, Options{});
+
+  auto write = connection->Write(TestPayload(1));
+  ASSERT_FALSE(write.is_ready());
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Flush");
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Factory");
+  next.first.set_value(true);
+
+  EXPECT_THAT(write.get(),
+              StatusIs(StatusCode::kAborted, HasSubstr("stop test")));
+
+  // The redirect values replace the cached handle and generation.
+  auto const& spec = captured_request.append_object_spec();
+  EXPECT_EQ(spec.write_handle().handle(), "redirect-handle");
+  EXPECT_EQ(spec.routing_token(), "redirect-token");
+  EXPECT_EQ(spec.generation(), 67890);
 }
 
 TEST(WriteConnectionResumed, NoConcurrentWritesWhenFlushAndWriteRace) {

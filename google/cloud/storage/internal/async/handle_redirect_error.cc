@@ -48,8 +48,10 @@ void ApplyWriteRedirectErrors(google::storage::v2::AppendObjectSpec& spec,
     if (error.has_write_handle()) {
       *spec.mutable_write_handle() = std::move(*error.mutable_write_handle());
     }
+    // Always overwrite: `Resume()` builds a fresh spec with no routing token.
     *spec.mutable_routing_token() = std::move(*error.mutable_routing_token());
     if (error.has_generation()) spec.set_generation(error.generation());
+    break;  // Use only the first redirect error, like HandleBidiWriteRedirect.
   }
 }
 
