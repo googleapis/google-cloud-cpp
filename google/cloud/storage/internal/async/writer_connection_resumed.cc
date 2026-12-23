@@ -62,13 +62,16 @@ Status MakeFastForwardError(std::int64_t resend_offset,
 Status MakeFinalizedSizeError(std::int64_t expected_size,
                               std::int64_t finalized_size,
                               internal::ErrorInfoBuilder eib) {
+  char const* msg =
+      finalized_size < expected_size
+          ? "upload finalized before all buffered bytes were persisted"
+          : "upload finalized with more bytes than buffered";
   return internal::DataLossError(
-      "upload finalized before all buffered bytes were persisted",
-      std::move(eib)
-          .WithMetadata("gcloud-cpp.storage.expected_size",
-                        std::to_string(expected_size))
-          .WithMetadata("gcloud-cpp.storage.finalized_size",
-                        std::to_string(finalized_size)));
+      msg, std::move(eib)
+               .WithMetadata("gcloud-cpp.storage.expected_size",
+                             std::to_string(expected_size))
+               .WithMetadata("gcloud-cpp.storage.finalized_size",
+                             std::to_string(finalized_size)));
 }
 
 bool IsPermanentFailure(Options const& options, Status const& status) {
@@ -125,23 +128,9 @@ class AsyncWriterConnectionResumedState
       resume_future = std::move(pending_resume_future_);
       pending_resume_id_ = 0;
     }
-    std::shared_ptr<PendingResume> pending = pending_resume_;
-    WriteObject::StreamingRpc* resume_stream = nullptr;
-    if (pending != nullptr && !pending->cancel_called &&
-        pending->stream != nullptr && !pending->finish_called) {
-      pending->cancel_called = true;
-      ++pending->cancels_in_flight;
-      resume_stream = pending->stream.get();
-    }
     lk.unlock();
     impl->Cancel();
     if (resume_future.valid()) resume_future.cancel();
-    if (resume_stream != nullptr) {
-      resume_stream->Cancel();
-      lk.lock();
-      --pending->cancels_in_flight;
-      MaybeFinishPendingResume(std::move(lk), std::move(pending));
-    }
   }
 
   std::string UploadId() const {
@@ -155,7 +144,11 @@ class AsyncWriterConnectionResumedState
 
   std::variant<std::int64_t, google::storage::v2::Object> PersistedState()
       const {
-    return Impl(std::unique_lock<std::mutex>(mu_))->PersistedState();
+    std::unique_lock<std::mutex> lk(mu_);
+    if (finalized_object_) return *finalized_object_;
+    std::shared_ptr<storage::AsyncWriterConnection> impl = Impl(lk);
+    lk.unlock();
+    return impl->PersistedState();
   }
 
   future<Status> Write(storage::WritePayload const& p) {
@@ -180,8 +173,17 @@ class AsyncWriterConnectionResumedState
           internal::FailedPreconditionError(
               "Finalize() cannot be called after Close()", GCP_ERROR_INFO())));
     }
+    if (finalized_promise_completed_ && !p.empty()) {
+      return make_ready_future(StatusOr<google::storage::v2::Object>(
+          resume_status_.ok()
+              ? internal::FailedPreconditionError("upload already finalized",
+                                                  GCP_ERROR_INFO())
+              : resume_status_));
+    }
     finalize_called_ = true;
-    resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    if (resume_status_.ok()) {
+      resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    }
     finalize_ = true;
     // `HandleNewData()` may invoke a callback synchronously that destroys the
     // connection and `*this`, so move `finalized_future_` before calling it.
@@ -222,7 +224,9 @@ class AsyncWriterConnectionResumedState
           "Close() cannot be called after Finalize()", GCP_ERROR_INFO()));
     }
     close_called_ = true;
-    resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    if (resume_status_.ok()) {
+      resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    }
     close_ = true;
     // `HandleNewData()` may invoke a callback synchronously that destroys the
     // connection and `*this`, so move `closed_future_` before calling it.
@@ -233,7 +237,14 @@ class AsyncWriterConnectionResumedState
   }
 
   future<StatusOr<std::int64_t>> Query() {
-    return Impl(std::unique_lock<std::mutex>(mu_))->Query();
+    std::unique_lock<std::mutex> lk(mu_);
+    if (finalized_object_) {
+      return make_ready_future(
+          make_status_or(static_cast<std::int64_t>(finalized_object_->size())));
+    }
+    std::shared_ptr<storage::AsyncWriterConnection> impl = Impl(lk);
+    lk.unlock();
+    return impl->Query();
   }
 
   RpcMetadata GetRequestMetadata() {
@@ -241,21 +252,13 @@ class AsyncWriterConnectionResumedState
   }
 
  private:
-  // Tracks the stream returned by `factory_()` while waiting for authoritative
-  // upload state after a handle-only response.
-  struct PendingResume {
-    PendingResume(std::unique_ptr<WriteObject::StreamingRpc> s,
-                  internal::ImmutableOptions o)
-        : stream(std::move(s)), opts(std::move(o)) {}
-    std::unique_ptr<WriteObject::StreamingRpc> stream;
-    internal::ImmutableOptions opts;
-    bool read_in_flight = false;
-    bool cancel_called = false;
-    int cancels_in_flight = 0;
-    bool finish_requested = false;
-    bool finish_called = false;
-    bool finish_cancel_reason = false;
-  };
+  static void AbandonStream(std::unique_ptr<WriteObject::StreamingRpc> stream) {
+    if (!stream) return;
+    auto shared =
+        std::shared_ptr<WriteObject::StreamingRpc>(std::move(stream));
+    shared->Cancel();
+    (void)shared->Finish().then([shared](future<Status>) {});
+  }
 
   std::weak_ptr<AsyncWriterConnectionResumedState> WeakFromThis() {
     return shared_from_this();
@@ -651,36 +654,22 @@ class AsyncWriterConnectionResumedState
       // Resume attempt failed. SetError will complete everything.
       return SetError(std::move(lk), std::move(res).status());
     }
-    std::shared_ptr<PendingResume> pending;
-    if (res->stream != nullptr) {
-      pending = std::make_shared<PendingResume>(std::move(res->stream),
-                                                internal::SaveCurrentOptions());
-    }
-    ApplyResumeResponse(std::move(lk), original_status, was_finalizing,
-                        was_closing, std::move(pending), res->first_response);
-  }
+    std::unique_ptr<WriteObject::StreamingRpc> stream = std::move(res->stream);
+    google::storage::v2::BidiWriteObjectResponse const& response =
+        res->first_response;
 
-  void ApplyResumeResponse(
-      std::unique_lock<std::mutex> lk, Status const& original_status,
-      bool was_finalizing, bool was_closing,
-      std::shared_ptr<PendingResume> pending,
-      google::storage::v2::BidiWriteObjectResponse const& response) {
     // Update write_handle from any resume response that contains it.
     if (response.has_write_handle()) {
       latest_write_handle_ = response.write_handle();
     }
 
-    // Check cancellation before acting on any resume response (finalized,
-    // active, or handle-only) so a cancelled upload never replays or reports
-    // success.
+    // Check cancellation before acting on any resume response so a cancelled
+    // upload never replays or reports success.
     if (cancelled_) {
-      if (pending != nullptr) {
-        pending->finish_requested = true;
-        pending->finish_cancel_reason = true;
-        return MaybeFinishPendingResume(std::move(lk), std::move(pending));
-      }
-      return SetError(std::move(lk), internal::CancelledError(
-                                         "upload cancelled", GCP_ERROR_INFO()));
+      SetError(std::move(lk), internal::CancelledError("upload cancelled",
+                                                       GCP_ERROR_INFO()));
+      AbandonStream(std::move(stream));
+      return;
     }
 
     std::int64_t persisted_offset = 0;
@@ -697,131 +686,66 @@ class AsyncWriterConnectionResumedState
     } else {
       // Handle-only replies do not report upload state; do not fall back to
       // cached `impl_->PersistedState()` (neither Object nor numeric offset).
-      if (pending == nullptr) {
-        return SetError(
-            std::move(lk),
-            internal::InternalError("resume response missing upload state",
-                                    GCP_ERROR_INFO()));
-      }
-      return ReadNextResumeResponse(std::move(lk), original_status,
-                                    was_finalizing, was_closing,
-                                    std::move(pending));
+      SetError(std::move(lk),
+               internal::InternalError("resume response missing upload state",
+                                       GCP_ERROR_INFO()));
+      AbandonStream(std::move(stream));
+      return;
     }
 
-    if (pending_resume_ == pending) pending_resume_.reset();
-
     if (finalized) {
-      if (was_finalizing) {
-        return SetFinalized(std::move(lk), std::move(finalized_object),
-                            std::nullopt);
-      }
-      // Check buffered bytes before clearing `resend_buffer_` whether Close()
-      // already ran, is queued, or arrives after this reconnect.
+      // Check buffered bytes before clearing `resend_buffer_` whether
+      // Finalize()/Close() already ran, is queued, or arrives after reconnect.
       std::int64_t const expected_size =
           buffer_offset_ + static_cast<std::int64_t>(resend_buffer_.size());
-      if (finalized_object.size() < expected_size) {
-        return SetError(
-            std::move(lk),
-            MakeFinalizedSizeError(expected_size, finalized_object.size(),
-                                   GCP_ERROR_INFO()));
+      if (finalized_object.size() != expected_size) {
+        SetError(std::move(lk),
+                 MakeFinalizedSizeError(expected_size, finalized_object.size(),
+                                        GCP_ERROR_INFO()));
+        AbandonStream(std::move(stream));
+        return;
+      }
+      if (was_finalizing) {
+        SetFinalized(std::move(lk), std::move(finalized_object), std::nullopt);
+        AbandonStream(std::move(stream));
+        return;
       }
       if (was_closing || close_) {
-        return SetClosed(std::move(lk), Status{});
+        finalized_object_ = std::move(finalized_object);
+        SetClosed(std::move(lk), Status{});
+        AbandonStream(std::move(stream));
+        return;
       }
       // No finalization step is active and Close() has not been requested yet.
       // Record terminal state under the same lock before notifying waiters so a
       // later first Close() completes immediately without reusing the finished
       // `impl_`.
-      return SetFinalized(std::move(lk), std::move(finalized_object),
-                          internal::CancelledError("upload already finalized",
-                                                   GCP_ERROR_INFO()));
+      SetFinalized(std::move(lk), std::move(finalized_object),
+                   internal::CancelledError("upload already finalized",
+                                            GCP_ERROR_INFO()));
+      AbandonStream(std::move(stream));
+      return;
     }
 
     // Handle failure if we expected finalization/closing but didn't get it.
     if (was_finalizing) {
       finalizing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
+      SetError(std::move(lk), std::move(original_status));
+      AbandonStream(std::move(stream));
+      return;
     }
     if (was_closing) {
       closing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
+      SetError(std::move(lk), std::move(original_status));
+      AbandonStream(std::move(stream));
+      return;
     }
 
-    std::unique_ptr<WriteObject::StreamingRpc> stream =
-        pending != nullptr ? std::move(pending->stream) : nullptr;
     impl_ = std::make_unique<AsyncWriterConnectionImpl>(
         options_, initial_request_, std::move(stream), hash_function_,
         persisted_offset, false);
     // OnQuery will restart the WriteLoop if necessary.
     OnQuery(std::move(lk), persisted_offset, /*is_resume=*/true);
-  }
-
-  void ReadNextResumeResponse(std::unique_lock<std::mutex> lk,
-                              Status const& original_status,
-                              bool was_finalizing, bool was_closing,
-                              std::shared_ptr<PendingResume> pending) {
-    pending_resume_ = pending;
-    pending->read_in_flight = true;
-    WriteObject::StreamingRpc* raw_stream = pending->stream.get();
-    lk.unlock();
-    (void)raw_stream->Read().then(
-        [original_status, was_finalizing, was_closing,
-         pending = std::move(pending), w = WeakFromThis()](
-            future<std::optional<google::storage::v2::BidiWriteObjectResponse>>
-                f) mutable {
-          internal::OptionsSpan span(pending->opts);
-          std::shared_ptr<AsyncWriterConnectionResumedState> self = w.lock();
-          if (!self) return;
-          std::optional<google::storage::v2::BidiWriteObjectResponse> response =
-              f.get();
-          std::unique_lock<std::mutex> cb_lk(self->mu_);
-          pending->read_in_flight = false;
-          if (!response) {
-            pending->finish_requested = true;
-            pending->finish_cancel_reason =
-                pending->finish_cancel_reason || self->cancelled_;
-            return self->MaybeFinishPendingResume(std::move(cb_lk),
-                                                  std::move(pending));
-          }
-          self->ApplyResumeResponse(std::move(cb_lk), original_status,
-                                    was_finalizing, was_closing,
-                                    std::move(pending), *response);
-        });
-  }
-
-  void MaybeFinishPendingResume(std::unique_lock<std::mutex> lk,
-                                std::shared_ptr<PendingResume> pending) {
-    if (pending->read_in_flight || pending->cancels_in_flight > 0 ||
-        !pending->finish_requested || pending->finish_called) {
-      return;
-    }
-    pending->finish_called = true;
-    if (pending_resume_ == pending) pending_resume_.reset();
-    bool const cancel_reason = pending->finish_cancel_reason;
-    bool const need_cancel = cancel_reason && !pending->cancel_called;
-    if (need_cancel) pending->cancel_called = true;
-    WriteObject::StreamingRpc* raw_stream = pending->stream.get();
-    lk.unlock();
-    if (need_cancel) raw_stream->Cancel();
-    (void)raw_stream->Finish().then(
-        [cancel_reason, pending = std::move(pending),
-         w = WeakFromThis()](future<Status> f) mutable {
-          internal::OptionsSpan span(pending->opts);
-          std::shared_ptr<AsyncWriterConnectionResumedState> self = w.lock();
-          if (!self) return;
-          Status status = f.get();
-          if (status.ok()) {
-            status = cancel_reason
-                         ? internal::CancelledError("upload cancelled",
-                                                    GCP_ERROR_INFO())
-                         : internal::InternalError(
-                               "resume stream closed before reporting upload "
-                               "state",
-                               GCP_ERROR_INFO());
-          }
-          self->SetError(std::unique_lock<std::mutex>(self->mu_),
-                         std::move(status));
-        });
   }
 
   void SetFinalized(std::unique_lock<std::mutex> lk,
@@ -833,6 +757,7 @@ class AsyncWriterConnectionResumedState
   void SetFinalized(std::unique_lock<std::mutex> lk,
                     google::storage::v2::Object object,
                     std::optional<Status> terminal_close_status) {
+    finalized_object_ = object;
     resend_buffer_.Clear();
     state_ = State::kIdle;
     finalize_ = false;
@@ -1136,11 +1061,14 @@ class AsyncWriterConnectionResumedState
   // to retrieve the object.
   bool finalize_called_ = false;
 
+  // Cached finalized object so `PersistedState()` and `Query()` reflect the
+  // final state even when `impl_` was not replaced on a finalized reconnect.
+  std::optional<google::storage::v2::Object> finalized_object_;
+
   std::uint64_t next_resume_id_ = 0;
   std::uint64_t last_completed_resume_id_ = 0;
   std::uint64_t pending_resume_id_ = 0;
   future<void> pending_resume_future_;
-  std::shared_ptr<PendingResume> pending_resume_;
 
   // Tracks if the `Close()` method has been called.
   bool close_called_ = false;

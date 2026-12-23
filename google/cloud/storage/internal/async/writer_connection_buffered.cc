@@ -66,13 +66,16 @@ Status MakeFastForwardError(std::string_view upload_id,
 Status MakeFinalizedSizeError(std::int64_t expected_size,
                               std::int64_t finalized_size,
                               internal::ErrorInfoBuilder eib) {
+  char const* msg =
+      finalized_size < expected_size
+          ? "upload finalized before all buffered bytes were persisted"
+          : "upload finalized with more bytes than buffered";
   return internal::DataLossError(
-      "upload finalized before all buffered bytes were persisted",
-      std::move(eib)
-          .WithMetadata("gcloud-cpp.storage.expected_size",
-                        std::to_string(expected_size))
-          .WithMetadata("gcloud-cpp.storage.finalized_size",
-                        std::to_string(finalized_size)));
+      msg, std::move(eib)
+               .WithMetadata("gcloud-cpp.storage.expected_size",
+                             std::to_string(expected_size))
+               .WithMetadata("gcloud-cpp.storage.finalized_size",
+                             std::to_string(finalized_size)));
 }
 
 bool IsPermanentFailure(Options const& options, Status const& status) {
@@ -116,9 +119,15 @@ class AsyncWriterConnectionBufferedState
   void Cancel() {
     std::unique_lock<std::mutex> lk(mu_);
     cancelled_ = true;
-    auto impl = Impl(lk);
+    std::shared_ptr<storage::AsyncWriterConnection> impl = Impl(lk);
+    future<void> resume_future;
+    if (pending_resume_future_.valid()) {
+      resume_future = std::move(pending_resume_future_);
+      pending_resume_id_ = 0;
+    }
     lk.unlock();
-    return impl->Cancel();
+    impl->Cancel();
+    if (resume_future.valid()) resume_future.cancel();
   }
 
   std::string UploadId() const {
@@ -156,8 +165,17 @@ class AsyncWriterConnectionBufferedState
           internal::FailedPreconditionError(
               "Finalize() cannot be called after Close()", GCP_ERROR_INFO())));
     }
+    if (finalized_promise_completed_ && !p.empty()) {
+      return make_ready_future(StatusOr<google::storage::v2::Object>(
+          resume_status_.ok()
+              ? internal::FailedPreconditionError("upload already finalized",
+                                                  GCP_ERROR_INFO())
+              : resume_status_));
+    }
     finalize_called_ = true;
-    resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    if (resume_status_.ok()) {
+      resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    }
     finalize_ = true;
     // `HandleNewData()` may invoke a callback synchronously that destroys the
     // connection and `*this`, so move `finalized_future_` before calling it.
@@ -178,7 +196,9 @@ class AsyncWriterConnectionBufferedState
           "Close() cannot be called after Finalize()", GCP_ERROR_INFO()));
     }
     close_called_ = true;
-    resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    if (resume_status_.ok()) {
+      resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    }
     close_ = true;
     // `HandleNewData()` may invoke a callback synchronously that destroys the
     // connection and `*this`, so move `closed_future_` before calling it.
@@ -521,6 +541,7 @@ class AsyncWriterConnectionBufferedState
     // resume.
     bool was_finalizing;
     bool was_closing;
+    std::uint64_t resume_id = 0;
     {
       std::unique_lock<std::mutex> lk(mu_);
       was_finalizing = finalizing_;
@@ -534,23 +555,54 @@ class AsyncWriterConnectionBufferedState
       // Guard against concurrent resume attempts.
       if (resuming_) return;
       resuming_ = true;
+      resume_id = ++next_resume_id_;
     }
     // Pass the original status `s`, `was_finalizing`, and `was_closing` to the
     // callback.
-    factory_().then(
-        [s, was_finalizing, was_closing, w = WeakFromThis()](auto f) {
-          if (auto self = w.lock())
-            return self->OnResume(s, was_finalizing, was_closing, f.get());
+    internal::ImmutableOptions opts = internal::SaveCurrentOptions();
+    future<void> resume_future = factory_().then(
+        [s, was_finalizing, was_closing, resume_id, opts = std::move(opts),
+         w = WeakFromThis()](
+            future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+                f) {
+          internal::OptionsSpan span(opts);
+          if (std::shared_ptr<AsyncWriterConnectionBufferedState> self =
+                  w.lock()) {
+            return self->OnResume(resume_id, s, was_finalizing, was_closing,
+                                  f.get());
+          }
         });
+    std::unique_lock<std::mutex> lk(mu_);
+    if (resume_id <= last_completed_resume_id_) return;
+    if (cancelled_) {
+      lk.unlock();
+      if (resume_future.valid()) resume_future.cancel();
+      return;
+    }
+    if (resuming_) {
+      pending_resume_id_ = resume_id;
+      pending_resume_future_ = std::move(resume_future);
+    }
   }
 
   void OnResume(
-      Status const& original_status, bool was_finalizing, bool was_closing,
+      std::uint64_t resume_id, Status const& original_status,
+      bool was_finalizing, bool was_closing,
       StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> impl) {
     std::unique_lock<std::mutex> lk(mu_);
+    if (resume_id > last_completed_resume_id_) {
+      last_completed_resume_id_ = resume_id;
+    }
+    if (pending_resume_id_ == resume_id) {
+      pending_resume_future_ = future<void>{};
+      pending_resume_id_ = 0;
+    }
 
-    // Resume was *not* triggered by finalization or close failure.
     if (!impl) return SetError(std::move(lk), std::move(impl).status());
+    if (cancelled_) {
+      return SetError(std::move(lk), internal::CancelledError(
+                                         "upload cancelled", GCP_ERROR_INFO()));
+    }
     // On successful resume, immediately update the active connection.
     impl_ = std::move(*impl);
 
@@ -558,18 +610,18 @@ class AsyncWriterConnectionBufferedState
     if (std::holds_alternative<google::storage::v2::Object>(state)) {
       google::storage::v2::Object object =
           std::get<google::storage::v2::Object>(std::move(state));
-      if (was_finalizing) {
-        // Resume found the object is finalized. Success.
-        return SetFinalized(std::move(lk), std::move(object), std::nullopt);
-      }
-      // Check buffered bytes before clearing `resend_buffer_` whether Close()
-      // already ran, is queued, or arrives after this reconnect.
+      // Check buffered bytes before clearing `resend_buffer_` whether
+      // Finalize()/Close() already ran, is queued, or arrives after reconnect.
       std::int64_t const expected_size =
           buffer_offset_ + static_cast<std::int64_t>(resend_buffer_.size());
-      if (object.size() < expected_size) {
+      if (object.size() != expected_size) {
         return SetError(std::move(lk),
                         MakeFinalizedSizeError(expected_size, object.size(),
                                                GCP_ERROR_INFO()));
+      }
+      if (was_finalizing) {
+        // Resume found the object is finalized. Success.
+        return SetFinalized(std::move(lk), std::move(object), std::nullopt);
       }
       if (was_closing || close_) {
         return SetClosed(std::move(lk), Status{});
@@ -895,6 +947,11 @@ class AsyncWriterConnectionBufferedState
 
   // True if the resume loop is running. Prevents re-entry.
   bool resuming_ = false;
+
+  std::uint64_t next_resume_id_ = 0;
+  std::uint64_t last_completed_resume_id_ = 0;
+  std::uint64_t pending_resume_id_ = 0;
+  future<void> pending_resume_future_;
 
   // Tracks if the `Finalize()` method has been called.
   // This is distinct from `finalize_` (which tracks if a finalize operation is

@@ -646,6 +646,160 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirectNoHandle) {
 
   writer.reset();
 }
+
+TEST_F(AsyncConnectionImplAppendableTest,
+       ResumeHandleOnlyTransientFinishRetries) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+
+  EXPECT_CALL(*mock, AsyncBidiWriteObject)
+      .WillOnce([&] {
+        // Initial open succeeds; the first data write fails transiently.
+        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&] {
+          return sequencer.PushBack("Start(1)");
+        });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
+                          grpc::WriteOptions) {
+              return sequencer.PushBack("Write(StateLookup1)");
+            })
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
+                          grpc::WriteOptions) {
+              return sequencer.PushBack("Write(Data1)");
+            });
+        EXPECT_CALL(*stream, Read).WillOnce([&] {
+          return sequencer.PushBack("Read(State1)").then([](future<bool>) {
+            google::storage::v2::BidiWriteObjectResponse r;
+            r.set_persisted_size(0);
+            return std::make_optional(std::move(r));
+          });
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([&] {
+          return sequencer.PushBack("Finish(1)").then([](future<bool>) {
+            return TransientError();
+          });
+        });
+        EXPECT_CALL(*stream, Cancel).WillRepeatedly(::testing::Return());
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      })
+      .WillOnce([&] {
+        // Resume attempt 1: handle-only reply, then EOF + transient Finish().
+        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&] {
+          return sequencer.PushBack("Start(2)");
+        });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
+                          grpc::WriteOptions) {
+              return sequencer.PushBack("Write(StateLookup2)");
+            });
+        EXPECT_CALL(*stream, Read)
+            .WillOnce([&] {
+              return sequencer.PushBack("Read(HandleOnly2)")
+                  .then([](future<bool>) {
+                    google::storage::v2::BidiWriteObjectResponse r;
+                    r.mutable_write_handle()->set_handle("handle-2");
+                    return std::make_optional(std::move(r));
+                  });
+            })
+            .WillOnce([&] {
+              return sequencer.PushBack("Read(EOF2)").then([](future<bool>) {
+                return std::optional<
+                    google::storage::v2::BidiWriteObjectResponse>{};
+              });
+            });
+        EXPECT_CALL(*stream, Finish).WillOnce([&] {
+          return sequencer.PushBack("Finish(2)").then([](future<bool>) {
+            return TransientError();
+          });
+        });
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      })
+      .WillOnce([&] {
+        // Resume attempt 2 (shared retry loop): reports offset and closes OK.
+        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&] {
+          return sequencer.PushBack("Start(3)");
+        });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
+                          grpc::WriteOptions) {
+              return sequencer.PushBack("Write(StateLookup3)");
+            })
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
+                          grpc::WriteOptions) {
+              return sequencer.PushBack("Write(Close3)");
+            });
+        EXPECT_CALL(*stream, Read)
+            .WillOnce([&] {
+              return sequencer.PushBack("Read(State3)").then([](future<bool>) {
+                google::storage::v2::BidiWriteObjectResponse r;
+                r.set_persisted_size(1024);
+                return std::make_optional(std::move(r));
+              });
+            })
+            .WillOnce([&] {
+              return sequencer.PushBack("Read(CloseEOF3)")
+                  .then([](future<bool>) {
+                    return std::optional<
+                        google::storage::v2::BidiWriteObjectResponse>{};
+                  });
+            });
+        EXPECT_CALL(*stream, Finish).WillOnce([&] {
+          return sequencer.PushBack("Finish(3)").then([](future<bool>) {
+            return Status{};
+          });
+        });
+        EXPECT_CALL(*stream, Cancel).WillRepeatedly(::testing::Return());
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection = MakeTestConnection(
+      pool.cq(), mock,
+      Options{}
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(1).clone())
+          .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(0)));
+
+  google::storage::v2::BidiWriteObjectRequest request;
+  request.mutable_append_object_spec()->set_bucket(
+      "projects/_/buckets/test-bucket");
+  request.mutable_append_object_spec()->set_object("test-object");
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeAppendableObjectUpload(
+          {std::move(request), connection->options()});
+
+  for (char const* step : {"Start(1)", "Write(StateLookup1)", "Read(State1)"}) {
+    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, step);
+    next.first.set_value(true);
+  }
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer_or =
+      pending.get();
+  ASSERT_STATUS_OK(writer_or);
+  std::unique_ptr<storage::AsyncWriterConnection> writer =
+      *std::move(writer_or);
+
+  future<Status> close = writer->Close(storage::WritePayload(std::string(1024, 'A')));
+  ASSERT_FALSE(close.is_ready());
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Write(Data1)");
+  next.first.set_value(false);
+  for (char const* step : {"Finish(1)", "Start(2)", "Write(StateLookup2)",
+                           "Read(HandleOnly2)", "Read(EOF2)", "Finish(2)",
+                           "Start(3)", "Write(StateLookup3)", "Read(State3)",
+                           "Write(Close3)", "Read(CloseEOF3)", "Finish(3)"}) {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, step);
+    next.first.set_value(true);
+  }
+
+  EXPECT_STATUS_OK(close.get());
+  writer.reset();
+}
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
