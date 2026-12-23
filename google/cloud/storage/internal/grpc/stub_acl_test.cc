@@ -1644,10 +1644,10 @@ TEST_F(GrpcClientAclTest, PatchObjectAclWithoutRolePreservesExistingRole) {
            std::pair{"test-entity1", Patch().set_entity("test-entity1")},
        }) {
     SCOPED_TRACE(tc.first);
-    ExpectPatchAclReadOnly(TestOptions(), false, "test-entity1", "test-role1",
-                           storage::internal::PatchObjectAclRequest(
-                               "test-bucket-id", "test-object-id", tc.first,
-                               tc.second));
+    ExpectPatchAclReadOnly(
+        TestOptions(), false, "test-entity1", "test-role1",
+        storage::internal::PatchObjectAclRequest(
+            "test-bucket-id", "test-object-id", tc.first, tc.second));
   }
 }
 
@@ -1680,10 +1680,10 @@ TEST_F(GrpcClientAclTest, PatchObjectAclMissingEntityWithoutRoleFails) {
   for (ObjectAccessControlPatchBuilder const& patch :
        {ObjectAccessControlPatchBuilder().set_entity("missing-entity"),
         ObjectAccessControlPatchBuilder{}}) {
-    ExpectPatchAclReadOnly(TestOptions(), false, "missing-entity", nullptr,
-                           storage::internal::PatchObjectAclRequest(
-                               "test-bucket-id", "test-object-id",
-                               "missing-entity", patch));
+    ExpectPatchAclReadOnly(
+        TestOptions(), false, "missing-entity", nullptr,
+        storage::internal::PatchObjectAclRequest(
+            "test-bucket-id", "test-object-id", "missing-entity", patch));
   }
 }
 
