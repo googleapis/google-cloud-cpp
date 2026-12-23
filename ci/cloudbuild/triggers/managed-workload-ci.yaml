@@ -17,12 +17,13 @@ github:
   name: google-cloud-cpp
   owner: googleapis
   push:
-    branch: main
+    branch: ^main$
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 name: managed-workload-ci
 substitutions:
   _BUILD_NAME: managed-workload
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: ci
 tags:
 - ci
