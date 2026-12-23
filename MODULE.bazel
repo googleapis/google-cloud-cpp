@@ -52,6 +52,6 @@ python.toolchain(
 )
 
 bazel_dep(name = "grpc", version = "1.86.0")
-bazel_dep(name = "googleapis", version = "0.0.0-20261126-fc38bc19")
+bazel_dep(name = "googleapis", version = "0.0.0-20261222-172e6463")
 bazel_dep(name = "googleapis-cc", version = "1.1.5")
 bazel_dep(name = "googleapis-grpc-cc", version = "1.1.5")
