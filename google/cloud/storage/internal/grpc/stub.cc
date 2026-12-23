@@ -60,6 +60,13 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+std::optional<Options> StripFieldMaskOption(Options const& options) {
+  if (!options.has<FieldMaskOption>()) return std::nullopt;
+  Options filtered = options;
+  filtered.unset<FieldMaskOption>();
+  return filtered;
+}
+
 // Strip caller field masks and request full projection so ACL lookups receive
 // the full ACL entries.
 template <typename GetRequest>
@@ -67,10 +74,7 @@ std::optional<Options> PrepareAclGetOptions(GetRequest& get_request,
                                             Options const& options) {
   get_request.set_multiple_options(storage::Projection("full"),
                                    storage::Fields());
-  if (!options.has<FieldMaskOption>()) return std::nullopt;
-  Options filtered = options;
-  filtered.unset<FieldMaskOption>();
-  return filtered;
+  return StripFieldMaskOption(options);
 }
 
 template <typename AccessControl>

@@ -178,6 +178,13 @@ TEST(BucketAclRequestTest, PatchDiff) {
   };
   auto actual = nlohmann::json::parse(request.payload());
   EXPECT_EQ(expected, actual);
+
+  BucketAccessControl entity_only =
+      CreateBucketAccessControlForTest().set_entity("user-other");
+  PatchBucketAclRequest entity_only_request("my-bucket", "user-test-user",
+                                            original, entity_only);
+  EXPECT_EQ(nlohmann::json::object(),
+            nlohmann::json::parse(entity_only_request.payload()));
 }
 
 TEST(BucketAclRequestTest, PatchBuilder) {
