@@ -12143,20 +12143,11 @@ TEST(ObjectDescriptorImpl, OldBatchSkipsDeliveryAndCleanupAfterResumeStarts) {
   EXPECT_THAT(ReadNow(*reader2), IsCancelled());
   future<ReadResponse> pending3 = reader3->Read();
   EXPECT_FALSE(pending3.is_ready());
-  EXPECT_THAT(resume1_request.read_ranges(),
-              ::testing::UnorderedElementsAre(
-                  ResultOf(
-                      "read_id",
-                      [](google::storage::v2::ReadRange const& r) {
-                        return r.read_id();
-                      },
-                      2),
-                  ResultOf(
-                      "read_id",
-                      [](google::storage::v2::ReadRange const& r) {
-                        return r.read_id();
-                      },
-                      3)));
+  EXPECT_THAT(
+      resume1_request.read_ranges(),
+      ::testing::UnorderedElementsAre(
+          ::testing::Property(&google::storage::v2::ReadRange::read_id, 2),
+          ::testing::Property(&google::storage::v2::ReadRange::read_id, 3)));
 
   // Complete the delayed reopen, then fail stream2 with `PartialFailure(2)`.
   // The old batch's `range_end: true` for ID 2 must not have erased it from
@@ -12321,39 +12312,17 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
   EXPECT_THAT(ReadNow(*reader1), VariantWith<Status>(IsOk()));
   ASSERT_THAT(reader3, NotNull());
   EXPECT_THAT(stream2_written_ids, IsEmpty());
+  using ::testing::Property;
+  using ReadRangeProto = google::storage::v2::ReadRange;
   EXPECT_THAT(
       resume_request.read_ranges(),
       ::testing::UnorderedElementsAre(
-          AllOf(ResultOf(
-                    "read_id",
-                    [](google::storage::v2::ReadRange const& r) {
-                      return r.read_id();
-                    },
-                    2),
-                ResultOf(
-                    "read_offset",
-                    [](google::storage::v2::ReadRange const& r) {
-                      return r.read_offset();
-                    },
-                    static_cast<std::int64_t>(kChunk.size()))),
-          AllOf(ResultOf(
-                    "read_id",
-                    [](google::storage::v2::ReadRange const& r) {
-                      return r.read_id();
-                    },
-                    3),
-                ResultOf(
-                    "read_offset",
-                    [](google::storage::v2::ReadRange const& r) {
-                      return r.read_offset();
-                    },
-                    20),
-                ResultOf(
-                    "read_length",
-                    [](google::storage::v2::ReadRange const& r) {
-                      return r.read_length();
-                    },
-                    10))));
+          AllOf(Property(&ReadRangeProto::read_id, 2),
+                Property(&ReadRangeProto::read_offset,
+                         static_cast<std::int64_t>(kChunk.size()))),
+          AllOf(Property(&ReadRangeProto::read_id, 3),
+                Property(&ReadRangeProto::read_offset, 20),
+                Property(&ReadRangeProto::read_length, 10))));
   EXPECT_THAT(ReadNow(*reader2), IsData(kChunk));
 
   tested->Cancel();
