@@ -20,6 +20,8 @@
 #include "google/cloud/storage/async/writer_connection.h"
 #include "google/cloud/storage/internal/async/connection_impl.h"
 #include "google/cloud/storage/internal/async/default_options.h"
+#include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/grpc_options.h"
@@ -30,6 +32,7 @@
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <cstddef>
 #include <iomanip>
 #include <iostream>
 #include <variant>
@@ -45,6 +48,10 @@ using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::MockCompletionQueueImpl;
 using ::google::storage::v2::BidiWriteObjectRequest;
+using ::testing::IsEmpty;
+
+std::size_t constexpr kBufferedUploadLwm = 16 * 1024 * 1024;
+std::size_t constexpr kBufferedUploadHwm = 32 * 1024 * 1024;
 
 using AsyncBidiWriteObjectStream = ::google::cloud::AsyncStreamingReadWriteRpc<
     google::storage::v2::BidiWriteObjectRequest,
@@ -671,6 +678,8 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
                 grpc::WriteOptions) {
               EXPECT_EQ(request.upload_id(), "resume-upload-id");
               EXPECT_EQ(request.write_offset(), 0);
+              EXPECT_EQ(std::string(GetContent(request.checksummed_data())),
+                        kQuickFox);
               EXPECT_TRUE(request.flush());
               EXPECT_FALSE(request.finish_write());
               return sequencer.PushBack("WriteFlush");
@@ -679,6 +688,9 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
             [&](google::storage::v2::BidiWriteObjectRequest const& request,
                 grpc::WriteOptions wopt) {
               EXPECT_FALSE(request.has_upload_id());
+              EXPECT_EQ(request.write_offset(), 43);
+              EXPECT_THAT(std::string(GetContent(request.checksummed_data())),
+                          IsEmpty());
               EXPECT_TRUE(request.finish_write());
               EXPECT_THAT(request.object_checksums(),
                           IsProtoEqual(expected_checksums));
@@ -722,6 +734,8 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
   auto options =
       DefaultOptionsAsync(param.options)
           .set<GrpcNumChannelsOption>(1)
+          .set<storage::BufferedUploadLwmOption>(kBufferedUploadLwm)
+          .set<storage::BufferedUploadHwmOption>(kBufferedUploadHwm)
           .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(0));
 
   auto connection = MakeAsyncConnection(CompletionQueue(mock_cq),
@@ -802,6 +816,8 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
                 grpc::WriteOptions) {
               EXPECT_EQ(request.upload_id(), "resume-upload-id");
               EXPECT_EQ(request.write_offset(), 256 * 1024);
+              EXPECT_EQ(std::string(GetContent(request.checksummed_data())),
+                        kQuickFox);
               EXPECT_TRUE(request.flush());
               EXPECT_FALSE(request.finish_write());
               return sequencer.PushBack("WriteFlush");
@@ -810,6 +826,9 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
             [&](google::storage::v2::BidiWriteObjectRequest const& request,
                 grpc::WriteOptions wopt) {
               EXPECT_FALSE(request.has_upload_id());
+              EXPECT_EQ(request.write_offset(), 256 * 1024 + 43);
+              EXPECT_THAT(std::string(GetContent(request.checksummed_data())),
+                          IsEmpty());
               EXPECT_TRUE(request.finish_write());
               EXPECT_THAT(request.object_checksums(),
                           IsProtoEqual(google::storage::v2::ObjectChecksums{}));
@@ -853,6 +872,8 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
   auto options =
       DefaultOptionsAsync(param.options)
           .set<GrpcNumChannelsOption>(1)
+          .set<storage::BufferedUploadLwmOption>(kBufferedUploadLwm)
+          .set<storage::BufferedUploadHwmOption>(kBufferedUploadHwm)
           .set<storage::TransferStallTimeoutOption>(std::chrono::seconds(0));
 
   auto connection = MakeAsyncConnection(CompletionQueue(mock_cq),
