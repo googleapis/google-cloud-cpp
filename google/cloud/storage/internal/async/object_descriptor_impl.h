@@ -35,6 +35,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -58,7 +59,12 @@ struct ReadStream : public storage_internal::StreamBase {
   google::storage::v2::BidiReadObjectRequest next_request;
   bool write_pending = false;
   bool read_pending = false;
+  bool finish_pending = false;
   bool resuming = false;
+  // True when `ObjectDescriptorImpl` cancelled `stream` itself to stop
+  // draining cancelled or evicted ranges once no healthy active ranges remain.
+  // Guarded by the descriptor's `mu_`.
+  bool self_cancelled = false;
   // Orders the `OpenStream::SetReadActive()` calls, which are made without
   // holding the descriptor's `mu_`. Guarded by the descriptor's `mu_`.
   std::uint64_t read_active_sequence = 0;
@@ -78,10 +84,11 @@ struct ReadStream : public storage_internal::StreamBase {
   // failure has been retried, not how many times the download has ever hiccuped
   // since it started.
   int resume_count = 0;
-  // `read_id`s that finished locally (e.g. cancelled) and were swept from
-  // `active_ranges` while the server may still have them in flight. Cleared on
-  // `range_end`, when dropped unsent in `Flush()`, or when `OnResume()` creates
-  // a new `ReadStream`. Guarded by the descriptor's `mu_`.
+  // `read_id`s that finished locally with an error (e.g. cancelled, evicted,
+  // or failed checksum validation) and were swept from `active_ranges` while
+  // the server may still have them in flight. Cleared on `range_end`, when
+  // dropped unsent in `Flush()`, or when `OnResume()` creates a new
+  // `ReadStream`. Guarded by the descriptor's `mu_`.
   std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 
@@ -105,23 +112,26 @@ class ObjectDescriptorImpl
                        std::function<bool()> transport_ok = {});
 
   /**
-   * As above, but clean-close re-opens and subsequent multi-stream opens may
-   * use separate factories.
+   * As above, but idle re-opens (carrying no live ranges) that follow a clean
+   * close or self-cancellation of a draining stream, as well as subsequent
+   * multi-stream opens, may use separate factories.
    *
    * `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, so a
    * stream that ends cleanly is re-opened too. That re-open routinely races
    * with descriptor teardown and fails with an internal "stream closed
-   * successfully" error, which the retry policy counts as transient. Handing
-   * those re-opens a factory that does not report its retries keeps a download
-   * that in fact succeeded from emitting warnings.
+   * successfully" error, which the retry policy counts as transient. Similarly,
+   * replacing an idle stream self-cancelled to stop draining abandoned ranges
+   * is not a transport failure. Handing those idle re-opens a factory that does
+   * not report its retries keeps a download that succeeded or cleanly cancelled
+   * from emitting warnings.
    *
    * Every other re-open -- a resume after a stream failure, a resume after a
-   * per-range error, and the streams `MakeSubsequentStream()` opens -- reports
-   * its retries so a genuine stall while reconnecting is still visible.
-   * `MakeSubsequentStream()` uses `factories.make_subsequent_stream`
-   * (typically bounded to a small retry cap so a range parked on an opening
-   * placeholder fails over promptly to an existing stream on transient open
-   * errors).
+   * per-range error, a re-open carrying live ranges, and the streams
+   * `MakeSubsequentStream()` opens -- reports its retries so a genuine stall
+   * while reconnecting is still visible. `MakeSubsequentStream()` uses
+   * `factories.make_subsequent_stream` (typically bounded to a small retry cap
+   * so a range parked on an opening placeholder fails over promptly to an
+   * existing stream on transient open errors).
    *
    * Either `factories.make_clean_resume_stream` or
    * `factories.make_subsequent_stream` may be empty, in which case
@@ -165,6 +175,7 @@ class ObjectDescriptorImpl
   bool IsOpen() const override;
 
  private:
+  friend struct ObjectDescriptorImplTestPeer;
   using StreamManager = MultiStreamManager<ReadStream, ReadRange>;
   using StreamIterator =
       MultiStreamManager<ReadStream, ReadRange>::StreamIterator;
@@ -227,6 +238,10 @@ class ObjectDescriptorImpl
     // the status is an error; a stream that ends cleanly lands here too,
     // because `ResumePolicy::OnFinish()` answers `kContinue` for an OK status.
     kStreamFailure,
+    // `ObjectDescriptorImpl` cancelled the stream itself to stop draining
+    // cancelled or evicted ranges with no healthy active ranges left. Re-open
+    // cleanly without charging the resume policy or logging a transient retry.
+    kSelfCancelled,
   };
 
   void Resume(std::shared_ptr<ReadStream> const& read_stream,
@@ -238,16 +253,30 @@ class ObjectDescriptorImpl
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
-  void RecordAndCleanupDoneRanges(StreamIterator it,
-                                  std::vector<std::int64_t> const& ended_ids);
+  static void RecordAndCleanupDoneRanges(
+      StreamIterator it, std::vector<std::int64_t> const& ended_ids);
+  void OnRangeCancelled(std::int64_t id);
+  // Cancels `it->stream->stream` (releasing `lk`) if no active or queued ranges
+  // remain and at least one sent/evicted range is still draining on the wire.
+  // Returns `true` (with `lk` unlocked) if it initiated cancellation, or
+  // `false` (with `lk` still locked) otherwise.
+  bool MaybeCancelDrainingStream(std::unique_lock<std::mutex>& lk,
+                                 StreamIterator it);
   bool ApplyPacingAndCheckEviction(std::int64_t id, std::size_t chunk_size,
-                                   StreamIterator it);
+                                   bool range_end, StreamIterator it);
+  std::unique_ptr<storage::AsyncReaderConnection> MakeReader(
+      std::shared_ptr<ReadRange> range, std::string_view cache_status,
+      std::optional<std::int64_t> cancel_read_id);
+
   // Must be invoked while holding `mu_`.
   void EnablePendingFullObjectValidation(
       std::unique_lock<std::mutex> const& lk, bool is_transcoded,
       std::optional<std::int64_t> object_size);
-  // Acquires `mu_`, so it must be invoked without holding it.
-  void DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
+  // Acquires `mu_`, so it must be invoked without holding it. Returns `false`
+  // if `stream` is no longer active (removed, replaced, finishing, or resuming)
+  // so `OnRead()` stops delivering remaining chunks from the old batch.
+  bool DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
+                        std::shared_ptr<OpenStream> const& stream,
                         std::int64_t id,
                         std::shared_ptr<ReadRange> const& range,
                         google::storage::v2::ObjectRangeData range_data,
@@ -264,8 +293,10 @@ class ObjectDescriptorImpl
   CompletionQueue cq_;
   std::unique_ptr<storage::ResumePolicy> resume_policy_prototype_;
   OpenStreamFactory make_stream_;
-  // Used only to re-open a stream that ended cleanly. See the constructor.
-  // May be empty, in which case `make_stream_` is used for those re-opens too.
+  // Used only for idle re-opens (no live ranges) of a stream that ended cleanly
+  // or was self-cancelled to stop draining abandoned ranges. See the
+  // constructor. May be empty, in which case `make_stream_` is used for those
+  // re-opens too.
   OpenStreamFactory make_clean_resume_stream_;
   // Used only by `MakeSubsequentStream()`. May be empty, in which case
   // `make_stream_` is used.

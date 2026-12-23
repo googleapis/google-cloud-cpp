@@ -269,7 +269,8 @@ TEST_F(GrpcClientAclTest, ListBucketAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -364,7 +365,8 @@ TEST_F(GrpcClientAclTest, GetBucketAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -451,8 +453,10 @@ TEST_F(GrpcClientAclTest, CreateBucketAclFailure) {
         auto metadata = GetMetadata(context);
         // The `Field()` option is ignored, as the implementation only works
         // correctly if key fields are present.
-        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
-                                                        "test-quota-user")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -552,8 +556,10 @@ TEST_F(GrpcClientAclTest, DeleteBucketAclFailure) {
         auto metadata = GetMetadata(context);
         // The `Field()` option is ignored, as the implementation only works
         // correctly if key fields are present.
-        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
-                                                        "test-quota-user")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -684,8 +690,10 @@ TEST_F(GrpcClientAclTest, UpdateBucketAclFailure) {
         auto metadata = GetMetadata(context);
         // The `Field()` option is ignored, as the implementation only works
         // correctly if key fields are present.
-        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
-                                                        "test-quota-user")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -792,9 +800,11 @@ TEST_F(GrpcClientAclTest, PatchBucketAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1029,7 +1039,8 @@ TEST_F(GrpcClientAclTest, ListObjectAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-name");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1133,7 +1144,8 @@ TEST_F(GrpcClientAclTest, GetObjectAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-id");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1224,9 +1236,11 @@ TEST_F(GrpcClientAclTest, CreateObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetObjectRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-name");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1330,9 +1344,11 @@ TEST_F(GrpcClientAclTest, DeleteObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetObjectRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-id");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1465,9 +1481,11 @@ TEST_F(GrpcClientAclTest, UpdateObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetObjectRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-id");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1578,9 +1596,11 @@ TEST_F(GrpcClientAclTest, PatchObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetObjectRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-id");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1703,7 +1723,8 @@ TEST_F(GrpcClientAclTest, ListDefaultObjectAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1800,7 +1821,8 @@ TEST_F(GrpcClientAclTest, GetDefaultObjectAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1884,9 +1906,11 @@ TEST_F(GrpcClientAclTest, CreateDefaultObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1988,9 +2012,11 @@ TEST_F(GrpcClientAclTest, DeleteDefaultObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -2119,9 +2145,11 @@ TEST_F(GrpcClientAclTest, UpdateDefaultObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -2231,9 +2259,11 @@ TEST_F(GrpcClientAclTest, PatchDefaultObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
