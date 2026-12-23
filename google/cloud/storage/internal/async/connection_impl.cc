@@ -616,10 +616,9 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
     if (rpc->first_response.has_resource()) {
       std::int64_t const size = rpc->first_response.resource().size();
       if (size < 0) {
-        return CloseInvalidStream(
-            std::move(rpc->stream),
-            MakeNegativePersistedSizeError("object size", size,
-                                           GCP_ERROR_INFO()));
+        return CloseInvalidStream(std::move(rpc->stream),
+                                  MakeNegativePersistedSizeError(
+                                      "object size", size, GCP_ERROR_INFO()));
       }
       impl = std::make_unique<AsyncWriterConnectionImpl>(
           current, request, std::move(rpc->stream), hash,
