@@ -1139,7 +1139,6 @@ void ObjectDescriptorImpl::OnFinish(
     std::shared_ptr<ReadStream> const& read_stream,
     std::shared_ptr<OpenStream> const& stream, Status const& status) {
   {
-    std::vector<std::shared_ptr<ReadRange>> done_ranges;
     std::unique_lock<std::mutex> lk(mu_);
     // Discard callbacks if cancelled or from stale/removed streams.
     if (cancelled_) return;
@@ -1150,15 +1149,7 @@ void ObjectDescriptorImpl::OnFinish(
     }
     if (it->stream->self_cancelled) {
       it->stream->self_cancelled = false;
-      for (auto range_it = it->active_ranges.begin();
-           range_it != it->active_ranges.end();) {
-        if (range_it->second->IsDone()) {
-          done_ranges.push_back(std::move(range_it->second));
-          range_it = it->active_ranges.erase(range_it);
-        } else {
-          ++range_it;
-        }
-      }
+      stream_manager_->CleanupDoneRanges(it);
       // Only drop an idle excess stream if another stream remains that is live
       // or self-cancelling (so it will re-open if it becomes the last stream).
       // A sibling in `DoFinish()` or reconnecting after a failure may fail and
@@ -1178,7 +1169,6 @@ void ObjectDescriptorImpl::OnFinish(
         return;
       }
       lk.unlock();
-      done_ranges.clear();
       return Resume(read_stream, Status{}, google::rpc::Status{},
                     ResumeKind::kSelfCancelled);
     }

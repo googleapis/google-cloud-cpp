@@ -176,6 +176,17 @@ class MultiStreamManager {
     to->active_ranges = std::move(from->active_ranges);
   }
 
+  void CleanupDoneRanges(StreamIterator it) {
+    auto& active_ranges = it->active_ranges;
+    for (auto i = active_ranges.begin(); i != active_ranges.end();) {
+      if (i->second->IsDone()) {
+        i = active_ranges.erase(i);
+      } else {
+        ++i;
+      }
+    }
+  }
+
   template <typename Pred>
   bool ReuseIdleStreamToFront(Pred pred) {
     for (auto it = streams_.begin(); it != streams_.end(); ++it) {
