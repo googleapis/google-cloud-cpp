@@ -319,8 +319,8 @@ class GrpcClientAclTest : public ::testing::Test {
       PatchAclResponse<Request> response =
           RunPatchAcl(std::move(mock), options, req);
       if (expected_role == nullptr) {
-        EXPECT_THAT(response,
-                    StatusIs(StatusCode::kNotFound, HasSubstr(expected_entity)));
+        EXPECT_THAT(response, StatusIs(StatusCode::kNotFound,
+                                       HasSubstr(expected_entity)));
         continue;
       }
       ASSERT_STATUS_OK(response);
@@ -382,9 +382,8 @@ class GrpcClientAclTest : public ::testing::Test {
             EXPECT_EQ(ureq.bucket().name(),
                       "projects/_/buckets/test-bucket-id");
             EXPECT_EQ(ureq.if_metageneration_match(), resp.metageneration());
-            EXPECT_THAT(
-                ureq.update_mask().paths(),
-                ElementsAre(kIsDefault ? "default_object_acl" : "acl"));
+            EXPECT_THAT(ureq.update_mask().paths(),
+                        ElementsAre(kIsDefault ? "default_object_acl" : "acl"));
             if constexpr (kIsDefault) {
               CheckEmptyRoleAclUpdate(ureq.bucket().default_object_acl(),
                                       "test-entity3", "test-entity4",
@@ -1047,9 +1046,9 @@ TEST_F(GrpcClientAclTest, PatchBucketAclMissingEntityWithoutRoleFails) {
 }
 
 TEST_F(GrpcClientAclTest, PatchBucketAclDeleteRoleFails) {
-  ExpectDeleteRoleFails(PatchBucketAclRequest(
-      "test-bucket-id", "test-entity1",
-      BucketAccessControlPatchBuilder().delete_role()));
+  ExpectDeleteRoleFails(
+      PatchBucketAclRequest("test-bucket-id", "test-entity1",
+                            BucketAccessControlPatchBuilder().delete_role()));
 }
 
 TEST_F(GrpcClientAclTest, ListObjectAclFailure) {
