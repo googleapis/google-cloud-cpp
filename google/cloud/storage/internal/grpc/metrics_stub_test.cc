@@ -65,14 +65,6 @@ namespace {
 using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
 using ::google::cloud::storage::testing::MockAsyncBidiReadObjectStream;
 using ::google::cloud::storage::testing::MockAsyncBidiWriteObjectStream;
-
-struct CountingSteadyClock : google::cloud::internal::SteadyClock {
-  mutable std::atomic<int> calls{0};
-  std::chrono::steady_clock::time_point Now() const override {
-    ++calls;
-    return std::chrono::steady_clock::now();
-  }
-};
 using ::google::cloud::storage::testing::MockAsyncInsertStream;
 using ::google::cloud::storage::testing::MockAsyncObjectMediaStream;
 using ::google::cloud::storage::testing::MockInsertStream;
@@ -96,6 +88,14 @@ using CounterPtr = opentelemetry::nostd::unique_ptr<
     opentelemetry::metrics::Counter<std::uint64_t>>;
 using HistPtr =
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>;
+
+struct CountingSteadyClock : google::cloud::internal::SteadyClock {
+  mutable std::atomic<int> calls{0};
+  std::chrono::steady_clock::time_point Now() const override {
+    ++calls;
+    return std::chrono::steady_clock::now();
+  }
+};
 
 std::int64_t ExtractMarker(opentelemetry::context::Context const& ctx) {
   opentelemetry::context::ContextValue const val = ctx.GetValue("trace_marker");
@@ -1736,11 +1736,7 @@ TEST_F(GrpcMetricsStubTest,
   std::vector<storage::testing::ActiveRequestEvent> active_events;
   auto harness = MakeHarness();
   auto current_active = [&active_events] {
-    std::int64_t total = 0;
-    for (storage::testing::ActiveRequestEvent const& e : active_events) {
-      total += e.delta;
-    }
-    return total;
+    return storage::testing::CurrentActiveRequests(active_events);
   };
   harness->config.debug_request_metrics =
       storage::testing::MakeActiveRequestDebugMetrics(&active_events,
@@ -1834,11 +1830,7 @@ TEST_F(GrpcMetricsStubTest,
 TEST_F(GrpcMetricsStubTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
   std::vector<storage::testing::ActiveRequestEvent> events;
   auto current_active = [&events] {
-    std::int64_t total = 0;
-    for (storage::testing::ActiveRequestEvent const& e : events) {
-      total += e.delta;
-    }
-    return total;
+    return storage::testing::CurrentActiveRequests(events);
   };
 
   auto counting_clock = std::make_shared<CountingSteadyClock>();
@@ -2124,6 +2116,7 @@ TEST_F(GrpcMetricsStubTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
       AsyncBidiWriteStreamPtr s = stream_stub->AsyncBidiWriteObject(
           cq, std::make_shared<grpc::ClientContext>(), opts);
       EXPECT_TRUE(s->WritesDone().get());
+      EXPECT_EQ(current_active(), 1);
     }
     EXPECT_EQ(current_active(), 0);
     check_pair(before, "ReadObject", 0);

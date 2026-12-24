@@ -152,6 +152,15 @@ struct ActiveRequestEvent {
   std::int64_t marker;
 };
 
+inline std::int64_t CurrentActiveRequests(
+    std::vector<ActiveRequestEvent> const& events) {
+  std::int64_t total = 0;
+  for (ActiveRequestEvent const& e : events) {
+    total += e.delta;
+  }
+  return total;
+}
+
 class RecordingUpDownCounter
     : public opentelemetry::metrics::UpDownCounter<std::int64_t> {
  public:

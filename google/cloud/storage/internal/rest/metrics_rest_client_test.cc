@@ -1124,20 +1124,23 @@ TEST_P(HttpNetworkTimingsTest, RecordsExpectedPhases) {
   ASSERT_NE(client, mock_client);
 
   using std::chrono::microseconds;
+  RestResponse const* expected_response = nullptr;
   EXPECT_CALL(*mock_client, Get)
-      .WillOnce(
-          [&tc](RestContext& c,
-                RestRequest const&) -> StatusOr<std::unique_ptr<RestResponse>> {
-            if (tc.dns_us) c.set_namelookup_time(microseconds(*tc.dns_us));
-            if (tc.connect_us) c.set_connect_time(microseconds(*tc.connect_us));
-            if (tc.appconnect_us) {
-              c.set_appconnect_time(microseconds(*tc.appconnect_us));
-            }
-            if (tc.status_code != StatusCode::kOk) {
-              return Status(tc.status_code, tc.status_message);
-            }
-            return MakeMockResponse(HttpStatusCode::kOk);
-          });
+      .WillOnce([&tc, &expected_response](RestContext& c, RestRequest const&)
+                    -> StatusOr<std::unique_ptr<RestResponse>> {
+        if (tc.dns_us) c.set_namelookup_time(microseconds(*tc.dns_us));
+        if (tc.connect_us) c.set_connect_time(microseconds(*tc.connect_us));
+        if (tc.appconnect_us) {
+          c.set_appconnect_time(microseconds(*tc.appconnect_us));
+        }
+        if (tc.status_code != StatusCode::kOk) {
+          return Status(tc.status_code, tc.status_message);
+        }
+        std::unique_ptr<RestResponse> response =
+            MakeMockResponse(HttpStatusCode::kOk);
+        expected_response = response.get();
+        return response;
+      });
 
   RestContext ctx;
   RestRequest req("storage/v1/b/b1/o/o1");
@@ -1147,6 +1150,7 @@ TEST_P(HttpNetworkTimingsTest, RecordsExpectedPhases) {
   StatusOr<std::unique_ptr<RestResponse>> r = client->Get(ctx, req);
   if (tc.status_code == StatusCode::kOk) {
     ASSERT_STATUS_OK(r);
+    EXPECT_EQ(r->get(), expected_response);
   } else {
     EXPECT_THAT(r, StatusIs(tc.status_code));
   }
@@ -1383,11 +1387,7 @@ TEST(MetricsRestClientTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
   auto mock_client = std::make_shared<MockRestClient>();
   std::int64_t active_during_get = 0;
   auto current_active = [&events] {
-    std::int64_t total = 0;
-    for (storage::testing::ActiveRequestEvent const& e : events) {
-      total += e.delta;
-    }
-    return total;
+    return storage::testing::CurrentActiveRequests(events);
   };
 
   // 1. Streaming read: +1 before fn(), stays +1 across headers & first Read,
