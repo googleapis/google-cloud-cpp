@@ -45,17 +45,17 @@ std::vector<DedupedReadRange> DeduplicateRanges(
 }
 
 bool ReadRange::IsDone() const {
-  std::lock_guard<std::mutex> lk(mu_);
+  MutexLock lk(mu_);
   return status_.has_value();
 }
 
 bool ReadRange::IsCancelled() const {
-  std::lock_guard<std::mutex> lk(mu_);
+  MutexLock lk(mu_);
   return status_.has_value() && status_->code() == StatusCode::kCancelled;
 }
 
 bool ReadRange::HasError() const {
-  std::lock_guard<std::mutex> lk(mu_);
+  MutexLock lk(mu_);
   return status_.has_value() && !status_->ok();
 }
 
@@ -63,7 +63,7 @@ std::optional<google::storage::v2::ReadRange> ReadRange::RangeForResume(
     std::int64_t read_id) const {
   auto range = google::storage::v2::ReadRange{};
   range.set_read_id(read_id);
-  std::lock_guard<std::mutex> lk(mu_);
+  MutexLock lk(mu_);
   if (status_.has_value()) return std::nullopt;
   if (requested_length_.has_value() && *requested_length_ >= 0 &&
       received_bytes_ >= *requested_length_) {
@@ -75,7 +75,7 @@ std::optional<google::storage::v2::ReadRange> ReadRange::RangeForResume(
 }
 
 future<ReadRange::ReadResponse> ReadRange::Read() {
-  std::unique_lock<std::mutex> lk(mu_);
+  MutexLock lk(mu_);
   if (!payload_ && !status_) {
     auto p = promise<ReadResponse>{};
     auto f = p.get_future();
@@ -94,7 +94,7 @@ void ReadRange::OnFinish(Status status) { OnFinish(std::move(status), {}); }
 
 void ReadRange::OnFinish(Status status,
                          std::function<void()> const& before_notify) {
-  std::unique_lock<std::mutex> lk(mu_);
+  UniqueLock lk(mu_);
   if (status_) return;
   status_ = std::move(status);
   CheckOverrun();
@@ -119,7 +119,7 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
                        bool is_transcoded,
                        std::optional<std::int64_t> object_size,
                        std::function<void()> const& before_error_notify) {
-  std::unique_lock<std::mutex> lk(mu_);
+  UniqueLock lk(mu_);
   is_transcoded_ = is_transcoded_ || is_transcoded;
   if (object_size.has_value()) object_size_ = object_size;
   if (status_) return false;
@@ -179,7 +179,10 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
   }
   if (wait_) {
     if (!payload_) {
-      Notify(std::move(lk), std::move(p));
+      promise<ReadResponse> wait = std::move(*wait_);
+      wait_.reset();
+      lk.unlock();
+      wait.set_value(std::move(p));
       return true;
     }
     GCP_LOG(FATAL) << "broken class invariant, `payload_` set when there is an"
@@ -197,7 +200,7 @@ void ReadRange::EnableFullObjectValidation(
     std::shared_ptr<storage::internal::HashFunction> hash_function,
     std::unique_ptr<storage::internal::HashValidator> hash_validator,
     bool is_transcoded, std::optional<std::int64_t> object_size) {
-  std::lock_guard<std::mutex> lk(mu_);
+  MutexLock lk(mu_);
   // Do not replace checksum state once data has arrived or the range has
   // already finished: a fresh hash function would be missing earlier bytes.
   if (received_bytes_ != 0 || status_.has_value()) return;
@@ -217,15 +220,6 @@ void ReadRange::CheckOverrun() {
                      << " more bytes than requested from GCS for bucket \""
                      << bucket_name_ << "\", object \"" << object_name_ << "\"";
   }
-}
-
-void ReadRange::Notify(std::unique_lock<std::mutex> lk,
-                       storage::ReadPayload p) {
-  auto wait = std::move(*wait_);
-  wait_.reset();
-  payload_.reset();
-  lk.unlock();
-  wait.set_value(std::move(p));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

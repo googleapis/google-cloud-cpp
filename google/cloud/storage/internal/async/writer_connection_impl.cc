@@ -17,16 +17,17 @@
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/hashing_options.h"
 #include "google/cloud/storage/internal/async/handle_redirect_error.h"
+#include "google/cloud/storage/internal/async/mutex.h"
 #include "google/cloud/storage/internal/async/partial_upload.h"
 #include "google/cloud/storage/internal/async/write_payload_impl.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
 #include "google/cloud/internal/make_status.h"
+#include "absl/base/thread_annotations.h"
 #include "absl/strings/cord.h"
 #include <cstddef>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -53,6 +54,15 @@ auto HandleFinishAfterError(Status s) {
   return [s = std::move(s)](future<Status>) mutable { return std::move(s); };
 }
 
+google::storage::v2::BidiWriteObjectRequest PrepareRequest(
+    google::storage::v2::BidiWriteObjectRequest request) {
+  request.clear_object_checksums();
+  request.set_state_lookup(false);
+  request.set_flush(false);
+  request.set_finish_write(false);
+  return request;
+}
+
 }  // namespace
 
 class AsyncWriterConnectionImpl::State
@@ -66,16 +76,11 @@ class AsyncWriterConnectionImpl::State
         bool first_request)
       : options_(std::move(options)),
         impl_(std::move(impl)),
-        request_(std::move(request)),
+        request_(PrepareRequest(std::move(request))),
         hash_function_(std::move(hash_function)),
         persisted_state_(std::move(persisted_state)),
         offset_(offset),
-        first_request_(first_request) {
-    request_.clear_object_checksums();
-    request_.set_state_lookup(false);
-    request_.set_flush(false);
-    request_.set_finish_write(false);
-  }
+        first_request_(first_request) {}
 
   void Shutdown() {
     // Cancel the streaming RPC before setting `shutdown_` so `Cancel()` always
@@ -83,15 +88,15 @@ class AsyncWriterConnectionImpl::State
     // `shutdown_` immediately after we release `mu_`).
     impl_->Cancel();
 
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     shutdown_ = true;
     // It is safe to call Finish() only when no `Write()`, `Finalize()`,
     // `Flush()`, or `Close()` operation is currently in flight. If an
     // operation is still in flight, its completion handler will call
     // `Finish()` once `in_flight_` reaches 0.
-    if (in_flight_ == 0) {
-      (void)FinishLocked(std::move(lk));
-    }
+    bool const call_finish = in_flight_ == 0 && ClaimFinishLocked();
+    lk.unlock();
+    if (call_finish) (void)Finish();
   }
 
   void Cancel() { impl_->Cancel(); }
@@ -99,17 +104,17 @@ class AsyncWriterConnectionImpl::State
   std::string UploadId() const { return request_.upload_id(); }
 
   std::optional<google::storage::v2::BidiWriteHandle> WriteHandle() const {
-    std::unique_lock<std::mutex> lk(mu_);
+    MutexLock lk(mu_);
     return latest_write_handle_;
   }
 
   PersistedStateType PersistedState() const {
-    std::unique_lock<std::mutex> lk(mu_);
+    MutexLock lk(mu_);
     return persisted_state_;
   }
 
   future<Status> Write(storage::WritePayload const& payload) {
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
     ++in_flight_;
     lk.unlock();
@@ -129,7 +134,7 @@ class AsyncWriterConnectionImpl::State
 
   future<StatusOr<google::storage::v2::Object>> Finalize(
       storage::WritePayload const& payload) {
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
     ++in_flight_;
     lk.unlock();
@@ -193,7 +198,7 @@ class AsyncWriterConnectionImpl::State
   }
 
   future<Status> Flush(storage::WritePayload const& payload) {
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
     ++in_flight_;
     lk.unlock();
@@ -212,7 +217,7 @@ class AsyncWriterConnectionImpl::State
   }
 
   future<Status> Close(storage::WritePayload const& payload) {
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
     ++in_flight_;
     lk.unlock();
@@ -231,7 +236,7 @@ class AsyncWriterConnectionImpl::State
   }
 
   future<StatusOr<std::int64_t>> Query() {
-    std::unique_lock<std::mutex> lk(mu_);
+    MutexLock lk(mu_);
     if (auto* size = std::get_if<std::int64_t>(&persisted_state_)) {
       return make_ready_future(make_status_or(*size));
     }
@@ -246,7 +251,8 @@ class AsyncWriterConnectionImpl::State
   RpcMetadata GetRequestMetadata() { return impl_->GetRequestMetadata(); }
 
  private:
-  google::storage::v2::BidiWriteObjectRequest MakeRequestLocked() {
+  google::storage::v2::BidiWriteObjectRequest MakeRequestLocked()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
     google::storage::v2::BidiWriteObjectRequest request = request_;
     if (first_request_) {
       first_request_ = false;
@@ -274,9 +280,11 @@ class AsyncWriterConnectionImpl::State
       return FinishAndCompleteOp().then(HandleFinishAfterError(
           "Expected Finish() error after non-ok Write()"));
     }
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     offset_ += upload_size;
-    CompleteOpLocked(std::move(lk));
+    bool const call_finish = CompleteOpLocked();
+    lk.unlock();
+    if (call_finish) (void)Finish();
     return make_ready_future(Status{});
   }
 
@@ -289,10 +297,12 @@ class AsyncWriterConnectionImpl::State
       return FinishAndCompleteOp().then(HandleFinishAfterError(
           "Expected Finish() error after non-ok Write()"));
     }
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     offset_ += upload_size;
     if (shutdown_) {
-      return FinishOnShutdownLocked(std::move(lk));
+      bool const call_finish = CompleteOpLocked();
+      lk.unlock();
+      return FinishOnShutdown(call_finish);
     }
     lk.unlock();
 
@@ -316,22 +326,28 @@ class AsyncWriterConnectionImpl::State
           return self->FinishAndCompleteOp().then(HandleFinishAfterError(
               "Expected error in Finish() after non-ok Read()"));
         }
-        std::unique_lock<std::mutex> lk(self->mu_);
+        UniqueLock lk(self->mu_);
         if (response->has_write_handle()) {
           self->latest_write_handle_ = response->write_handle();
         }
         if (response->has_persisted_size()) {
           self->persisted_state_ = response->persisted_size();
-          self->CompleteOpLocked(std::move(lk));
+          bool const call_finish = self->CompleteOpLocked();
+          lk.unlock();
+          if (call_finish) (void)self->Finish();
           return make_ready_future(Status{});
         }
         if (response->has_resource()) {
           self->persisted_state_ = response->resource();
-          self->CompleteOpLocked(std::move(lk));
+          bool const call_finish = self->CompleteOpLocked();
+          lk.unlock();
+          if (call_finish) (void)self->Finish();
           return make_ready_future(Status{});
         }
         if (self->shutdown_) {
-          return self->FinishOnShutdownLocked(std::move(lk));
+          bool const call_finish = self->CompleteOpLocked();
+          lk.unlock();
+          return self->FinishOnShutdown(call_finish);
         }
         lk.unlock();
         std::shared_ptr<StreamingRpc> impl = self->impl_;
@@ -350,10 +366,12 @@ class AsyncWriterConnectionImpl::State
       return FinishAndCompleteOp().then(HandleFinishAfterError(
           "Expected Finish() error after non-ok Write()"));
     }
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     offset_ += upload_size;
     if (shutdown_) {
-      return FinishOnShutdownLocked(std::move(lk));
+      bool const call_finish = CompleteOpLocked();
+      lk.unlock();
+      return FinishOnShutdown(call_finish);
     }
     lk.unlock();
 
@@ -394,10 +412,12 @@ class AsyncWriterConnectionImpl::State
               "Expected error in Finish() after non-ok Write()"))
           .then(transform);
     }
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     offset_ += upload_size;
     if (shutdown_) {
-      return FinishOnShutdownLocked(std::move(lk)).then(transform);
+      bool const call_finish = CompleteOpLocked();
+      lk.unlock();
+      return FinishOnShutdown(call_finish).then(transform);
     }
     lk.unlock();
 
@@ -411,7 +431,7 @@ class AsyncWriterConnectionImpl::State
             std::move(f).get();
         if (!response.has_value()) return make_ready_future();
         {
-          std::unique_lock<std::mutex> lk(self->mu_);
+          MutexLock lk(self->mu_);
           if (response->has_write_handle()) {
             self->latest_write_handle_ = response->write_handle();
           }
@@ -436,7 +456,7 @@ class AsyncWriterConnectionImpl::State
                   future<Status> f2) -> StatusOr<google::storage::v2::Object> {
                 Status status = f2.get();
                 if (!status.ok()) return status;
-                std::unique_lock<std::mutex> lk(self->mu_);
+                MutexLock lk(self->mu_);
                 if (!std::holds_alternative<google::storage::v2::Object>(
                         self->persisted_state_)) {
                   return internal::InternalError(
@@ -449,11 +469,21 @@ class AsyncWriterConnectionImpl::State
         });
   }
 
-  future<Status> FinishOnShutdownLocked(std::unique_lock<std::mutex> lk) {
-    // At most one operation is in flight (see `in_flight_`), so this is the
-    // last one and `Finish()` can be called now.
+  bool ClaimFinishLocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    return !std::exchange(finish_called_, true);
+  }
+
+  bool CompleteOpLocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
     --in_flight_;
-    return FinishLocked(std::move(lk)).then([](future<Status> f) {
+    return shutdown_ && in_flight_ == 0 && ClaimFinishLocked();
+  }
+
+  future<Status> FinishOnShutdown(bool call_finish) {
+    if (!call_finish) {
+      return make_ready_future(
+          internal::CancelledError("already finished", GCP_ERROR_INFO()));
+    }
+    return Finish().then([](future<Status> f) {
       Status status = f.get();
       if (!status.ok()) return status;
       // The writer was destroyed before the operation could read its
@@ -463,26 +493,19 @@ class AsyncWriterConnectionImpl::State
     });
   }
 
-  void CompleteOpLocked(std::unique_lock<std::mutex> lk) {
-    --in_flight_;
-    if (shutdown_ && in_flight_ == 0) {
-      (void)FinishLocked(std::move(lk));
-    }
-  }
-
   future<Status> FinishAndCompleteOp() {
-    std::unique_lock<std::mutex> lk(mu_);
+    UniqueLock lk(mu_);
     --in_flight_;
-    return FinishLocked(std::move(lk));
-  }
-
-  future<Status> FinishLocked(std::unique_lock<std::mutex> lk) {
-    if (std::exchange(finish_called_, true)) {
+    bool const call_finish = ClaimFinishLocked();
+    lk.unlock();
+    if (!call_finish) {
       return make_ready_future(
           internal::CancelledError("already finished", GCP_ERROR_INFO()));
     }
-    lk.unlock();
+    return Finish();
+  }
 
+  future<Status> Finish() {
     // Extend the lifetime of `*this` (and therefore `impl_`) until
     // `impl_->Finish()` completes.
     return impl_->Finish().then(
@@ -496,26 +519,27 @@ class AsyncWriterConnectionImpl::State
 
   google::cloud::internal::ImmutableOptions const options_;
   std::shared_ptr<StreamingRpc> const impl_;
-  google::storage::v2::BidiWriteObjectRequest request_;
+  google::storage::v2::BidiWriteObjectRequest const request_;
   std::shared_ptr<storage::internal::HashFunction> const hash_function_;
-  PersistedStateType persisted_state_;
-  std::int64_t offset_ = 0;
-  bool first_request_;
+  PersistedStateType persisted_state_ ABSL_GUARDED_BY(mu_);
+  std::int64_t offset_ ABSL_GUARDED_BY(mu_) = 0;
+  bool first_request_ ABSL_GUARDED_BY(mu_);
 
   // `Finish()` must be called exactly once. If it has not been called by the
   // time the destructor is reached, then `Shutdown()` (or the last in-flight
   // operation to complete after `Shutdown()`) will arrange for a call.
-  bool finish_called_ = false;
-  bool shutdown_ = false;
+  bool finish_called_ ABSL_GUARDED_BY(mu_) = false;
+  bool shutdown_ ABSL_GUARDED_BY(mu_) = false;
   // The number of `Write()`, `Finalize()`, `Flush()`, or `Close()` operations
   // in flight. The `AsyncWriterConnection` contract allows at most one such
   // operation at a time, so this is always 0 or 1.
-  std::size_t in_flight_ = 0;
+  std::size_t in_flight_ ABSL_GUARDED_BY(mu_) = 0;
 
   // Track the latest write handle seen in responses.
-  std::optional<google::storage::v2::BidiWriteHandle> latest_write_handle_;
+  std::optional<google::storage::v2::BidiWriteHandle> latest_write_handle_
+      ABSL_GUARDED_BY(mu_);
 
-  mutable std::mutex mu_;
+  mutable Mutex mu_;
 };
 
 AsyncWriterConnectionImpl::AsyncWriterConnectionImpl(

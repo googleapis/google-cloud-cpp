@@ -47,6 +47,7 @@ google_cloud_cpp_storage_grpc_hdrs = [
     "internal/async/hedged_open_stream.h",
     "internal/async/insert_object.h",
     "internal/async/multi_stream_manager.h",
+    "internal/async/mutex.h",
     "internal/async/object_descriptor_connection_tracing.h",
     "internal/async/object_descriptor_impl.h",
     "internal/async/object_descriptor_reader.h",

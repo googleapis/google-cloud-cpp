@@ -117,6 +117,7 @@ add_library(
     internal/async/insert_object.h
     internal/async/multi_stream_manager.cc
     internal/async/multi_stream_manager.h
+    internal/async/mutex.h
     internal/async/object_descriptor_connection_tracing.cc
     internal/async/object_descriptor_connection_tracing.h
     internal/async/object_descriptor_impl.cc
@@ -244,10 +245,20 @@ target_link_libraries(
            google-cloud-cpp::common
            nlohmann_json::nlohmann_json
            gRPC::grpc++
+           absl::core_headers
            absl::strings
            absl::time
            Threads::Threads)
 google_cloud_cpp_add_common_options(google_cloud_cpp_storage_grpc)
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-Wthread-safety
+                            GOOGLE_CLOUD_CPP_COMPILER_SUPPORTS_WTHREAD_SAFETY)
+    if (GOOGLE_CLOUD_CPP_COMPILER_SUPPORTS_WTHREAD_SAFETY)
+        target_compile_options(google_cloud_cpp_storage_grpc
+                               PRIVATE "-Wthread-safety")
+    endif ()
+endif ()
 target_include_directories(
     google_cloud_cpp_storage_grpc
     PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
@@ -293,6 +304,7 @@ google_cloud_cpp_add_pkgconfig(
     "google_cloud_cpp_grpc_utils"
     "google_cloud_cpp_common"
     "grpc++"
+    "absl_core_headers"
     "absl_strings"
     "absl_time"
     ${EXTRA_MODULES})
@@ -437,6 +449,7 @@ set(storage_client_grpc_unit_tests
     internal/async/hedged_open_stream_test.cc
     internal/async/insert_object_test.cc
     internal/async/multi_stream_manager_test.cc
+    internal/async/mutex_test.cc
     internal/async/object_descriptor_connection_tracing_test.cc
     internal/async/object_descriptor_impl_test.cc
     internal/async/object_descriptor_reader_test.cc
@@ -513,6 +526,9 @@ foreach (fname ${storage_client_grpc_unit_tests})
                 CURL::libcurl
                 nlohmann_json::nlohmann_json)
     google_cloud_cpp_add_common_options(${target})
+    if (GOOGLE_CLOUD_CPP_COMPILER_SUPPORTS_WTHREAD_SAFETY)
+        target_compile_options(${target} PRIVATE "-Wthread-safety")
+    endif ()
     if ((TARGET gRPC::grpcpp_otel_plugin)
         AND (TARGET google-cloud-cpp::opentelemetry)
         AND (TARGET opentelemetry-cpp::metrics))

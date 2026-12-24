@@ -1666,6 +1666,43 @@ TEST(AsyncWriterConnectionTest, DestroyWithFlushReadInFlight) {
   next.first.set_value(true);
 }
 
+TEST(AsyncWriterConnectionTest, DestroyWithFlushReadInFlightResource) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&] {
+    return sequencer.PushBack("Read").then([](future<bool>) {
+      Response response;
+      response.mutable_resource()->set_size(1024);
+      return std::make_optional(std::move(response));
+    });
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then(
+        [](future<bool>) { return Status{}; });
+  });
+  auto hash = std::make_shared<MockHashFunction>();
+  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+
+  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
+      TestOptions(), MakeRequest(), std::move(mock), hash,
+      /*persisted_size=*/0);
+  future<Status> flush = tested->Flush(WritePayload(std::string(1024, 'A')));
+  sequencer.PopFront().set_value(true);  // Write
+  promise<bool> read = sequencer.PopFront();
+  tested.reset();
+  EXPECT_TRUE(sequencer.empty());
+  read.set_value(true);
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_THAT(flush.get(), IsOk());
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
+}
+
 TEST(AsyncWriterConnectionTest, DestroyWithFinalizeReadInFlight) {
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_unique<MockStream>();
