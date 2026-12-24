@@ -16,6 +16,8 @@
 #include "google/cloud/storage/async/writer_connection.h"
 #include "google/cloud/storage/internal/async/connection_impl.h"
 #include "google/cloud/storage/internal/async/default_options.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
@@ -26,9 +28,15 @@
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <variant>
 
@@ -645,6 +653,118 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirectNoHandle) {
   EXPECT_EQ(response->size(), 1024 + 1024);
 
   writer.reset();
+}
+
+TEST_F(AsyncConnectionImplAppendableTest,
+       ReusesAttemptIdempotencyTokenOnRetry) {
+  testing_util::ScopedEnvironment const env(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+  google::cloud::testing_util::ValidateMetadataFixture validate_metadata;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  std::string expected_token;
+  auto check_same_token =
+      [&](grpc::ClientContext& context,
+          google::cloud::internal::ImmutableOptions const& options) {
+        std::multimap<std::string, std::string> const metadata =
+            validate_metadata.GetMetadata(context);
+        auto const it = metadata.find("x-goog-gcs-idempotency-token");
+        EXPECT_NE(it, metadata.end());
+        if (it != metadata.end()) {
+          EXPECT_EQ(it->second, expected_token);
+        }
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  expected_token);
+      };
+  auto make_failing_stream = [](Status const& status) {
+    auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([] {
+      return make_ready_future(false);
+    });
+    EXPECT_CALL(*stream, Finish).WillOnce([status] {
+      return make_ready_future(status);
+    });
+    return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+  };
+
+  EXPECT_CALL(*mock, AsyncBidiWriteObject)
+      // Attempt 1: Start() fails transiently -> retry loop retries.
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        std::multimap<std::string, std::string> const metadata =
+            validate_metadata.GetMetadata(*context);
+        auto const it = metadata.find("x-goog-gcs-idempotency-token");
+        EXPECT_NE(it, metadata.end());
+        if (it != metadata.end()) expected_token = it->second;
+        EXPECT_FALSE(expected_token.empty());
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  expected_token);
+        return make_failing_stream(TransientError());
+      })
+      // Attempt 2: opens, then fails Write() transiently -> resumed via
+      // MakeWriterConnectionResumed().
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        check_same_token(*context, options);
+        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(true);
+        });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce([] { return make_ready_future(true); })
+            .WillOnce([] { return make_ready_future(false); });
+        EXPECT_CALL(*stream, Read).WillOnce([] {
+          google::storage::v2::BidiWriteObjectResponse resp;
+          resp.set_persisted_size(0);
+          return make_ready_future(std::make_optional(std::move(resp)));
+        });
+        EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(TransientError());
+        });
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      })
+      // Attempt 3: mid-stream resume keeps the same token.
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        check_same_token(*context, options);
+        return make_failing_stream(PermanentError());
+      })
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        return make_failing_stream(PermanentError());
+      });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  Options const enabled =
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true);
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock, enabled);
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+      connection
+          ->StartAppendableObjectUpload(
+              {google::storage::v2::BidiWriteObjectRequest{},
+               TestOptions(enabled)})
+          .get();
+  ASSERT_STATUS_OK(writer);
+  EXPECT_THAT((*writer)->Flush(storage::WritePayload("data")).get(),
+              StatusIs(PermanentError().code()));
+
+  EXPECT_THAT(
+      connection
+          ->StartAppendableObjectUpload(
+              {google::storage::v2::BidiWriteObjectRequest{},
+               TestOptions(
+                   Options{}.set<storage_experimental::EnableOTelMetricsOption>(
+                       false))})
+          .get(),
+      StatusIs(PermanentError().code()));
 }
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

@@ -63,6 +63,9 @@ class AsyncConnectionImpl
                                Options options);
   ~AsyncConnectionImpl() override = default;
 
+  AsyncConnectionImpl(AsyncConnectionImpl const&) = delete;
+  AsyncConnectionImpl& operator=(AsyncConnectionImpl const&) = delete;
+
   Options options() const override { return options_; }
 
   future<StatusOr<google::storage::v2::Bucket>> GetBucket(
@@ -159,7 +162,8 @@ class AsyncConnectionImpl
   Options options_;
   std::shared_ptr<storage::internal::HedgeLimiter> hedge_limiter_;
   std::shared_ptr<storage::internal::HedgedReadMetrics> hedged_read_metrics_;
-  google::cloud::internal::InvocationIdGenerator invocation_id_generator_;
+  std::shared_ptr<google::cloud::internal::InvocationIdGenerator>
+      invocation_id_generator_;
 };
 
 /// Create a connection and the default stub.
