@@ -585,10 +585,10 @@ GrpcStub::ReadObject(rest_internal::RestContext& context,
   ApplyRestContextHeaders(*ctx, context);
   auto proto_request = ToProto(request);
   if (!proto_request) return std::move(proto_request).status();
-  auto stream = CallWithEffectiveOptions(
-      context, options, request, [&](Options const& opts) {
-        return stub_->ReadObject(ctx, opts, *proto_request);
-      });
+  std::optional<Options> const effective_options =
+      OptionsWithoutOverriddenUserProject(options, request);
+  auto stream = stub_->ReadObject(
+      ctx, effective_options ? *effective_options : options, *proto_request);
 
   // The default timer source is a no-op. It does not set a timer, and always
   // returns an indication that the timer was cancelled.  `GrpcObjectReadSource`

@@ -83,6 +83,14 @@ std::optional<std::string_view> AttemptIdempotencyToken(
   return std::string_view(it->second.values().front());
 }
 
+void SetAttemptIdempotencyToken(Options& options, std::string_view token) {
+  if (!options.get<storage_experimental::EnableOTelMetricsOption>() ||
+      token.empty()) {
+    return;
+  }
+  options.set<GrpcAttemptIdempotencyTokenOption>(std::string(token));
+}
+
 google::cloud::internal::ImmutableOptions WithAttemptIdempotencyToken(
     google::cloud::internal::ImmutableOptions options, std::string_view token) {
   if (!options ||

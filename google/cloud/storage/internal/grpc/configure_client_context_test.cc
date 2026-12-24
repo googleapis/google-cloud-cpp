@@ -695,6 +695,22 @@ TEST_F(GrpcConfigureClientContext, WithAttemptIdempotencyTokenImmutable) {
   EXPECT_FALSE(enabled->has<GrpcAttemptIdempotencyTokenOption>());
 }
 
+TEST_F(GrpcConfigureClientContext, SetAttemptIdempotencyTokenInPlace) {
+  Options disabled =
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(false);
+  SetAttemptIdempotencyToken(disabled, "tok-1");
+  EXPECT_FALSE(disabled.has<GrpcAttemptIdempotencyTokenOption>());
+
+  Options enabled =
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true);
+  SetAttemptIdempotencyToken(enabled, "");
+  EXPECT_FALSE(enabled.has<GrpcAttemptIdempotencyTokenOption>());
+
+  SetAttemptIdempotencyToken(enabled, "tok-1");
+  EXPECT_TRUE(enabled.has<GrpcAttemptIdempotencyTokenOption>());
+  EXPECT_EQ(enabled.get<GrpcAttemptIdempotencyTokenOption>(), "tok-1");
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

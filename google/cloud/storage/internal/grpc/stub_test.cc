@@ -1707,9 +1707,7 @@ TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
   EXPECT_CALL(*mock, ReadObject)
       .WillOnce([](std::shared_ptr<grpc::ClientContext> const&,
                    Options const& options, v2::ReadObjectRequest const&) {
-        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
-        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
-                  "test-token-1234");
+        EXPECT_FALSE(options.has<GrpcAttemptIdempotencyTokenOption>());
         return std::make_unique<
             google::cloud::storage::testing::MockObjectMediaStream>();
       });

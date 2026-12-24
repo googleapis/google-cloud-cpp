@@ -198,6 +198,13 @@ class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
   int failure_count_ = 0;
 };
 
+void SetRetryTrackingToken(
+    Options& options,
+    google::cloud::internal::InvocationIdGenerator& generator) {
+  if (!options.get<storage_experimental::EnableOTelMetricsOption>()) return;
+  SetAttemptIdempotencyToken(options, generator.MakeInvocationId());
+}
+
 google::cloud::internal::ImmutableOptions WithRetryTrackingToken(
     google::cloud::internal::ImmutableOptions options,
     google::cloud::internal::InvocationIdGenerator& generator) {
@@ -363,6 +370,7 @@ AsyncConnectionImpl::AsyncConnectionImpl(
 
 future<StatusOr<google::storage::v2::Bucket>> AsyncConnectionImpl::GetBucket(
     GetBucketParams p) {
+  SetRetryTrackingToken(p.options, *invocation_id_generator_);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto request = std::move(p.request);
   auto const idempotency = idempotency_policy(*current)->GetBucket(request);
@@ -380,18 +388,17 @@ future<StatusOr<google::storage::v2::Bucket>> AsyncConnectionImpl::GetBucket(
   auto backoff = backoff_policy(*current);
   return google::cloud::internal::AsyncRetryLoop(
       std::move(retry), std::move(backoff), idempotency, cq_, std::move(call),
-      WithRetryTrackingToken(std::move(current), *invocation_id_generator_),
-      std::move(request), __func__);
+      std::move(current), std::move(request), __func__);
 }
 
 future<StatusOr<google::storage::v2::Object>> AsyncConnectionImpl::InsertObject(
     InsertObjectParams p) {
+  std::string id = invocation_id_generator_->MakeInvocationId();
+  SetAttemptIdempotencyToken(p.options, id);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto request = std::move(p.request);
   auto payload = std::move(p.payload);
   auto const idempotency = idempotency_policy(*current)->InsertObject(request);
-  std::string id = invocation_id_generator_->MakeInvocationId();
-  current = WithAttemptIdempotencyToken(std::move(current), id);
 
   auto call = [stub = stub_, payload = std::move(payload), id = std::move(id)](
                   CompletionQueue& cq,
@@ -592,6 +599,8 @@ AsyncConnectionImpl::ResumeAppendableObjectUpload(AppendableUploadParams p) {
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
+  std::string id = invocation_id_generator_->MakeInvocationId();
+  SetAttemptIdempotencyToken(p.options, id);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto request = p.request;
   std::shared_ptr<storage::internal::HashFunction> hash_function =
@@ -610,14 +619,10 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
       std::function<future<StatusOr<WriteObject::WriteResult>>(
           google::storage::v2::BidiWriteObjectRequest)>;
 
-  std::string id = invocation_id_generator_->MakeInvocationId();
-  google::cloud::internal::ImmutableOptions loop_options =
-      WithAttemptIdempotencyToken(current, id);
   char const* const function_name = __func__;
   auto factory = WriteResultFactory(
       [stub = stub_, cq = cq_, retry = std::move(retry),
-       backoff = std::move(backoff), loop_options = std::move(loop_options),
-       function_name,
+       backoff = std::move(backoff), current, function_name,
        // Use shared_ptr to propagate RoutingHeaderOptions across retries.
        current_routing_options = std::make_shared<RoutingHeaderOptions>(),
        id = std::move(id)](google::storage::v2::BidiWriteObjectRequest req) {
@@ -679,7 +684,7 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
 
         return google::cloud::internal::AsyncRetryLoop(
             retry->clone(), backoff->clone(), Idempotency::kIdempotent, cq,
-            std::move(call), loop_options, RequestPlaceholder{}, function_name);
+            std::move(call), current, RequestPlaceholder{}, function_name);
       });
 
   auto pending = factory(std::move(request));
@@ -788,11 +793,11 @@ AsyncConnectionImpl::ResumeBufferedUpload(ResumeUploadParams p) {
 
 future<StatusOr<google::storage::v2::Object>>
 AsyncConnectionImpl::ComposeObject(ComposeObjectParams p) {
+  std::string id = invocation_id_generator_->MakeInvocationId();
+  SetAttemptIdempotencyToken(p.options, id);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto const idempotency =
       idempotency_policy(*current)->ComposeObject(p.request);
-  std::string id = invocation_id_generator_->MakeInvocationId();
-  current = WithAttemptIdempotencyToken(std::move(current), id);
   auto call = [stub = stub_, id = std::move(id)](
                   CompletionQueue& cq,
                   std::shared_ptr<grpc::ClientContext> context,
@@ -811,13 +816,13 @@ AsyncConnectionImpl::ComposeObject(ComposeObjectParams p) {
 }
 
 future<Status> AsyncConnectionImpl::DeleteObject(DeleteObjectParams p) {
+  std::string id = invocation_id_generator_->MakeInvocationId();
+  SetAttemptIdempotencyToken(p.options, id);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto const idempotency =
       idempotency_policy(*current)->DeleteObject(p.request);
   auto retry = retry_policy(*current);
   auto backoff = backoff_policy(*current);
-  std::string id = invocation_id_generator_->MakeInvocationId();
-  current = WithAttemptIdempotencyToken(std::move(current), id);
   return google::cloud::internal::AsyncRetryLoop(
       std::move(retry), std::move(backoff), idempotency, cq_,
       [stub = stub_, id = std::move(id)](
@@ -882,9 +887,11 @@ AsyncReaderConnectionFactory AsyncConnectionImpl::MakeReaderConnectionFactory(
     });
   };
 
+  google::cloud::internal::ImmutableOptions loop_options =
+      WithRetryTrackingToken(current, *invocation_id_generator_);
   auto const* caller = __func__;
   return [caller, cq = cq_, current = std::move(current),
-          id_generator = invocation_id_generator_, resource,
+          loop_options = std::move(loop_options), resource,
           make_rpc = std::move(make_rpc),
           hash_function = std::move(hash_function),
           request = std::move(request)](storage::Generation generation,
@@ -913,7 +920,7 @@ AsyncReaderConnectionFactory AsyncConnectionImpl::MakeReaderConnectionFactory(
                std::make_unique<LoggingRetryPolicy>(
                    std::move(retry), "ReadObject/open", resource),
                std::move(backoff), Idempotency::kIdempotent, cq, make_rpc,
-               WithRetryTrackingToken(current, *id_generator), request, caller)
+               loop_options, request, caller)
         .then(std::move(transform));
   };
 }

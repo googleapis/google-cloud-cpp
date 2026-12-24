@@ -70,6 +70,12 @@ void AttemptIdempotencyToken(Options const&,
                              rest_internal::RestContext const&&) = delete;
 
 /**
+ * Sets `GrpcAttemptIdempotencyTokenOption` on @p options to @p token when
+ * OpenTelemetry metrics are enabled and @p token is non-empty.
+ */
+void SetAttemptIdempotencyToken(Options& options, std::string_view token);
+
+/**
  * Returns a copy of @p options with `GrpcAttemptIdempotencyTokenOption` set to
  * @p token when @p options is non-null, OpenTelemetry metrics are enabled, and
  * @p token is non-empty; otherwise returns @p options unchanged without

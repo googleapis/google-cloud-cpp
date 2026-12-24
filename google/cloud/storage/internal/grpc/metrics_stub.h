@@ -37,18 +37,18 @@ class ServerUnreachedMetrics;
 /// (`x-goog-gcs-idempotency-token`) for retry tracking in `StorageMetricsStub`,
 /// because `grpc::ClientContext` does not expose outgoing client metadata.
 /// Populated via `AttemptIdempotencyToken()` in `GrpcStub` and
-/// `WithAttemptIdempotencyToken()` in `AsyncConnectionImpl` and
-/// `RewriterConnectionImpl` when OpenTelemetry metrics are enabled. Async RPCs
-/// that do not otherwise send `x-goog-gcs-idempotency-token` carry this option
-/// solely for in-process retry tracking without adding the wire header. Among
-/// streaming async RPCs, only appendable uploads reuse the same token across
-/// mid-stream resumes; `Open` (including each hedged branch), `ReadObject`, and
-/// resumable uploads generate a fresh token per stream open.
-/// On the sync path, `ReadObject` generates a fresh token per stream
-/// open/resume (and `GrpcStub::ReadObject` returns synchronously, so
-/// `RetryObjectReadSource` retries across fresh tokens), `UploadChunk` omits
-/// the header, and ACL mutations via `Modify*AccessControl` start from a fresh
-/// `RestContext`, so those calls are not correlated by retry tracking.
+/// `SetAttemptIdempotencyToken()` / `WithAttemptIdempotencyToken()` in
+/// `AsyncConnectionImpl` and `RewriterConnectionImpl` when OpenTelemetry
+/// metrics are enabled. Async RPCs that do not otherwise send
+/// `x-goog-gcs-idempotency-token` carry this option solely for in-process retry
+/// tracking without adding the wire header. Among streaming async RPCs,
+/// appendable uploads and `ReadObject` reuse one token across mid-stream
+/// resumes; `Open` (including each hedged branch) and resumable uploads
+/// generate a fresh token per stream open.
+/// On the sync path, `ReadObject` omits this option because
+/// `RetryObjectReadSource` mints a fresh `RestContext` per retry, `UploadChunk`
+/// omits the header, and ACL mutations via `Modify*AccessControl` start from a
+/// fresh `RestContext`, so those calls are not correlated by retry tracking.
 struct GrpcAttemptIdempotencyTokenOption {
   using Type = std::string;
 };

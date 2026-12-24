@@ -297,6 +297,29 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
           response.set_rewrite_token("test-rewrite-token");
           return make_status_or(response);
         });
+      })
+      .WillOnce([&](auto&, auto const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::RewriteObjectRequest const& request) {
+        EXPECT_EQ(request.rewrite_token(), "test-rewrite-token");
+        auto metadata = validate_metadata_fixture.GetMetadata(*context);
+        auto l = metadata.find("x-goog-gcs-idempotency-token");
+        EXPECT_NE(l, metadata.end());
+        std::string second_token;
+        if (l != metadata.end()) second_token = l->second;
+        EXPECT_FALSE(second_token.empty());
+        EXPECT_NE(second_token, first_token);
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  second_token);
+
+        return sequencer.PushBack("RewriteObject(3)").then([](auto) {
+          google::storage::v2::RewriteResponse response;
+          response.set_total_bytes_rewritten(3000);
+          response.set_object_size(3000);
+          response.mutable_resource()->set_name("destination-object");
+          return make_status_or(response);
+        });
       });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
@@ -319,6 +342,17 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
           "total bytes",
           [](RewriteResponse const& v) { return v.total_bytes_rewritten(); },
           1000)));
+
+  auto r2 = connection->Iterate();
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "RewriteObject(3)");
+  next.first.set_value(true);
+  EXPECT_THAT(
+      r2.get(),
+      IsOkAndHolds(ResultOf(
+          "total bytes",
+          [](RewriteResponse const& v) { return v.total_bytes_rewritten(); },
+          3000)));
 }
 
 TEST(RewriterConnectionImplTest,

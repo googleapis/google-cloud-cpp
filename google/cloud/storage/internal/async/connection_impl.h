@@ -63,6 +63,9 @@ class AsyncConnectionImpl
                                Options options);
   ~AsyncConnectionImpl() override = default;
 
+  AsyncConnectionImpl(AsyncConnectionImpl const&) = delete;
+  AsyncConnectionImpl& operator=(AsyncConnectionImpl const&) = delete;
+
   Options options() const override { return options_; }
 
   future<StatusOr<google::storage::v2::Bucket>> GetBucket(
