@@ -85,9 +85,24 @@ class AsyncClientIntegrationTest
         GetEnv("GOOGLE_CLOUD_CPP_STORAGE_TEST_BUCKET_NAME").value_or("");
     ASSERT_THAT(bucket_name_, Not(IsEmpty()))
         << "GOOGLE_CLOUD_CPP_STORAGE_TEST_BUCKET_NAME is not set";
+    rapid_bucket_name_ =
+        GetEnv("GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME").value_or("");
   }
 
   std::string const& bucket_name() const { return bucket_name_; }
+  std::string const& rapid_bucket_name() const { return rapid_bucket_name_; }
+
+  StatusOr<std::string> PrepareRapidBucket(storage::Client& client) {
+    if (!UsingEmulator()) return rapid_bucket_name_;
+    StatusOr<storage::BucketMetadata> create =
+        client.CreateBucket(bucket_name(), storage::BucketMetadata{}
+                                               .set_location("us-west4")
+                                               .set_storage_class("RAPID"));
+    if (!create && create.status().code() != StatusCode::kAlreadyExists) {
+      return std::move(create).status();
+    }
+    return bucket_name_;
+  }
 
   using google::cloud::storage::testing::StorageIntegrationTest::
       ScheduleForDelete;
@@ -131,7 +146,16 @@ class AsyncClientIntegrationTest
 
  private:
   std::string bucket_name_;
+  std::string rapid_bucket_name_;
 };
+
+std::int64_t PersistedOffset(
+    std::variant<std::int64_t, google::storage::v2::Object> const& state) {
+  if (std::holds_alternative<google::storage::v2::Object>(state)) {
+    return std::get<google::storage::v2::Object>(state).size();
+  }
+  return std::get<std::int64_t>(state);
+}
 
 auto TestOptions() {
   // Disable metrics in the test, they just make the logs harder to grok.
@@ -1023,20 +1047,18 @@ TEST_F(AsyncClientIntegrationTest, ResumeRewriteFailure) {
 }
 
 TEST_F(AsyncClientIntegrationTest, StartAppendableObjectUploadEmpty) {
-  if (!UsingEmulator()) GTEST_SKIP();
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
-
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
+  StatusOr<std::string> rapid_bucket = PrepareRapidBucket(client);
+  ASSERT_STATUS_OK(rapid_bucket);
+  if (rapid_bucket->empty()) {
+    GTEST_SKIP() << "GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME is not "
+                    "set";
   }
+  std::string const object_name = MakeRandomObjectName();
+
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
+      async.StartAppendableObjectUpload(BucketName(*rapid_bucket), object_name)
           .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1047,30 +1069,28 @@ TEST_F(AsyncClientIntegrationTest, StartAppendableObjectUploadEmpty) {
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), BucketName(*rapid_bucket).FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), 0);
 }
 
 TEST_F(AsyncClientIntegrationTest, StartAppendableObjectUploadMultiple) {
-  if (!UsingEmulator()) GTEST_SKIP();
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  StatusOr<std::string> rapid_bucket = PrepareRapidBucket(client);
+  ASSERT_STATUS_OK(rapid_bucket);
+  if (rapid_bucket->empty()) {
+    GTEST_SKIP() << "GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME is not "
+                    "set";
+  }
+  std::string const object_name = MakeRandomObjectName();
   // Create a small block to send over and over.
   auto constexpr kBlockSize = 256 * 1024;
   auto constexpr kBlockCount = 16;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
+      async.StartAppendableObjectUpload(BucketName(*rapid_bucket), object_name)
           .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1086,17 +1106,25 @@ TEST_F(AsyncClientIntegrationTest, StartAppendableObjectUploadMultiple) {
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), BucketName(*rapid_bucket).FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kBlockCount * kBlockSize);
 }
 
 TEST_F(AsyncClientIntegrationTest, ResumeAppendableObjectUpload) {
-  // Skipping the test till we get the takeover feature on testbench.
-  GTEST_SKIP();
+  if (UsingEmulator()) {
+    GTEST_SKIP() << "Takeover requires live Rapid bucket or testbench takeover "
+                    "support";
+  }
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  StatusOr<std::string> rapid_bucket = PrepareRapidBucket(client);
+  ASSERT_STATUS_OK(rapid_bucket);
+  if (rapid_bucket->empty()) {
+    GTEST_SKIP() << "GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME is not "
+                    "set";
+  }
+  std::string const object_name = MakeRandomObjectName();
   // Create a small block to send over and over.
   auto constexpr kBlockSize = 256 * 1024;
   auto constexpr kInitialBlockCount = 4;
@@ -1104,15 +1132,8 @@ TEST_F(AsyncClientIntegrationTest, ResumeAppendableObjectUpload) {
   auto constexpr kDesiredSize = kBlockSize * kTotalBlockCount;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
+      async.StartAppendableObjectUpload(BucketName(*rapid_bucket), object_name)
           .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1130,21 +1151,22 @@ TEST_F(AsyncClientIntegrationTest, ResumeAppendableObjectUpload) {
   // Reset the existing writer and resume the upload.
   writer = AsyncWriter();
 
-  auto object_metadata = client.GetObjectMetadata(bucket_name(), object_name);
+  auto object_metadata = client.GetObjectMetadata(*rapid_bucket, object_name);
   ASSERT_STATUS_OK(object_metadata);
   auto m = *object_metadata;
   auto generation = m.generation();
 
   w = async
-          .ResumeAppendableObjectUpload(BucketName(bucket_name()), object_name,
+          .ResumeAppendableObjectUpload(BucketName(*rapid_bucket), object_name,
                                         generation)
           .get();
   ASSERT_STATUS_OK(w);
   std::tie(writer, token) = *std::move(w);
-  auto const persisted = writer.PersistedState();
-  ASSERT_THAT(persisted, VariantWith<std::int64_t>(Le(kDesiredSize)));
+  std::int64_t const persisted_offset =
+      PersistedOffset(writer.PersistedState());
+  ASSERT_THAT(persisted_offset, Le(kDesiredSize));
   // Cast to `int` because otherwise we need to write multiple casts below.
-  auto offset = static_cast<int>(std::get<std::int64_t>(persisted));
+  auto offset = static_cast<int>(persisted_offset);
   if (offset % kBlockSize != 0) {
     auto s = block.substr(offset % kBlockSize);
     auto const size = s.size();
@@ -1166,30 +1188,31 @@ TEST_F(AsyncClientIntegrationTest, ResumeAppendableObjectUpload) {
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), BucketName(*rapid_bucket).FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kDesiredSize);
 }
 
 TEST_F(AsyncClientIntegrationTest, ResumeFinalizedAppendableObjectUpload) {
-  // Skipping the test till we get the takeover feature on testbench.
-  GTEST_SKIP();
+  if (UsingEmulator()) {
+    GTEST_SKIP() << "Takeover requires live Rapid bucket or testbench takeover "
+                    "support";
+  }
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  StatusOr<std::string> rapid_bucket = PrepareRapidBucket(client);
+  ASSERT_STATUS_OK(rapid_bucket);
+  if (rapid_bucket->empty()) {
+    GTEST_SKIP() << "GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME is not "
+                    "set";
+  }
+  std::string const object_name = MakeRandomObjectName();
   // Create a small block to send over and over.
   auto constexpr kBlockSize = static_cast<std::int64_t>(256 * 1024);
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
+      async.StartAppendableObjectUpload(BucketName(*rapid_bucket), object_name)
           .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1200,17 +1223,17 @@ TEST_F(AsyncClientIntegrationTest, ResumeFinalizedAppendableObjectUpload) {
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), BucketName(*rapid_bucket).FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kBlockSize);
 
-  auto object_metadata = client.GetObjectMetadata(bucket_name(), object_name);
+  auto object_metadata = client.GetObjectMetadata(*rapid_bucket, object_name);
   ASSERT_STATUS_OK(object_metadata);
   auto m = *object_metadata;
   auto generation = m.generation();
 
   w = async
-          .ResumeAppendableObjectUpload(BucketName(bucket_name()), object_name,
+          .ResumeAppendableObjectUpload(BucketName(*rapid_bucket), object_name,
                                         generation)
           .get();
   ASSERT_STATUS_OK(w);
@@ -1221,23 +1244,21 @@ TEST_F(AsyncClientIntegrationTest, ResumeFinalizedAppendableObjectUpload) {
 }
 
 TEST_F(AsyncClientIntegrationTest, ExplicitFlushAppendableObjectUpload) {
-  if (!UsingEmulator()) GTEST_SKIP();
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  StatusOr<std::string> rapid_bucket = PrepareRapidBucket(client);
+  ASSERT_STATUS_OK(rapid_bucket);
+  if (rapid_bucket->empty()) {
+    GTEST_SKIP() << "GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME is not "
+                    "set";
+  }
+  std::string const object_name = MakeRandomObjectName();
   // Create a small block to send over and over.
   auto constexpr kBlockSize = static_cast<std::int64_t>(256 * 1024);
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
+      async.StartAppendableObjectUpload(BucketName(*rapid_bucket), object_name)
           .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1256,7 +1277,7 @@ TEST_F(AsyncClientIntegrationTest, ExplicitFlushAppendableObjectUpload) {
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), BucketName(*rapid_bucket).FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kBlockSize);
 }
@@ -1266,23 +1287,21 @@ TEST_F(AsyncClientIntegrationTest, ExplicitFlushAppendableObjectUpload) {
 // byte watermarks.
 TEST_F(AsyncClientIntegrationTest,
        SequentialWriteAndFlushAppendableObjectUpload) {
-  if (!UsingEmulator()) GTEST_SKIP();
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  StatusOr<std::string> rapid_bucket = PrepareRapidBucket(client);
+  ASSERT_STATUS_OK(rapid_bucket);
+  if (rapid_bucket->empty()) {
+    GTEST_SKIP() << "GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME is not "
+                    "set";
+  }
+  std::string const object_name = MakeRandomObjectName();
   auto constexpr kBlockSize = static_cast<std::int64_t>(64 * 1024);
   auto constexpr kIterations = 10;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
+      async.StartAppendableObjectUpload(BucketName(*rapid_bucket), object_name)
           .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1311,7 +1330,7 @@ TEST_F(AsyncClientIntegrationTest,
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), BucketName(*rapid_bucket).FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), total_written);
 }
@@ -1319,23 +1338,21 @@ TEST_F(AsyncClientIntegrationTest,
 // Tests burst writes followed by a single Flush() against an appendable object.
 TEST_F(AsyncClientIntegrationTest,
        BurstWritesWithSingleFlushAppendableObjectUpload) {
-  if (!UsingEmulator()) GTEST_SKIP();
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  StatusOr<std::string> rapid_bucket = PrepareRapidBucket(client);
+  ASSERT_STATUS_OK(rapid_bucket);
+  if (rapid_bucket->empty()) {
+    GTEST_SKIP() << "GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME is not "
+                    "set";
+  }
+  std::string const object_name = MakeRandomObjectName();
   auto constexpr kBlockSize = static_cast<std::int64_t>(32 * 1024);
   auto constexpr kBurstCount = 5;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
+      async.StartAppendableObjectUpload(BucketName(*rapid_bucket), object_name)
           .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1365,6 +1382,102 @@ TEST_F(AsyncClientIntegrationTest,
   ScheduleForDelete(*metadata);
 
   EXPECT_EQ(metadata->size(), total_written);
+}
+
+TEST_F(AsyncClientIntegrationTest, AppendableObjectLifecycleEndToEnd) {
+  if (UsingEmulator()) {
+    GTEST_SKIP() << "Takeover requires live Rapid bucket or testbench takeover "
+                    "support";
+  }
+  AsyncClient async(TestOptions());
+  storage::Client client = MakeIntegrationTestClient(true, TestOptions());
+  StatusOr<std::string> rapid_bucket = PrepareRapidBucket(client);
+  ASSERT_STATUS_OK(rapid_bucket);
+  if (rapid_bucket->empty()) {
+    GTEST_SKIP() << "GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME is not "
+                    "set";
+  }
+  BucketName const bucket(*rapid_bucket);
+  std::string const object_name = MakeRandomObjectName();
+  std::int64_t constexpr kInitialSize = 64 * 1024;
+  std::int64_t constexpr kTailSize = 8 * 1024;
+  std::int64_t constexpr kAppendSize = 32 * 1024;
+  std::string const initial_data = MakeRandomData(kInitialSize);
+  std::string const append_data = MakeRandomData(kAppendSize);
+
+  // Create and append initial bytes, then flush so they are readable.
+  StatusOr<std::pair<AsyncWriter, AsyncToken>> start =
+      async.StartAppendableObjectUpload(bucket, object_name).get();
+  ASSERT_STATUS_OK(start);
+  AsyncWriter writer;
+  AsyncToken token;
+  std::tie(writer, token) = *std::move(start);
+
+  StatusOr<AsyncToken> write_token =
+      writer.Write(std::move(token), WritePayload(initial_data)).get();
+  ASSERT_STATUS_OK(write_token);
+  token = *std::move(write_token);
+
+  ASSERT_STATUS_OK(writer.Flush().get());
+  EXPECT_EQ(PersistedOffset(writer.PersistedState()), kInitialSize);
+
+  // Read the flushed tail of the unfinalized object via ObjectDescriptor.
+  StatusOr<ObjectDescriptor> descriptor = async.Open(bucket, object_name).get();
+  ASSERT_STATUS_OK(descriptor);
+  AsyncReader tail_reader;
+  AsyncToken tail_token;
+  std::tie(tail_reader, tail_token) = descriptor->ReadLast(kTailSize);
+  StatusOr<ReadPayload> tail_payload =
+      ReadAll(std::move(tail_reader), std::move(tail_token)).get();
+  ASSERT_STATUS_OK(tail_payload);
+  EXPECT_EQ(absl::StrJoin(tail_payload->contents(), ""),
+            initial_data.substr(kInitialSize - kTailSize));
+
+  std::int64_t generation = 0;
+  if (descriptor->metadata().has_value()) {
+    generation = descriptor->metadata()->generation();
+  } else {
+    StatusOr<storage::ObjectMetadata> obj =
+        client.GetObjectMetadata(*rapid_bucket, object_name);
+    ASSERT_STATUS_OK(obj);
+    generation = obj->generation();
+  }
+
+  // Close the first writer without finalizing and take over from a new writer.
+  ASSERT_STATUS_OK(writer.Close().get());
+  writer = AsyncWriter();
+
+  StatusOr<std::pair<AsyncWriter, AsyncToken>> resumed =
+      async.ResumeAppendableObjectUpload(bucket, object_name, generation).get();
+  ASSERT_STATUS_OK(resumed);
+  std::tie(writer, token) = *std::move(resumed);
+  EXPECT_EQ(PersistedOffset(writer.PersistedState()), kInitialSize);
+
+  write_token = writer.Write(std::move(token), WritePayload(append_data)).get();
+  ASSERT_STATUS_OK(write_token);
+  token = *std::move(write_token);
+
+  StatusOr<google::storage::v2::Object> metadata =
+      writer.Finalize(std::move(token)).get();
+  ASSERT_STATUS_OK(metadata);
+  ScheduleForDelete(*metadata);
+
+  EXPECT_EQ(metadata->bucket(), bucket.FullName());
+  EXPECT_EQ(metadata->name(), object_name);
+  EXPECT_EQ(metadata->size(), kInitialSize + kAppendSize);
+
+  // Verify the finalized object contains both the initial and appended bytes.
+  StatusOr<std::pair<AsyncReader, AsyncToken>> full_read =
+      async.ReadObject(bucket, object_name).get();
+  ASSERT_STATUS_OK(full_read);
+  AsyncReader reader;
+  AsyncToken read_token;
+  std::tie(reader, read_token) = *std::move(full_read);
+  StatusOr<ReadPayload> full_payload =
+      ReadAll(std::move(reader), std::move(read_token)).get();
+  ASSERT_STATUS_OK(full_payload);
+  EXPECT_EQ(absl::StrJoin(full_payload->contents(), ""),
+            absl::StrCat(initial_data, append_data));
 }
 
 TEST_F(AsyncClientIntegrationTest, Open) {
