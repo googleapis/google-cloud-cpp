@@ -2122,6 +2122,7 @@ TEST_F(GrpcMetricsStubTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
     check_pair(before, "ReadObject", 0);
     check_pair(before + 2U, "ReadObject", 0);
     check_pair(before + 4U, "WriteObject", 0);
+    EXPECT_EQ(events.size(), before + 6U);
   }
   EXPECT_EQ(counting_clock->calls.load(), 0);
 
