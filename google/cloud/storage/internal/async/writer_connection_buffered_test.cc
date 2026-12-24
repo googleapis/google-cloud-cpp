@@ -3764,6 +3764,25 @@ void ConfigureBufferedInitialMock(MockAsyncWriterConnection& mock,
   if (IsPostResumeTrigger(trigger)) EXPECT_CALL(mock, Close).Times(0);
 }
 
+void VerifyFlushCallbackClose(storage::AsyncWriterConnection& connection,
+                              BufferedCloseFinalizedCase const& param,
+                              Status const& st) {
+  if (param.expected_code == StatusCode::kCancelled) {
+    EXPECT_STATUS_OK(st);
+  } else {
+    EXPECT_THAT(st, StatusIs(param.expected_code));
+  }
+  future<Status> cb_close = connection.Close({});
+  EXPECT_TRUE(cb_close.is_ready());
+  if (!cb_close.is_ready()) return;
+  Status close_st = cb_close.get();
+  EXPECT_THAT(close_st, StatusIs(param.expected_code));
+  ExpectFinalizedSizeMetadata(
+      close_st, param.initial_offset,
+      static_cast<std::uint64_t>(param.initial_offset) + 1024,
+      param.finalized_size);
+}
+
 class WriterConnectionBufferedCloseFinalizedOnResumeTest
     : public ::testing::TestWithParam<BufferedCloseFinalizedCase> {};
 
@@ -3810,21 +3829,7 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
         CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush) {
       op = op.then([&](future<Status> f) {
         Status st = f.get();
-        if (param.expected_code == StatusCode::kCancelled) {
-          EXPECT_STATUS_OK(st);
-        } else {
-          EXPECT_THAT(st, StatusIs(param.expected_code));
-        }
-        future<Status> cb_close = connection->Close({});
-        EXPECT_TRUE(cb_close.is_ready());
-        if (cb_close.is_ready()) {
-          Status close_st = cb_close.get();
-          EXPECT_THAT(close_st, StatusIs(param.expected_code));
-          ExpectFinalizedSizeMetadata(
-              close_st, param.initial_offset,
-              static_cast<std::uint64_t>(param.initial_offset) + 1024,
-              param.finalized_size);
-        }
+        VerifyFlushCallbackClose(*connection, param, st);
         flush_cb_ran = true;
         return st;
       });
@@ -3859,11 +3864,10 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
   }
   if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush) {
     ASSERT_TRUE(op.is_ready());
-    if (param.expected_code == StatusCode::kCancelled) {
-      EXPECT_STATUS_OK(op.get());
-    } else {
-      EXPECT_THAT(op.get(), StatusIs(param.expected_code));
-    }
+    StatusCode const expected_op = param.expected_code == StatusCode::kCancelled
+                                       ? StatusCode::kOk
+                                       : param.expected_code;
+    EXPECT_THAT(op.get(), StatusIs(expected_op));
     EXPECT_TRUE(flush_cb_ran);
     return;
   }
@@ -4262,10 +4266,10 @@ TEST(WriteConnectionBuffered,
     return sequencer.PushBack("Resume").then([&](future<bool>) {
       auto stream = std::make_unique<MockStream>();
       EXPECT_CALL(*stream, Cancel).WillOnce([&] {
-        events.push_back("Cancel");
+        events.emplace_back("Cancel");
       });
       EXPECT_CALL(*stream, Finish).WillOnce([&] {
-        events.push_back("Finish");
+        events.emplace_back("Finish");
         return make_ready_future(Status{});
       });
       auto hash = std::make_shared<storage::testing::MockHashFunction>();
@@ -4289,7 +4293,7 @@ TEST(WriteConnectionBuffered,
   future<Status> close = connection->Close({}).then([&](future<Status> f) {
     Status st = f.get();
     EXPECT_THAT(events, ElementsAre("Cancel", "Finish"));
-    events.push_back("Close");
+    events.emplace_back("Close");
     return st;
   });
 
