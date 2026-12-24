@@ -29,6 +29,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 using ::google::cloud::storage::testing::canonical_errors::PermanentError;
+using ::google::cloud::storage::testing::canonical_errors::TransientError;
 using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::IsProtoEqual;
@@ -286,6 +287,203 @@ TEST(WriteObject, UnexpectedFinish) {
 
   auto result = pending.get();
   EXPECT_THAT(result, StatusIs(StatusCode::kInternal));
+}
+
+TEST(WriteObject, CancelDuringRead) {
+  AsyncSequencer<bool> sequencer;
+  promise<std::optional<google::storage::v2::BidiWriteObjectResponse>>
+      read_promise;
+  bool finish_called = false;
+  auto mock = std::make_unique<MockStream>();
+
+  EXPECT_CALL(*mock, Start).WillOnce([&sequencer] {
+    return sequencer.PushBack("Start");
+  });
+  EXPECT_CALL(*mock, Write).WillOnce([&sequencer] {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Read).WillOnce([&read_promise] {
+    return read_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&read_promise, &finish_called] {
+    // Complete Read() inline inside Cancel(); Finish() must wait until Cancel()
+    // returns.
+    read_promise.set_value(std::nullopt);
+    EXPECT_FALSE(finish_called);
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([&finish_called] {
+    finish_called = true;
+    return make_ready_future(Status{});
+  });
+
+  auto write_object = std::make_shared<WriteObject>(
+      std::move(mock), google::storage::v2::BidiWriteObjectRequest{});
+  future<StatusOr<WriteObject::WriteResult>> pending = write_object->Call();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Start");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Write");
+  next.first.set_value(true);
+  ASSERT_FALSE(pending.is_ready());
+
+  pending.cancel();
+  EXPECT_TRUE(finish_called);
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+enum class CancelStage { kStart, kWrite, kRead };
+
+class WriteObjectCancelRaceTest : public ::testing::TestWithParam<CancelStage> {
+};
+
+TEST_P(WriteObjectCancelRaceTest, LateSuccessStillFinishesAndCancels) {
+  CancelStage const stage = GetParam();
+  promise<bool> start_p;
+  promise<bool> write_p;
+  promise<std::optional<google::storage::v2::BidiWriteObjectResponse>> read_p;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Start).WillOnce([&] { return start_p.get_future(); });
+  if (stage == CancelStage::kStart) {
+    EXPECT_CALL(*mock, Write).Times(0);
+    EXPECT_CALL(*mock, Read).Times(0);
+  } else {
+    EXPECT_CALL(*mock, Write).WillOnce([&] { return write_p.get_future(); });
+    if (stage == CancelStage::kWrite) {
+      EXPECT_CALL(*mock, Read).Times(0);
+    } else {
+      EXPECT_CALL(*mock, Read).WillOnce([&] { return read_p.get_future(); });
+    }
+  }
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(Status{});
+  });
+
+  auto write_object = std::make_shared<WriteObject>(
+      std::move(mock), google::storage::v2::BidiWriteObjectRequest{});
+  future<StatusOr<WriteObject::WriteResult>> pending = write_object->Call();
+  if (stage != CancelStage::kStart) start_p.set_value(true);
+  if (stage == CancelStage::kRead) write_p.set_value(true);
+
+  pending.cancel();
+  ASSERT_FALSE(pending.is_ready());
+  if (stage == CancelStage::kStart) {
+    start_p.set_value(true);
+  } else if (stage == CancelStage::kWrite) {
+    write_p.set_value(true);
+  } else {
+    google::storage::v2::BidiWriteObjectResponse response;
+    response.set_persisted_size(1024);
+    read_p.set_value(std::move(response));
+  }
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+INSTANTIATE_TEST_SUITE_P(CancelStages, WriteObjectCancelRaceTest,
+                         ::testing::Values(CancelStage::kStart,
+                                           CancelStage::kWrite,
+                                           CancelStage::kRead),
+                         [](::testing::TestParamInfo<CancelStage> const& info) {
+                           if (info.param == CancelStage::kStart)
+                             return "Start";
+                           if (info.param == CancelStage::kWrite)
+                             return "Write";
+                           return "Read";
+                         });
+
+TEST(WriteObject, StateLookupSkipsHandleOnlyReplies) {
+  // 1. Repeated handle-only replies followed by persisted_size preserve the
+  // latest handle.
+  {
+    google::storage::v2::BidiWriteObjectRequest request;
+    request.set_state_lookup(true);
+    auto mock = std::make_unique<MockStream>();
+    EXPECT_CALL(*mock, Start).WillOnce([] { return make_ready_future(true); });
+    EXPECT_CALL(*mock, Write).WillOnce([] { return make_ready_future(true); });
+    EXPECT_CALL(*mock, Read)
+        .WillOnce([] {
+          google::storage::v2::BidiWriteObjectResponse r;
+          r.mutable_write_handle()->set_handle("h1");
+          return make_ready_future(std::make_optional(std::move(r)));
+        })
+        .WillOnce([] {
+          google::storage::v2::BidiWriteObjectResponse r;
+          r.mutable_write_handle()->set_handle("h2");
+          return make_ready_future(std::make_optional(std::move(r)));
+        })
+        .WillOnce([] {
+          google::storage::v2::BidiWriteObjectResponse r;
+          r.set_persisted_size(768);
+          return make_ready_future(std::make_optional(std::move(r)));
+        });
+
+    auto write_object = std::make_shared<WriteObject>(std::move(mock), request);
+    future<StatusOr<WriteObject::WriteResult>> pending = write_object->Call();
+    ASSERT_TRUE(pending.is_ready());
+    StatusOr<WriteObject::WriteResult> result = pending.get();
+    ASSERT_STATUS_OK(result);
+    EXPECT_EQ(result->first_response.persisted_size(), 768);
+    EXPECT_EQ(result->first_response.write_handle().handle(), "h2");
+  }
+
+  // 2. Handle-only reply followed by a finalized resource omits write_handle.
+  {
+    google::storage::v2::BidiWriteObjectRequest request;
+    request.set_state_lookup(true);
+    auto mock = std::make_unique<MockStream>();
+    EXPECT_CALL(*mock, Start).WillOnce([] { return make_ready_future(true); });
+    EXPECT_CALL(*mock, Write).WillOnce([] { return make_ready_future(true); });
+    EXPECT_CALL(*mock, Read)
+        .WillOnce([] {
+          google::storage::v2::BidiWriteObjectResponse r;
+          r.mutable_write_handle()->set_handle("h1");
+          return make_ready_future(std::make_optional(std::move(r)));
+        })
+        .WillOnce([] {
+          google::storage::v2::BidiWriteObjectResponse r;
+          r.mutable_resource()->set_size(1024);
+          return make_ready_future(std::make_optional(std::move(r)));
+        });
+
+    auto write_object = std::make_shared<WriteObject>(std::move(mock), request);
+    future<StatusOr<WriteObject::WriteResult>> pending = write_object->Call();
+    ASSERT_TRUE(pending.is_ready());
+    StatusOr<WriteObject::WriteResult> result = pending.get();
+    ASSERT_STATUS_OK(result);
+    EXPECT_TRUE(result->first_response.has_resource());
+    EXPECT_EQ(result->first_response.resource().size(), 1024);
+    EXPECT_FALSE(result->first_response.has_write_handle());
+  }
+
+  // 3. EOF after a handle-only reply finishes and returns the Finish() error.
+  {
+    google::storage::v2::BidiWriteObjectRequest request;
+    request.set_state_lookup(true);
+    auto mock = std::make_unique<MockStream>();
+    EXPECT_CALL(*mock, Start).WillOnce([] { return make_ready_future(true); });
+    EXPECT_CALL(*mock, Write).WillOnce([] { return make_ready_future(true); });
+    EXPECT_CALL(*mock, Read)
+        .WillOnce([] {
+          google::storage::v2::BidiWriteObjectResponse r;
+          r.mutable_write_handle()->set_handle("h1");
+          return make_ready_future(std::make_optional(std::move(r)));
+        })
+        .WillOnce([] {
+          return make_ready_future(
+              std::optional<google::storage::v2::BidiWriteObjectResponse>{});
+        });
+    EXPECT_CALL(*mock, Finish).WillOnce([] {
+      return make_ready_future(TransientError());
+    });
+
+    auto write_object = std::make_shared<WriteObject>(std::move(mock), request);
+    future<StatusOr<WriteObject::WriteResult>> pending = write_object->Call();
+    ASSERT_TRUE(pending.is_ready());
+    EXPECT_THAT(pending.get(), StatusIs(TransientError().code()));
+  }
 }
 
 }  // namespace

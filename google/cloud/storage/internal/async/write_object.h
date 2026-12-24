@@ -25,6 +25,8 @@
 #include "google/storage/v2/storage.pb.h"
 #include <grpcpp/grpcpp.h>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 
 namespace google {
@@ -51,9 +53,21 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *     google::storage::v2::BidiWriteObjectRequest request) {
  *   auto start = co_await rpc->Start();
  *   if (!start) co_return co_await rpc->Finish();
- *   auto read = co_await rpc->Read();
- *   if (!read) co_return co_await rpc->Finish();
- *   co_return std::move(*read);
+ *   auto write = co_await rpc->Write(request, grpc::WriteOptions{});
+ *   if (!write) co_return co_await rpc->Finish();
+ *   std::optional<google::storage::v2::BidiWriteHandle> handle;
+ *   for (;;) {
+ *     auto read = co_await rpc->Read();
+ *     if (!read) co_return co_await rpc->Finish();
+ *     if (read->has_write_handle()) handle = read->write_handle();
+ *     if (!request.state_lookup() || read->has_resource() ||
+ *         read->has_persisted_size()) {
+ *       if (!read->has_write_handle() && !read->has_resource() && handle) {
+ *         *read->mutable_write_handle() = *std::move(handle);
+ *       }
+ *       co_return std::move(*read);
+ *     }
+ *   }
  * }
  * @endcode
  *
@@ -82,16 +96,23 @@ class WriteObject : public std::enable_shared_from_this<WriteObject> {
  private:
   std::weak_ptr<WriteObject> WeakFromThis();
 
+  void Cancel();
   void OnStart(bool ok);
   void OnWrite(bool ok);
   void OnRead(
       std::optional<google::storage::v2::BidiWriteObjectResponse> response);
-  void DoFinish();
+  void MaybeStartFinishLocked(std::unique_lock<std::mutex> lk);
   void OnFinish(Status status);
 
+  std::mutex mu_;
   std::unique_ptr<StreamingRpc> rpc_;
-  promise<StatusOr<WriteResult>> promise_;
+  promise<StatusOr<WriteResult>> promise_{null_promise_t{}};
   google::storage::v2::BidiWriteObjectRequest initial_request_;
+  std::optional<google::storage::v2::BidiWriteHandle> latest_write_handle_;
+  bool cancelled_ = false;
+  int cancels_in_flight_ = 0;
+  bool finish_requested_ = false;
+  bool finish_called_ = false;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
