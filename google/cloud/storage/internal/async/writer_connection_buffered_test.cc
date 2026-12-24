@@ -705,13 +705,12 @@ TEST_P(WriterConnectionBufferedNegativeOffsetTest,
   ASSERT_TRUE(flush.is_ready());
   Status status = flush.get();
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
-  EXPECT_THAT(
-      status.error_info().metadata(),
-      AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
-                               std::to_string(param.initial_offset)),
-                          Pair("gcloud-cpp.storage.persisted_size",
-                               std::to_string(param.reported_offset))}),
-            Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
+  EXPECT_THAT(status.error_info().metadata(),
+              AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                                       std::to_string(param.initial_offset)),
+                                  Pair("gcloud-cpp.storage.persisted_size",
+                                       std::to_string(param.reported_offset))}),
+                    Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
 }
 
 TEST_P(WriterConnectionBufferedNegativeOffsetTest,
@@ -754,13 +753,12 @@ TEST_P(WriterConnectionBufferedNegativeOffsetTest,
   ASSERT_TRUE(flush.is_ready());
   Status status = flush.get();
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
-  EXPECT_THAT(
-      status.error_info().metadata(),
-      AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
-                               std::to_string(param.initial_offset)),
-                          Pair("gcloud-cpp.storage.persisted_size",
-                               std::to_string(param.reported_offset))}),
-            Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
+  EXPECT_THAT(status.error_info().metadata(),
+              AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                                       std::to_string(param.initial_offset)),
+                                  Pair("gcloud-cpp.storage.persisted_size",
+                                       std::to_string(param.reported_offset))}),
+                    Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
   EXPECT_THAT(connection->PersistedState(),
               VariantWith<std::int64_t>(param.initial_offset));
 }
