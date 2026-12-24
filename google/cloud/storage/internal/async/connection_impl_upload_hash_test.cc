@@ -223,7 +223,7 @@ TEST_P(AsyncConnectionImplUploadHashTest, StartUnbuffered) {
       });
   EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
     auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([&] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
@@ -333,7 +333,7 @@ TEST_P(AsyncConnectionImplUploadHashTest,
           });
   EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
     auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([&] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
@@ -441,7 +441,7 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeUnbufferedWithPersistedData) {
           });
   EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
     auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([&] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
@@ -548,7 +548,7 @@ TEST_P(AsyncConnectionImplUploadHashTest, StartBuffered) {
       });
   EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
     auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([&] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
@@ -682,7 +682,7 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithoutPersistedData) {
           });
   EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
     auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([&] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)
@@ -811,7 +811,7 @@ TEST_P(AsyncConnectionImplUploadHashTest, ResumeBufferedWithPersistedData) {
           });
   EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
     auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([&] {
+    EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([&] {
       return sequencer.PushBack("Start");
     });
     EXPECT_CALL(*stream, Write)

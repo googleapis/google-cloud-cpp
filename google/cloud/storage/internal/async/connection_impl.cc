@@ -1053,7 +1053,7 @@ AsyncConnectionImpl::UnbufferedUploadImpl(
         stub->AsyncBidiWriteObject(cq, std::move(context), std::move(options));
     rpc = std::make_unique<StreamingRpcTimeout>(cq, timeout, timeout, timeout,
                                                 std::move(rpc));
-    auto start = rpc->Start();
+    auto start = rpc->StartWithCorkedInitialMetadata();
     return start.then([rpc = std::move(rpc)](auto f) mutable {
       if (f.get()) return make_ready_future(make_status_or(std::move(rpc)));
       auto pending = rpc->Finish();
