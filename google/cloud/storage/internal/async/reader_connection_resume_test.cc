@@ -1509,6 +1509,7 @@ TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
 }
 
 TEST(AsyncReaderConnectionResume, ResumePolicyCanCallMetadataAndCancel) {
+  ScopedLog log;
   MockAsyncReaderConnectionFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([] {
     auto mock = std::make_unique<MockReader>();
@@ -1550,6 +1551,7 @@ TEST(AsyncReaderConnectionResume, ResumePolicyCanCallMetadataAndCancel) {
   ASSERT_TRUE(second.is_ready());
   EXPECT_THAT(second.get(),
               VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_THAT(RetryRecords(log), IsEmpty());
 }
 
 }  // namespace

@@ -233,6 +233,10 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
     int attempt = 0;
     {
       MutexLock count_lk(mu_);
+      if (cancelled_) {
+        return make_ready_future(ReadResponse(
+            internal::CancelledError("download cancelled", GCP_ERROR_INFO())));
+      }
       attempt = ++resume_count_;
     }
     LogTransientRetry("ReadObject/resume",
