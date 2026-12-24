@@ -3418,27 +3418,25 @@ TEST_P(WriterConnectionResumedCancelResumeTest,
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call)
       .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&) {
-        return sequencer.PushBack("Resume").then(
-            [&, return_finalized](future<bool>) {
-              auto stream = std::make_unique<MockStream>();
-              EXPECT_CALL(*stream, Write).Times(0);
-              EXPECT_CALL(*stream, Cancel).Times(1);
-              EXPECT_CALL(*stream, Finish).WillOnce([&finish_promise] {
-                return finish_promise.get_future();
-              });
-              google::storage::v2::BidiWriteObjectResponse response;
-              if (return_finalized) {
-                google::storage::v2::Object obj = TestObject();
-                obj.set_size(1024);
-                *response.mutable_resource() = std::move(obj);
-              } else {
-                response.set_persisted_size(0);
-                response.mutable_write_handle()->set_handle("leaked-handle");
-              }
-              return StatusOr<WriteObject::WriteResult>(
-                  WriteObject::WriteResult{std::move(stream),
-                                           std::move(response)});
-            });
+        return sequencer.PushBack("Resume").then([&](future<bool>) {
+          auto stream = std::make_unique<MockStream>();
+          EXPECT_CALL(*stream, Write).Times(0);
+          EXPECT_CALL(*stream, Cancel).Times(1);
+          EXPECT_CALL(*stream, Finish).WillOnce([&finish_promise] {
+            return finish_promise.get_future();
+          });
+          google::storage::v2::BidiWriteObjectResponse response;
+          if (return_finalized) {
+            google::storage::v2::Object obj = TestObject();
+            obj.set_size(1024);
+            *response.mutable_resource() = std::move(obj);
+          } else {
+            response.set_persisted_size(0);
+            response.mutable_write_handle()->set_handle("leaked-handle");
+          }
+          return StatusOr<WriteObject::WriteResult>(
+              WriteObject::WriteResult{std::move(stream), std::move(response)});
+        });
       });
 
   std::unique_ptr<storage::AsyncWriterConnection> connection =

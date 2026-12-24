@@ -772,9 +772,8 @@ class AsyncWriterConnectionResumedState
               return self.SetError(std::move(lock), std::move(status));
             }
             if (was_finalizing) {
-              return self.SetFinalized(std::move(lock),
-                                       std::move(finalized_object),
-                                       std::nullopt);
+              return self.SetFinalized(
+                  std::move(lock), std::move(finalized_object), std::nullopt);
             }
             if (was_closing || self.close_) {
               self.finalized_object_ = std::move(finalized_object);
