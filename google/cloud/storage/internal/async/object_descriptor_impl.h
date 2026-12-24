@@ -28,6 +28,7 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -84,11 +85,18 @@ struct ReadStream : public storage_internal::StreamBase {
   // failure has been retried, not how many times the download has ever hiccuped
   // since it started.
   int resume_count = 0;
+  // In-flight `ReadRange::ApplyReadChunk()` calls on this stream. `Resume()`
+  // waits for this to reach zero before snapshotting `RangeForResume()` so a
+  // concurrent delivery cannot advance a range after the resume request is
+  // built. Guarded by the descriptor's `mu_`.
+  std::size_t active_deliveries = 0;
   // `read_id`s that finished locally with an error (e.g. cancelled, evicted,
   // or failed checksum validation) and were swept from `active_ranges` while
   // the server may still have them in flight. Cleared on `range_end`, when
-  // dropped unsent in `Flush()`, or when `OnResume()` creates a new
-  // `ReadStream`. Guarded by the descriptor's `mu_`.
+  // dropped unsent in `Flush()`, or when `Resume()` starts a new stream
+  // request (IDs cancelled while reconnecting are transferred to the
+  // replacement `ReadStream` in `OnResume()`). Guarded by the descriptor's
+  // `mu_`.
   std::unordered_set<std::int64_t> cancelled_read_ids;
 };
 
@@ -253,8 +261,11 @@ class ObjectDescriptorImpl
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
-  static void RecordAndCleanupDoneRanges(
-      StreamIterator it, std::vector<std::int64_t> const& ended_ids);
+  // Must be invoked while holding `mu_`.
+  static void RecordAndCleanupDoneRanges(StreamIterator it,
+                                         std::vector<std::int64_t> touched_ids,
+                                         std::vector<std::int64_t> ended_ids);
+  // Acquires `mu_`, so it must be invoked without holding it.
   void OnRangeCancelled(std::int64_t id);
   // Cancels `it->stream->stream` (releasing `lk`) if no active or queued ranges
   // remain and at least one sent/evicted range is still draining on the wire.
@@ -278,7 +289,6 @@ class ObjectDescriptorImpl
   bool DeliverRangeData(std::shared_ptr<ReadStream> const& read_stream,
                         std::shared_ptr<OpenStream> const& stream,
                         std::int64_t id,
-                        std::shared_ptr<ReadRange> const& range,
                         google::storage::v2::ObjectRangeData range_data,
                         bool is_transcoded,
                         std::optional<std::int64_t> object_size);
@@ -303,6 +313,7 @@ class ObjectDescriptorImpl
   OpenStreamFactory make_subsequent_stream_;
 
   mutable std::mutex mu_;
+  std::condition_variable delivery_cv_;
   google::storage::v2::BidiReadObjectSpec read_object_spec_;
   std::optional<google::storage::v2::Object> metadata_;
   std::int64_t read_id_generator_ = 0;

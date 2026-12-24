@@ -109,20 +109,18 @@ void ReadRange::OnFinish(Status status,
   if (p) p->set_value(final_status);
 }
 
-bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
-                       bool is_transcoded,
-                       std::optional<std::int64_t> object_size) {
-  return OnRead(std::move(data), is_transcoded, object_size, {});
+void ReadRange::ReadChunkResult::Notify() {
+  if (wait && response) wait->set_value(std::move(*response));
 }
 
-bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
-                       bool is_transcoded,
-                       std::optional<std::int64_t> object_size,
-                       std::function<void()> const& before_error_notify) {
-  std::unique_lock<std::mutex> lk(mu_);
+ReadRange::ReadChunkResult ReadRange::ApplyReadChunk(
+    google::storage::v2::ObjectRangeData data, bool is_transcoded,
+    std::optional<std::int64_t> object_size) {
+  ReadChunkResult out;
+  std::lock_guard<std::mutex> lk(mu_);
   is_transcoded_ = is_transcoded_ || is_transcoded;
   if (object_size.has_value()) object_size_ = object_size;
-  if (status_) return false;
+  if (status_) return out;
   auto* check_summed_data = data.mutable_checksummed_data();
   auto content = StealMutableContent(*data.mutable_checksummed_data());
   auto status =
@@ -133,16 +131,12 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
     // `Read()` is called, and `Read()` drains any previously buffered valid
     // payload and then returns `*status_`.
     status_ = std::move(status);
-    std::optional<promise<ReadResponse>> p;
-    if (wait_) {
-      p.emplace(std::move(*wait_));
-      wait_.reset();
-    }
-    Status error = *status_;
-    lk.unlock();
-    if (before_error_notify) before_error_notify();
-    if (p) p->set_value(std::move(error));
-    return false;
+    out.checksum_error = true;
+    if (!wait_) return out;
+    out.wait = std::move(*wait_);
+    wait_.reset();
+    out.response = ReadResponse(*status_);
+    return out;
   }
 
   offset_ += content.size();
@@ -177,20 +171,41 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
           GCP_ERROR_INFO());
     }
   }
+  out.buffered = true;
   if (wait_) {
     if (!payload_) {
-      Notify(std::move(lk), std::move(p));
-      return true;
+      out.wait = std::move(*wait_);
+      wait_.reset();
+      payload_.reset();
+      out.response = ReadResponse(std::move(p));
+      return out;
     }
     GCP_LOG(FATAL) << "broken class invariant, `payload_` set when there is an"
                    << " active `wait_`.";
   }
   if (payload_) {
     ReadPayloadImpl::Append(*payload_, std::move(p));
-    return true;
+    return out;
   }
   payload_ = std::move(p);
-  return true;
+  return out;
+}
+
+bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
+                       bool is_transcoded,
+                       std::optional<std::int64_t> object_size) {
+  return OnRead(std::move(data), is_transcoded, object_size, {});
+}
+
+bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
+                       bool is_transcoded,
+                       std::optional<std::int64_t> object_size,
+                       std::function<void()> const& before_error_notify) {
+  ReadChunkResult result =
+      ApplyReadChunk(std::move(data), is_transcoded, object_size);
+  if (result.checksum_error && before_error_notify) before_error_notify();
+  result.Notify();
+  return result.buffered;
 }
 
 void ReadRange::EnableFullObjectValidation(
@@ -217,15 +232,6 @@ void ReadRange::CheckOverrun() {
                      << " more bytes than requested from GCS for bucket \""
                      << bucket_name_ << "\", object \"" << object_name_ << "\"";
   }
-}
-
-void ReadRange::Notify(std::unique_lock<std::mutex> lk,
-                       storage::ReadPayload p) {
-  auto wait = std::move(*wait_);
-  wait_.reset();
-  payload_.reset();
-  lk.unlock();
-  wait.set_value(std::move(p));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

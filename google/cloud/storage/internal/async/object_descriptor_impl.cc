@@ -131,14 +131,22 @@ bool IsFullObjectRead(google::storage::v2::Object const& metadata,
          (length == 0 || length >= metadata.size());
 }
 
+struct RangeErrorNotification {
+  std::int64_t id;
+  std::shared_ptr<ReadRange> range;
+  Status status;
+};
+
 bool MatchReadRangeErrors(
     MultiStreamManager<ReadStream, ReadRange>::Stream& stream_entry,
     google::storage::v2::BidiReadObjectError const& error,
-    std::vector<std::pair<std::int64_t, Status>>& notify) {
+    std::vector<RangeErrorNotification>& notify) {
   bool matched = false;
   for (auto const& re : error.read_range_errors()) {
-    if (stream_entry.active_ranges.count(re.read_id()) != 0) {
-      notify.emplace_back(re.read_id(), MakeStatusFromRpcError(re.status()));
+    auto const range_it = stream_entry.active_ranges.find(re.read_id());
+    if (range_it != stream_entry.active_ranges.end()) {
+      notify.push_back(RangeErrorNotification{
+          re.read_id(), range_it->second, MakeStatusFromRpcError(re.status())});
       matched = true;
     } else if (stream_entry.stream->cancelled_read_ids.erase(re.read_id()) !=
                0) {
@@ -557,7 +565,7 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
   if (cache_it != prewarmed_ranges_.end()) {
     cache_status = InitialReadRangesCacheStatus::kHit;
     // Cache hit. Claim the pre-warmed range and return it to the user.
-    auto prewarmed = std::move(cache_it->second);
+    PrewarmedRange prewarmed = std::move(cache_it->second);
     prewarmed_ranges_.erase(cache_it);
     // Mark as claimed so we stop applying pacing constraints to it, and
     // reclaim the buffer budget used by this range atomically under the lock.
@@ -855,19 +863,20 @@ void ObjectDescriptorImpl::OnRead(
     *read_object_spec_.mutable_read_handle() =
         std::move(*response->mutable_read_handle());
   }
-  auto copy = it->active_ranges;
   // Release the lock while notifying the ranges. The notifications may trigger
   // application code, and that code may callback on this class.
   lk.unlock();
 
+  std::vector<std::int64_t> touched_ids;
   std::vector<std::int64_t> ended_ids;
-  for (auto& range_data : *response->mutable_object_data_ranges()) {
-    std::int64_t id = range_data.read_range().read_id();
+  touched_ids.reserve(response->object_data_ranges_size());
+  for (google::storage::v2::ObjectRangeData& range_data :
+       *response->mutable_object_data_ranges()) {
+    std::int64_t const id = range_data.read_range().read_id();
+    touched_ids.push_back(id);
     if (range_data.range_end()) ended_ids.push_back(id);
-    auto const l = copy.find(id);
-    if (l == copy.end()) continue;
-    if (!DeliverRangeData(read_stream, stream, id, l->second,
-                          std::move(range_data), is_transcoded, object_size)) {
+    if (!DeliverRangeData(read_stream, stream, id, std::move(range_data),
+                          is_transcoded, object_size)) {
       break;
     }
   }
@@ -877,7 +886,8 @@ void ObjectDescriptorImpl::OnRead(
       it_final->stream->stream != stream || it_final->stream->finish_pending) {
     return;
   }
-  RecordAndCleanupDoneRanges(it_final, ended_ids);
+  RecordAndCleanupDoneRanges(it_final, std::move(touched_ids),
+                             std::move(ended_ids));
   if (it_final->stream->self_cancelled) {
     // `self_cancelled` already cancelled `stream`, so finish instead of issuing
     // a redundant `DoRead()`.
@@ -896,7 +906,7 @@ void ObjectDescriptorImpl::EnablePendingFullObjectValidation(
   // Attach full-object checksum validation to any qualifying pre-warmed
   // ranges before dispatching chunks from this or subsequent responses.
   // Lock order is `ObjectDescriptorImpl::mu_` -> `ReadRange::mu_`, matching
-  // `Resume()` and `CleanupDoneRanges()`.
+  // `Resume()` and `RecordAndCleanupDoneRanges()`.
   std::vector<PendingMetadataRange> pending;
   pending.swap(pending_metadata_ranges_);
   for (PendingMetadataRange const& entry : pending) {
@@ -913,13 +923,14 @@ void ObjectDescriptorImpl::EnablePendingFullObjectValidation(
 bool ObjectDescriptorImpl::DeliverRangeData(
     std::shared_ptr<ReadStream> const& read_stream,
     std::shared_ptr<OpenStream> const& stream, std::int64_t id,
-    std::shared_ptr<ReadRange> const& range,
     google::storage::v2::ObjectRangeData range_data, bool is_transcoded,
     std::optional<std::int64_t> object_size) {
   std::size_t const chunk_size = range_data.checksummed_data().content().size();
 
   bool evict = false;
   bool charged_pacing = false;
+  // Declared before `lk` so `range` is released after `mu_` unlocks.
+  std::shared_ptr<ReadRange> range;
   std::unique_lock<std::mutex> lk(mu_);
   // Verify the stream is still active and not finishing/resuming, and the range
   // is still active and unfinished under the lock. Because `OnRead` processes
@@ -932,13 +943,15 @@ bool ObjectDescriptorImpl::DeliverRangeData(
       it_curr->stream->resuming) {
     return false;
   }
-  if (it_curr->active_ranges.count(id) == 0 || range->IsDone()) {
-    return true;
-  }
+  auto const range_it = it_curr->active_ranges.find(id);
+  if (range_it == it_curr->active_ranges.end()) return true;
+  range = range_it->second;
+  if (range->IsDone()) return true;
   bool const range_end = range_data.range_end();
   bool const was_unclaimed = unclaimed_ranges_.count(id) != 0;
   evict = ApplyPacingAndCheckEviction(id, chunk_size, range_end, it_curr);
   charged_pacing = was_unclaimed && !evict;
+  if (!evict) ++read_stream->active_deliveries;
   lk.unlock();
 
   if (evict) {
@@ -947,65 +960,70 @@ bool ObjectDescriptorImpl::DeliverRangeData(
                            "Evicted pre-warmed range due to pacing limit"));
     return true;
   }
-  // Deliver data to the range. On a nonfinal chunk checksum failure, record
-  // `id` as draining before notifying the reader so an inline retry avoids this
-  // stream (and a sole-range stream cancels immediately).
-  // TODO(#15104) - Consider returning if the range is done, and then
-  // skipping CleanupDoneRanges().
-  std::function<void()> before_error_notify;
-  if (!range_end) {
-    before_error_notify = [&] {
-      std::unique_lock<std::mutex> error_lk(mu_);
-      auto it_err = stream_manager_->Find(read_stream);
-      if (cancelled_ || it_err == stream_manager_->End() || !it_err->stream ||
-          it_err->stream->stream != stream || it_err->stream->finish_pending ||
-          it_err->stream->resuming) {
-        return;
-      }
-      auto range_it = it_err->active_ranges.find(id);
-      if (range_it == it_err->active_ranges.end() ||
-          IsQueuedRange(*it_err->stream, id)) {
-        return;
-      }
-      it_err->active_ranges.erase(range_it);
-      it_err->stream->cancelled_read_ids.insert(id);
-      MaybeCancelDrainingStream(error_lk, it_err);
-    };
-  }
-  bool const buffered = range->OnRead(std::move(range_data), is_transcoded,
-                                      object_size, before_error_notify);
-  if (buffered || !charged_pacing) return true;
+  ReadRange::ReadChunkResult result =
+      range->ApplyReadChunk(std::move(range_data), is_transcoded, object_size);
 
-  // The chunk failed validation or the range finished concurrently
-  // without buffering it, so refund the pacing budget if the range is
-  // still unclaimed.
   lk.lock();
-  auto unclaimed_it = unclaimed_ranges_.find(id);
-  if (unclaimed_it != unclaimed_ranges_.end()) {
-    std::size_t const refund =
-        std::min(unclaimed_it->second.bytes_buffered, chunk_size);
-    unclaimed_it->second.bytes_buffered -= refund;
-    total_prewarmed_bytes_buffered_ -= refund;
+  bool const notify_resume =
+      --read_stream->active_deliveries == 0 && read_stream->resuming;
+  if (!result.buffered && charged_pacing) {
+    // The chunk failed validation or the range finished concurrently without
+    // buffering it, so refund the pacing budget if the range is still
+    // unclaimed.
+    auto unclaimed_it = unclaimed_ranges_.find(id);
+    if (unclaimed_it != unclaimed_ranges_.end()) {
+      std::size_t const refund =
+          (std::min)(unclaimed_it->second.bytes_buffered, chunk_size);
+      unclaimed_it->second.bytes_buffered -= refund;
+      total_prewarmed_bytes_buffered_ -= refund;
+    }
   }
-  lk.unlock();
+  // On a nonfinal chunk checksum failure, record `id` as draining before
+  // notifying the reader so an inline retry avoids this stream (and a
+  // sole-range stream cancels immediately).
+  bool unlocked_by_cancel = false;
+  if (result.checksum_error && !range_end) {
+    auto it_err = stream_manager_->Find(read_stream);
+    if (!cancelled_ && it_err != stream_manager_->End() && it_err->stream &&
+        it_err->stream->stream == stream && !it_err->stream->finish_pending &&
+        !it_err->stream->resuming) {
+      auto err_range_it = it_err->active_ranges.find(id);
+      if (err_range_it != it_err->active_ranges.end() &&
+          !IsQueuedRange(*it_err->stream, id)) {
+        it_err->active_ranges.erase(err_range_it);
+        it_err->stream->cancelled_read_ids.insert(id);
+        unlocked_by_cancel = MaybeCancelDrainingStream(lk, it_err);
+      }
+    }
+  }
+  if (!unlocked_by_cancel) lk.unlock();
+  if (notify_resume) delivery_cv_.notify_all();
+  result.Notify();
   return true;
 }
 
 void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
-    StreamIterator it, std::vector<std::int64_t> const& ended_ids) {
-  auto& active_ranges = it->active_ranges;
-  for (auto i = active_ranges.begin(); i != active_ranges.end();) {
-    if (!i->second->IsDone() || IsQueuedRange(*it->stream, i->first)) {
-      ++i;
+    StreamIterator it, std::vector<std::int64_t> touched_ids,
+    std::vector<std::int64_t> ended_ids) {
+  std::sort(ended_ids.begin(), ended_ids.end());
+  ended_ids.erase(std::unique(ended_ids.begin(), ended_ids.end()),
+                  ended_ids.end());
+  std::sort(touched_ids.begin(), touched_ids.end());
+  touched_ids.erase(std::unique(touched_ids.begin(), touched_ids.end()),
+                    touched_ids.end());
+  for (std::int64_t const id : touched_ids) {
+    auto const range_it = it->active_ranges.find(id);
+    if (range_it == it->active_ranges.end() || !range_it->second->IsDone() ||
+        IsQueuedRange(*it->stream, id)) {
       continue;
     }
-    if (i->second->HasError() && std::find(ended_ids.begin(), ended_ids.end(),
-                                           i->first) == ended_ids.end()) {
-      it->stream->cancelled_read_ids.insert(i->first);
+    if (range_it->second->HasError() &&
+        !std::binary_search(ended_ids.begin(), ended_ids.end(), id)) {
+      it->stream->cancelled_read_ids.insert(id);
     }
-    i = active_ranges.erase(i);
+    it->active_ranges.erase(range_it);
   }
-  for (std::int64_t id : ended_ids) {
+  for (std::int64_t const id : ended_ids) {
     it->stream->cancelled_read_ids.erase(id);
   }
 }
@@ -1023,11 +1041,6 @@ void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
     return;
   }
   ReadStream& rs = *it->stream;
-  if (rs.resuming) {
-    // The stream is already reconnecting or self-cancelling; `Resume()` skips
-    // done ranges and `OnResume()` installs a fresh `ReadStream`.
-    return;
-  }
   if (IsQueuedRange(rs, id)) {
     // Queued ranges have not been written on the wire yet; `Flush()` drops
     // them cleanly without recording `cancelled_read_ids`.
@@ -1035,6 +1048,13 @@ void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
   }
   it->active_ranges.erase(range_it);
   rs.cancelled_read_ids.insert(id);
+  if (rs.resuming) {
+    // The stream is already reconnecting (or self-cancelling). Recording `id`
+    // in `cancelled_read_ids` lets `OnResume()` carry it over to the
+    // replacement stream if `Resume()` had already sent it in the open
+    // request.
+    return;
+  }
   MaybeCancelDrainingStream(lk, it);
 }
 
@@ -1087,7 +1107,7 @@ bool ObjectDescriptorImpl::ApplyPacingAndCheckEviction(std::int64_t id,
     // handle them uniformly with cancelled ranges without marking a clean
     // `range_end=true` stream as draining.
     it->active_ranges.erase(id);
-    if (!range_end) it->stream->cancelled_read_ids.insert(id);
+    if (!range_end && it->stream) it->stream->cancelled_read_ids.insert(id);
     return true;
   }
 
@@ -1189,6 +1209,9 @@ void ObjectDescriptorImpl::OnFinish(
 void ObjectDescriptorImpl::Resume(
     std::shared_ptr<ReadStream> const& read_stream, Status const& status,
     google::rpc::Status const& proto_status, ResumeKind kind) {
+  // Declared before `lk` so completed ranges erased below are released after
+  // `mu_` unlocks.
+  std::vector<std::shared_ptr<ReadRange>> done_ranges;
   std::unique_lock<std::mutex> lk(mu_);
   if (cancelled_) return;
   auto it = stream_manager_->Find(read_stream);
@@ -1196,7 +1219,20 @@ void ObjectDescriptorImpl::Resume(
   // Set resuming flag to true to prevent any concurrent Flush() from writing
   // to the dying stream while we establish a new one.
   it->stream->resuming = true;
+  if (it->stream->active_deliveries > 0) {
+    delivery_cv_.wait(
+        lk, [&read_stream] { return read_stream->active_deliveries == 0; });
+    if (cancelled_) return;
+    it = stream_manager_->Find(read_stream);
+    if (it == stream_manager_->End() || !it->stream) return;
+  }
+  // Clear queued requests and pre-resume cancelled IDs only after waiting for
+  // in-flight deliveries: a concurrent `Read()` or failover during the wait
+  // adds to both `active_ranges` and `next_request`, so it will be included in
+  // `request` below and must not be flushed again in `OnResume()`. Anything
+  // added after `mu_` unlocks below will be carried over in `OnResume()`.
   it->stream->next_request.Clear();
+  it->stream->cancelled_read_ids.clear();
   auto current_stream = it->stream->stream;
   // This call needs to happen inside the lock, as it may modify
   // `read_object_spec_`.
@@ -1210,6 +1246,7 @@ void ObjectDescriptorImpl::Resume(
     std::optional<google::storage::v2::ReadRange> range =
         range_it->second->RangeForResume(range_it->first);
     if (!range) {
+      done_ranges.push_back(std::move(range_it->second));
       range_it = it->active_ranges.erase(range_it);
       continue;
     }
@@ -1255,6 +1292,7 @@ void ObjectDescriptorImpl::Resume(
     factory = &make_clean_resume_stream_;
   }
   lk.unlock();
+  done_ranges.clear();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
   TrackPendingOpen(
       (*factory)(std::move(request)),
@@ -1299,6 +1337,8 @@ void ObjectDescriptorImpl::OnResume(
   new_read_stream->finish_pending = false;
   new_read_stream->resuming = false;
   new_read_stream->next_request = std::move(queued_request);
+  new_read_stream->cancelled_read_ids =
+      std::move(it->stream->cancelled_read_ids);
 
   it->stream = new_read_stream;
   std::shared_ptr<OpenStream> new_stream = new_read_stream->stream;
@@ -1321,26 +1361,35 @@ ObjectDescriptorImpl::ResumeKind ObjectDescriptorImpl::ClassifyFinish(
     auto error = google::storage::v2::BidiReadObjectError{};
     if (!any.UnpackTo(&error)) continue;
 
-    std::vector<std::pair<std::int64_t, Status>> notify;
+    std::vector<RangeErrorNotification> notify;
     if (!MatchReadRangeErrors(*it, error, notify)) continue;
     if (notify.empty()) return ResumeKind::kRangeError;
 
-    auto copy = it->active_ranges;
     lk.unlock();
-    for (auto const& p : notify) {
-      auto l = copy.find(p.first);
-      if (l != copy.end()) l->second->OnFinish(p.second);
+    for (RangeErrorNotification const& n : notify) {
+      n.range->OnFinish(n.status);
     }
     lk.lock();
     // Note the resume policy is not consulted on this path: the ranges named
     // in the error have been completed with their own status, and the stream
     // is re-opened only to carry the ones that are left.
-    if (cancelled_) return ResumeKind::kRangeError;
-    auto it_curr = stream_manager_->Find(read_stream);
-    if (it_curr == stream_manager_->End() || !it_curr->stream) {
+    if (cancelled_) {
+      lk.unlock();
       return ResumeKind::kRangeError;
     }
-    stream_manager_->CleanupDoneRanges(it_curr);
+    auto it_curr = stream_manager_->Find(read_stream);
+    if (it_curr == stream_manager_->End() || !it_curr->stream) {
+      lk.unlock();
+      return ResumeKind::kRangeError;
+    }
+    for (RangeErrorNotification const& n : notify) {
+      auto const range_it = it_curr->active_ranges.find(n.id);
+      if (range_it != it_curr->active_ranges.end() &&
+          range_it->second->IsDone()) {
+        it_curr->active_ranges.erase(range_it);
+      }
+    }
+    lk.unlock();
     return ResumeKind::kRangeError;
   }
   // Pass the original status directly to the resume policy without rewriting
