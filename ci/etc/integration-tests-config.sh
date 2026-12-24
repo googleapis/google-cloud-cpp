@@ -74,9 +74,9 @@ export GOOGLE_CLOUD_CPP_STORAGE_TEST_BUCKET_NAME="gcs-grpc-team-cloud-cpp-testin
 # Another preexisting bucket, created with folders enabled, for tests that do
 # not modify the bucket:
 export GOOGLE_CLOUD_CPP_STORAGE_TEST_FOLDER_BUCKET_NAME="cloud-cpp-testing-folder-bucket"
-# A preexisting Rapid (zonal) bucket with hierarchical namespace and uniform
+# A preexisting zonal (Rapid) bucket with hierarchical namespace and uniform
 # bucket-level access enabled, for live appendable-object integration tests.
-export GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME=""
+export GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME="${GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME:-}"
 # A bucket with a different location and/or storage class from
 # `cloud-cpp-testing-bucket`, some requests (object copy and rewrite) succeed
 # immediately with buckets in the same location, and we want to demonstrate we

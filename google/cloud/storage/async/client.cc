@@ -196,9 +196,16 @@ AsyncClient::ResumeAppendableObjectUpload(BucketName const& bucket_name,
           {std::move(request), google::cloud::internal::MergeOptions(
                                    std::move(opts), connection_->options())})
       .then([](auto f) -> StatusOr<std::pair<AsyncWriter, AsyncToken>> {
-        auto w = f.get();
+        StatusOr<std::unique_ptr<AsyncWriterConnection>> w = f.get();
         if (!w) return std::move(w).status();
-        auto t = storage_internal::MakeAsyncToken(w->get());
+        std::variant<std::int64_t, google::storage::v2::Object> const
+            persisted = (*w)->PersistedState();
+        bool const finalized =
+            std::holds_alternative<google::storage::v2::Object>(persisted) &&
+            std::get<google::storage::v2::Object>(persisted)
+                .has_finalize_time();
+        AsyncToken t = finalized ? AsyncToken()
+                                 : storage_internal::MakeAsyncToken(w->get());
         return std::make_pair(AsyncWriter(*std::move(w)), std::move(t));
       });
 }

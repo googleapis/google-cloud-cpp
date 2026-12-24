@@ -132,11 +132,4 @@ create_testbench_resources() {
     curl -s -o /dev/null -X POST --data-binary @- \
       -H "Content-Type: application/json" \
       "${CLOUD_STORAGE_EMULATOR_ENDPOINT}/storage/v1/b?project=${GOOGLE_CLOUD_PROJECT}"
-  if [[ -n "${GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME:-}" ]]; then
-    printf '{"name": "%s", "storageClass": "RAPID", "location": "us-west4"}' \
-      "${GOOGLE_CLOUD_CPP_STORAGE_TEST_RAPID_BUCKET_NAME}" |
-      curl -s -o /dev/null -X POST --data-binary @- \
-        -H "Content-Type: application/json" \
-        "${CLOUD_STORAGE_EMULATOR_ENDPOINT}/storage/v1/b?project=${GOOGLE_CLOUD_PROJECT}"
-  fi
 }
