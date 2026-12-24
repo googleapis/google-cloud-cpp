@@ -500,8 +500,8 @@ class AsyncWriterConnectionResumedState
   }
 
   bool CanBufferPayload(std::size_t payload_size) const {
-    auto const max_offset = static_cast<std::uint64_t>(
-        (std::numeric_limits<std::int64_t>::max)());
+    auto const max_offset =
+        static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)());
     std::uint64_t const remaining =
         buffer_offset_ < 0
             ? max_offset

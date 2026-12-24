@@ -3222,10 +3222,10 @@ TEST_P(WriterConnectionResumedInvalidStateTest,
   google::storage::v2::BidiWriteObjectResponse initial_response;
   initial_response.mutable_write_handle()->set_handle("old-handle");
   std::unique_ptr<storage::AsyncWriterConnection> connection =
-      MakeWriterConnectionResumed(
-          mock_factory.AsStdFunction(), std::move(mock),
-          google::storage::v2::BidiWriteObjectRequest{}, MakeMockHash(),
-          initial_response, WatermarkOptions());
+      MakeWriterConnectionResumed(mock_factory.AsStdFunction(), std::move(mock),
+                                  google::storage::v2::BidiWriteObjectRequest{},
+                                  MakeMockHash(), initial_response,
+                                  WatermarkOptions());
 
   future<Status> pending;
   switch (param.trigger) {
@@ -3397,11 +3397,11 @@ TEST(WriterConnectionResumedTest,
   ASSERT_TRUE(flush.is_ready());
   Status status = flush.get();
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("too high")));
-  EXPECT_THAT(status.error_info().metadata(),
-              ::testing::IsSupersetOf(
-                  {::testing::Pair("gcloud-cpp.storage.resend_offset", "0"),
-                   ::testing::Pair("gcloud-cpp.storage.persisted_size",
-                                   "17")}));
+  EXPECT_THAT(
+      status.error_info().metadata(),
+      ::testing::IsSupersetOf(
+          {::testing::Pair("gcloud-cpp.storage.resend_offset", "0"),
+           ::testing::Pair("gcloud-cpp.storage.persisted_size", "17")}));
 }
 
 TEST(WriterConnectionResumedTest, RejectsOffsetOverflowAtInt64Max) {
