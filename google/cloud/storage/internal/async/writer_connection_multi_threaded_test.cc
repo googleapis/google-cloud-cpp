@@ -129,9 +129,7 @@ int InitialDrops(DropMode m) {
 }
 struct FakeStreamServer {
   explicit FakeStreamServer(DropMode m)
-      : mode_(m),
-        drops_(InitialDrops(m)),
-        worker_([this] {
+      : mode_(m), drops_(InitialDrops(m)), worker_([this] {
           for (std::unique_lock<std::mutex> lk(mu_);;) {
             cv_.wait(lk, [this] { return stop_ || !q_.empty(); });
             if (q_.empty()) return;
