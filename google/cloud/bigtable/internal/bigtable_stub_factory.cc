@@ -29,6 +29,7 @@
 #include "google/cloud/internal/algorithm.h"
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/base64_transforms.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/log.h"
@@ -36,6 +37,7 @@
 #include <grpcpp/grpcpp.h>
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -50,7 +52,20 @@ namespace bigtable_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
-auto constexpr kChannelRefreshTimeout = std::chrono::seconds(10);
+auto constexpr kDefaultPrimingTimeout =
+    std::chrono::milliseconds(std::chrono::seconds(10));
+
+std::chrono::milliseconds PrimingTimeout(Options const& options) {
+  if (bigtable::internal::IsDirectPath(options) &&
+      options.has<bigtable::experimental::DirectPathProbeTimeoutOption>()) {
+    auto const probe_timeout =
+        options.get<bigtable::experimental::DirectPathProbeTimeoutOption>();
+    if (probe_timeout > std::chrono::milliseconds::zero()) {
+      return probe_timeout;
+    }
+  }
+  return kDefaultPrimingTimeout;
+}
 
 std::shared_ptr<grpc::Channel> CreateGrpcChannel(
     internal::GrpcAuthenticationStrategy& auth, Options const& options,
@@ -139,11 +154,16 @@ std::function<void(Status const&)> MakeConnectionStatusFn(
 
 Status PrimeChannelSynchronously(BigtableStub& refresh_stub,
                                  Options const& options,
-                                 std::string_view target_instance) {
-  grpc::ClientContext client_context;
-  internal::ConfigureContext(client_context, options);
-  client_context.set_deadline(std::chrono::system_clock::now() +
-                              kChannelRefreshTimeout);
+                                 std::string_view target_instance,
+                                 PrimingCancellationToken* token) {
+  auto client_context = std::make_shared<grpc::ClientContext>();
+  internal::ConfigureContext(*client_context, options);
+  client_context->set_deadline(std::chrono::system_clock::now() +
+                               PrimingTimeout(options));
+  if (token != nullptr && !token->RegisterContext(client_context)) {
+    return internal::CancelledError("Speculative priming cancelled",
+                                    GCP_ERROR_INFO());
+  }
   google::bigtable::v2::PingAndWarmRequest request;
   request.set_name(std::string{target_instance});
   if (options.has<bigtable::AppProfileIdOption>()) {
@@ -151,7 +171,8 @@ Status PrimeChannelSynchronously(BigtableStub& refresh_stub,
   }
   OperationContext op_ctx;
   StatusOr<google::bigtable::v2::PingAndWarmResponse> response =
-      refresh_stub.PingAndWarm(client_context, options, request, op_ctx);
+      refresh_stub.PingAndWarm(*client_context, options, request, op_ctx);
+  if (token != nullptr) token->ClearContext();
   return response.status();
 }
 
@@ -162,15 +183,23 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
     std::string_view instance_name, StubManager::Priming priming,
     Options const& options, BaseBigtableStubFactory stub_factory,
     std::shared_ptr<ConnectionRefreshState> refresh_state) {
+  std::shared_ptr<PrimingCancellationToken> const& cancel_token =
+      options.get<PrimingCancellationTokenOption>();
+  Options runtime_options = options;
+  runtime_options.unset<PrimingCancellationTokenOption>();
   internal::ImmutableOptions immutable_options =
-      internal::MakeImmutableOptions(options);
-  auto refreshing_channel_stub_factory =
+      internal::MakeImmutableOptions(std::move(runtime_options));
+  auto create_channel_usage =
       [stub_factory = std::move(stub_factory), cq_impl, refresh_state,
        auth = std::move(auth), requires_configure_context,
        immutable_options = std::move(immutable_options)](
           std::uint32_t id, std::string_view target_instance,
-          StubManager::Priming target_priming)
+          StubManager::Priming target_priming, PrimingCancellationToken* token)
       -> StatusOr<std::shared_ptr<ChannelUsage<BigtableStub>>> {
+    if (token != nullptr && token->IsCancelled()) {
+      return internal::CancelledError("Speculative priming cancelled",
+                                      GCP_ERROR_INFO());
+    }
     auto wrapper = std::make_shared<ChannelUsage<BigtableStub>>();
     std::shared_ptr<grpc::Channel> channel =
         CreateGrpcChannel(*auth, *immutable_options, id);
@@ -185,7 +214,7 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
     }
     if (needs_priming) {
       Status status = PrimeChannelSynchronously(
-          *refresh_stub, *immutable_options, target_instance);
+          *refresh_stub, *immutable_options, target_instance, token);
       if (!ChannelUsage<BigtableStub>::IsSuccessfulRefreshStatus(status)) {
         return status;
       }
@@ -203,14 +232,25 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
   };
 
   std::vector<std::shared_ptr<ChannelUsage<BigtableStub>>> children;
-  children.reserve((std::max)(1, options.get<GrpcNumChannelsOption>()));
+  children.reserve(static_cast<std::size_t>(
+      (std::max)(1, options.get<GrpcNumChannelsOption>())));
   std::uint32_t id = 0;
-  for (std::uint32_t i = 0; i < children.capacity(); ++i) {
-    auto stub = refreshing_channel_stub_factory(id++, instance_name, priming);
+  for (std::size_t i = 0; i < children.capacity(); ++i) {
+    if (cancel_token != nullptr && cancel_token->IsCancelled()) break;
+    StatusOr<std::shared_ptr<ChannelUsage<BigtableStub>>> stub =
+        create_channel_usage(id++, instance_name, priming, cancel_token.get());
     if (stub.ok()) {
       children.push_back(*std::move(stub));
     }
   }
+
+  auto refreshing_channel_stub_factory =
+      [create_channel_usage = std::move(create_channel_usage)](
+          std::uint32_t channel_id, std::string_view target_instance,
+          StubManager::Priming target_priming) {
+        return create_channel_usage(channel_id, target_instance, target_priming,
+                                    nullptr);
+      };
 
   return std::make_shared<BigtableRandomTwoLeastUsed>(
       DynamicChannelPool<BigtableStub>::Create(
@@ -223,7 +263,6 @@ std::shared_ptr<BigtableStub> CreateBigtableStubRandomTwoLeastUsedImpl(
               ? TransportType::kDirectPath
               : TransportType::kCloudPath));
 }
-
 }  // namespace
 
 std::shared_ptr<BigtableStub> CreateBigtableStubRoundRobin(
