@@ -337,16 +337,18 @@ TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
   std::map<std::string, std::string> payload_attrs;
   auto ops_counter = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*ops_counter, Add(std::uint64_t{1}, _, _))
-      .WillOnce([&](std::uint64_t,
-                    opentelemetry::common::KeyValueIterable const& kv,
-                    opentelemetry::context::Context const&) {
+      .Times(2)
+      .WillRepeatedly([&](std::uint64_t,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
         op_attrs = ExtractStringMetricAttrs(kv);
       });
   auto req_hist = std::make_unique<MockHistogram<std::uint64_t>>();
   EXPECT_CALL(*req_hist, Record(_, _, _))
-      .WillOnce([&](std::uint64_t,
-                    opentelemetry::common::KeyValueIterable const& kv,
-                    opentelemetry::context::Context const&) {
+      .Times(2)
+      .WillRepeatedly([&](std::uint64_t,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
         payload_attrs = ExtractStringMetricAttrs(kv);
       });
 
@@ -551,6 +553,9 @@ TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
   EXPECT_FALSE(direct_null->options().has<OTelMeterProviderOption>());
   EXPECT_THAT(direct_null->InspectStackStructure(),
               ElementsAre("GenericStubAdapter", "StorageConnectionImpl"));
+  auto direct_mock = std::make_shared<storage::testing::MockClient>();
+  EXPECT_CALL(*direct_mock, InsertObjectMedia)
+      .WillOnce(Return(ObjectMetadata{}));
   std::shared_ptr<internal::StorageConnection> direct_enabled =
       storage_internal::DecorateConnection(
           internal::DefaultOptions()
@@ -560,11 +565,20 @@ TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
                   opentelemetry::nostd::shared_ptr<
                       opentelemetry::metrics::MeterProvider>(reuse_provider))
               .set<StandardOperationMetricsOption>(preset),
-          raw_mock);
+          direct_mock);
   EXPECT_FALSE(direct_enabled->options().has<OTelMeterProviderOption>());
   EXPECT_THAT(direct_enabled->InspectStackStructure(),
               ElementsAre("GenericStubAdapter", "StorageConnectionImpl",
                           "MetricsConnection"));
+  op_attrs.clear();
+  payload_attrs.clear();
+  {
+    google::cloud::internal::OptionsSpan const span(direct_enabled->options());
+    ASSERT_STATUS_OK(direct_enabled->InsertObjectMedia(
+        internal::InsertObjectMediaRequest("b", "o", "abc")));
+  }
+  EXPECT_EQ(op_attrs["gcp.storage.operation"], "WriteObject");
+  EXPECT_EQ(payload_attrs["gcp.storage.operation"], "WriteObject");
 }
 
 TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
@@ -919,6 +933,9 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
     EXPECT_CALL(*f_mock, DownloadStreamToFile)
         .WillOnce([](ObjectReadStream stream, std::string const&,
                      internal::ReadObjectRangeRequest const&) {
+          Options const& cur = google::cloud::internal::CurrentOptions();
+          EXPECT_EQ(cur.get<UserProjectOption>(), "marker-proj");
+          EXPECT_FALSE(cur.has<storage_internal::ClientMethodOverrideOption>());
           std::string const contents(std::istreambuf_iterator<char>(stream),
                                      {});
           EXPECT_EQ(contents, "xy");
@@ -970,11 +987,42 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
       return StatusOr<std::unique_ptr<internal::ObjectReadSource>>(
           Status(StatusCode::kNotFound, "missing"));
     });
-    Client supp_client = ClientImplDetails::CreateWithoutDecorations(supp_mock);
+    Client supp_client = ClientImplDetails::CreateWithoutDecorations(
+        storage_internal::MakeMetricsConnection(
+            supp_mock, f_metrics.operation_metrics, f_metrics.payload_metrics));
     ASSERT_STATUS_OK(supp_client.UploadFile(tmp.name(), "b", "o"));
     EXPECT_THAT(supp_client.DownloadToFile("b", "o", tmp.name()),
                 testing_util::StatusIs(StatusCode::kNotFound));
     EXPECT_EQ(file_ops.size(), 3U);
+
+    // Unset `StandardOperationMetricsOption` also avoids pushing an override
+    // span.
+    Options unset_opts = f_opts;
+    unset_opts.unset<storage_internal::StandardOperationMetricsOption>();
+    auto unset_mock = std::make_shared<MockClient>();
+    EXPECT_CALL(*unset_mock, options).WillRepeatedly(Return(unset_opts));
+    EXPECT_CALL(*unset_mock, UploadFileSimple).WillOnce([] {
+      return StatusOr<std::unique_ptr<std::string>>(
+          std::make_unique<std::string>("abc"));
+    });
+    EXPECT_CALL(*unset_mock, InsertObjectMedia).WillOnce([] {
+      Options const& cur = google::cloud::internal::CurrentOptions();
+      EXPECT_EQ(cur.get<UserProjectOption>(), "marker-proj");
+      EXPECT_FALSE(cur.has<storage_internal::ClientMethodOverrideOption>());
+      return ObjectMetadata{};
+    });
+    EXPECT_CALL(*unset_mock, ReadObject).WillOnce([] {
+      Options const& cur = google::cloud::internal::CurrentOptions();
+      EXPECT_EQ(cur.get<UserProjectOption>(), "marker-proj");
+      EXPECT_FALSE(cur.has<storage_internal::ClientMethodOverrideOption>());
+      return StatusOr<std::unique_ptr<internal::ObjectReadSource>>(
+          Status(StatusCode::kNotFound, "missing"));
+    });
+    Client unset_client =
+        ClientImplDetails::CreateWithoutDecorations(unset_mock);
+    ASSERT_STATUS_OK(unset_client.UploadFile(tmp.name(), "b", "o"));
+    EXPECT_THAT(unset_client.DownloadToFile("b", "o", tmp.name()),
+                testing_util::StatusIs(StatusCode::kNotFound));
   }
 }
 
