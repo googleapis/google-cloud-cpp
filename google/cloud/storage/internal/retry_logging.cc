@@ -33,6 +33,16 @@ namespace {
 // A stable, greppable prefix. Applications aggregating logs across a fleet
 // filter on this to isolate service-side throttling from other warnings.
 auto constexpr kRetryLogPrefix = "[gcs-retry]";
+auto constexpr kStallRecoveryLogPrefix = "[gcs-stall-recovery]";
+
+// Flattens control characters in @p text so each log record stays on a single
+// line and crafted strings cannot forge log lines.
+std::string SanitizeSingleLine(std::string text) {
+  std::replace_if(
+      text.begin(), text.end(),
+      [](char c) { return c == '\n' || c == '\r' || c == '\t'; }, ' ');
+  return text;
+}
 
 // Renders @p status as a single line.
 //
@@ -43,10 +53,7 @@ auto constexpr kRetryLogPrefix = "[gcs-retry]";
 std::string OneLine(Status const& status) {
   std::ostringstream os;
   os << status;
-  std::string text = std::move(os).str();
-  std::replace_if(
-      text.begin(), text.end(),
-      [](char c) { return c == '\n' || c == '\r' || c == '\t'; }, ' ');
+  std::string text = SanitizeSingleLine(std::move(os).str());
   while (!text.empty() && text.back() == ' ') text.pop_back();
   return text;
 }
@@ -146,6 +153,25 @@ void LogTransientRetry(char const* where, std::string_view resource,
                    << ": transient error on attempt " << attempt
                    << ", resource=" << resource
                    << ", status=" << OneLine(status);
+}
+
+void LogStallRecovery(std::string_view resource, std::size_t active_ranges,
+                      std::chrono::milliseconds timeout, int backoff_level,
+                      std::chrono::milliseconds next_bucket_delay) {
+  if (resource.empty()) {
+    GCP_LOG(DEBUG) << kStallRecoveryLogPrefix
+                   << " active_ranges=" << active_ranges
+                   << " timeout_ms=" << timeout.count()
+                   << " backoff_level=" << backoff_level
+                   << " next_bucket_delay_ms=" << next_bucket_delay.count();
+    return;
+  }
+  GCP_LOG(DEBUG) << kStallRecoveryLogPrefix
+                 << " resource=" << SanitizeSingleLine(std::string(resource))
+                 << " active_ranges=" << active_ranges
+                 << " timeout_ms=" << timeout.count()
+                 << " backoff_level=" << backoff_level
+                 << " next_bucket_delay_ms=" << next_bucket_delay.count();
 }
 
 LoggingRetryPolicy::LoggingRetryPolicy(google::cloud::RetryPolicy& impl,

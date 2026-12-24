@@ -109,6 +109,8 @@ add_library(
     internal/async/connection_tracing.h
     internal/async/default_options.cc
     internal/async/default_options.h
+    internal/async/dynamic_delay.cc
+    internal/async/dynamic_delay.h
     internal/async/handle_redirect_error.cc
     internal/async/handle_redirect_error.h
     internal/async/hedged_open_stream.cc
@@ -427,12 +429,14 @@ set(storage_client_grpc_unit_tests
     internal/async/connection_impl_open_test.cc
     internal/async/connection_impl_read_hash_test.cc
     internal/async/connection_impl_read_test.cc
+    internal/async/connection_impl_stall_recovery_test.cc
     internal/async/connection_impl_test.cc
     internal/async/connection_impl_upload_hash_test.cc
     internal/async/connection_impl_upload_test.cc
     internal/async/connection_metrics_test.cc
     internal/async/connection_tracing_test.cc
     internal/async/default_options_test.cc
+    internal/async/dynamic_delay_test.cc
     internal/async/handle_redirect_error_test.cc
     internal/async/hedged_open_stream_test.cc
     internal/async/insert_object_test.cc

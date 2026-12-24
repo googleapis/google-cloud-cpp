@@ -67,10 +67,7 @@ std::shared_ptr<OpenStream> OpenObject::CreateStream(
     google::storage::v2::BidiReadObjectRequest const& request) {
   auto p = RequestParams(request);
   if (!p.empty()) context->AddMetadata("x-goog-request-params", std::move(p));
-  std::chrono::milliseconds const timeout = ScaleStallTimeout(
-      options->get<storage::DownloadStallTimeoutOption>(),
-      options->get<storage::DownloadStallMinimumRateOption>(),
-      google::storage::v2::ServiceConstants::MAX_READ_CHUNK_BYTES);
+  std::chrono::milliseconds const timeout = ScaleDownloadStallTimeout(*options);
   std::unique_ptr<OpenStream::StreamingRpc> rpc =
       stub.AsyncBidiReadObject(cq, std::move(context), std::move(options));
   // `OpenStream` applies the read timeout, because a `Read()` on an idle stream

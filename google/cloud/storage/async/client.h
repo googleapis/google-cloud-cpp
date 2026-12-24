@@ -287,6 +287,9 @@ class AsyncClient {
    *
    * @see `storage_experimental::EnableReadHedgingOption` for speculative
    *     stream-open hedging.
+   * @see `storage_experimental::ActiveReadStallTimeoutOption` and
+   *     `storage_experimental::ActiveReadStallTargetPercentileOption` for
+   *     adaptive active-only mid-stream stall recovery.
    *
    * @param bucket_name the name of the bucket that contains the object.
    * @param object_name the name of the object to be read.
@@ -312,6 +315,9 @@ class AsyncClient {
    *
    * @see `storage_experimental::EnableReadHedgingOption` for speculative
    *     stream-open hedging.
+   * @see `storage_experimental::ActiveReadStallTimeoutOption` and
+   *     `storage_experimental::ActiveReadStallTargetPercentileOption` for
+   *     adaptive active-only mid-stream stall recovery.
    *
    * @param bucket_name the name of the bucket that contains the object.
    * @param object_name the name of the object to be read.
@@ -334,6 +340,9 @@ class AsyncClient {
    *
    * @see `storage_experimental::EnableReadHedgingOption` for speculative
    *     stream-open hedging.
+   * @see `storage_experimental::ActiveReadStallTimeoutOption` and
+   *     `storage_experimental::ActiveReadStallTargetPercentileOption` for
+   *     adaptive active-only mid-stream stall recovery.
    *
    * @param spec the BidiReadObjectSpec to use when retrieving the
    * ObjectDescriptor.

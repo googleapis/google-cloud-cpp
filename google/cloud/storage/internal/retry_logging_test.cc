@@ -297,6 +297,52 @@ TEST(LoggingRetryPolicy, OwnsTheWrappedPolicy) {
   EXPECT_THAT(tested->attempt_count(), Eq(2));
 }
 
+TEST(RetryLogging, LogStallRecoveryLogsAllFields) {
+  testing_util::ScopedLog log;
+
+  LogStallRecovery("test-bucket/test-object", /*active_ranges=*/3,
+                   std::chrono::milliseconds(250), /*backoff_level=*/2,
+                   std::chrono::milliseconds(312));
+
+  EXPECT_THAT(
+      log.ExtractLines(),
+      Contains(AllOf(HasSubstr("[gcs-stall-recovery]"),
+                     HasSubstr("resource=test-bucket/test-object"),
+                     HasSubstr("active_ranges=3"), HasSubstr("timeout_ms=250"),
+                     HasSubstr("backoff_level=2"),
+                     HasSubstr("next_bucket_delay_ms=312"))));
+}
+
+TEST(RetryLogging, LogStallRecoveryOmitsResourceWhenEmpty) {
+  testing_util::ScopedLog log;
+
+  LogStallRecovery(/*resource=*/"", /*active_ranges=*/1,
+                   std::chrono::milliseconds(500), /*backoff_level=*/1,
+                   std::chrono::milliseconds(525));
+
+  EXPECT_THAT(
+      log.ExtractLines(),
+      Contains(AllOf(HasSubstr("[gcs-stall-recovery]"),
+                     Not(HasSubstr("resource=")), HasSubstr("active_ranges=1"),
+                     HasSubstr("timeout_ms=500"), HasSubstr("backoff_level=1"),
+                     HasSubstr("next_bucket_delay_ms=525"))));
+}
+
+TEST(RetryLogging, LogStallRecoveryFlattensControlCharacters) {
+  testing_util::ScopedLog log;
+
+  LogStallRecovery("test-bucket/obj\nfake\rline\tpart", /*active_ranges=*/2,
+                   std::chrono::milliseconds(250), /*backoff_level=*/1,
+                   std::chrono::milliseconds(262));
+
+  EXPECT_THAT(
+      log.ExtractLines(),
+      Contains(AllOf(HasSubstr("[gcs-stall-recovery]"),
+                     HasSubstr("resource=test-bucket/obj fake line part"),
+                     Not(HasSubstr("\n")), Not(HasSubstr("\r")),
+                     Not(HasSubstr("\t")))));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
