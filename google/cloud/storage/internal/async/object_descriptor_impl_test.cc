@@ -5201,7 +5201,9 @@ Response RangeData(std::int64_t read_id) {
 std::shared_ptr<OpenStream> OpenWithStallTimeout(
     CompletionQueue cq, ParkedReads& reads, std::function<void()> on_write) {
   auto stream = std::make_unique<MockStream>();
-  EXPECT_CALL(*stream, Start).WillOnce([] { return make_ready_future(true); });
+  EXPECT_CALL(*stream, StartWithCorkedInitialMetadata).WillOnce([] {
+    return make_ready_future(true);
+  });
   EXPECT_CALL(*stream, Write).WillRepeatedly([on_write = std::move(on_write)] {
     on_write();
     return make_ready_future(true);
