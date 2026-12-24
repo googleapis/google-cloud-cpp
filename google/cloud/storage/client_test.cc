@@ -54,6 +54,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -994,6 +995,9 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
     EXPECT_THAT(supp_client.DownloadToFile("b", "o", tmp.name()),
                 testing_util::StatusIs(StatusCode::kNotFound));
     EXPECT_EQ(file_ops.size(), 3U);
+    EXPECT_EQ(file_durs.size(), 3U);
+    EXPECT_EQ(file_req_sizes.size(), 1U);
+    EXPECT_EQ(file_resp_sizes.size(), 1U);
 
     // Unset `StandardOperationMetricsOption` also avoids pushing an override
     // span.
