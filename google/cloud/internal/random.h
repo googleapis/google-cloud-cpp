@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace google {
@@ -59,26 +60,18 @@ inline DefaultPRNG MakeDefaultPRNG() {
  */
 std::string Sample(DefaultPRNG& gen, int n, std::string const& population);
 
-template <
-    typename Collection,
-    std::enable_if_t<std::is_same<Collection, std::string>::value, int> = 0>
-std::string RandomDataToCollection(std::string v) {
-  // This is not motivated by a desire to optimize this function (though that is
-  // nice). The issue is that I (coryan@) could not figure out how to write a
-  // generic version of this function that works with `std::vector<std::byte>`
-  // and `std::string`.
-  return v;
-}
-
-template <
-    typename Collection,
-    std::enable_if_t<!std::is_same<Collection, std::string>::value, int> = 0>
+template <typename Collection>
 Collection RandomDataToCollection(std::string v) {
-  Collection result(v.size());
-  std::transform(v.begin(), v.end(), result.begin(), [](auto c) {
-    return static_cast<typename Collection::value_type>(c);
-  });
-  return result;
+  if constexpr (std::is_same_v<Collection, std::string>) {
+    return v;
+  } else {
+    Collection result(v.size());
+    std::transform(v.begin(), v.end(), result.begin(), [](char c) {
+      return static_cast<typename Collection::value_type>(
+          static_cast<unsigned char>(c));
+    });
+    return result;
+  }
 }
 
 template <typename Collection>

@@ -14,6 +14,8 @@
 
 #include "google/cloud/internal/binary_data_as_debug_string.h"
 #include <gmock/gmock.h>
+#include <cstddef>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -35,7 +37,17 @@ TEST(BinaryDataAsDebugStringTest, Simple) {
   for (auto const& t : cases) {
     EXPECT_EQ(t.expected,
               BinaryDataAsDebugString(t.input.data(), t.input.size(), t.max));
+    std::vector<std::byte> bytes;
+    bytes.reserve(t.input.size());
+    for (char c : t.input) {
+      bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));
+    }
+    EXPECT_EQ(t.expected, BinaryDataAsDebugString(bytes, t.max));
+    if (t.max == 0) {
+      EXPECT_EQ(t.expected, BinaryDataAsDebugString(bytes));
+    }
   }
+  EXPECT_EQ("", BinaryDataAsDebugString(std::vector<std::byte>{}));
 }
 
 }  // namespace

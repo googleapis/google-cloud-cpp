@@ -14,6 +14,9 @@
 
 #include "google/cloud/internal/sha256_hash.h"
 #include <gmock/gmock.h>
+#include <array>
+#include <cstddef>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -56,6 +59,31 @@ TEST(Sha256Hash, Simple) {
       "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
   std::string actual =
       HexEncode(Sha256Hash("The quick brown fox jumps over the lazy dog"));
+  EXPECT_EQ(expected, actual);
+}
+
+TEST(Sha256Hash, HexEncodeStdByte) {
+  EXPECT_EQ("", HexEncode(std::vector<std::byte>{}));
+  std::array<std::byte, 5> const input = {std::byte{0x00}, std::byte{0x01},
+                                          std::byte{0xFF}, std::byte{0x7F},
+                                          std::byte{0x10}};
+  EXPECT_EQ("0001ff7f10", HexEncode(input));
+}
+
+TEST(Sha256Hash, StdByteEmptyAndSimple) {
+  std::string const expected_empty =
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  EXPECT_EQ(expected_empty, HexEncode(Sha256Hash(std::vector<std::byte>{})));
+
+  std::string const text = "The quick brown fox jumps over the lazy dog";
+  std::vector<std::byte> bytes;
+  bytes.reserve(text.size());
+  for (char c : text) {
+    bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));
+  }
+  std::string const expected =
+      "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
+  EXPECT_EQ(expected, HexEncode(Sha256Hash(bytes)));
 }
 
 }  // namespace
