@@ -1,0 +1,564 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "google/cloud/storage/async/writer_connection.h"
+#include "google/cloud/storage/internal/async/write_object.h"
+#include "google/cloud/storage/internal/async/writer_connection_buffered.h"
+#include "google/cloud/storage/internal/async/writer_connection_impl.h"
+#include "google/cloud/storage/internal/async/writer_connection_resumed.h"
+#include "google/cloud/storage/internal/crc32c.h"
+#include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
+#include "google/cloud/storage/internal/hash_function_impl.h"
+#include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/detect_sanitizers.h"
+#include "google/cloud/future.h"
+#include "google/cloud/options.h"
+#include "google/cloud/rpc_metadata.h"
+#include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
+#include "google/cloud/testing_util/status_matchers.h"
+#include "google/storage/v2/storage.pb.h"
+#include <gmock/gmock.h>
+#include <grpcpp/grpcpp.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <tuple>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace google {
+namespace cloud {
+namespace storage_internal {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace {
+using ::google::cloud::storage::AsyncWriterConnection;
+using ::google::cloud::storage::WritePayload;
+using ::google::cloud::storage::internal::CreateNullHashFunction;
+using ::google::cloud::storage::testing::canonical_errors::TransientError;
+using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::StatusIs;
+using ::testing::AnyOf;
+using ::testing::Eq;
+using ::testing::Matcher;
+using Clock = std::chrono::steady_clock;
+using ConnPtr = std::unique_ptr<AsyncWriterConnection>;
+using HandleProto = google::storage::v2::BidiWriteHandle;
+using Object = google::storage::v2::Object;
+using Request = google::storage::v2::BidiWriteObjectRequest;
+using Response = google::storage::v2::BidiWriteObjectResponse;
+using WriteRes = WriteObject::WriteResult;
+auto constexpr kWatchdog = std::chrono::seconds(30);
+std::size_t constexpr kChunk = 48;
+#ifdef GOOGLE_CLOUD_CPP_HAVE_SANITIZER
+std::size_t constexpr kRuns = 4, kThreads = 2, kWrites = 8;
+#else
+std::size_t constexpr kRuns = 16, kThreads = 4, kWrites = 20;
+#endif  // GOOGLE_CLOUD_CPP_HAVE_SANITIZER
+std::ptrdiff_t constexpr kExpA = kThreads * ((kWrites + 2) / 3) * kChunk;
+template <typename T>
+T Wait(future<T> f, Clock::time_point dl) {
+  if (f.wait_until(dl) == std::future_status::ready) return f.get();
+  ADD_FAILURE() << "future timed out";
+  return T(Status(StatusCode::kDeadlineExceeded, "watchdog expired"));
+}
+WritePayload Chunk(char c) { return WritePayload(std::string(kChunk, c)); }
+Object MakeObject(std::int64_t size) {
+  Object o;
+  o.set_bucket("projects/_/buckets/b");
+  o.set_name("o");
+  o.set_generation(1);
+  o.set_size(size);
+  return o;
+}
+std::string FmtHandle(int n) { return "h-" + std::to_string(1000 + n); }
+Matcher<std::optional<HandleProto>> HasHandle(std::string h) {
+  return testing::Optional(
+      testing::Property(&HandleProto::handle, Eq(std::move(h))));
+}
+enum class DropMode { kNone, kMid, kTerm, kCancelDrop };
+struct StreamState {
+  explicit StreamState(std::int64_t offset) : next_offset(offset) {}
+  void Begin(bool& op, bool fin) {
+    std::lock_guard<std::mutex> lk(mu);
+    EXPECT_FALSE(op || finish_called ||
+                 (fin && (write_in_flight || read_in_flight)));
+    op = true;
+  }
+  bool Fail(StatusCode c) {
+    closed = true;
+    buffered.clear();
+    if (status.ok()) status = Status(c, "err");
+    return false;
+  }
+  std::mutex mu;
+  bool closed = false, write_in_flight = false, read_in_flight = false,
+       finish_called = false;
+  Status status;
+  std::int64_t next_offset = 0;
+  int pending_hseq = 0;
+  std::string buffered;
+  std::deque<Response> responses;
+};
+int InitialDrops(DropMode m) {
+  if (m == DropMode::kMid) return 2;
+  return m == DropMode::kNone ? 0 : 1;
+}
+struct FakeStreamServer {
+  explicit FakeStreamServer(DropMode m)
+      : mode_(m), drops_(InitialDrops(m)), worker_([this] {
+          for (std::unique_lock<std::mutex> lk(mu_);;) {
+            cv_.wait(lk, [this] { return stop_ || !q_.empty(); });
+            if (q_.empty()) return;
+            std::function<void()> task = std::move(q_.front());
+            q_.pop_front();
+            lk.unlock();
+            task();
+            task = nullptr;
+            lk.lock();
+          }
+        }) {}
+  ~FakeStreamServer() {
+    cancel_done = true;
+    std::unique_lock<std::mutex> lk(mu_);
+    stop_ = true;
+    lk.unlock();
+    cv_.notify_one();
+    worker_.join();
+  }
+  template <typename T, typename Fn>
+  future<T> Post(Fn fn) {
+    auto p = std::make_shared<promise<T>>();
+    future<T> f = p->get_future();
+    std::lock_guard<std::mutex> lk(mu_);
+    q_.push_back([fn = std::move(fn), p]() mutable { p->set_value(fn()); });
+    cv_.notify_one();
+    return f;
+  }
+  bool HandleWrite(StreamState& st, Request const& req, bool last) {
+    std::lock_guard<std::mutex> lk(st.mu);
+    st.write_in_flight = false;
+    if (st.closed) return false;
+    int const call = ++writes;
+    bool const term = req.finish_write() || last;
+    bool drop = !term && call >= 2;
+    if (mode_ == DropMode::kTerm) drop = term;
+    if (mode_ == DropMode::kCancelDrop) drop = !term;
+    if (drops_ > 0 && drop) {
+      --drops_;
+      if (mode_ == DropMode::kCancelDrop) dropped = true;
+      return st.Fail(TransientError().code());
+    }
+    if (req.write_offset() != st.next_offset)
+      return st.Fail(StatusCode::kInvalidArgument);
+    google::storage::v2::ChecksummedData const& cd = req.checksummed_data();
+    std::string bytes(GetContent(cd));
+    if ((!bytes.empty() && !cd.has_crc32c()) ||
+        (cd.has_crc32c() && cd.crc32c() != Crc32c(bytes)))
+      return st.Fail(StatusCode::kDataLoss);
+    st.buffered.append(bytes);
+    st.next_offset += static_cast<std::int64_t>(bytes.size());
+    if (!term && !req.flush() && !req.state_lookup()) return true;
+    std::size_t n = bytes.empty() ? std::size_t{0} : st.buffered.size() / 2;
+    if (term) n = st.buffered.size();
+    std::lock_guard<std::mutex> dlk(mu_);
+    persisted_data_.append(st.buffered, 0, n);
+    st.buffered.erase(0, n);
+    persisted.store(static_cast<std::int64_t>(persisted_data_.size()));
+    Response& r = st.responses.emplace_back();
+    if (req.finish_write()) {
+      *r.mutable_resource() = MakeObject(persisted);
+    } else {
+      r.set_persisted_size(persisted);
+      if (!term) {
+        st.pending_hseq = ++hseq;
+        r.mutable_write_handle()->set_handle(FmtHandle(st.pending_hseq));
+      }
+    }
+    return true;
+  }
+  std::string LatestHandle() const { return FmtHandle(delivered_hseq.load()); }
+  std::string PersistedData() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return persisted_data_;
+  }
+  std::atomic<int> writes{0}, reconnects{0}, hseq{0}, delivered_hseq{0};
+  std::atomic<std::int64_t> persisted{0};
+  std::atomic<bool> dropped{false}, cancel_done{false};
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::deque<std::function<void()>> q_;
+  bool stop_ = false;
+  DropMode mode_ = DropMode::kNone;
+  int drops_ = 0;
+  std::string persisted_data_;
+  std::thread worker_;
+};
+struct FakeStreamingRpc : AsyncWriterConnectionImpl::StreamingRpc {
+  explicit FakeStreamingRpc(FakeStreamServer* s)
+      : s_(s), st_(std::make_shared<StreamState>(s->persisted.load())) {}
+  void Cancel() override {
+    std::lock_guard<std::mutex> lk(st_->mu);
+    st_->Fail(StatusCode::kCancelled);
+  }
+  future<bool> Start() override { return make_ready_future(true); }
+  future<bool> StartWithCorkedInitialMetadata() override {
+    return make_ready_future(true);
+  }
+  future<bool> WritesDone() override { return make_ready_future(true); }
+  RpcMetadata GetRequestMetadata() const override { return {{{"x", "1"}}, {}}; }
+  future<bool> Write(Request const& req, grpc::WriteOptions w) override {
+    st_->Begin(st_->write_in_flight, false);
+    return s_->Post<bool>([s = s_, st = st_, req, l = w.is_last_message()] {
+      return s->HandleWrite(*st, req, l);
+    });
+  }
+  future<std::optional<Response>> Read() override {
+    st_->Begin(st_->read_in_flight, false);
+    return s_->Post<std::optional<Response>>([s = s_, st = st_] {
+      std::lock_guard<std::mutex> lk(st->mu);
+      st->read_in_flight = false;
+      if (st->closed || st->responses.empty()) return std::optional<Response>{};
+      std::optional<Response> r(std::move(st->responses.front()));
+      st->responses.pop_front();
+      if (r->has_write_handle()) s->delivered_hseq = st->pending_hseq;
+      return r;
+    });
+  }
+  future<Status> Finish() override {
+    st_->Begin(st_->finish_called, true);
+    return s_->Post<Status>([s = s_, st = st_] {
+      while (s->mode_ == DropMode::kCancelDrop && !s->cancel_done)
+        std::this_thread::yield();
+      std::lock_guard<std::mutex> lk(st->mu);
+      return st->status;
+    });
+  }
+  FakeStreamServer* s_;
+  std::shared_ptr<StreamState> st_;
+};
+ConnPtr MakeImpl(FakeStreamServer& s, internal::ImmutableOptions const& o) {
+  Request r;
+  r.set_upload_id("u");
+  return std::make_unique<AsyncWriterConnectionImpl>(
+      o, std::move(r), std::make_unique<FakeStreamingRpc>(&s),
+      CreateNullHashFunction(), s.persisted.load(), true);
+}
+struct Observer {
+  Observer(AsyncWriterConnection& w, FakeStreamServer const& s, std::string id,
+           std::int64_t max, bool res)
+      : t_([&, id = std::move(id), max, res] {
+          err_ = Run(w, s, id, max, res);
+          ready_ = true;
+        }) {
+    while (!ready_) std::this_thread::yield();
+  }
+  ~Observer() { Join(); }
+  std::string const& Join() {
+    stop_ = true;
+    if (t_.joinable()) t_.join();
+    return err_;
+  }
+  struct State {
+    std::int64_t prev = 0;
+    std::string prev_h = "h-1000";
+    bool saw_int = false;
+    bool saw_final = false;
+  };
+  static std::string Step(AsyncWriterConnection& w, FakeStreamServer const& s,
+                          std::string const& id, std::int64_t max, bool res,
+                          State& cur) {
+    if (w.UploadId() != id) return "unexpected upload id";
+    if (w.GetRequestMetadata().headers.empty()) return "empty metadata";
+    std::variant<std::int64_t, Object> st = w.PersistedState();
+    bool const obj = std::holds_alternative<Object>(st);
+    std::int64_t const c = obj ? std::get<Object>(st).size() : std::get<0>(st);
+    if (!obj && cur.saw_final) return "state reverted from Object";
+    if (c < cur.prev) return "persisted state moved backwards";
+    if (c > max) return "persisted state exceeded max";
+    cur.saw_final |= obj && cur.saw_int;
+    cur.saw_int |= !obj;
+    cur.prev = c;
+    std::optional<HandleProto> h = w.WriteHandle();
+    if (res && !h) return "missing write handle";
+    if (h) {
+      if (h->handle().size() != 6 || h->handle() < cur.prev_h ||
+          h->handle() > FmtHandle(s.hseq.load()))
+        return "invalid or regressed write handle";
+      cur.prev_h = h->handle();
+    }
+    StatusOr<std::int64_t> qv = Wait(w.Query(), Clock::now() + kWatchdog);
+    if (!qv.ok()) return "query failed";
+    if (*qv < 0 || *qv > max) return "query out of range";
+    return {};
+  }
+  std::string Run(AsyncWriterConnection& w, FakeStreamServer const& s,
+                  std::string const& id, std::int64_t max, bool res) {
+    State cur;
+    cur.saw_int = !res;
+    for (;;) {
+      bool const last = stop_.load();
+      std::string err = Step(w, s, id, max, res, cur);
+      if (!err.empty()) return err;
+      ready_ = true;
+      if (last) return {};
+      std::this_thread::yield();
+    }
+  }
+  std::atomic<bool> ready_{false}, stop_{false};
+  std::string err_;
+  std::thread t_;
+};
+enum class Kind { kResumed, kBuffered };
+enum class Term { kFinalize, kClose };
+enum class Fault { kMidDrop, kTermDrop, kCancel, kCancelDrop, kRace };
+using Param = std::tuple<Kind, Term, Fault>;
+std::string ParamName(testing::TestParamInfo<Param> const& i) {
+  auto const [k, t, f] = i.param;
+  char const* const fs[] = {"MidDrop", "TermDrop", "Cancel", "CancelDrop",
+                            "Race"};
+  return std::string(k == Kind::kResumed ? "Resumed_" : "Buffered_") +
+         (t == Term::kFinalize ? "Finalize_" : "Close_") +
+         fs[static_cast<int>(f)];
+}
+future<Status> Chain(AsyncWriterConnection& w, future<Status> f, bool fl) {
+  return f.then([&w, fl](future<Status> r) {
+    Status st = r.get();
+    (void)w.PersistedState();
+    if (!st.ok()) return make_ready_future(st);
+    return w.Query().then([&w, fl](future<StatusOr<std::int64_t>> q) {
+      StatusOr<std::int64_t> v = q.get();
+      return v && fl ? w.Flush(WritePayload{}) : make_ready_future(v.status());
+    });
+  });
+}
+ConnPtr MakeWriter(Kind kind, FakeStreamServer& s) {
+  Options opts = Options{}
+                     .set<storage::BufferedUploadLwmOption>(64)
+                     .set<storage::BufferedUploadHwmOption>(128);
+  internal::ImmutableOptions imm = internal::MakeImmutableOptions(opts);
+  if (kind == Kind::kBuffered)
+    return MakeWriterConnectionBuffered(
+        [&s, imm] {
+          return s.Post<StatusOr<ConnPtr>>([&s, imm] {
+            ++s.reconnects;
+            return MakeImpl(s, imm);
+          });
+        },
+        MakeImpl(s, imm), opts);
+  Response first;
+  *first.mutable_resource() = MakeObject(0);
+  first.mutable_write_handle()->set_handle(FmtHandle(0));
+  Request init;
+  *init.mutable_write_object_spec()->mutable_resource() = MakeObject(0);
+  init.mutable_write_object_spec()->set_appendable(true);
+  return MakeWriterConnectionResumed(
+      [&s](Request req) {
+        return s.Post<StatusOr<WriteRes>>([&s, req = std::move(req)] {
+          google::storage::v2::AppendObjectSpec const& sp =
+              req.append_object_spec();
+          if (sp.bucket() != "projects/_/buckets/b" || sp.object() != "o" ||
+              sp.generation() != 1 ||
+              sp.write_handle().handle() != s.LatestHandle())
+            return StatusOr<WriteRes>(
+                Status(StatusCode::kInvalidArgument, "bad resume spec"));
+          ++s.reconnects;
+          WriteRes r{std::make_unique<FakeStreamingRpc>(&s), {}};
+          r.first_response.set_persisted_size(s.persisted);
+          int const n = ++s.hseq;
+          s.delivered_hseq = n;
+          r.first_response.mutable_write_handle()->set_handle(FmtHandle(n));
+          return StatusOr<WriteRes>(std::move(r));
+        });
+      },
+      std::make_unique<AsyncWriterConnectionImpl>(
+          imm, init, std::make_unique<FakeStreamingRpc>(&s),
+          CreateNullHashFunction(), first.resource(), false),
+      init, CreateNullHashFunction(), first, opts);
+}
+TEST(AsyncWriterConnectionImplMultiThreadedTest, SerializedOpsAndStreamDrop) {
+  auto const total = static_cast<std::int64_t>(kWrites * kChunk);
+  auto const one = static_cast<std::int64_t>(kChunk);
+  std::int64_t const two = one * 2;
+  internal::ImmutableOptions const imm = internal::MakeImmutableOptions({});
+  std::string exp;
+  for (std::size_t i = 0; i != kWrites; ++i)
+    exp.append(kChunk, i % 2 ? 'b' : 'a');
+  auto run_case = [&](DropMode dm, std::int64_t max, auto fn) {
+    FakeStreamServer server(dm);
+    ConnPtr w = MakeImpl(server, imm);
+    Observer obs(*w, server, "u", max, false);
+    fn(server, *w);
+    EXPECT_THAT(obs.Join(), testing::IsEmpty());
+  };
+  for (std::size_t run = 0; run != kRuns; ++run) {
+    SCOPED_TRACE(run);
+    Clock::time_point const dl = Clock::now() + kWatchdog;
+    run_case(DropMode::kNone, total, [&](FakeStreamServer& s, auto& w) {
+      for (std::size_t i = 0; i != kWrites; ++i)
+        ASSERT_THAT(Wait(i % 2 ? w.Flush(Chunk('b')) : w.Write(Chunk('a')), dl),
+                    IsOk());
+      StatusOr<Object> o = Wait(w.Finalize(WritePayload{}), dl);
+      ASSERT_THAT(o, IsOk());
+      EXPECT_EQ(o->size(), total);
+      EXPECT_EQ(s.PersistedData(), exp);
+      EXPECT_THAT(w.PersistedState(),
+                  testing::VariantWith<Object>(
+                      testing::Property(&Object::size, Eq(total))));
+      EXPECT_THAT(w.WriteHandle(), HasHandle(s.LatestHandle()));
+    });
+    run_case(DropMode::kNone, two, [&](FakeStreamServer& s, auto& w) {
+      ASSERT_THAT(Wait(w.Write(Chunk('a')), dl), IsOk());
+      ASSERT_THAT(Wait(w.Close(Chunk('b')), dl), IsOk());
+      EXPECT_EQ(s.PersistedData(), exp.substr(0, kChunk * 2));
+    });
+    run_case(DropMode::kTerm, two, [&](FakeStreamServer&, auto& w) {
+      ASSERT_THAT(Wait(w.Write(Chunk('c')), dl), IsOk());
+      EXPECT_THAT(run % 2 ? Wait(w.Close(Chunk('d')), dl)
+                          : Wait(w.Finalize(Chunk('d')), dl).status(),
+                  StatusIs(TransientError().code()));
+    });
+    run_case(DropMode::kNone, one, [&](FakeStreamServer& s, auto& w) {
+      std::thread c([&] { w.Cancel(); });
+      Status st = Wait(w.Close(Chunk('e')), dl);
+      c.join();
+      EXPECT_THAT(st, AnyOf(IsOk(), StatusIs(StatusCode::kCancelled)));
+      EXPECT_THAT(s.persisted.load(), AnyOf(0, one));
+      if (st.ok()) {
+        EXPECT_THAT(s.persisted.load(), Eq(one));
+      }
+    });
+  }
+}
+std::pair<Matcher<Status>, Matcher<Status>> FaultMatchers(Fault fault) {
+  StatusCode const kc = StatusCode::kCancelled;
+  StatusCode const ku = TransientError().code();
+  if (fault == Fault::kTermDrop || fault == Fault::kCancelDrop)
+    return {AnyOf(IsOk(), StatusIs(ku)), StatusIs(ku)};
+  if (fault == Fault::kCancel)
+    return {AnyOf(IsOk(), StatusIs(kc)), StatusIs(kc)};
+  if (fault == Fault::kRace)
+    return {AnyOf(IsOk(), StatusIs(kc)), AnyOf(IsOk(), StatusIs(kc))};
+  return {IsOk(), IsOk()};
+}
+Matcher<int> ExpectedReconnects(Fault fault) {
+  if (fault == Fault::kMidDrop) return Eq(2);
+  if (fault >= Fault::kCancel) return Eq(0);
+  return testing::Ge(1);
+}
+std::thread StartCanceller(AsyncWriterConnection& w, FakeStreamServer& server,
+                           Fault fault, std::atomic<bool> const& done) {
+  if (fault != Fault::kCancel && fault != Fault::kCancelDrop) return {};
+  bool const wait_drop = fault == Fault::kCancelDrop;
+  return std::thread([&w, &server, &done, wait_drop] {
+    while (!done &&
+           !(wait_drop ? server.dropped.load() : server.writes.load() > 0)) {
+      std::this_thread::yield();
+    }
+    w.Cancel();
+    server.cancel_done = true;
+  });
+}
+void RunWorker(AsyncWriterConnection& w, future<Status>* out) {
+  for (std::size_t i = 0; i != kWrites; ++i) {
+    future<Status> f = i % 3 ? w.Write(Chunk('b')) : w.Flush(Chunk('a'));
+    out[i] = (i == 2 || i == 3) ? Chain(w, std::move(f), i == 3) : std::move(f);
+    if (i == 3) (void)out[i].wait_for(kWatchdog);
+    std::this_thread::yield();
+  }
+}
+std::vector<future<Status>> RunWorkers(AsyncWriterConnection& w) {
+  std::vector<future<Status>> futs(kThreads * kWrites);
+  std::vector<std::thread> workers;
+  for (std::size_t t = 0; t != kThreads; ++t) {
+    workers.emplace_back(RunWorker, std::ref(w), &futs[t * kWrites]);
+  }
+  for (std::thread& th : workers) th.join();
+  return futs;
+}
+std::pair<Status, std::int64_t> FinishWriter(AsyncWriterConnection& w,
+                                             FakeStreamServer const& server,
+                                             Term term, Clock::time_point dl) {
+  if (term == Term::kFinalize) {
+    StatusOr<Object> o = Wait(w.Finalize(WritePayload{}), dl);
+    return {o.status(), o ? o->size() : 0};
+  }
+  Status st = Wait(w.Close(WritePayload{}), dl);
+  return {std::move(st), server.persisted.load()};
+}
+struct WriterConnectionMultiThreadedTest : testing::TestWithParam<Param> {};
+TEST_P(WriterConnectionMultiThreadedTest, ConcurrentWritesDropsAndCancel) {
+  auto const [kind, term, fault] = GetParam();
+  bool const res = kind == Kind::kResumed;
+  auto const total = static_cast<std::int64_t>(kThreads * kWrites * kChunk);
+  DropMode constexpr kDrops[] = {DropMode::kMid, DropMode::kTerm,
+                                 DropMode::kTerm, DropMode::kCancelDrop,
+                                 DropMode::kNone};
+  DropMode const dm = kDrops[static_cast<int>(fault)];
+  auto [fut_ok, term_ok] = FaultMatchers(fault);
+  for (std::size_t run = 0; run != kRuns; ++run) {
+    SCOPED_TRACE(run);
+    FakeStreamServer server(dm);
+    ConnPtr w = MakeWriter(kind, server);
+    Observer obs(*w, server, res ? "" : "u", total, res);
+    std::atomic<bool> done{false};
+    std::thread c = StartCanceller(*w, server, fault, done);
+    std::vector<future<Status>> futs = RunWorkers(*w);
+    done = true;
+    if (c.joinable()) c.join();
+    if (fault == Fault::kRace) c = std::thread([&] { w->Cancel(); });
+    Clock::time_point const dl = Clock::now() + kWatchdog;
+    auto const [st, sz] = FinishWriter(*w, server, term, dl);
+    if (c.joinable()) c.join();
+    ASSERT_THAT(st, term_ok);
+    if (st.ok()) {
+      std::string d = server.PersistedData();
+      EXPECT_EQ(sz, total);
+      EXPECT_EQ(d.size(), kThreads * kWrites * kChunk);
+      EXPECT_EQ(std::count(d.begin(), d.end(), 'a'), kExpA);
+      EXPECT_EQ(std::count(d.begin(), d.end(), 'b'), total - kExpA);
+      if (res) {
+        EXPECT_THAT(w->WriteHandle(), HasHandle(server.LatestHandle()));
+      }
+    }
+    EXPECT_THAT(server.reconnects.load(), ExpectedReconnects(fault));
+    for (future<Status>& f : futs) ASSERT_THAT(Wait(std::move(f), dl), fut_ok);
+    EXPECT_THAT(obs.Join(), testing::IsEmpty());
+  }
+}
+INSTANTIATE_TEST_SUITE_P(
+    Writers, WriterConnectionMultiThreadedTest,
+    testing::Combine(testing::Values(Kind::kResumed, Kind::kBuffered),
+                     testing::Values(Term::kFinalize, Term::kClose),
+                     testing::Values(Fault::kMidDrop, Fault::kTermDrop,
+                                     Fault::kCancel, Fault::kCancelDrop,
+                                     Fault::kRace)),
+    ParamName);
+}  // namespace
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage_internal
+}  // namespace cloud
+}  // namespace google
