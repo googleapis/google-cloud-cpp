@@ -30,7 +30,6 @@ namespace {
 BucketAccessControlPatchBuilder DiffBucketAccessControl(
     BucketAccessControl const& original, BucketAccessControl const& new_acl) {
   BucketAccessControlPatchBuilder patch;
-  if (original.entity() != new_acl.entity()) patch.set_role(new_acl.entity());
   if (original.role() != new_acl.role()) patch.set_role(new_acl.role());
   return patch;
 }
