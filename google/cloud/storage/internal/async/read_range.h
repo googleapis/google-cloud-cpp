@@ -89,14 +89,11 @@ class ReadRange {
       std::int64_t read_id) const;
 
   future<ReadResponse> Read();
-  // Records the terminal @p status if the range has not finished yet,
-  // completing any pending `Read()`. Returns `true` if this call transitioned
-  // the range to finished, or `false` if it was already finished.
-  bool OnFinish(Status status);
+  void OnFinish(Status status);
   // As above, invoking @p before_notify after recording @p status (with `mu_`
   // released) and before fulfilling any pending `Read()`. Not invoked if the
   // range had already finished.
-  bool OnFinish(Status status, std::function<void()> const& before_notify);
+  void OnFinish(Status status, std::function<void()> const& before_notify);
 
   struct ReadChunkResult {
     bool buffered = false;

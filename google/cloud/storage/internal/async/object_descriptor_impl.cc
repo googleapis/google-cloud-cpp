@@ -826,8 +826,7 @@ void ObjectDescriptorImpl::OnRead(
   // replaced during reconnection or removed after an error).
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream ||
-      it->stream->stream != stream ||
-      (it->stream->resuming && !it->stream->self_cancelled)) {
+      it->stream->stream != stream) {
     return;
   }
   it->stream->read_pending = false;
@@ -873,9 +872,6 @@ void ObjectDescriptorImpl::OnRead(
   auto it_final = stream_manager_->Find(read_stream);
   if (it_final == stream_manager_->End() || !it_final->stream ||
       it_final->stream->stream != stream || it_final->stream->finish_pending) {
-    return;
-  }
-  if (it_final->stream->resuming && !it_final->stream->self_cancelled) {
     return;
   }
   RecordAndCleanupDoneRanges(it_final, std::move(touched_ids),

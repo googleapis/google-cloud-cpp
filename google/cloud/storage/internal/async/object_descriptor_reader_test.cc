@@ -169,7 +169,7 @@ TEST(ObjectDescriptorReader, CancelAfterFinishSkipsCallback) {
   int callback_count = 0;
   ObjectDescriptorReader tested(impl, [&] { ++callback_count; });
 
-  EXPECT_TRUE(impl->OnFinish(Status(StatusCode::kPermissionDenied, "denied")));
+  impl->OnFinish(Status(StatusCode::kPermissionDenied, "denied"));
   tested.Cancel();
   EXPECT_EQ(callback_count, 0);
 }

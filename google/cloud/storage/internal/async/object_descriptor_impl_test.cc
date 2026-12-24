@@ -11674,12 +11674,17 @@ TEST(ObjectDescriptorImpl,
   ParkedReads stream2_reads;
   promise<Status> finish1_p;
   promise<Status> stream2_finish_p;
+  int stream2_cancel_count = 0;
   Request resume_request;
   MockFactory factory;
   EXPECT_CALL(factory, Call).WillOnce([&](Request const& req) {
     resume_request = req;
     return make_ready_future(make_status_or(OpenStreamResult{
-        MakeParkedStream(stream2_reads, stream2_finish_p), Response{}}));
+        std::make_shared<OpenStream>(
+            MakeParkedMockStream(stream2_reads, &stream2_finish_p,
+                                 &stream2_cancel_count, nullptr),
+            timers.MakeQueue(), std::chrono::seconds(1)),
+        Response{}}));
   });
 
   Options options = StallTimeoutOptions();
@@ -11716,8 +11721,12 @@ TEST(ObjectDescriptorImpl,
   EXPECT_EQ(resume_request.read_ranges(0).read_offset(), 20);
   EXPECT_EQ(resume_request.read_ranges(0).read_length(), 20);
 
-  // Cancelling the sole remaining active range disarms the timer.
+  // Cancelling the sole remaining active range cancels the resumed stream and
+  // disarms its timer.
+  EXPECT_EQ(timers.pending(), std::size_t{1});
+  EXPECT_EQ(stream2_cancel_count, 0);
   reader2->Cancel();
+  EXPECT_EQ(stream2_cancel_count, 1);
   EXPECT_EQ(timers.pending(), std::size_t{0});
 
   tested->Cancel();
@@ -12205,14 +12214,17 @@ class BlockingHashFunction : public storage::internal::HashFunction {
   future<void> release_;
 };
 
-/// @test Concurrent `OnRead()`, `Resume()`, and `Read()` calls synchronize on
-/// `delivery_cv_` and never send a range added during the wait twice.
+/// @test Concurrent `OnRead()`, `Resume()`, `Read()`, and `Cancel()` calls
+/// synchronize on `delivery_cv_`, never send a range added during the wait
+/// twice, and clear `cancelled_read_ids` after the wait so ranges cancelled
+/// during the wait do not leak onto the replacement stream.
 TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
   static constexpr std::string_view kChunk = "abcdefghij";
   promise<std::optional<Response>> first_read_p;
   future<std::optional<Response>> first_read_f = first_read_p.get_future();
-  promise<bool> write2_p;
+  promise<bool> write3_p;
   promise<Status> finish1_p;
+  promise<Status> finish2_p;
   promise<std::optional<Response>> read2_p;
   promise<void> delivery_entered_p;
   future<void> delivery_entered = delivery_entered_p.get_future();
@@ -12224,7 +12236,8 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
   auto stream1 = std::make_unique<MockStream>();
   EXPECT_CALL(*stream1, Write)
       .WillOnce([] { return make_ready_future(true); })
-      .WillOnce([&write2_p] { return write2_p.get_future(); });
+      .WillOnce([] { return make_ready_future(true); })
+      .WillOnce([&write3_p] { return write3_p.get_future(); });
   EXPECT_CALL(*stream1, Read)
       .WillOnce([&first_read_f] { return std::move(first_read_f); })
       .WillRepeatedly(
@@ -12247,7 +12260,9 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
   EXPECT_CALL(*stream2, Read).WillOnce([&read2_p] {
     return read2_p.get_future();
   });
-  EXPECT_CALL(*stream2, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream2, Finish).WillOnce([&finish2_p] {
+    return finish2_p.get_future();
+  });
   EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
 
   MockFactory factory;
@@ -12270,6 +12285,8 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
       tested->Read({10, 10});
   std::unique_ptr<storage::AsyncReaderConnection> reader2 =
       tested->Read({0, 0});
+  std::unique_ptr<storage::AsyncReaderConnection> cancelled_reader =
+      tested->Read({30, 10});
   ObjectDescriptorImplTestPeer::SetRangeHashFunction(
       *tested, 2,
       std::make_shared<BlockingHashFunction>(std::move(delivery_entered_p),
@@ -12288,21 +12305,23 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
   // Trigger `Resume()` while `ApplyReadChunk()` holds `active_deliveries == 1`,
   // then wait until `Resume()` is suspended in `delivery_cv_.wait()`.
   std::thread resume_thread([&] {
-    write2_p.set_value(false);
+    write3_p.set_value(false);
     finish1_p.set_value(TransientError());
   });
   while (!ObjectDescriptorImplTestPeer::IsResuming(*tested)) {
     std::this_thread::yield();
   }
 
-  // Enqueue `reader3` while `Resume()` is waiting on `delivery_cv_`, then
-  // release delivery so `Resume()` wakes up, clears `next_request`, and builds
-  // the reopen request with both `reader2` (at offset `kChunk.size()`) and
-  // `reader3`.
-  std::unique_ptr<storage::AsyncReaderConnection> reader3 =
+  // Cancel sent `cancelled_reader` (read_id=3) and enqueue `reader4`
+  // (read_id=4) while `Resume()` is waiting on `delivery_cv_`, then release
+  // delivery so `Resume()` wakes up, clears `next_request` and
+  // `cancelled_read_ids`, and builds the reopen request with `reader2` (at
+  // offset `kChunk.size()`) and `reader4`.
+  cancelled_reader->Cancel();
+  std::unique_ptr<storage::AsyncReaderConnection> reader4 =
       tested->Read({20, 10});
   EXPECT_THAT(ObjectDescriptorImplTestPeer::QueuedReadIds(*tested),
-              ElementsAre(3));
+              ElementsAre(4));
   release_delivery_p.set_value();
 
   on_read_thread.join();
@@ -12310,7 +12329,8 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
 
   EXPECT_THAT(ReadNow(*reader1), IsData("0123456789"));
   EXPECT_THAT(ReadNow(*reader1), VariantWith<Status>(IsOk()));
-  ASSERT_THAT(reader3, NotNull());
+  EXPECT_THAT(ReadNow(*cancelled_reader), IsCancelled());
+  ASSERT_THAT(reader4, NotNull());
   EXPECT_THAT(stream2_written_ids, IsEmpty());
   using ::testing::Property;
   using ReadRangeProto = google::storage::v2::ReadRange;
@@ -12319,13 +12339,21 @@ TEST(ObjectDescriptorImpl, ConcurrentOnReadResumeAndReadDoNotDuplicateRange) {
                   AllOf(Property(&ReadRangeProto::read_id, 2),
                         Property(&ReadRangeProto::read_offset,
                                  static_cast<std::int64_t>(kChunk.size()))),
-                  AllOf(Property(&ReadRangeProto::read_id, 3),
+                  AllOf(Property(&ReadRangeProto::read_id, 4),
                         Property(&ReadRangeProto::read_offset, 20),
                         Property(&ReadRangeProto::read_length, 10))));
   EXPECT_THAT(ReadNow(*reader2), IsData(kChunk));
 
-  tested->Cancel();
+  // `cancelled_reader` (read_id=3) was cancelled during the wait and omitted
+  // from the reopen request, so `Resume()` cleared `cancelled_read_ids` after
+  // the wait and `PartialFailure(3)` must not match on `stream2`.
   read2_p.set_value(std::nullopt);
+  finish2_p.set_value(PartialFailure(3));
+  EXPECT_FALSE(tested->IsOpen());
+  EXPECT_THAT(ReadNow(*reader2),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_THAT(ReadNow(*reader4),
+              VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
 }
 
 class EvictedPrewarmedRangeTrackingTest

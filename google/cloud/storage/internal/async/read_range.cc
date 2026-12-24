@@ -90,14 +90,12 @@ future<ReadRange::ReadResponse> ReadRange::Read() {
   return make_ready_future(ReadResponse(*status_));
 }
 
-bool ReadRange::OnFinish(Status status) {
-  return OnFinish(std::move(status), {});
-}
+void ReadRange::OnFinish(Status status) { OnFinish(std::move(status), {}); }
 
-bool ReadRange::OnFinish(Status status,
+void ReadRange::OnFinish(Status status,
                          std::function<void()> const& before_notify) {
   std::unique_lock<std::mutex> lk(mu_);
-  if (status_) return false;
+  if (status_) return;
   status_ = std::move(status);
   CheckOverrun();
   Status const final_status = *status_;
@@ -109,7 +107,6 @@ bool ReadRange::OnFinish(Status status,
   lk.unlock();
   if (before_notify) before_notify();
   if (p) p->set_value(final_status);
-  return true;
 }
 
 void ReadRange::ReadChunkResult::Notify() {
