@@ -3136,7 +3136,9 @@ void VerifyFlushCallbackClose(storage::AsyncWriterConnection& connection,
         VariantWith<google::storage::v2::Object>(IsProtoEqual(expected)));
     future<StatusOr<std::int64_t>> q = connection.Query();
     EXPECT_TRUE(q.is_ready());
-    if (q.is_ready()) EXPECT_THAT(q.get(), IsOkAndHolds(param.finalized_size));
+    if (q.is_ready()) {
+      EXPECT_THAT(q.get(), IsOkAndHolds(param.finalized_size));
+    }
   } else {
     EXPECT_THAT(st, StatusIs(param.expected_code));
   }
