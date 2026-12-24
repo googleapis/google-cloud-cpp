@@ -86,8 +86,8 @@ Status ValidateFinalizedSize(std::int64_t buffer_offset,
     return MakeNegativeOffsetError(buffer_offset, finalized_size,
                                    std::move(eib));
   }
-  std::uint64_t const offset_u64 = static_cast<std::uint64_t>(buffer_offset);
-  std::uint64_t const buffered_u64 = static_cast<std::uint64_t>(buffered_size);
+  auto const offset_u64 = static_cast<std::uint64_t>(buffer_offset);
+  auto const buffered_u64 = static_cast<std::uint64_t>(buffered_size);
   bool const is_too_small =
       finalized_size < buffer_offset ||
       static_cast<std::uint64_t>(finalized_size - buffer_offset) < buffered_u64;

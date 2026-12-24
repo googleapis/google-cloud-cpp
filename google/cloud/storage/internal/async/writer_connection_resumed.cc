@@ -82,8 +82,8 @@ Status ValidateFinalizedSize(std::int64_t buffer_offset,
     return MakeNegativeOffsetError(buffer_offset, finalized_size,
                                    std::move(eib));
   }
-  std::uint64_t const offset_u64 = static_cast<std::uint64_t>(buffer_offset);
-  std::uint64_t const buffered_u64 = static_cast<std::uint64_t>(buffered_size);
+  auto const offset_u64 = static_cast<std::uint64_t>(buffer_offset);
+  auto const buffered_u64 = static_cast<std::uint64_t>(buffered_size);
   bool const is_too_small =
       finalized_size < buffer_offset ||
       static_cast<std::uint64_t>(finalized_size - buffer_offset) < buffered_u64;
@@ -696,6 +696,36 @@ class AsyncWriterConnectionResumedState
     }
   }
 
+  void CompleteFinalizedResume(std::unique_lock<std::mutex> lk,
+                               bool was_finalizing, bool was_closing,
+                               google::storage::v2::Object finalized_object) {
+    if (cancelled_) {
+      return SetError(std::move(lk), internal::CancelledError(
+                                         "upload cancelled", GCP_ERROR_INFO()));
+    }
+    Status status =
+        ValidateFinalizedSize(buffer_offset_, resend_buffer_.size(),
+                              finalized_object.size(), GCP_ERROR_INFO());
+    if (!status.ok()) {
+      return SetError(std::move(lk), std::move(status));
+    }
+    if (was_finalizing) {
+      return SetFinalized(std::move(lk), std::move(finalized_object),
+                          std::nullopt);
+    }
+    if (was_closing || close_) {
+      finalized_object_ = std::move(finalized_object);
+      return SetClosed(std::move(lk), Status{});
+    }
+    // No finalization step is active and Close() has not been requested yet.
+    // Record terminal state under the same lock before notifying waiters so a
+    // later first Close() completes immediately without reusing the finished
+    // `impl_`.
+    return SetFinalized(
+        std::move(lk), std::move(finalized_object),
+        internal::CancelledError("upload already finalized", GCP_ERROR_INFO()));
+  }
+
   void OnResume(std::uint64_t resume_id, Status const& original_status,
                 bool was_finalizing, bool was_closing,
                 StatusOr<WriteObject::WriteResult> res) {
@@ -760,33 +790,9 @@ class AsyncWriterConnectionResumedState
            finalized_object = std::move(finalized_object)](
               AsyncWriterConnectionResumedState& self,
               std::unique_lock<std::mutex> lock) mutable {
-            if (self.cancelled_) {
-              return self.SetError(std::move(lock),
-                                   internal::CancelledError("upload cancelled",
-                                                            GCP_ERROR_INFO()));
-            }
-            Status status = ValidateFinalizedSize(
-                self.buffer_offset_, self.resend_buffer_.size(),
-                finalized_object.size(), GCP_ERROR_INFO());
-            if (!status.ok()) {
-              return self.SetError(std::move(lock), std::move(status));
-            }
-            if (was_finalizing) {
-              return self.SetFinalized(
-                  std::move(lock), std::move(finalized_object), std::nullopt);
-            }
-            if (was_closing || self.close_) {
-              self.finalized_object_ = std::move(finalized_object);
-              return self.SetClosed(std::move(lock), Status{});
-            }
-            // No finalization step is active and Close() has not been requested
-            // yet. Record terminal state under the same lock before notifying
-            // waiters so a later first Close() completes immediately without
-            // reusing the finished `impl_`.
-            return self.SetFinalized(
-                std::move(lock), std::move(finalized_object),
-                internal::CancelledError("upload already finalized",
-                                         GCP_ERROR_INFO()));
+            self.CompleteFinalizedResume(std::move(lock), was_finalizing,
+                                         was_closing,
+                                         std::move(finalized_object));
           });
     }
 
