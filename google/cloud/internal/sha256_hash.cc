@@ -30,7 +30,8 @@ namespace {
 Sha256Type Sha256Hash(void const* data, std::size_t count) {
   Sha256Type hash{};
   unsigned char empty_byte = 0;
-  void const* data_ptr = (data == nullptr || count == 0) ? &empty_byte : data;
+  std::size_t const data_size = (data == nullptr) ? 0 : count;
+  void const* data_ptr = (data_size == 0) ? &empty_byte : data;
 #ifdef _WIN32
 // Workaround missing macros in MinGW-w64:
 //     https://github.com/mingw-w64/mingw-w64/issues/49
@@ -39,14 +40,14 @@ Sha256Type Sha256Hash(void const* data, std::size_t count) {
 #endif
   BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0,
              static_cast<PUCHAR>(const_cast<void*>(data_ptr)),
-             static_cast<ULONG>(count), hash.data(),
+             static_cast<ULONG>(data_size), hash.data(),
              static_cast<ULONG>(hash.size()));
 #else
   std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
   static_assert(EVP_MAX_MD_SIZE >= hash.size(), "EVP_MAX_MD_SIZE is too small");
 
   unsigned int size = 0;
-  EVP_Digest(data_ptr, count, digest.data(), &size, EVP_sha256(), nullptr);
+  EVP_Digest(data_ptr, data_size, digest.data(), &size, EVP_sha256(), nullptr);
   std::copy_n(digest.begin(), std::min<std::size_t>(size, hash.size()),
               hash.begin());
 #endif  // _WIN32
