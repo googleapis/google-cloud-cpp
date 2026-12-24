@@ -333,6 +333,65 @@ TEST(WriteObject, CancelDuringRead) {
   EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
 }
 
+enum class CancelStage { kStart, kWrite, kRead };
+
+class WriteObjectCancelRaceTest : public ::testing::TestWithParam<CancelStage> {
+};
+
+TEST_P(WriteObjectCancelRaceTest, LateSuccessStillFinishesAndCancels) {
+  CancelStage const stage = GetParam();
+  promise<bool> start_p;
+  promise<bool> write_p;
+  promise<std::optional<google::storage::v2::BidiWriteObjectResponse>> read_p;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Start).WillOnce([&] { return start_p.get_future(); });
+  if (stage == CancelStage::kStart) {
+    EXPECT_CALL(*mock, Write).Times(0);
+    EXPECT_CALL(*mock, Read).Times(0);
+  } else {
+    EXPECT_CALL(*mock, Write).WillOnce([&] { return write_p.get_future(); });
+    if (stage == CancelStage::kWrite) {
+      EXPECT_CALL(*mock, Read).Times(0);
+    } else {
+      EXPECT_CALL(*mock, Read).WillOnce([&] { return read_p.get_future(); });
+    }
+  }
+  EXPECT_CALL(*mock, Cancel).Times(1);
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(Status{});
+  });
+
+  auto write_object = std::make_shared<WriteObject>(
+      std::move(mock), google::storage::v2::BidiWriteObjectRequest{});
+  future<StatusOr<WriteObject::WriteResult>> pending = write_object->Call();
+  if (stage != CancelStage::kStart) start_p.set_value(true);
+  if (stage == CancelStage::kRead) write_p.set_value(true);
+
+  pending.cancel();
+  ASSERT_FALSE(pending.is_ready());
+  if (stage == CancelStage::kStart) {
+    start_p.set_value(true);
+  } else if (stage == CancelStage::kWrite) {
+    write_p.set_value(true);
+  } else {
+    google::storage::v2::BidiWriteObjectResponse response;
+    response.set_persisted_size(1024);
+    read_p.set_value(std::move(response));
+  }
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    CancelStages, WriteObjectCancelRaceTest,
+    ::testing::Values(CancelStage::kStart, CancelStage::kWrite,
+                      CancelStage::kRead),
+    [](::testing::TestParamInfo<CancelStage> const& info) {
+      if (info.param == CancelStage::kStart) return "Start";
+      if (info.param == CancelStage::kWrite) return "Write";
+      return "Read";
+    });
+
 TEST(WriteObject, StateLookupSkipsHandleOnlyReplies) {
   // 1. Repeated handle-only replies followed by persisted_size preserve the
   // latest handle.

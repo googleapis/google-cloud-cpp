@@ -22,8 +22,10 @@
 #include "absl/strings/cord.h"
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -63,17 +65,48 @@ Status MakeFastForwardError(std::string_view upload_id,
           .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
 }
 
-Status MakeFinalizedSizeError(std::int64_t expected_size,
-                              std::int64_t finalized_size,
-                              internal::ErrorInfoBuilder eib) {
+Status MakeNegativeOffsetError(std::int64_t resend_offset,
+                               std::int64_t persisted_size,
+                               internal::ErrorInfoBuilder eib) {
+  std::string const previous = std::to_string(resend_offset);
+  std::string const returned = std::to_string(persisted_size);
+  return internal::InternalError(
+      "server returned negative offset. This indicates a bug in the client"
+      " library or the service.",
+      std::move(eib)
+          .WithMetadata("gcloud-cpp.storage.resend_offset", previous)
+          .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
+}
+
+Status ValidateFinalizedSize(std::int64_t buffer_offset,
+                             std::size_t buffered_size,
+                             std::int64_t finalized_size,
+                             internal::ErrorInfoBuilder eib) {
+  if (buffer_offset < 0 || finalized_size < 0) {
+    return MakeNegativeOffsetError(buffer_offset, finalized_size,
+                                   std::move(eib));
+  }
+  std::uint64_t const offset_u64 = static_cast<std::uint64_t>(buffer_offset);
+  std::uint64_t const buffered_u64 = static_cast<std::uint64_t>(buffered_size);
+  bool const is_too_small =
+      finalized_size < buffer_offset ||
+      static_cast<std::uint64_t>(finalized_size - buffer_offset) < buffered_u64;
+  bool const is_equal =
+      finalized_size >= buffer_offset &&
+      static_cast<std::uint64_t>(finalized_size - buffer_offset) ==
+          buffered_u64;
+  if (is_equal) return Status{};
   char const* msg =
-      finalized_size < expected_size
-          ? "upload finalized before all buffered bytes were persisted"
-          : "upload finalized with more bytes than buffered";
+      is_too_small ? "upload finalized before all buffered bytes were persisted"
+                   : "upload finalized with more bytes than buffered";
+  std::uint64_t const max_u64 = std::numeric_limits<std::uint64_t>::max();
+  std::string expected_str = buffered_u64 <= max_u64 - offset_u64
+                                 ? std::to_string(offset_u64 + buffered_u64)
+                                 : "overflow";
   return internal::DataLossError(
       msg, std::move(eib)
                .WithMetadata("gcloud-cpp.storage.expected_size",
-                             std::to_string(expected_size))
+                             std::move(expected_str))
                .WithMetadata("gcloud-cpp.storage.finalized_size",
                              std::to_string(finalized_size)));
 }
@@ -603,22 +636,20 @@ class AsyncWriterConnectionBufferedState
       return SetError(std::move(lk), internal::CancelledError(
                                          "upload cancelled", GCP_ERROR_INFO()));
     }
-    // On successful resume, immediately update the active connection.
-    impl_ = std::move(*impl);
-
-    auto state = impl_->PersistedState();
+    std::variant<std::int64_t, google::storage::v2::Object> state =
+        (*impl)->PersistedState();
     if (std::holds_alternative<google::storage::v2::Object>(state)) {
       google::storage::v2::Object object =
           std::get<google::storage::v2::Object>(std::move(state));
-      // Check buffered bytes before clearing `resend_buffer_` whether
+      // Validate before replacing `impl_` or clearing `resend_buffer_` whether
       // Finalize()/Close() already ran, is queued, or arrives after reconnect.
-      std::int64_t const expected_size =
-          buffer_offset_ + static_cast<std::int64_t>(resend_buffer_.size());
-      if (object.size() != expected_size) {
-        return SetError(std::move(lk),
-                        MakeFinalizedSizeError(expected_size, object.size(),
-                                               GCP_ERROR_INFO()));
+      Status size_status = ValidateFinalizedSize(
+          buffer_offset_, resend_buffer_.size(), object.size(),
+          GCP_ERROR_INFO());
+      if (!size_status.ok()) {
+        return SetError(std::move(lk), std::move(size_status));
       }
+      impl_ = std::move(*impl);
       if (was_finalizing) {
         // Resume found the object is finalized. Success.
         return SetFinalized(std::move(lk), std::move(object), std::nullopt);
@@ -652,6 +683,7 @@ class AsyncWriterConnectionBufferedState
       return SetError(std::move(lk), std::move(original_status));
     }
 
+    impl_ = std::move(*impl);
     // Regular resume succeeded, object not finalized. Continue writing.
     OnQuery(std::move(lk), std::get<std::int64_t>(state), /*is_resume=*/true);
   }
