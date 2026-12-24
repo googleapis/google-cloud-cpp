@@ -57,6 +57,10 @@ cc_library(
     name = "google_cloud_cpp_storage_grpc",
     srcs = google_cloud_cpp_storage_grpc_srcs,
     hdrs = google_cloud_cpp_storage_grpc_hdrs,
+    copts = select({
+        "@rules_cc//cc/compiler:clang": ["-Wthread-safety"],
+        "//conditions:default": [],
+    }),
     defines = ["GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC"],
     local_defines = select({
         "@platforms//os:windows": GOOGLE_CLOUD_STORAGE_WIN_DEFINES,
@@ -76,6 +80,7 @@ cc_library(
         ":google_cloud_cpp_storage",
         "//:grpc_utils",
         "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/time",
         "@curl",

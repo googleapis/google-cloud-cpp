@@ -34,6 +34,7 @@
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -56,6 +57,7 @@ using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::AllOf;
+using ::testing::AnyOf;
 using ::testing::AtMost;
 using ::testing::Contains;
 using ::testing::ElementsAre;
@@ -1427,6 +1429,60 @@ TEST(AsyncReaderConnectionResume, TranscodingFailsOnRealChecksumMismatch) {
   // Should return InvalidArgumentError (mismatched checksums)!
   EXPECT_THAT(tested.Read().get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
+TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
+  auto make_first = [] {
+    auto mock = std::make_unique<MockReader>();
+    EXPECT_CALL(*mock, Cancel).Times(AtMost(1));
+    EXPECT_CALL(*mock, GetRequestMetadata)
+        .WillRepeatedly(Return(RpcMetadata{{{"hk", "v"}}, {}}));
+    EXPECT_CALL(*mock, Read)
+        .WillOnce([] {
+          return make_ready_future(
+              ReadResponse(ReadPayload(std::string(kReadSize, '1'))
+                               .set_metadata(MakeTestObject())));
+        })
+        .WillOnce(
+            [] { return make_ready_future(ReadResponse(TransientError())); });
+    return std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock));
+  };
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call)
+      .WillOnce([&] { return make_ready_future(make_status_or(make_first())); })
+      .WillRepeatedly([] {
+        auto mock = std::make_unique<MockReader>();
+        EXPECT_CALL(*mock, Cancel).Times(AtMost(1));
+        EXPECT_CALL(*mock, GetRequestMetadata)
+            .WillRepeatedly(Return(RpcMetadata{{{"hk", "v"}}, {}}));
+        EXPECT_CALL(*mock, Read).WillRepeatedly([] {
+          return make_ready_future(ReadResponse(Status{}));
+        });
+        return make_ready_future(make_status_or(
+            std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
+      });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnStartSuccess).Times(AtMost(2));
+  EXPECT_CALL(*resume_policy, OnFinish)
+      .WillRepeatedly(Return(ResumePolicy::kContinue));
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+
+  EXPECT_THAT(tested.Read().get(),
+              VariantWith<ReadPayload>(ContentsMatch(kReadSize, '1')));
+
+  std::thread canceller([&] {
+    (void)tested.GetRequestMetadata();
+    tested.Cancel();
+  });
+  ReadResponse second = tested.Read().get();
+  canceller.join();
+  EXPECT_THAT(second, VariantWith<Status>(
+                          AnyOf(IsOk(), StatusIs(StatusCode::kCancelled),
+                                StatusIs(TransientError().code()))));
 }
 
 }  // namespace
