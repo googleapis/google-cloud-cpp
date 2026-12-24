@@ -2073,9 +2073,19 @@ TEST_F(GrpcMetricsStubTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
     });
     EXPECT_CALL(*ok_stream, Finish).WillOnce(Return(ByMove(ok_p.get_future())));
     auto abandoned_stream = std::make_unique<MockAsyncBidiReadObjectStream>();
+    EXPECT_CALL(*abandoned_stream, Read).WillOnce([] {
+      google::storage::v2::BidiReadObjectResponse resp;
+      resp.mutable_metadata()->set_size(7);
+      return make_ready_future(std::make_optional(std::move(resp)));
+    });
     auto flush_stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
     EXPECT_CALL(*flush_stream, WritesDone).WillOnce([] {
       return make_ready_future(true);
+    });
+    EXPECT_CALL(*flush_stream, Read).WillOnce([] {
+      google::storage::v2::BidiWriteObjectResponse resp;
+      resp.set_persisted_size(12);
+      return make_ready_future(std::make_optional(std::move(resp)));
     });
     EXPECT_CALL(*stream_mock, AsyncReadObject)
         .WillOnce(Return(ByMove(std::move(ok_stream))));
@@ -2111,11 +2121,21 @@ TEST_F(GrpcMetricsStubTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
       AsyncBidiReadStreamPtr s = stream_stub->AsyncBidiReadObject(
           cq, std::make_shared<grpc::ClientContext>(), opts);
       EXPECT_EQ(current_active(), 1);
+      std::optional<google::storage::v2::BidiReadObjectResponse> msg =
+          s->Read().get();
+      ASSERT_TRUE(msg.has_value());
+      EXPECT_EQ(msg->metadata().size(), 7);
+      EXPECT_EQ(current_active(), 1);
     }
     {
       AsyncBidiWriteStreamPtr s = stream_stub->AsyncBidiWriteObject(
           cq, std::make_shared<grpc::ClientContext>(), opts);
       EXPECT_TRUE(s->WritesDone().get());
+      EXPECT_EQ(current_active(), 1);
+      std::optional<google::storage::v2::BidiWriteObjectResponse> msg =
+          s->Read().get();
+      ASSERT_TRUE(msg.has_value());
+      EXPECT_EQ(msg->persisted_size(), 12);
       EXPECT_EQ(current_active(), 1);
     }
     EXPECT_EQ(current_active(), 0);
@@ -2175,6 +2195,49 @@ TEST_F(GrpcMetricsStubTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
     }
     EXPECT_EQ(events.size(), read_before + 2U);
     check_pair(read_before, "ReadObject", 0);
+  }
+
+  // 7. Concurrent sync WriteObject streams track 2 -> 1 -> 0 across Close()
+  // while both wrappers stay alive.
+  {
+    std::size_t const before = events.size();
+    auto write_mock = std::make_shared<MockStorageStub>();
+    auto w1_inner = std::make_unique<MockInsertStream>();
+    EXPECT_CALL(*w1_inner, Close)
+        .WillOnce(Return(google::storage::v2::WriteObjectResponse{}));
+    auto w2_inner = std::make_unique<MockInsertStream>();
+    EXPECT_CALL(*w2_inner, Close)
+        .WillOnce(Return(google::storage::v2::WriteObjectResponse{}));
+    EXPECT_CALL(*write_mock, WriteObject)
+        .WillOnce(Return(ByMove(std::move(w1_inner))))
+        .WillOnce(Return(ByMove(std::move(w2_inner))));
+    std::shared_ptr<StorageStub> write_stub =
+        MakeStorageMetricsStub(write_mock, debug_only);
+    using SyncWritePtr =
+        std::unique_ptr<google::cloud::internal::StreamingWriteRpc<
+            google::storage::v2::WriteObjectRequest,
+            google::storage::v2::WriteObjectResponse>>;
+    SyncWritePtr w1 = write_stub->WriteObject(
+        std::make_shared<grpc::ClientContext>(), Options{});
+    EXPECT_EQ(current_active(), 1);
+    SyncWritePtr w2 = write_stub->WriteObject(
+        std::make_shared<grpc::ClientContext>(), Options{});
+    EXPECT_EQ(current_active(), 2);
+    EXPECT_STATUS_OK(w1->Close());
+    EXPECT_EQ(current_active(), 1);
+    EXPECT_STATUS_OK(w2->Close());
+    EXPECT_EQ(current_active(), 0);
+    w1.reset();
+    w2.reset();
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_EQ(events.size(), before + 4U);
+    EXPECT_EQ(events[before].delta, 1);
+    EXPECT_EQ(events[before + 1U].delta, 1);
+    EXPECT_EQ(events[before + 2U].delta, -1);
+    EXPECT_EQ(events[before + 3U].delta, -1);
+    for (std::size_t i = before; i < before + 4U; ++i) {
+      EXPECT_EQ(events[i].attrs["gcp.storage.operation"], "WriteObject");
+    }
   }
 }
 

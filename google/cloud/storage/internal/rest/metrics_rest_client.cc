@@ -370,7 +370,11 @@ class MetricsHttpPayload : public rest_internal::HttpPayload {
 
   ~MetricsHttpPayload() override { RecordWithErrorBody(); }
 
-  bool HasUnreadData() const override { return child_->HasUnreadData(); }
+  bool HasUnreadData() const override {
+    bool const has_unread = child_->HasUnreadData();
+    if (!has_unread) state_->DecrementActiveOnce();
+    return has_unread;
+  }
 
   StatusOr<std::size_t> Read(absl::Span<char> buffer) override {
     StatusOr<std::size_t> result = child_->Read(buffer);

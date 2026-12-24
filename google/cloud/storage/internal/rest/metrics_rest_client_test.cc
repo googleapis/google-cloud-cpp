@@ -1769,6 +1769,37 @@ TEST(MetricsRestClientTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
     EXPECT_EQ(events.size(), b + 2U);
     check_pair(b, "GetObject", 0);
   }
+  // Empty download: `HasUnreadData() == false` decrements once while payload is
+  // still alive (before destruction), without requiring a `Read()` call.
+  {
+    std::size_t const b = events.size();
+    auto empty_payload = std::make_unique<MockHttpPayload>();
+    EXPECT_CALL(*empty_payload, HasUnreadData).WillRepeatedly(Return(false));
+    auto empty_resp = std::make_unique<MockRestResponse>();
+    EXPECT_CALL(*empty_resp, StatusCode)
+        .WillRepeatedly(Return(HttpStatusCode::kOk));
+    EXPECT_CALL(*empty_resp, Headers)
+        .WillRepeatedly(Return(std::multimap<std::string, std::string>{}));
+    EXPECT_CALL(std::move(*empty_resp), ExtractPayload)
+        .WillOnce(Return(ByMove(std::move(empty_payload))));
+    auto m = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*m, Get).WillOnce(Return(ByMove(
+        StatusOr<std::unique_ptr<RestResponse>>(std::move(empty_resp)))));
+    StatusOr<std::unique_ptr<RestResponse>> resp =
+        MakeMetricsRestClient(m, debug_only)->Get(ctx, read_req);
+    ASSERT_STATUS_OK(resp);
+    EXPECT_EQ(current_active(), 1);
+    std::unique_ptr<HttpPayload> payload = std::move(**resp).ExtractPayload();
+    EXPECT_EQ(current_active(), 1);
+    EXPECT_FALSE(payload->HasUnreadData());
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_FALSE(payload->HasUnreadData());
+    EXPECT_EQ(current_active(), 0);
+    payload.reset();
+    EXPECT_EQ(current_active(), 0);
+    EXPECT_EQ(events.size(), b + 2U);
+    check_pair(b, "ReadObject", 0);
+  }
 }
 
 }  // namespace
