@@ -29,6 +29,7 @@
 #include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/match.h"
 #include "google/storage/v2/storage.pb.h"
@@ -62,7 +63,10 @@ namespace {
 using ::google::cloud::storage::AsyncReaderConnection;
 using ::google::cloud::storage::ObjectDescriptorConnection;
 using ::google::cloud::storage::ReadPayload;
+using ::google::cloud::testing_util::IsOk;
 using ::testing::IsEmpty;
+using ::testing::NotNull;
+using ::testing::Optional;
 
 using Request = google::storage::v2::BidiReadObjectRequest;
 using Response = google::storage::v2::BidiReadObjectResponse;
@@ -74,10 +78,19 @@ std::string_view constexpr kBucketName =
 std::string_view constexpr kObjectName =
     "test-object-with-long-non-sso-allocated-name";
 std::string_view constexpr kReadHandlePrefix = "read-handle-non-sso-payload-";
+std::string_view constexpr kFirstUpdateReadHandle =
+    "read-handle-non-sso-payload-1-1";
 std::int64_t constexpr kObjectGeneration = 42;
 std::int64_t constexpr kObjectSize = 4096;
 // date -u +%s --date=2023-11-14T22:13:20Z
 std::int64_t constexpr kBaseFinalizeSeconds = 1700000000;
+std::int64_t constexpr kFirstUpdateMetadataSeconds =
+    kBaseFinalizeSeconds + 1001;
+// Minimum chunk length emitted by `FakeBidiReadService`. Seed reads smaller
+// than this finish in a single chunk (`range_end == true`).
+std::int64_t constexpr kMinChunkLength = 47;
+std::int64_t constexpr kSeedSingleChunkBytes = 32;
+static_assert(kSeedSingleChunkBytes < kMinChunkLength);
 // Orders of magnitude longer than a healthy run takes, even under a sanitizer,
 // so only a hung `Read()` or stuck stream teardown hits it.
 auto constexpr kWatchdog = std::chrono::seconds(30);
@@ -241,6 +254,16 @@ class FakeBidiReadService
     return f;
   }
 
+  // Blocks until the initial stream has registered at least `expected_ranges`
+  // ranges via `Write()`, or until `timeout` expires.
+  bool WaitForInitialStreamRegisteredRanges(std::size_t expected_ranges,
+                                            std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> lk(mu_);
+    return cv_.wait_for(lk, timeout, [this, expected_ranges] {
+      return initial_stream_registered_ranges_ >= expected_ranges;
+    });
+  }
+
   // Blocks until every in-flight `Open()` has completed and run its
   // continuation, or until `timeout` expires.
   bool WaitForPendingOpens(std::chrono::milliseconds timeout) {
@@ -283,6 +306,16 @@ class FakeBidiReadService
     return streams_with_served_ranges_;
   }
 
+  int MaxRangesPerResponse() const {
+    std::scoped_lock<std::mutex> lk(mu_);
+    return max_ranges_per_response_;
+  }
+
+  std::optional<std::string> FirstSubsequentOpenReadHandle() const {
+    std::scoped_lock<std::mutex> lk(mu_);
+    return first_subsequent_open_read_handle_;
+  }
+
  private:
   struct ActiveRange {
     std::int64_t read_id;
@@ -311,6 +344,7 @@ class FakeBidiReadService
     int consecutive_inline_reads = 0;
     int consecutive_inline_writes = 0;
     int response_seq = 0;
+    int max_ranges_emitted = 0;
     std::size_t next_range_index = 0;
     std::deque<ActiveRange> ranges;
     std::optional<promise<std::optional<Response>>> pending_read;
@@ -620,6 +654,11 @@ class FakeBidiReadService
     std::string const& handle = spec.read_handle().handle();
     if (!absl::StartsWith(handle, kReadHandlePrefix)) {
       RecordViolation("Open() received unexpected read_handle: " + handle);
+      return;
+    }
+    std::scoped_lock<std::mutex> lk(mu_);
+    if (!first_subsequent_open_read_handle_.has_value()) {
+      first_subsequent_open_read_handle_ = handle;
     }
   }
 
@@ -651,6 +690,7 @@ class FakeBidiReadService
   }
 
   void RegisterRangesLocked(StreamState& state, Request const& request) {
+    std::size_t registered_count = 0;
     for (google::storage::v2::ReadRange const& read_range :
          request.read_ranges()) {
       if (read_range.read_id() <= 0) {
@@ -680,24 +720,47 @@ class FakeBidiReadService
           read_range.read_offset(), read_range.read_length(), kObjectSize);
       state.ranges.push_back(ActiveRange{read_range.read_id(), resolved.offset,
                                          resolved.length, 0});
+      ++registered_count;
     }
+    if (state.stream_id == 1 && registered_count > 0) {
+      std::scoped_lock<std::mutex> lk(mu_);
+      initial_stream_registered_ranges_ += registered_count;
+      cv_.notify_all();
+    }
+  }
+
+  static int CountDistinctReadIds(Response const& response) {
+    int distinct = 0;
+    for (int i = 0; i != response.object_data_ranges_size(); ++i) {
+      std::int64_t const id =
+          response.object_data_ranges(i).read_range().read_id();
+      bool seen = false;
+      for (int j = 0; j != i; ++j) {
+        if (response.object_data_ranges(j).read_range().read_id() == id) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) ++distinct;
+    }
+    return distinct;
   }
 
   Response BuildNextResponseLocked(StreamState& state) {
     Response response;
     int const seq = ++state.response_seq;
-    // Periodically send updated non-SSO metadata and read handles so `OnRead()`
-    // overwrites `metadata_` and `read_object_spec_` while callers read them.
-    if (seq % 4 == 0) {
+    // Send updated non-SSO metadata and read handles on the first response
+    // (for deterministic update checks) and periodically thereafter so
+    // `OnRead()` overwrites `metadata_` and `read_object_spec_` under load.
+    if (seq == 1 || seq % 4 == 0) {
       *response.mutable_metadata() =
           MakeMetadata((state.stream_id * 1000) + seq);
       response.mutable_read_handle()->set_handle(
           MakeReadHandle(state.stream_id, seq));
     }
 
-    int const chunks_to_emit =
-        (std::min)(kMaxChunksPerResponse,
-                   static_cast<int>(state.ranges.size()));
+    int const range_count = static_cast<int>(state.ranges.size());
+    int const chunks_to_emit = (std::min)(kMaxChunksPerResponse, range_count);
     bool first_served_on_stream = false;
     if (chunks_to_emit > 0 && !state.served_any_range) {
       state.served_any_range = true;
@@ -714,7 +777,8 @@ class FakeBidiReadService
       // Vary chunk sizes deterministically across ranges to exercise arbitrary
       // split boundaries.
       std::int64_t const desired_chunk_length =
-          47 + (((active.read_id * 19) + (active.chunks_sent * 29)) % 137);
+          kMinChunkLength +
+          (((active.read_id * 19) + (active.chunks_sent * 29)) % 137);
       std::int64_t const chunk_length =
           (std::min)(desired_chunk_length, active.remaining);
       std::string_view const slice(
@@ -746,9 +810,18 @@ class FakeBidiReadService
       }
     }
 
-    if (first_served_on_stream || !finished_ids.empty()) {
+    int const distinct_ranges = CountDistinctReadIds(response);
+    bool new_max_ranges = false;
+    if (distinct_ranges > state.max_ranges_emitted) {
+      state.max_ranges_emitted = distinct_ranges;
+      new_max_ranges = true;
+    }
+
+    if (first_served_on_stream || !finished_ids.empty() || new_max_ranges) {
       std::scoped_lock<std::mutex> lk(mu_);
       if (first_served_on_stream) ++streams_with_served_ranges_;
+      max_ranges_per_response_ =
+          (std::max)(max_ranges_per_response_, distinct_ranges);
       for (std::int64_t id : finished_ids) live_read_ids_.erase(id);
     }
     return response;
@@ -787,6 +860,9 @@ class FakeBidiReadService
   int active_opens_ = 0;
   int unfinished_streams_ = 0;
   int streams_with_served_ranges_ = 0;
+  int max_ranges_per_response_ = 0;
+  std::size_t initial_stream_registered_ranges_ = 0;
+  std::optional<std::string> first_subsequent_open_read_handle_;
   std::unordered_map<std::int64_t, int> live_read_ids_;
   std::vector<std::string> violations_;
 };
@@ -823,7 +899,8 @@ std::string CheckDescriptorReentry(ObjectDescriptorImpl const& descriptor) {
 struct ReaderDrainResult {
   std::optional<Status> status;
   std::string contents;
-  int reentry_count = 0;
+  int payload_reentry_count = 0;
+  int status_reentry_count = 0;
   std::string reentry_error;
 };
 
@@ -842,8 +919,14 @@ ReaderDrainResult DrainBlocking(AsyncReaderConnection& reader) {
 }
 
 struct ChainedDrainState {
+  explicit ChainedDrainState(std::thread::id caller) : caller_thread(caller) {}
+
+  std::thread::id caller_thread;
   std::string contents;
-  int reentry_count = 0;
+  int payload_reentry_count = 0;
+  int status_reentry_count = 0;
+  bool payload_ran_off_caller_thread = false;
+  bool status_ran_off_caller_thread = false;
   std::string reentry_error;
 };
 
@@ -862,19 +945,28 @@ future<Status> DrainChainedStep(
         std::shared_ptr<AsyncReaderConnection> reader = weak_reader.lock();
         if (!reader) return make_ready_future(Status{});
         AsyncReaderConnection::ReadResponse response = f.get();
+        auto const* status = std::get_if<Status>(&response);
+        bool const off_caller_thread =
+            std::this_thread::get_id() != state->caller_thread;
         // Re-enter `ObjectDescriptorImpl` from both payload and terminal
         // continuations so inline deliveries from `OnRead()` confirm `mu_` was
         // released before notifying `ReadRange`.
         if (std::shared_ptr<ObjectDescriptorImpl> descriptor =
                 weak_descriptor.lock()) {
-          ++state->reentry_count;
+          if (status != nullptr) {
+            ++state->status_reentry_count;
+            state->status_ran_off_caller_thread =
+                state->status_ran_off_caller_thread || off_caller_thread;
+          } else {
+            ++state->payload_reentry_count;
+            state->payload_ran_off_caller_thread =
+                state->payload_ran_off_caller_thread || off_caller_thread;
+          }
           if (state->reentry_error.empty()) {
             state->reentry_error = CheckDescriptorReentry(*descriptor);
           }
         }
-        if (auto const* status = std::get_if<Status>(&response)) {
-          return make_ready_future(*status);
-        }
+        if (status != nullptr) return make_ready_future(*status);
         Append(state->contents, std::get<ReadPayload>(response));
         return DrainChainedStep(weak_reader, weak_descriptor, state);
       });
@@ -883,13 +975,14 @@ future<Status> DrainChainedStep(
 ReaderDrainResult DrainChained(
     std::shared_ptr<AsyncReaderConnection> const& reader,
     std::shared_ptr<ObjectDescriptorImpl> const& descriptor) {
-  auto state = std::make_shared<ChainedDrainState>();
+  auto state = std::make_shared<ChainedDrainState>(std::this_thread::get_id());
   future<Status> done = DrainChainedStep(reader, descriptor, state);
   ReaderDrainResult result;
   if (done.wait_for(kWatchdog) != std::future_status::ready) return result;
   result.status = done.get();
   result.contents = std::move(state->contents);
-  result.reentry_count = state->reentry_count;
+  result.payload_reentry_count = state->payload_reentry_count;
+  result.status_reentry_count = state->status_reentry_count;
   result.reentry_error = std::move(state->reentry_error);
   return result;
 }
@@ -1036,8 +1129,9 @@ std::string RunSingleRead(
            std::to_string(thread_id) + " iter " + std::to_string(iteration);
   }
   if (use_chained && !result.reentry_error.empty()) return result.reentry_error;
-  if (use_chained && result.reentry_count == 0) {
-    return "chained callbacks did not re-enter descriptor";
+  if (use_chained &&
+      (result.payload_reentry_count == 0 || result.status_reentry_count != 1)) {
+    return "chained callbacks did not re-enter on both payload and status";
   }
   std::string const expected = ExpectedSlice(expected_contents, params);
   if (result.contents != expected) {
@@ -1085,6 +1179,68 @@ std::string DrainSeedRead(AsyncReaderConnection& reader,
            std::to_string(expected_contents.size());
   }
   return {};
+}
+
+// Deterministically delivers one multi-range response on stream 1 before
+// workers start, proving:
+// 1. Both payload and terminal `.then()` continuations re-enter the descriptor
+//    during `DeliverRangeData()` rather than from pre-buffered data.
+// 2. `OnRead()` dispatches multiple distinct `read_id`s from a single response.
+// 3. `OnRead()` applies metadata and read-handle updates beyond `Start()`.
+void VerifySeedDeliveryPhase(
+    CompletionMode mode, FakeBidiReadService& service,
+    std::shared_ptr<ObjectDescriptorImpl> const& descriptor) {
+  service.SetHoldInitialStreamReads(true);
+  auto chained_reader = std::shared_ptr<AsyncReaderConnection>(
+      descriptor->Read({0, kSeedSingleChunkBytes}));
+  ASSERT_THAT(chained_reader, NotNull());
+  std::unique_ptr<AsyncReaderConnection> second_reader =
+      descriptor->Read({kSeedSingleChunkBytes, kSeedSingleChunkBytes});
+  ASSERT_THAT(second_reader, NotNull());
+  if (!service.WaitForInitialStreamRegisteredRanges(2, kWatchdog)) {
+    service.SetHoldInitialStreamReads(false);
+    FAIL() << "initial stream did not register both seed ranges";
+  }
+
+  auto chained_state =
+      std::make_shared<ChainedDrainState>(std::this_thread::get_id());
+  future<Status> chained_done =
+      DrainChainedStep(chained_reader, descriptor, chained_state);
+  // Stream 1 is still held, so `ReadRange::Read()` must have parked `wait_`
+  // rather than firing either continuation synchronously from buffered data.
+  EXPECT_EQ(chained_state->payload_reentry_count, 0);
+  EXPECT_EQ(chained_state->status_reentry_count, 0);
+
+  service.SetHoldInitialStreamReads(false);
+  if (mode == CompletionMode::kInline) {
+    EXPECT_EQ(chained_done.wait_for(std::chrono::seconds(0)),
+              std::future_status::ready)
+        << "inline delivery did not complete chained seed read synchronously";
+  }
+  ASSERT_EQ(chained_done.wait_for(kWatchdog), std::future_status::ready)
+      << "chained seed Read() timed out";
+  EXPECT_THAT(chained_done.get(), IsOk());
+  EXPECT_EQ(chained_state->contents,
+            service.contents().substr(0, kSeedSingleChunkBytes));
+  EXPECT_THAT(chained_state->reentry_error, IsEmpty());
+  EXPECT_EQ(chained_state->payload_reentry_count, 1);
+  EXPECT_EQ(chained_state->status_reentry_count, 1);
+  if (mode == CompletionMode::kCompletionQueue) {
+    EXPECT_TRUE(chained_state->payload_ran_off_caller_thread);
+    EXPECT_TRUE(chained_state->status_ran_off_caller_thread);
+  }
+
+  EXPECT_THAT(DrainSeedRead(*second_reader,
+                            service.contents().substr(kSeedSingleChunkBytes,
+                                                      kSeedSingleChunkBytes)),
+              IsEmpty());
+  EXPECT_GE(service.MaxRangesPerResponse(), 2);
+
+  std::optional<google::storage::v2::Object> const updated_metadata =
+      descriptor->metadata();
+  ASSERT_TRUE(updated_metadata.has_value());
+  EXPECT_EQ(updated_metadata->finalize_time().seconds(),
+            kFirstUpdateMetadataSeconds);
 }
 
 void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
@@ -1145,14 +1301,19 @@ void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
   WaitUntilSet(metadata_observer_ready);
   WaitUntilSet(is_open_observer_ready);
 
+  VerifySeedDeliveryPhase(mode, *service, descriptor);
+
   // Deterministically seed a second stream while stream 1 is held busy so
-  // multi-stream coverage never depends on scheduling luck across workers.
+  // multi-stream coverage never depends on scheduling luck across workers, and
+  // confirm the subsequent `Open()` carries the read handle updated above.
   std::unique_ptr<AsyncReaderConnection> seed_reader_1;
   std::unique_ptr<AsyncReaderConnection> seed_reader_2;
   if (multi_stream) {
     service->SetHoldInitialStreamReads(true);
     seed_reader_1 = descriptor->Read({0, kObjectSize});
     descriptor->MakeSubsequentStream();
+    EXPECT_THAT(service->FirstSubsequentOpenReadHandle(),
+                Optional(std::string(kFirstUpdateReadHandle)));
     seed_reader_2 = descriptor->Read({0, kObjectSize});
     service->SetHoldInitialStreamReads(false);
   }
@@ -1183,6 +1344,11 @@ void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
     EXPECT_EQ(descriptor->StreamSize(), std::size_t{1});
     EXPECT_EQ(service->OpenedStreamCount(), 1);
     EXPECT_EQ(service->StreamsThatServedRangesCount(), 1);
+    std::optional<google::storage::v2::Object> const final_metadata =
+        descriptor->metadata();
+    ASSERT_TRUE(final_metadata.has_value());
+    EXPECT_GT(final_metadata->finalize_time().seconds(),
+              kFirstUpdateMetadataSeconds);
   }
 
   cancel_started.store(true, std::memory_order_release);
