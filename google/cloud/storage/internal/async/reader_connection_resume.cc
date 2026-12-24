@@ -59,7 +59,7 @@ class AsyncReaderConnectionResume::State
 
  private:
   future<ReadResponse> ReadFromImpl(
-      std::shared_ptr<AsyncReaderConnection> impl);
+      std::shared_ptr<AsyncReaderConnection> const& impl);
   future<ReadResponse> OnRead(ReadResponse r);
   future<ReadResponse> Reconnect();
   future<ReadResponse> OnResume(
@@ -69,15 +69,18 @@ class AsyncReaderConnectionResume::State
   std::shared_ptr<AsyncReaderConnection> CurrentImpl();
   void CheckOverrun() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
 
-  std::unique_ptr<ResumePolicy> resume_policy_ ABSL_GUARDED_BY(mu_);
+  // Accessed only on the serialized `Read()`/`OnRead()` chain (never from
+  // `Cancel()` or `GetRequestMetadata()`), with `mu_` released so a custom
+  // policy can call back without deadlocking.
+  std::unique_ptr<ResumePolicy> resume_policy_;
   std::shared_ptr<storage::internal::HashFunction> hash_function_
       ABSL_GUARDED_BY(mu_);
   std::unique_ptr<storage::internal::HashValidator> hash_validator_
       ABSL_GUARDED_BY(mu_);
-  AsyncReaderConnectionFactory const reader_factory_;
-  std::optional<std::int64_t> const requested_length_;
-  std::string const bucket_name_;
-  std::string const object_name_;
+  AsyncReaderConnectionFactory reader_factory_;
+  std::optional<std::int64_t> requested_length_;
+  std::string bucket_name_;
+  std::string object_name_;
   bool is_transcoded_ ABSL_GUARDED_BY(mu_) = false;
   bool logged_warning_ ABSL_GUARDED_BY(mu_) = false;
   // Consecutive resumes without any data in between, used only for
@@ -140,11 +143,11 @@ RpcMetadata AsyncReaderConnectionResume::State::GetRequestMetadata() {
 future<ReadResponse> AsyncReaderConnectionResume::State::Read() {
   std::shared_ptr<AsyncReaderConnection> impl = CurrentImpl();
   if (!impl) return Reconnect();
-  return ReadFromImpl(std::move(impl));
+  return ReadFromImpl(impl);
 }
 
 future<ReadResponse> AsyncReaderConnectionResume::State::ReadFromImpl(
-    std::shared_ptr<AsyncReaderConnection> impl) {
+    std::shared_ptr<AsyncReaderConnection> const& impl) {
   std::shared_ptr<State> self = shared_from_this();
   return impl->Read().then([self = std::move(self)](future<ReadResponse> f) {
     return self->OnRead(f.get());
@@ -154,8 +157,8 @@ future<ReadResponse> AsyncReaderConnectionResume::State::ReadFromImpl(
 future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
     ReadResponse r) {
   if (std::holds_alternative<storage::ReadPayload>(r)) {
-    MutexLock lk(mu_);
     resume_policy_->OnStartSuccess();
+    MutexLock lk(mu_);
     // Data arrived, so whatever we were recovering from is over. The next
     // failure starts a new count, which is what makes the attempt number in
     // the log describe the current stall rather than the lifetime of the
@@ -212,7 +215,9 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
   }
   // After `Cancel()` an error is expected, and the download is over.
   if (cancelled_) return make_ready_future(std::move(r));
+  lk.unlock();
   if (resume_policy_->OnFinish(status) == ResumePolicy::kStop) {
+    MutexLock overrun_lk(mu_);
     CheckOverrun();
     return make_ready_future(std::move(r));
   }
@@ -224,12 +229,12 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
   // retry loop inside `reader_factory_` to give up on it. Describing that as a
   // transient error retried would be wrong, so only transient errors are
   // reported, and only they advance the attempt count.
-  int attempt = 0;
   if (!storage::internal::AsyncStatusTraits::IsPermanentFailure(status)) {
-    attempt = ++resume_count_;
-  }
-  lk.unlock();
-  if (attempt != 0) {
+    int attempt = 0;
+    {
+      MutexLock count_lk(mu_);
+      attempt = ++resume_count_;
+    }
     LogTransientRetry("ReadObject/resume",
                       RetryLogResource(bucket_name_, object_name_), status,
                       attempt);
@@ -309,7 +314,7 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnResume(
   lk.unlock();
   if (cancelled && impl) impl->Cancel();
   if (!impl) return Reconnect();
-  return ReadFromImpl(std::move(impl));
+  return ReadFromImpl(impl);
 }
 
 std::shared_ptr<storage::AsyncReaderConnection>

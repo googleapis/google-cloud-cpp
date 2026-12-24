@@ -96,7 +96,7 @@ class AsyncWriterConnectionImpl::State
     // `Finish()` once `in_flight_` reaches 0.
     bool const call_finish = in_flight_ == 0 && ClaimFinishLocked();
     lk.unlock();
-    if (call_finish) (void)Finish(true);
+    if (call_finish) (void)Finish();
   }
 
   void Cancel() { impl_->Cancel(); }
@@ -284,7 +284,7 @@ class AsyncWriterConnectionImpl::State
     offset_ += upload_size;
     bool const call_finish = CompleteOpLocked();
     lk.unlock();
-    if (call_finish) (void)Finish(true);
+    if (call_finish) (void)Finish();
     return make_ready_future(Status{});
   }
 
@@ -334,14 +334,14 @@ class AsyncWriterConnectionImpl::State
           self->persisted_state_ = response->persisted_size();
           bool const call_finish = self->CompleteOpLocked();
           lk.unlock();
-          if (call_finish) (void)self->Finish(true);
+          if (call_finish) (void)self->Finish();
           return make_ready_future(Status{});
         }
         if (response->has_resource()) {
           self->persisted_state_ = response->resource();
           bool const call_finish = self->CompleteOpLocked();
           lk.unlock();
-          if (call_finish) (void)self->Finish(true);
+          if (call_finish) (void)self->Finish();
           return make_ready_future(Status{});
         }
         if (self->shutdown_) {
@@ -479,7 +479,11 @@ class AsyncWriterConnectionImpl::State
   }
 
   future<Status> FinishOnShutdown(bool call_finish) {
-    return Finish(call_finish).then([](future<Status> f) {
+    if (!call_finish) {
+      return make_ready_future(
+          internal::CancelledError("already finished", GCP_ERROR_INFO()));
+    }
+    return Finish().then([](future<Status> f) {
       Status status = f.get();
       if (!status.ok()) return status;
       // The writer was destroyed before the operation could read its
@@ -494,15 +498,14 @@ class AsyncWriterConnectionImpl::State
     --in_flight_;
     bool const call_finish = ClaimFinishLocked();
     lk.unlock();
-    return Finish(call_finish);
-  }
-
-  future<Status> Finish(bool call_finish) {
     if (!call_finish) {
       return make_ready_future(
           internal::CancelledError("already finished", GCP_ERROR_INFO()));
     }
+    return Finish();
+  }
 
+  future<Status> Finish() {
     // Extend the lifetime of `*this` (and therefore `impl_`) until
     // `impl_->Finish()` completes.
     return impl_->Finish().then(

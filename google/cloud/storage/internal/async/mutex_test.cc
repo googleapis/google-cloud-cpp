@@ -58,8 +58,17 @@ class GuardedCounter {
     IncrementLocked();
   }
 
+  bool TryIncrement() {
+    if (!mu_.try_lock()) return false;
+    IncrementLocked();
+    mu_.unlock();
+    return true;
+  }
+
   int ValueWithUniqueLock() const {
     UniqueLock lk(mu_);
+    lk.unlock();
+    lk.lock();
     int const current = value_;
     lk.unlock();
     return current;
@@ -126,7 +135,8 @@ TEST(MutexTest, GuardedAccessAcrossThreads) {
   });
   t1.join();
   t2.join();
-  EXPECT_EQ(counter.ValueWithUniqueLock(), 2 * kIterations);
+  EXPECT_TRUE(counter.TryIncrement());
+  EXPECT_EQ(counter.ValueWithUniqueLock(), 2 * kIterations + 1);
 }
 
 }  // namespace

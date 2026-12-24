@@ -24,13 +24,7 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
-/**
- * Thin `std::mutex` wrapper annotated for Clang `-Wthread-safety`.
- *
- * `libstdc++` does not annotate `std::mutex` or `std::unique_lock` with
- * capability attributes. On compilers without thread-safety attributes the
- * annotations expand to nothing.
- */
+/// Thin `std::mutex` wrapper annotated for Clang `-Wthread-safety`.
 class ABSL_LOCKABLE Mutex {
  public:
   Mutex() = default;
@@ -47,7 +41,6 @@ class ABSL_LOCKABLE Mutex {
  private:
   friend class MutexLock;
   friend class UniqueLock;
-
   std::mutex mu_;
 };
 

@@ -31,6 +31,11 @@ GOOGLE_CLOUD_STORAGE_WIN_DEFINES = [
     "_WIN32_WINNT=0x0A00",
 ]
 
+GOOGLE_CLOUD_STORAGE_CLANG_COPTS = select({
+    "@rules_cc//cc/compiler:clang": ["-Wthread-safety"],
+    "//conditions:default": [],
+})
+
 config_setting(
     name = "ctype_cord_workaround_enabled",
     flag_values = {"//:enable-ctype-cord-workaround": "true"},
@@ -57,10 +62,7 @@ cc_library(
     name = "google_cloud_cpp_storage_grpc",
     srcs = google_cloud_cpp_storage_grpc_srcs,
     hdrs = google_cloud_cpp_storage_grpc_hdrs,
-    copts = select({
-        "@rules_cc//cc/compiler:clang": ["-Wthread-safety"],
-        "//conditions:default": [],
-    }),
+    copts = GOOGLE_CLOUD_STORAGE_CLANG_COPTS,
     defines = ["GOOGLE_CLOUD_CPP_STORAGE_HAVE_GRPC"],
     local_defines = select({
         "@platforms//os:windows": GOOGLE_CLOUD_STORAGE_WIN_DEFINES,
@@ -209,6 +211,7 @@ cc_library(
 [cc_test(
     name = test.replace("/", "_").replace(".cc", ""),
     srcs = [test],
+    copts = GOOGLE_CLOUD_STORAGE_CLANG_COPTS,
     linkopts = select({
         "@platforms//os:windows": [],
         "//conditions:default": ["-lpthread"],
@@ -232,6 +235,7 @@ cc_library(
 [cc_test(
     name = test.replace("/", "_").replace(".cc", ""),
     srcs = [test],
+    copts = GOOGLE_CLOUD_STORAGE_CLANG_COPTS,
     linkopts = select({
         "@platforms//os:windows": [],
         "//conditions:default": ["-lpthread"],

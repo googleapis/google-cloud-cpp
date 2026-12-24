@@ -122,10 +122,10 @@ class ReadRange {
 
   mutable Mutex mu_;
   std::int64_t offset_ ABSL_GUARDED_BY(mu_);
-  std::optional<std::int64_t> const requested_length_;
+  std::optional<std::int64_t> requested_length_;
   std::int64_t length_ ABSL_GUARDED_BY(mu_);
-  std::string const bucket_name_;
-  std::string const object_name_;
+  std::string bucket_name_;
+  std::string object_name_;
   std::int64_t received_bytes_ ABSL_GUARDED_BY(mu_) = 0;
   bool is_transcoded_ ABSL_GUARDED_BY(mu_) = false;
   bool logged_warning_ ABSL_GUARDED_BY(mu_) = false;
