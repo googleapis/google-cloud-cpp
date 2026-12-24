@@ -53,6 +53,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 
+#include "google/cloud/internal/builtin_metrics.h"
 #include "google/cloud/status.h"
 #include <grpcpp/grpcpp.h>
 #include <opentelemetry/context/context.h>
@@ -66,20 +67,9 @@ namespace cloud {
 namespace bigtable_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
-struct PreCallParams {
-  OperationContext::Clock::time_point attempt_start;
-  bool first_attempt;
-};
-
-struct PostCallParams {
-  OperationContext::Clock::time_point attempt_end;
-  google::cloud::Status attempt_status;
-};
-
-struct OnDoneParams {
-  OperationContext::Clock::time_point operation_end;
-  google::cloud::Status operation_status;
-};
+using ::google::cloud::internal::OnDoneParams;
+using ::google::cloud::internal::PostCallParams;
+using ::google::cloud::internal::PreCallParams;
 
 struct ElementRequestParams {
   OperationContext::Clock::time_point element_request;
@@ -95,20 +85,12 @@ enum class MetricSchema {
   kClient,
 };
 
-class Metric {
+class Metric : public google::cloud::internal::Metric {
  public:
-  using LatencyDuration = std::chrono::duration<double, std::milli>;
-
-  virtual ~Metric() = 0;
+  ~Metric() override = 0;
   virtual MetricSchema schema() const = 0;
   virtual void StubSelection(opentelemetry::context::Context const&,
                              StubSelectionParams const&) {}
-  virtual void PreCall(opentelemetry::context::Context const&,
-                       PreCallParams const&) {}
-  virtual void PostCall(opentelemetry::context::Context const&,
-                        grpc::ClientContext const&, PostCallParams const&) {}
-  virtual void OnDone(opentelemetry::context::Context const&,
-                      OnDoneParams const&) {}
   virtual void ElementRequest(opentelemetry::context::Context const&,
                               ElementRequestParams const&) {}
   virtual void ElementDelivery(opentelemetry::context::Context const&,
