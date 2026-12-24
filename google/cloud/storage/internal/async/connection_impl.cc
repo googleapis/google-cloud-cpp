@@ -678,7 +678,8 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
               std::move(*rpc->first_response.mutable_resource());
           std::string upload_id = std::move(*request.mutable_upload_id());
           stream->Cancel();
-          return stream->Finish().then(
+          future<Status> finish = stream->Finish();
+          return finish.then(
               [stream = std::move(stream), upload_id = std::move(upload_id),
                object = std::move(object)](future<Status>) mutable
                   -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
