@@ -34,19 +34,53 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
+class PayloadMetrics;
+
+/// Internal option set in `CurrentOptions()` for synthetic background calls
+/// (such as `TracingConnection` bucket metadata enrichment) so
+/// `MetricsConnection` does not count them as user operations (or emit
+/// payload-size metrics). Attempt-level transport metrics remain recorded.
+struct SuppressOperationMetricsOption {
+  using Type = bool;
+};
+
+/// Internal option set in `CurrentOptions()` by higher-level `Client` helpers
+/// (such as `UploadFileSimple` and `DownloadFileImpl`) so `MetricsConnection`
+/// tags `gcp.client.method` with the public method instead of the underlying
+/// RPC helper name (`Client::InsertObject` or `Client::ReadObject`).
+struct ClientMethodOverrideOption {
+  using Type = std::string;
+};
+
 /// `StorageConnection` decorator that records operation-level OpenTelemetry
 /// metrics (`gcp.storage.client.operations` and `gcp.client.request.duration`)
-/// using a constructor-injected `OperationMetrics` recorder.
+/// using a constructor-injected `OperationMetrics` recorder, and optionally
+/// `gcp.storage.client.request.body.size` (for `InsertObjectMedia`) and
+/// `gcp.storage.client.response.body.size` (for `ReadObject`) via a
+/// `PayloadMetrics` recorder.
 ///
 /// For `ReadObject`, operation metrics span the full download stream lifetime
 /// (from open until EOF, read error, `Close()`, or reader destruction) using
 /// the `opentelemetry::context::Context` active when `ReadObject` was called.
+/// Note that `Client::ReadObject()` eagerly calls `stream.peek()` (up to
+/// 128 KiB), so `gcp.storage.client.response.body.size` counts bytes pulled
+/// from `ObjectReadSource` (including peeked/buffered bytes), and post-EOF
+/// checksum validation in `ObjectReadStreambuf` happens after EOF is recorded.
 /// Resumable upload chunk RPCs, local file helpers, and IAM `SignBlob` are
-/// forwarded without recording logical operation metrics here.
+/// forwarded without recording logical operation metrics here. For
+/// `Client::DownloadToFile`, metrics cover only the RPC read stream; local
+/// file-open, write, and close errors are not recorded as operation errors.
+/// While `MetricsConnection` pins its metric recorders across forwarded calls,
+/// callers that may drop the last reference to `MetricsConnection`
+/// synchronously inside a forwarded call must keep the underlying `impl_` alive
+/// externally (matching `TracingConnection`).
 class MetricsConnection : public storage::internal::StorageConnection {
  public:
   MetricsConnection(std::shared_ptr<StorageConnection> impl,
                     std::shared_ptr<OperationMetrics> metrics);
+  MetricsConnection(std::shared_ptr<StorageConnection> impl,
+                    std::shared_ptr<OperationMetrics> metrics,
+                    std::shared_ptr<PayloadMetrics> payload_metrics);
   ~MetricsConnection() override = default;
 
   Options options() const override;
@@ -195,13 +229,22 @@ class MetricsConnection : public storage::internal::StorageConnection {
  private:
   std::shared_ptr<StorageConnection> impl_;
   std::shared_ptr<OperationMetrics> metrics_;
+  std::shared_ptr<PayloadMetrics> payload_metrics_;
 };
 
-/// Wraps @p impl in a `MetricsConnection` if @p metrics is non-null; otherwise
-/// returns @p impl unchanged.
+/// Wraps @p impl in a `MetricsConnection` if @p impl and @p metrics are both
+/// non-null; otherwise returns @p impl unchanged.
 std::shared_ptr<storage::internal::StorageConnection> MakeMetricsConnection(
     std::shared_ptr<storage::internal::StorageConnection> impl,
     std::shared_ptr<OperationMetrics> metrics);
+
+/// Wraps @p impl in a `MetricsConnection` if @p impl is non-null and at least
+/// one of @p metrics or @p payload_metrics is non-null; otherwise returns
+/// @p impl unchanged.
+std::shared_ptr<storage::internal::StorageConnection> MakeMetricsConnection(
+    std::shared_ptr<storage::internal::StorageConnection> impl,
+    std::shared_ptr<OperationMetrics> metrics,
+    std::shared_ptr<PayloadMetrics> payload_metrics);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

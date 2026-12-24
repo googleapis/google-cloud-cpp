@@ -40,7 +40,9 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// `/download/storage/v1/...`), full URLs (such as resumable upload session
 /// URLs), XML virtual-hosted-style paths
 /// (`<bucket>.storage.googleapis.com/<object>`), and XML path-style paths
-/// (`/<bucket>/<object>`).
+/// (`/<bucket>/<object>`). JSON API paths exceeding 12 segments collapse to
+/// `"/{other}"` to bound path depth and initial buffer allocation for arbitrary
+/// upload session URLs.
 std::string ComputeUrlTemplate(std::string_view path,
                                std::string_view host = "");
 

@@ -26,6 +26,7 @@
 #include "google/cloud/internal/rest_context.h"
 #include "google/cloud/internal/rest_request.h"
 #include "google/cloud/internal/rest_response.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/match.h"
@@ -145,8 +146,8 @@ constexpr RouteRule kRouteRules[] = {
 
 std::string_view InferStorageOperation(
     std::string_view method, std::string_view url_template,
-    rest_internal::RestRequest const& request) {
-  if (url_template == kUploadTemplate) {
+    rest_internal::RestRequest const& request, bool is_resumable_session) {
+  if (url_template == kUploadTemplate || is_resumable_session) {
     return method == "DELETE" ? "CancelResumableWrite" : "WriteObject";
   }
   if (url_template == "/storage/v1/b/{bucket}/o/{object}" && method == "GET") {
@@ -227,12 +228,13 @@ void RecordHttpNetworkTimings(NetworkMetrics const& network_metrics,
 std::string ComputeHttpStatusErrorType(std::string_view method,
                                        rest_internal::HttpStatusCode code,
                                        std::string_view url_template,
-                                       std::string body) {
+                                       std::string body,
+                                       bool is_resumable_session) {
   if (code >= rest_internal::kMinSuccess &&
       code < rest_internal::kMinNotSuccess) {
     return "OK";
   }
-  if (url_template == kUploadTemplate) {
+  if (url_template == kUploadTemplate || is_resumable_session) {
     if (method == "PUT" && code == rest_internal::kResumeIncomplete) {
       return "OK";
     }
@@ -310,6 +312,7 @@ struct HttpAttemptState {
   rest_internal::HttpStatusCode raw_status_code = rest_internal::kOk;
   std::int64_t http_status_code = 0;
   bool server_reached = true;
+  bool is_resumable_session = false;
   std::chrono::steady_clock::time_point start;
   opentelemetry::context::Context ctx;
   bool recorded = false;
@@ -383,7 +386,7 @@ class MetricsHttpPayload : public rest_internal::HttpPayload {
     if (state_->initial_error_type != "OK" && !error_body_.empty()) {
       std::string const body_error_type = ComputeHttpStatusErrorType(
           state_->method, state_->raw_status_code, state_->url_template,
-          std::move(error_body_));
+          std::move(error_body_), state_->is_resumable_session);
       if (body_error_type == "CHECKSUM_MISMATCH") {
         state_->RecordOnce(body_error_type, state_->initial_is_retryable);
         return;
@@ -502,9 +505,12 @@ class MetricsRestClient : public rest_internal::RestClient {
         std::chrono::steady_clock::now();
     opentelemetry::context::Context const ctx =
         opentelemetry::context::RuntimeContext::GetCurrent();
+    bool const is_resumable_session =
+        google::cloud::internal::CurrentOptions()
+            .get<ResumableUploadSessionRequestOption>();
     std::string url_template = ComputeUrlTemplate(request.path());
-    std::string_view const operation =
-        InferStorageOperation(method, url_template, request);
+    std::string_view const operation = InferStorageOperation(
+        method, url_template, request, is_resumable_session);
     std::string idempotency_token = ExtractIdempotencyToken(context);
 
     if (config_.attempt_metrics) {
@@ -538,6 +544,7 @@ class MetricsRestClient : public rest_internal::RestClient {
     state->idempotency_token = std::move(idempotency_token);
     state->start = start;
     state->ctx = ctx;
+    state->is_resumable_session = is_resumable_session;
 
     if (!response) {
       std::string const error_type = ComputeErrorType(response.status());
@@ -580,9 +587,10 @@ class MetricsRestClient : public rest_internal::RestClient {
     bool const is_resumable_init =
         method == "POST" &&
         HasQueryParameterValue(request, "uploadType", "resumable");
-    bool const is_data_upload = has_request_body &&
-                                state->url_template == kUploadTemplate &&
-                                !is_resumable_init;
+    bool const is_data_upload =
+        has_request_body &&
+        (state->url_template == kUploadTemplate || is_resumable_session) &&
+        !is_resumable_init;
     if (config_.attempt_timing_metrics && !is_data_upload) {
       config_.attempt_timing_metrics->RecordHttpTtfb({operation, kCloudPath},
                                                      headers_elapsed, ctx);
@@ -592,7 +600,7 @@ class MetricsRestClient : public rest_internal::RestClient {
     state->raw_status_code = status_code;
     state->http_status_code = static_cast<std::int64_t>(status_code);
     state->initial_error_type = ComputeHttpStatusErrorType(
-        method, status_code, state->url_template, "");
+        method, status_code, state->url_template, "", is_resumable_session);
     state->initial_is_retryable =
         state->initial_error_type != "OK" &&
         IsRetryableFailure(rest_internal::AsStatus(status_code, ""));

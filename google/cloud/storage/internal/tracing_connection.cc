@@ -13,12 +13,14 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/tracing_connection.h"
+#include "google/cloud/storage/internal/metrics_connection.h"
 #include "google/cloud/storage/internal/tracing_object_read_source.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/parallel_upload.h"
 #include "google/cloud/internal/call_context.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/internal/rest_pure_background_threads_impl.h"
+#include "google/cloud/options.h"
 #include <memory>
 #include <string>
 #include <utility>
@@ -69,20 +71,23 @@ void TracingConnection::MaybeTriggerBackgroundFetch(
   }
 
   auto guard = ScopedFetch(cache_, bucket_name);
-  auto current_options = google::cloud::internal::SaveCurrentOptions();
-  runner()(
-      [impl = impl_, cache = cache_, bucket_name, current_options, guard]() {
-        google::cloud::internal::OptionsSpan span(current_options);
-        storage::internal::GetBucketMetadataRequest request(bucket_name);
-        auto result = impl->GetBucketMetadata(request);
+  Options fetch_options = google::cloud::internal::CurrentOptions();
+  fetch_options.set<SuppressOperationMetricsOption>(true);
+  google::cloud::internal::ImmutableOptions immutable_options =
+      google::cloud::internal::MakeImmutableOptions(std::move(fetch_options));
+  runner()([impl = impl_, cache = cache_, bucket_name,
+            immutable_options = std::move(immutable_options), guard]() {
+    google::cloud::internal::OptionsSpan span(immutable_options);
+    storage::internal::GetBucketMetadataRequest request(bucket_name);
+    auto result = impl->GetBucketMetadata(request);
 
-        if (result.ok()) {
-          cache->Put(bucket_name, BucketCacheEntry::FromMetadata(*result));
-        } else if (result.status().code() == StatusCode::kPermissionDenied) {
-          cache->Put(bucket_name,
-                     BucketCacheEntry::FromUnknownProject(bucket_name));
-        }
-      });
+    if (result.ok()) {
+      cache->Put(bucket_name, BucketCacheEntry::FromMetadata(*result));
+    } else if (result.status().code() == StatusCode::kPermissionDenied) {
+      cache->Put(bucket_name,
+                 BucketCacheEntry::FromUnknownProject(bucket_name));
+    }
+  });
 }
 
 void TracingConnection::EnrichSpan(opentelemetry::trace::Span& span,

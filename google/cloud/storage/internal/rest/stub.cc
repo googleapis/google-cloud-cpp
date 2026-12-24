@@ -26,6 +26,7 @@
 #include "google/cloud/storage/internal/object_metadata_parser.h"
 #include "google/cloud/storage/internal/object_read_streambuf.h"
 #include "google/cloud/storage/internal/object_requests.h"
+#include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/rest/object_read_source.h"
 #include "google/cloud/storage/internal/rest/request_builder.h"
 #include "google/cloud/storage/internal/service_account_parser.h"
@@ -37,6 +38,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/rest_encode_path.h"
 #include "google/cloud/internal/rest_options.h"
+#include "google/cloud/options.h"
 #include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
@@ -64,6 +66,19 @@ namespace rest = google::cloud::rest_internal;
 using ::google::cloud::internal::GetEnv;
 
 namespace {
+
+std::optional<google::cloud::internal::OptionsSpan>
+MaybeResumableUploadSessionSpan(bool metrics_enabled, Options const& options) {
+  if (!metrics_enabled ||
+      google::cloud::internal::CurrentOptions()
+          .get<storage_internal::ResumableUploadSessionRequestOption>()) {
+    return std::nullopt;
+  }
+  return std::optional<google::cloud::internal::OptionsSpan>(
+      std::in_place,
+      Options(options)
+          .set<storage_internal::ResumableUploadSessionRequestOption>(true));
+}
 
 template <typename... Pieces>
 StatusOr<std::string> EncodeStoragePath(Pieces const&... pieces) {
@@ -475,6 +490,14 @@ Options RestStub::ResolveIamAuthority(Options const& options) {
 
 Options RestStub::MakeIamRestClientOptions(Options const& options) {
   return WithoutHttpLogging(ResolveIamAuthority(options));
+}
+
+std::string RestStub::ResolveRestEndpoint(Options const& options) {
+  return RestEndpoint(options);
+}
+
+std::string RestStub::ResolveIamEndpoint(Options const& options) {
+  return IamEndpoint(options);
 }
 
 Options RestStub::options() const { return options_; }
@@ -1136,6 +1159,10 @@ StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
             code >= rest::HttpStatusCode::kMinNotSuccess);
   };
 
+  std::optional<google::cloud::internal::OptionsSpan> const session_span =
+      MaybeResumableUploadSessionSpan(
+          options_.get<storage_experimental::EnableOTelMetricsOption>(),
+          options);
   StatusOr<QueryResumableUploadResponse> result =
       ParseFromRestResponse<QueryResumableUploadResponse>(
           storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
@@ -1165,6 +1192,10 @@ StatusOr<EmptyResponse> RestStub::DeleteResumableUpload(
             code >= rest::HttpStatusCode::kMinNotSuccess);
   };
 
+  std::optional<google::cloud::internal::OptionsSpan> const session_span =
+      MaybeResumableUploadSessionSpan(
+          options_.get<storage_experimental::EnableOTelMetricsOption>(),
+          options);
   return ReturnEmptyResponse(
       storage_rest_client_->Delete(context, std::move(builder).BuildRequest()),
       failure_predicate);
@@ -1208,6 +1239,10 @@ StatusOr<QueryResumableUploadResponse> RestStub::UploadChunk(
             code >= rest::HttpStatusCode::kMinNotSuccess);
   };
 
+  std::optional<google::cloud::internal::OptionsSpan> const session_span =
+      MaybeResumableUploadSessionSpan(
+          options_.get<storage_experimental::EnableOTelMetricsOption>(),
+          options);
   StatusOr<QueryResumableUploadResponse> result =
       ParseFromRestResponse<QueryResumableUploadResponse>(
           storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
