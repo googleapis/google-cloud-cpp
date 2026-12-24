@@ -51,11 +51,16 @@ using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::AllOf;
 using ::testing::AtLeast;
+using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::InSequence;
 using ::testing::IsSupersetOf;
+using ::testing::Key;
+using ::testing::Not;
 using ::testing::Pair;
 using ::testing::ResultOf;
 using ::testing::Return;
@@ -699,12 +704,14 @@ TEST_P(WriterConnectionBufferedNegativeOffsetTest,
 
   ASSERT_TRUE(flush.is_ready());
   Status status = flush.get();
-  EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
-  EXPECT_THAT(status.error_info().metadata(),
-              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
-                                 std::to_string(param.initial_offset)),
-                            Pair("gcloud-cpp.storage.persisted_size",
-                                 std::to_string(param.reported_offset))}));
+  EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
+  EXPECT_THAT(
+      status.error_info().metadata(),
+      AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                               std::to_string(param.initial_offset)),
+                          Pair("gcloud-cpp.storage.persisted_size",
+                               std::to_string(param.reported_offset))}),
+            Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
 }
 
 TEST_P(WriterConnectionBufferedNegativeOffsetTest,
@@ -746,12 +753,14 @@ TEST_P(WriterConnectionBufferedNegativeOffsetTest,
 
   ASSERT_TRUE(flush.is_ready());
   Status status = flush.get();
-  EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
-  EXPECT_THAT(status.error_info().metadata(),
-              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
-                                 std::to_string(param.initial_offset)),
-                            Pair("gcloud-cpp.storage.persisted_size",
-                                 std::to_string(param.reported_offset))}));
+  EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
+  EXPECT_THAT(
+      status.error_info().metadata(),
+      AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                               std::to_string(param.initial_offset)),
+                          Pair("gcloud-cpp.storage.persisted_size",
+                               std::to_string(param.reported_offset))}),
+            Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
   EXPECT_THAT(connection->PersistedState(),
               VariantWith<std::int64_t>(param.initial_offset));
 }
@@ -861,7 +870,13 @@ TEST_P(WriterConnectionBufferedResumedInvalidStateTest,
 
   ASSERT_TRUE(pending.is_ready());
   Status status = pending.get();
-  EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
+  if (param.finalized) {
+    EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
+    EXPECT_THAT(status.error_info().metadata(),
+                Not(Contains(Key("gcloud-cpp.storage.upload_id"))));
+  } else {
+    EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
+  }
   EXPECT_THAT(status.error_info().metadata(),
               IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
                                  std::to_string(param.initial_offset)),

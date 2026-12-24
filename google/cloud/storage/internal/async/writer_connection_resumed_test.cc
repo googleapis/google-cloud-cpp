@@ -53,6 +53,7 @@ using ::testing::_;
 using ::testing::An;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::ResultOf;
 using ::testing::Return;
 using ::testing::VariantWith;
@@ -3053,7 +3054,7 @@ TEST_P(WriterConnectionResumedNegativeOffsetTest,
 
   ASSERT_TRUE(flush.is_ready());
   Status status = flush.get();
-  EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
+  EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
   EXPECT_THAT(status.error_info().metadata(),
               ::testing::IsSupersetOf(
                   {::testing::Pair("gcloud-cpp.storage.resend_offset",
@@ -3118,7 +3119,7 @@ TEST_P(WriterConnectionResumedNegativeOffsetTest,
 
   ASSERT_TRUE(flush.is_ready());
   Status status = flush.get();
-  EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
+  EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
   EXPECT_THAT(status.error_info().metadata(),
               ::testing::IsSupersetOf(
                   {::testing::Pair("gcloud-cpp.storage.resend_offset",
@@ -3250,7 +3251,11 @@ TEST_P(WriterConnectionResumedInvalidStateTest,
 
   ASSERT_TRUE(pending.is_ready());
   Status status = pending.get();
-  EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
+  if (param.finalized) {
+    EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
+  } else {
+    EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
+  }
   EXPECT_THAT(status.error_info().metadata(),
               ::testing::IsSupersetOf(
                   {::testing::Pair("gcloud-cpp.storage.resend_offset",
