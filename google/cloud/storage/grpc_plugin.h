@@ -154,7 +154,7 @@ struct GrpcMetricsExportTimeoutOption {
  * not emitted because the exporter uses an empty OpenTelemetry resource, and
  * this option does not filter monitored resource labels.
  *
- * @par Example: Exclude an optional label (such as `grpc.lb.locality`)
+ * @par Example: Exclude an optional label (grpc.lb.locality)
  * @code
  * namespace gcs_ex = google::cloud::storage_experimental;
  * auto client = google::cloud::storage::MakeGrpcClient(
