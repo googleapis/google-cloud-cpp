@@ -31,6 +31,8 @@
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <limits>
+#include <string>
 #include <variant>
 
 namespace google {
@@ -1620,6 +1622,116 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadPermanentError) {
 
   auto r = pending.get();
   EXPECT_THAT(r, StatusIs(PermanentError().code()));
+}
+
+struct NegativeResumeResponseCase {
+  std::string name;
+  bool has_resource;
+  std::int64_t value;
+};
+
+class AsyncConnectionImplResumeNegativeOffsetTest
+    : public ::testing::TestWithParam<NegativeResumeResponseCase> {};
+
+TEST_P(AsyncConnectionImplResumeNegativeOffsetTest,
+       RejectsNegativePersistedSize) {
+  NegativeResumeResponseCase const param = GetParam();
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus).WillOnce([&] {
+    return sequencer.PushBack("QueryWriteStatus").then([param](future<bool>) {
+      google::storage::v2::QueryWriteStatusResponse response;
+      if (param.has_resource) {
+        response.mutable_resource()->set_size(param.value);
+      } else {
+        response.set_persisted_size(param.value);
+      }
+      return make_status_or(response);
+    });
+  });
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).Times(0);
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock);
+  google::storage::v2::QueryWriteStatusRequest request;
+  request.set_upload_id("resume-upload-id");
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeBufferedUpload(
+          {std::move(request), connection->options()});
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "QueryWriteStatus");
+  next.first.set_value(true);
+
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> result =
+      pending.get();
+  EXPECT_THAT(result, StatusIs(StatusCode::kInternal));
+  EXPECT_THAT(
+      result.status().error_info().metadata(),
+      ::testing::Contains(::testing::Pair("gcloud-cpp.storage.persisted_size",
+                                          std::to_string(param.value))));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    NegativeSizes, AsyncConnectionImplResumeNegativeOffsetTest,
+    ::testing::Values(
+        NegativeResumeResponseCase{"PersistedSizeMinusOne", false, -1},
+        NegativeResumeResponseCase{"PersistedSizeInt64Min", false,
+                                   std::numeric_limits<std::int64_t>::min()},
+        NegativeResumeResponseCase{"ResourceSizeMinusOneFinalized", true, -1}),
+    [](::testing::TestParamInfo<NegativeResumeResponseCase> const& info) {
+      return info.param.name;
+    });
+
+TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadZeroPersistedSize) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus).WillOnce([&] {
+    return sequencer.PushBack("QueryWriteStatus").then([](future<bool>) {
+      google::storage::v2::QueryWriteStatusResponse response;
+      response.set_persisted_size(0);
+      return make_status_or(response);
+    });
+  });
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&] {
+    auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([&] {
+      return sequencer.PushBack("Start");
+    });
+    EXPECT_CALL(*stream, Cancel).Times(1);
+    EXPECT_CALL(*stream, Finish).WillOnce([&] {
+      return sequencer.PushBack("Finish").then(
+          [](future<bool>) { return Status{}; });
+    });
+    return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+  });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock);
+  google::storage::v2::QueryWriteStatusRequest request;
+  request.set_upload_id("resume-upload-id");
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeBufferedUpload(
+          {std::move(request), connection->options()});
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "QueryWriteStatus");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Start");
+  next.first.set_value(true);
+
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> result =
+      pending.get();
+  ASSERT_STATUS_OK(result);
+  EXPECT_THAT((*result)->PersistedState(), VariantWith<std::int64_t>(0));
+  result->reset();
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
 }
 
 }  // namespace

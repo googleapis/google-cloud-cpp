@@ -29,6 +29,8 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <limits>
+#include <string>
 #include <string_view>
 #include <variant>
 
@@ -645,6 +647,155 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirectNoHandle) {
   EXPECT_EQ(response->size(), 1024 + 1024);
 
   writer.reset();
+}
+
+struct NegativeAppendableResponseCase {
+  std::string name;
+  bool has_resource;
+  bool has_write_handle;
+  std::int64_t value;
+};
+
+class AsyncConnectionImplNegativeOffsetTest
+    : public ::testing::TestWithParam<NegativeAppendableResponseCase> {};
+
+TEST_P(AsyncConnectionImplNegativeOffsetTest, RejectsNegativeInitialSize) {
+  NegativeAppendableResponseCase const param = GetParam();
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&] {
+    auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([&] {
+      return sequencer.PushBack("Start");
+    });
+    EXPECT_CALL(*stream, Write).WillOnce([&] {
+      return sequencer.PushBack("Write(StateLookup)");
+    });
+    EXPECT_CALL(*stream, Read).WillOnce([&, param] {
+      return sequencer.PushBack("Read(FirstResponse)")
+          .then([param](future<bool>) {
+            google::storage::v2::BidiWriteObjectResponse response;
+            if (param.has_resource) {
+              response.mutable_resource()->set_size(param.value);
+              if (param.has_write_handle) {
+                response.mutable_write_handle()->set_handle("handle");
+              }
+            } else {
+              response.set_persisted_size(param.value);
+            }
+            return std::make_optional(std::move(response));
+          });
+    });
+    EXPECT_CALL(*stream, Cancel).Times(1);
+    EXPECT_CALL(*stream, Finish).WillOnce([&] {
+      return sequencer.PushBack("Finish").then(
+          [](future<bool>) { return Status{}; });
+    });
+    return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+  });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock);
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->StartAppendableObjectUpload(
+          {google::storage::v2::BidiWriteObjectRequest{},
+           connection->options()});
+
+  for (char const* step :
+       {"Start", "Write(StateLookup)", "Read(FirstResponse)", "Finish"}) {
+    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, step);
+    ASSERT_FALSE(pending.is_ready());
+    next.first.set_value(true);
+  }
+
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> result =
+      pending.get();
+  EXPECT_THAT(result, StatusIs(StatusCode::kInternal));
+  EXPECT_THAT(
+      result.status().error_info().metadata(),
+      ::testing::Contains(::testing::Pair("gcloud-cpp.storage.persisted_size",
+                                          std::to_string(param.value))));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    NegativeSizes, AsyncConnectionImplNegativeOffsetTest,
+    ::testing::Values(NegativeAppendableResponseCase{"PersistedSizeMinusOne",
+                                                     false, false, -1},
+                      NegativeAppendableResponseCase{
+                          "PersistedSizeInt64Min", false, false,
+                          std::numeric_limits<std::int64_t>::min()},
+                      NegativeAppendableResponseCase{
+                          "ResourceSizeMinusOneWithHandle", true, true, -1},
+                      NegativeAppendableResponseCase{
+                          "ResourceSizeMinusOneFinalized", true, false, -1}),
+    [](::testing::TestParamInfo<NegativeAppendableResponseCase> const& info) {
+      return info.param.name;
+    });
+
+TEST_F(AsyncConnectionImplAppendableTest, AcceptsZeroSizeInitialResource) {
+  AsyncSequencer<bool> sequencer;
+  google::storage::v2::Object expected;
+  expected.set_bucket("projects/_/buckets/test-bucket");
+  expected.set_name("test-object");
+  expected.set_size(0);
+
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&] {
+    auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([&] {
+      return sequencer.PushBack("Start");
+    });
+    EXPECT_CALL(*stream, Write).WillOnce([&] {
+      return sequencer.PushBack("Write(StateLookup)");
+    });
+    EXPECT_CALL(*stream, Read).WillOnce([&, expected] {
+      return sequencer.PushBack("Read(FirstResponse)")
+          .then([expected](future<bool>) {
+            google::storage::v2::BidiWriteObjectResponse response;
+            *response.mutable_resource() = expected;
+            response.mutable_write_handle()->set_handle("handle-0");
+            return std::make_optional(std::move(response));
+          });
+    });
+    EXPECT_CALL(*stream, Cancel).Times(1);
+    EXPECT_CALL(*stream, Finish).WillOnce([&] {
+      return sequencer.PushBack("Finish").then(
+          [](future<bool>) { return Status{}; });
+    });
+    return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+  });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock);
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->StartAppendableObjectUpload(
+          {google::storage::v2::BidiWriteObjectRequest{},
+           connection->options()});
+
+  for (char const* step :
+       {"Start", "Write(StateLookup)", "Read(FirstResponse)"}) {
+    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, step);
+    next.first.set_value(true);
+  }
+
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> result =
+      pending.get();
+  ASSERT_STATUS_OK(result);
+  std::unique_ptr<storage::AsyncWriterConnection> writer = *std::move(result);
+  EXPECT_THAT(writer->PersistedState(),
+              ::testing::VariantWith<google::storage::v2::Object>(
+                  testing_util::IsProtoEqual(expected)));
+  ASSERT_TRUE(writer->WriteHandle().has_value());
+  EXPECT_EQ(writer->WriteHandle()->handle(), "handle-0");
+
+  writer.reset();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Finish");
+  next.first.set_value(true);
 }
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

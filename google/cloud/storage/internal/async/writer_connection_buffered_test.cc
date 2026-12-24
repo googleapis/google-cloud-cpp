@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,11 +51,16 @@ using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::AllOf;
 using ::testing::AtLeast;
+using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::InSequence;
 using ::testing::IsSupersetOf;
+using ::testing::Key;
+using ::testing::Not;
 using ::testing::Pair;
 using ::testing::ResultOf;
 using ::testing::Return;
@@ -658,6 +664,335 @@ TEST(WriteConnectionBuffered, FastForwardError) {
                     Pair("gcloud-cpp.storage.persisted_size", "131072")}));
 }
 
+struct NegativeOffsetCase {
+  std::string name;
+  std::int64_t initial_offset;
+  std::int64_t reported_offset;
+};
+
+class WriterConnectionBufferedNegativeOffsetTest
+    : public ::testing::TestWithParam<NegativeOffsetCase> {};
+
+TEST_P(WriterConnectionBufferedNegativeOffsetTest,
+       RejectsNegativeInitialPersistedSizeOnFlush) {
+  NegativeOffsetCase const param = GetParam();
+  AsyncSequencer<bool> sequencer;
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, PersistedState)
+      .WillOnce(Return(MakePersistedState(param.initial_offset)))
+      .WillRepeatedly(Return(MakePersistedState(param.reported_offset)));
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
+    return sequencer.PushBack("Flush").then(
+        [](future<bool>) { return Status{}; });
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+
+  future<Status> flush = connection->Flush(TestPayload(16));
+  ASSERT_FALSE(flush.is_ready());
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+  next.first.set_value(true);
+
+  ASSERT_TRUE(flush.is_ready());
+  Status status = flush.get();
+  EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
+  EXPECT_THAT(status.error_info().metadata(),
+              AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                                       std::to_string(param.initial_offset)),
+                                  Pair("gcloud-cpp.storage.persisted_size",
+                                       std::to_string(param.reported_offset))}),
+                    Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
+}
+
+TEST_P(WriterConnectionBufferedNegativeOffsetTest,
+       RejectsNegativeOffsetOnResume) {
+  NegativeOffsetCase const param = GetParam();
+  AsyncSequencer<bool> sequencer;
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, PersistedState)
+      .WillRepeatedly(Return(MakePersistedState(param.initial_offset)));
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
+    return sequencer.PushBack("Flush").then(
+        [](future<bool>) { return TransientError(); });
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([&] {
+    return sequencer.PushBack("Resume").then([param](future<bool>) {
+      auto resumed = std::make_unique<MockAsyncWriterConnection>();
+      EXPECT_CALL(*resumed, PersistedState)
+          .WillRepeatedly(Return(MakePersistedState(param.reported_offset)));
+      return make_status_or(
+          std::unique_ptr<storage::AsyncWriterConnection>(std::move(resumed)));
+    });
+  });
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+
+  future<Status> flush = connection->Flush(TestPayload(16));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Resume");
+  next.first.set_value(true);
+
+  ASSERT_TRUE(flush.is_ready());
+  Status status = flush.get();
+  EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
+  EXPECT_THAT(status.error_info().metadata(),
+              AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                                       std::to_string(param.initial_offset)),
+                                  Pair("gcloud-cpp.storage.persisted_size",
+                                       std::to_string(param.reported_offset))}),
+                    Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
+  EXPECT_THAT(connection->PersistedState(),
+              VariantWith<std::int64_t>(param.initial_offset));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    NegativeOffsets, WriterConnectionBufferedNegativeOffsetTest,
+    ::testing::Values(
+        NegativeOffsetCase{"NegativeThenZero", -10, 0},
+        NegativeOffsetCase{"Int64MinThenZero",
+                           std::numeric_limits<std::int64_t>::min(), 0},
+        NegativeOffsetCase{"NegativeThenInt64Max", -1,
+                           std::numeric_limits<std::int64_t>::max()},
+        NegativeOffsetCase{"ZeroThenNegative", 0, -10}),
+    [](::testing::TestParamInfo<NegativeOffsetCase> const& info) {
+      return info.param.name;
+    });
+
+enum class InvalidResumeTrigger { kFlush, kFinalize, kClose };
+
+struct ResumedInvalidStateCase {
+  std::string name;
+  bool finalized;
+  std::int64_t initial_offset;
+  std::int64_t resumed_value;
+  InvalidResumeTrigger trigger;
+};
+
+class WriterConnectionBufferedResumedInvalidStateTest
+    : public ::testing::TestWithParam<ResumedInvalidStateCase> {};
+
+TEST_P(WriterConnectionBufferedResumedInvalidStateTest,
+       PreservesStateOnInvalidResume) {
+  ResumedInvalidStateCase const param = GetParam();
+  AsyncSequencer<bool> sequencer;
+
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, PersistedState)
+      .WillRepeatedly(Return(MakePersistedState(param.initial_offset)));
+  char const* expected_op = "Flush";
+  switch (param.trigger) {
+    case InvalidResumeTrigger::kFlush:
+      EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
+        return sequencer.PushBack("Flush").then(
+            [](future<bool>) { return TransientError(); });
+      });
+      break;
+    case InvalidResumeTrigger::kFinalize:
+      expected_op = "Finalize";
+      EXPECT_CALL(*mock, Finalize).WillOnce([&](storage::WritePayload const&) {
+        return sequencer.PushBack("Finalize").then([](future<bool>) {
+          return StatusOr<google::storage::v2::Object>(TransientError());
+        });
+      });
+      break;
+    case InvalidResumeTrigger::kClose:
+      expected_op = "Close";
+      EXPECT_CALL(*mock, Close).WillOnce([&](storage::WritePayload const&) {
+        return sequencer.PushBack("Close").then(
+            [](future<bool>) { return TransientError(); });
+      });
+      break;
+  }
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([&] {
+    return sequencer.PushBack("Resume").then([param](future<bool>) {
+      auto resumed = std::make_unique<MockAsyncWriterConnection>();
+      if (param.finalized) {
+        google::storage::v2::Object object = TestObject();
+        object.set_size(param.resumed_value);
+        EXPECT_CALL(*resumed, PersistedState).WillRepeatedly(Return(object));
+      } else {
+        EXPECT_CALL(*resumed, PersistedState)
+            .WillRepeatedly(Return(MakePersistedState(param.resumed_value)));
+      }
+      return make_status_or(
+          std::unique_ptr<storage::AsyncWriterConnection>(std::move(resumed)));
+    });
+  });
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+
+  future<Status> pending;
+  switch (param.trigger) {
+    case InvalidResumeTrigger::kFlush:
+      pending = connection->Flush(TestPayload(16));
+      break;
+    case InvalidResumeTrigger::kFinalize:
+      pending = connection->Finalize(storage::WritePayload{})
+                    .then([](future<StatusOr<google::storage::v2::Object>> f) {
+                      return f.get().status();
+                    });
+      break;
+    case InvalidResumeTrigger::kClose:
+      pending = connection->Close(storage::WritePayload{});
+      break;
+  }
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, expected_op);
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Resume");
+  next.first.set_value(true);
+
+  ASSERT_TRUE(pending.is_ready());
+  Status status = pending.get();
+  if (param.finalized) {
+    EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("negative")));
+    EXPECT_THAT(status.error_info().metadata(),
+                Not(Contains(Key("gcloud-cpp.storage.upload_id"))));
+  } else {
+    EXPECT_THAT(status, StatusIs(StatusCode::kInternal));
+  }
+  EXPECT_THAT(status.error_info().metadata(),
+              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                                 std::to_string(param.initial_offset)),
+                            Pair("gcloud-cpp.storage.persisted_size",
+                                 std::to_string(param.resumed_value))}));
+  EXPECT_THAT(connection->PersistedState(),
+              VariantWith<std::int64_t>(param.initial_offset));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    InvalidResumedStates, WriterConnectionBufferedResumedInvalidStateTest,
+    ::testing::Values(ResumedInvalidStateCase{"PositiveRewind", false, 16, 8,
+                                              InvalidResumeTrigger::kFlush},
+                      ResumedInvalidStateCase{"FastForward", false, 0, 128,
+                                              InvalidResumeTrigger::kFlush},
+                      ResumedInvalidStateCase{"FinalizeFastForward", false, 0,
+                                              128,
+                                              InvalidResumeTrigger::kFinalize},
+                      ResumedInvalidStateCase{"CloseFastForward", false, 0, 128,
+                                              InvalidResumeTrigger::kClose},
+                      ResumedInvalidStateCase{"FinalizedObjectMinusOne", true,
+                                              0, -1,
+                                              InvalidResumeTrigger::kFlush}),
+    [](::testing::TestParamInfo<ResumedInvalidStateCase> const& info) {
+      return info.param.name;
+    });
+
+TEST(WriteConnectionBuffered, RejectsFastForwardPastSubmittedWithQueuedWrite) {
+  AsyncSequencer<bool> sequencer;
+  auto persisted = std::make_shared<std::int64_t>(0);
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, PersistedState).WillRepeatedly([persisted] {
+    return MakePersistedState(*persisted);
+  });
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
+    EXPECT_EQ(p.size(), 16U);
+    return sequencer.PushBack("Flush").then([persisted](future<bool>) {
+      *persisted = 17;
+      return Status{};
+    });
+  });
+  EXPECT_CALL(*mock, Write).Times(0);
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+
+  future<Status> flush = connection->Flush(TestPayload(16));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+  // Queue unsent bytes while the first flush is in flight.
+  future<Status> queued = connection->Write(TestPayload(16));
+  EXPECT_TRUE(queued.is_ready());
+  EXPECT_STATUS_OK(queued.get());
+  next.first.set_value(true);
+
+  ASSERT_TRUE(flush.is_ready());
+  Status status = flush.get();
+  EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("too high")));
+  EXPECT_THAT(status.error_info().metadata(),
+              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset", "0"),
+                            Pair("gcloud-cpp.storage.persisted_size", "17")}));
+}
+
+TEST(WriteConnectionBuffered, RejectsOffsetOverflowAtInt64Max) {
+  AsyncSequencer<bool> sequencer;
+  static constexpr std::int64_t kMaxOffset =
+      (std::numeric_limits<std::int64_t>::max)();
+  auto persisted = std::make_shared<std::int64_t>(kMaxOffset - 1);
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, PersistedState).WillRepeatedly([persisted] {
+    return MakePersistedState(*persisted);
+  });
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
+    EXPECT_EQ(p.size(), 1U);
+    return sequencer.PushBack("Flush").then([persisted](future<bool>) {
+      *persisted = kMaxOffset;
+      return Status{};
+    });
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+
+  future<Status> first = connection->Flush(TestPayload(1));
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+
+  future<Status> write = connection->Write(TestPayload(1));
+  ASSERT_TRUE(write.is_ready());
+  EXPECT_THAT(write.get(), StatusIs(StatusCode::kOutOfRange));
+  future<Status> flush = connection->Flush(TestPayload(1));
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_THAT(flush.get(), StatusIs(StatusCode::kOutOfRange));
+  future<StatusOr<google::storage::v2::Object>> finalize =
+      connection->Finalize(TestPayload(1));
+  ASSERT_TRUE(finalize.is_ready());
+  EXPECT_THAT(finalize.get(), StatusIs(StatusCode::kOutOfRange));
+  future<Status> close = connection->Close(TestPayload(1));
+  ASSERT_TRUE(close.is_ready());
+  EXPECT_THAT(close.get(), StatusIs(StatusCode::kOutOfRange));
+
+  next.first.set_value(true);
+  ASSERT_TRUE(first.is_ready());
+  EXPECT_STATUS_OK(first.get());
+
+  future<Status> at_max = connection->Flush(TestPayload(1));
+  ASSERT_TRUE(at_max.is_ready());
+  EXPECT_THAT(at_max.get(), StatusIs(StatusCode::kOutOfRange));
+}
+
 TEST(WriteConnectionBuffered, Cancel) {
   AsyncSequencer<bool> sequencer;
 
@@ -1193,6 +1528,10 @@ TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsButNotClosed) {
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
   EXPECT_CALL(*mock, PersistedState)
       .WillRepeatedly(Return(MakePersistedState(0)));
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
+    return sequencer.PushBack("Flush").then(
+        [](future<bool>) { return Status{}; });
+  });
   EXPECT_CALL(*mock, Close).WillOnce([&](auto) {
     return sequencer.PushBack("Close").then(
         [close_error](auto) { return close_error; });
@@ -1203,7 +1542,7 @@ TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsButNotClosed) {
     return sequencer.PushBack("Resume").then([](auto) {
       auto resumed_mock = std::make_unique<MockAsyncWriterConnection>();
       EXPECT_CALL(*resumed_mock, PersistedState)
-          .WillRepeatedly(Return(MakePersistedState(0)));
+          .WillRepeatedly(Return(MakePersistedState(8)));
       return make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
           std::move(resumed_mock)));
     });
@@ -1212,10 +1551,18 @@ TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsButNotClosed) {
   auto connection = MakeWriterConnectionBuffered(
       mock_factory.AsStdFunction(), std::move(mock), TestOptions());
 
+  // Leave 16 unpersisted bytes buffered so resumed offset 8 is valid.
+  future<Status> flush = connection->Flush(TestPayload(16));
+  auto next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+  next.first.set_value(true);
+  ASSERT_TRUE(flush.is_ready());
+  ASSERT_STATUS_OK(flush.get());
+
   auto close = connection->Close({});
   ASSERT_FALSE(close.is_ready());
 
-  auto next = sequencer.PopFrontWithName();
+  next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Close");
   next.first.set_value(true);
 
@@ -1223,7 +1570,9 @@ TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsButNotClosed) {
   EXPECT_EQ(next.second, "Resume");
   next.first.set_value(true);
 
+  ASSERT_TRUE(close.is_ready());
   EXPECT_THAT(close.get(), StatusIs(close_error.code()));
+  EXPECT_THAT(connection->PersistedState(), VariantWith<std::int64_t>(0));
 }
 
 TEST(WriteConnectionBuffered, CloseFailsAndResumeSucceedsAndFinalized) {
@@ -1690,6 +2039,10 @@ TEST(WriteConnectionBuffered,
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
   EXPECT_CALL(*mock, PersistedState)
       .WillRepeatedly(Return(MakePersistedState(0)));
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const&) {
+    return sequencer.PushBack("Flush").then(
+        [](future<bool>) { return Status{}; });
+  });
   EXPECT_CALL(*mock, Finalize).WillOnce([&](auto) {
     return sequencer.PushBack("Finalize").then([&](auto) {
       return StatusOr<google::storage::v2::Object>(original_finalize_error);
@@ -1703,7 +2056,7 @@ TEST(WriteConnectionBuffered,
       // object is still not finalized.
       auto resumed_mock = std::make_unique<MockAsyncWriterConnection>();
       EXPECT_CALL(*resumed_mock, PersistedState)
-          .WillRepeatedly(Return(MakePersistedState(0)));
+          .WillRepeatedly(Return(MakePersistedState(8)));
       return make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
           std::move(resumed_mock)));
     });
@@ -1712,11 +2065,19 @@ TEST(WriteConnectionBuffered,
   auto connection = MakeWriterConnectionBuffered(
       mock_factory.AsStdFunction(), std::move(mock), TestOptions());
 
+  // Leave 16 unpersisted bytes buffered so resumed offset 8 is valid.
+  future<Status> flush = connection->Flush(TestPayload(16));
+  auto next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+  next.first.set_value(true);
+  ASSERT_TRUE(flush.is_ready());
+  ASSERT_STATUS_OK(flush.get());
+
   auto finalize = connection->Finalize({});
   ASSERT_FALSE(finalize.is_ready());
 
   // Let the original finalize call fail.
-  auto next = sequencer.PopFrontWithName();
+  next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finalize");
   next.first.set_value(true);
 
@@ -1727,7 +2088,9 @@ TEST(WriteConnectionBuffered,
 
   // With the bug fixed, the logic enters the was_finalizing block and fails
   // with the original error. No retry is attempted.
+  ASSERT_TRUE(finalize.is_ready());
   EXPECT_THAT(finalize.get(), StatusIs(original_finalize_error.code()));
+  EXPECT_THAT(connection->PersistedState(), VariantWith<std::int64_t>(0));
 }
 
 TEST(WriteConnectionBuffered, SetFinalizedIsIdempotent) {
