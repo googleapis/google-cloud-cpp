@@ -56,6 +56,7 @@ using ::testing::AtLeast;
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::InSequence;
 using ::testing::IsSupersetOf;
 using ::testing::Key;
