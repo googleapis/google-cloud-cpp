@@ -1181,6 +1181,31 @@ std::string DrainSeedRead(AsyncReaderConnection& reader,
   return {};
 }
 
+// RAII guard so early `ASSERT_*` returns in `VerifySeedDeliveryPhase()` never
+// leave stream 1 held when `RunSteadyStateTest()` continues into workers.
+class InitialStreamReadHoldGuard {
+ public:
+  explicit InitialStreamReadHoldGuard(FakeBidiReadService& service)
+      : service_(service) {
+    service_.SetHoldInitialStreamReads(true);
+  }
+  ~InitialStreamReadHoldGuard() { Release(); }
+
+  InitialStreamReadHoldGuard(InitialStreamReadHoldGuard const&) = delete;
+  InitialStreamReadHoldGuard& operator=(InitialStreamReadHoldGuard const&) =
+      delete;
+
+  void Release() {
+    if (!held_) return;
+    held_ = false;
+    service_.SetHoldInitialStreamReads(false);
+  }
+
+ private:
+  FakeBidiReadService& service_;
+  bool held_ = true;
+};
+
 // Deterministically delivers one multi-range response on stream 1 before
 // workers start, proving:
 // 1. Both payload and terminal `.then()` continuations re-enter the descriptor
@@ -1190,17 +1215,15 @@ std::string DrainSeedRead(AsyncReaderConnection& reader,
 void VerifySeedDeliveryPhase(
     CompletionMode mode, FakeBidiReadService& service,
     std::shared_ptr<ObjectDescriptorImpl> const& descriptor) {
-  service.SetHoldInitialStreamReads(true);
+  InitialStreamReadHoldGuard hold(service);
   auto chained_reader = std::shared_ptr<AsyncReaderConnection>(
       descriptor->Read({0, kSeedSingleChunkBytes}));
   ASSERT_THAT(chained_reader, NotNull());
   std::unique_ptr<AsyncReaderConnection> second_reader =
       descriptor->Read({kSeedSingleChunkBytes, kSeedSingleChunkBytes});
   ASSERT_THAT(second_reader, NotNull());
-  if (!service.WaitForInitialStreamRegisteredRanges(2, kWatchdog)) {
-    service.SetHoldInitialStreamReads(false);
-    FAIL() << "initial stream did not register both seed ranges";
-  }
+  ASSERT_TRUE(service.WaitForInitialStreamRegisteredRanges(2, kWatchdog))
+      << "initial stream did not register both seed ranges";
 
   auto chained_state =
       std::make_shared<ChainedDrainState>(std::this_thread::get_id());
@@ -1211,7 +1234,7 @@ void VerifySeedDeliveryPhase(
   EXPECT_EQ(chained_state->payload_reentry_count, 0);
   EXPECT_EQ(chained_state->status_reentry_count, 0);
 
-  service.SetHoldInitialStreamReads(false);
+  hold.Release();
   if (mode == CompletionMode::kInline) {
     EXPECT_EQ(chained_done.wait_for(std::chrono::seconds(0)),
               std::future_status::ready)
@@ -1346,9 +1369,11 @@ void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
     EXPECT_EQ(service->StreamsThatServedRangesCount(), 1);
     std::optional<google::storage::v2::Object> const final_metadata =
         descriptor->metadata();
-    ASSERT_TRUE(final_metadata.has_value());
-    EXPECT_GT(final_metadata->finalize_time().seconds(),
-              kFirstUpdateMetadataSeconds);
+    EXPECT_TRUE(final_metadata.has_value());
+    if (final_metadata.has_value()) {
+      EXPECT_GT(final_metadata->finalize_time().seconds(),
+                kFirstUpdateMetadataSeconds);
+    }
   }
 
   cancel_started.store(true, std::memory_order_release);
@@ -1378,7 +1403,7 @@ TEST_P(ObjectDescriptorImplMultiThreadedTest,
 
 /// @test Concurrent reads and `MakeSubsequentStream()` calls open and use
 /// multiple streams concurrently, delivering exact bytes with a monotonic
-/// stream count and clean teardown of all established and opening streams.
+/// stream count and clean teardown of all opened streams.
 TEST_P(ObjectDescriptorImplMultiThreadedTest,
        MultiStreamReadsDeliverExactData) {
   RunSteadyStateTest(GetParam(), /*multi_stream=*/true);
