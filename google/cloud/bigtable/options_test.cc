@@ -14,8 +14,10 @@
 
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/grpc_options.h"
+#include "google/cloud/internal/populate_common_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/fake_clock.h"
+#include "google/cloud/testing_util/scoped_log.h"
 #include <gmock/gmock.h>
 #include <chrono>
 #include <memory>
@@ -30,6 +32,7 @@ using ::google::cloud::bigtable::DeadlineOption;
 using ::google::cloud::internal::GrpcSetupOption;
 using ::google::cloud::testing_util::FakeSystemClock;
 using ::testing::Eq;
+using ::testing::IsEmpty;
 
 TEST(MergeOptions, ConnectionDeadlineOption) {
   FakeSystemClock clock;
@@ -168,6 +171,15 @@ TEST(MergeOptions, ClientDeadlineOptionCallGrpcSetupOption) {
   merged_call_opts.get<GrpcSetupOption>()(context);
   EXPECT_THAT(context.compression_algorithm(), Eq(GRPC_COMPRESS_DEFLATE));
   EXPECT_THAT(context.deadline() - clock.Now(), Eq(std::chrono::seconds(5)));
+}
+
+TEST(OptionsTest, EnableSessionsOptionInDataPolicyOptionList) {
+  testing_util::ScopedLog log;
+  auto opts = Options{}.set<bigtable::experimental::EnableSessionsOption>(true);
+  google::cloud::internal::CheckExpectedOptions<bigtable::DataPolicyOptionList>(
+      opts, "test");
+  EXPECT_THAT(log.ExtractLines(), IsEmpty());
+  EXPECT_TRUE(opts.get<bigtable::experimental::EnableSessionsOption>());
 }
 
 }  // namespace

@@ -116,6 +116,7 @@ google_cloud_cpp_bigtable_hdrs = [
     "internal/rpc_policy_parameters.h",
     "internal/rpc_policy_parameters.inc",
     "internal/sessions/logging_helper.h",
+    "internal/sessions/sessions_options.h",
     "internal/sessions/transport/peak_ewma_tracker.h",
     "internal/sessions/transport/peer_info.h",
     "internal/sessions/transport/session_stream.h",

@@ -23,6 +23,7 @@
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/user_agent_prefix.h"
+#include "google/cloud/log.h"
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/universe_domain_options.h"
@@ -35,6 +36,7 @@
 #include "absl/strings/str_split.h"
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -199,6 +201,18 @@ Options DefaultChannelArgumentOptions(Options opts) {
   return opts;
 }
 
+std::optional<bool> ParseSessionsEnvVar(char const* env_var) {
+  std::optional<std::string> const value =
+      google::cloud::internal::GetEnv(env_var);
+  if (!value.has_value() || value->empty()) return std::nullopt;
+  if (*value == "false" || *value == "0") return false;
+  if (*value == "true" || *value == "1") return true;
+  GCP_LOG(WARNING) << "Unrecognized value for " << env_var << "=\"" << *value
+                   << "\"; expected one of \"true\", \"1\", \"false\", or "
+                      "\"0\" (case-sensitive). Ignoring.";
+  return std::nullopt;
+}
+
 }  // namespace
 
 int DefaultConnectionPoolSize() {
@@ -296,6 +310,16 @@ Options MakeCloudPathOptions(Options opts) {
   opts.set<bigtable::experimental::DirectPathModeOption>(
       bigtable::experimental::DirectPathMode::kDisabled);
   return opts;
+}
+
+bool IsSessionsEnabled(Options const& options) {
+  std::optional<bool> const env_sessions =
+      ParseSessionsEnvVar("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS");
+  if (env_sessions.has_value()) return *env_sessions;
+  std::optional<bool> const cbt_sessions =
+      ParseSessionsEnvVar("CBT_ENABLE_SESSIONS");
+  if (cbt_sessions.has_value()) return *cbt_sessions;
+  return options.get<experimental::EnableSessionsOption>();
 }
 
 Options HandleUniverseDomain(Options opts) {
@@ -477,6 +501,15 @@ Options DefaultDataOptions(Options opts) {
     opts.set<UnifiedCredentialsOption>(emulator.has_value()
                                            ? MakeInsecureCredentials()
                                            : MakeGoogleDefaultCredentials());
+  }
+  opts.set<experimental::EnableSessionsOption>(IsSessionsEnabled(opts));
+  if (opts.get<experimental::EnableSessionsOption>() &&
+      !opts.has<GrpcBackgroundThreadPoolSizeOption>() &&
+      !opts.has<GrpcCompletionQueueOption>() &&
+      !opts.has<GrpcBackgroundThreadsFactoryOption>()) {
+    unsigned int const hc = std::thread::hardware_concurrency();
+    std::size_t const cq_threads = std::clamp<std::size_t>(hc / 3U, 4U, 8U);
+    opts.set<GrpcBackgroundThreadPoolSizeOption>(cq_threads);
   }
   opts = DefaultOptions(std::move(opts));
   if (!opts.has<AuthorityOption>()) {
