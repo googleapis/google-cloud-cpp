@@ -17,6 +17,7 @@
 """Automatically generated source lists for google_cloud_cpp_testing_rest - DO NOT EDIT."""
 
 google_cloud_cpp_testing_rest_hdrs = [
+    "loopback_http_server.h",
     "mock_http_payload.h",
     "mock_rest_client.h",
     "mock_rest_response.h",

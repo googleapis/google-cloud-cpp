@@ -117,6 +117,7 @@ cc_library(
     hdrs = google_cloud_cpp_testing_rest_hdrs,
     deps = [
         "//google/cloud:google_cloud_cpp_rest_internal",
+        "@abseil-cpp//absl/strings",
         "@googletest//:gtest",
     ],
 )
