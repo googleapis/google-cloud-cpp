@@ -14,6 +14,7 @@
 
 #include "google/cloud/storage/internal/async/rewriter_connection_impl.h"
 #include "google/cloud/storage/async/idempotency_policy.h"
+#include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
@@ -46,7 +47,7 @@ future<StatusOr<google::storage::v2::RewriteResponse>>
 RewriterConnectionImpl::Iterate() {
   auto policy = current_->get<storage::AsyncIdempotencyPolicyOption>()();
   return google::cloud::internal::AsyncRetryLoop(
-             current_->get<storage::RetryPolicyOption>()->clone(),
+             current_->get<storage::AsyncRetryPolicyOption>()->clone(),
              current_->get<storage::BackoffPolicyOption>()->clone(),
              policy->RewriteObject(request_), cq_,
              [stub = stub_, id = invocation_id_generator_.MakeInvocationId()](
