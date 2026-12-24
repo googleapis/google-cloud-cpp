@@ -72,8 +72,7 @@ MakeOperationContextFactory(
     std::vector<bigtable::InstanceResource> const& instances) {
   (void)instances;
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-  if (options.get<bigtable::EnableMetricsOption>() &&
-      google::cloud::internal::ShouldEnableMetricsExport()) {
+  if (options.get<bigtable::EnableMetricsOption>()) {
     bigtable::internal::MetricsExportMode const mode =
         bigtable::internal::DetectMetricsExportMode(options);
     if (mode != bigtable::internal::MetricsExportMode::kDisabled) {

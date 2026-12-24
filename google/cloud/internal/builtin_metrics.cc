@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include "google/cloud/internal/builtin_metrics.h"
-#include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/random.h"
 #include "absl/strings/ascii.h"
 #include "absl/strings/charconv.h"
@@ -21,9 +20,7 @@
 #include "absl/strings/strip.h"
 #include <opentelemetry/nostd/string_view.h>
 #include <cmath>
-#include <cstddef>
 #include <system_error>
-#include <vector>
 
 namespace google {
 namespace cloud {
@@ -43,12 +40,14 @@ CreateLatencyHistogram(
     std::string_view unit,
     opentelemetry::nostd::shared_ptr<
         opentelemetry::metrics::MeterProvider> const& provider) {
-  return provider
-      ->GetMeter(ToOtelStringView(instrumentation_scope),
-                 ToOtelStringView(instrumentation_scope_version))
-      ->CreateDoubleHistogram(ToOtelStringView(metric_name),
-                              ToOtelStringView(description),
-                              ToOtelStringView(unit));
+  if (!provider) return {};
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> meter =
+      provider->GetMeter(ToOtelStringView(instrumentation_scope),
+                         ToOtelStringView(instrumentation_scope_version));
+  if (!meter) return {};
+  return meter->CreateDoubleHistogram(ToOtelStringView(metric_name),
+                                      ToOtelStringView(description),
+                                      ToOtelStringView(unit));
 }
 
 }  // namespace
@@ -103,18 +102,23 @@ std::optional<double> ParseServerTimingFromMetadata(
     std::string_view const value{it->second.data(), it->second.length()};
     for (std::string_view entry : absl::StrSplit(value, ',')) {
       entry = absl::StripAsciiWhitespace(entry);
-      std::vector<std::string_view> const parts = absl::StrSplit(entry, ';');
-      if (parts.empty()) continue;
-      if (absl::StripAsciiWhitespace(parts[0]) != metric_name) continue;
-      for (std::size_t i = 1; i < parts.size(); ++i) {
-        std::string_view param = absl::StripAsciiWhitespace(parts[i]);
-        if (!absl::ConsumePrefix(&param, "dur=")) continue;
+      bool matched_name = false;
+      bool first_part = true;
+      for (std::string_view part : absl::StrSplit(entry, ';')) {
+        part = absl::StripAsciiWhitespace(part);
+        if (first_part) {
+          first_part = false;
+          if (part != metric_name) break;
+          matched_name = true;
+          continue;
+        }
+        if (!matched_name || !absl::ConsumePrefix(&part, "dur=")) continue;
         double dur_value = 0.0;
-        auto const result = absl::from_chars(
-            param.data(), param.data() + param.size(), dur_value);
+        auto const result =
+            absl::from_chars(part.data(), part.data() + part.size(), dur_value);
         if (result.ec == std::errc() &&
-            result.ptr == param.data() + param.size() &&
-            std::isfinite(dur_value) && dur_value >= 0.0) {
+            result.ptr == part.data() + part.size() &&
+            std::isfinite(dur_value) && !std::signbit(dur_value)) {
           return dur_value;
         }
       }
@@ -135,11 +139,6 @@ std::optional<double> ParseServerTiming(
 std::string GenerateClientUid() {
   DefaultPRNG gen = MakeDefaultPRNG();
   return Sample(gen, 16, "abcdefghijklmnopqrstuvwxyz0123456789");
-}
-
-bool ShouldEnableMetricsExport() {
-  return !GetEnv("TEST_TMPDIR").has_value() ||
-         GetEnv("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR").has_value();
 }
 
 }  // namespace internal

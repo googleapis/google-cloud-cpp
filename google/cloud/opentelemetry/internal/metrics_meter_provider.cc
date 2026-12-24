@@ -143,31 +143,29 @@ std::shared_ptr<opentelemetry::metrics::MeterProvider> MakeMetricsMeterProvider(
         });
   }
 
+  if (!conn) {
+    conn = monitoring_v3::MakeMetricServiceConnection(exporter_options);
+  }
+
   std::unique_ptr<opentelemetry::sdk::metrics::PushMetricExporter> exporter;
   if (config.dynamic_resource_fn) {
-    if (conn) {
-      exporter =
-          MakeMonitoringExporter(std::move(config.dynamic_resource_fn),
-                                 std::move(config.resource_filter_fn),
-                                 std::move(conn), std::move(exporter_options));
-    } else {
-      exporter = MakeMonitoringExporter(std::move(config.dynamic_resource_fn),
-                                        std::move(config.resource_filter_fn),
-                                        std::move(exporter_options));
-    }
+    exporter =
+        MakeMonitoringExporter(std::move(config.dynamic_resource_fn),
+                               std::move(config.resource_filter_fn),
+                               std::move(conn), std::move(exporter_options));
   } else {
     if (config.monitored_resource.has_value()) {
       exporter_options.set<otel::MonitoredResourceOption>(
           *std::move(config.monitored_resource));
-    }
-    if (!conn) {
-      conn = monitoring_v3::MakeMetricServiceConnection(exporter_options);
     }
     exporter = otel::MakeMonitoringExporter(
         config.project.value_or(Project("")), std::move(conn),
         std::move(exporter_options));
   }
 
+  if (config.export_interval <= std::chrono::milliseconds(1)) {
+    config.export_interval = std::chrono::seconds(60);
+  }
   opentelemetry::sdk::metrics::PeriodicExportingMetricReaderOptions
       reader_options;
   // PeriodicExportingMetricReader enforces export_timeout_millis <

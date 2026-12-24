@@ -60,12 +60,17 @@ struct HistogramViewSpec {
  *   and `MonitoredResource` per data point and excludes resource keys using
  *   `resource_filter_fn` (used by Bigtable).
  * - **Static mode** (when `dynamic_resource_fn` is empty): exports all points
- *   under `project` with a fixed `monitored_resource` via
+ *   under `project` (callers should set `project`; defaults to `Project("")`
+ *   if omitted) with a fixed `monitored_resource` via
  *   `otel::MonitoredResourceOption` without per-point label stripping (used by
  *   Spanner).
+ *
+ * When `conn` passed to `MakeMetricsMeterProvider` is null, a default
+ * `monitoring_v3::MetricServiceConnection` is created using
+ * `exporter_options` in both modes.
  */
 struct MetricsMeterProviderConfig {
-  std::chrono::milliseconds export_interval;
+  std::chrono::milliseconds export_interval = std::chrono::seconds(60);
   std::string metric_name_prefix;
   std::optional<Project> project;
   std::optional<google::api::MonitoredResource> monitored_resource;

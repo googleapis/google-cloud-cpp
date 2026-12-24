@@ -16,7 +16,6 @@
 #include "google/cloud/testing_util/fake_clock.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/opentelemetry_attributes.h"
-#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <gmock/gmock.h>
 #include <opentelemetry/context/runtime_context.h>
@@ -38,13 +37,11 @@ using ::google::cloud::testing_util::MakeAttributesMap;
 using ::google::cloud::testing_util::MockHistogram;
 using ::google::cloud::testing_util::MockMeter;
 using ::google::cloud::testing_util::MockMeterProvider;
-using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::SetServerMetadata;
 using ::testing::_;
 using ::testing::ByMove;
 using ::testing::DoubleEq;
 using ::testing::Eq;
-using ::testing::MatchesRegex;
 using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::Return;
@@ -166,6 +163,26 @@ TEST(BuiltinMetricsTest, AttemptLatencyHelperResetsPerAttempt) {
                 std::unordered_map<std::string, std::string>{{"status", "OK"}});
 }
 
+TEST(BuiltinMetricsTest, LatencyHelpersHandleNullProvider) {
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+      null_provider;
+  OperationLatencyHelper op_helper("ExecuteSql", "v1", "operation_latencies",
+                                   "Total op latency", "ms", null_provider);
+  AttemptLatencyHelper attempt_helper("ExecuteSql", "v1", "attempt_latencies",
+                                      "Attempt latency", "ms", null_provider);
+  FakeSteadyClock clock;
+  opentelemetry::context::Context const ctx =
+      opentelemetry::context::RuntimeContext::GetCurrent();
+  std::unordered_map<std::string, std::string> const labels = {
+      {"status", "OK"}};
+
+  op_helper.OnPreCall(PreCallParams{clock.Now(), true});
+  attempt_helper.OnPreCall(PreCallParams{clock.Now(), true});
+  clock.AdvanceTime(std::chrono::milliseconds(5));
+  attempt_helper.Record(ctx, PostCallParams{clock.Now(), Status{}}, labels);
+  op_helper.Record(ctx, OnDoneParams{clock.Now(), Status{}}, labels);
+}
+
 TEST(BuiltinMetricsTest, HasServerTiming) {
   {
     grpc::ClientContext ctx;
@@ -230,10 +247,9 @@ TEST(BuiltinMetricsTest, ParseServerTimingMultipleHeaders) {
 TEST(BuiltinMetricsTest, ParseServerTimingIgnoresMalformedValues) {
   grpc::ClientContext ctx;
   RpcMetadata md;
-  md.headers.emplace(
-      "server-timing",
-      "gfet4t7; dur=abc, gfet4t7; dur=12ms, gfet4t7; dur=-1, gfet4t7; dur=nan, "
-      "gfet4t7; dur=inf");
+  md.headers.emplace("server-timing",
+                     "gfet4t7; dur=abc, gfet4t7; dur=12ms, gfet4t7; dur=-1, "
+                     "gfet4t7; dur=-0.0, gfet4t7; dur=nan, gfet4t7; dur=inf");
   md.trailers.emplace("server-timing", "afe; dur=bad, afe; dur=2.5");
   SetServerMetadata(ctx, md);
 
@@ -242,36 +258,14 @@ TEST(BuiltinMetricsTest, ParseServerTimingIgnoresMalformedValues) {
 }
 
 TEST(BuiltinMetricsTest, GenerateClientUidFormat) {
+  constexpr char const* kAllowedChars = "abcdefghijklmnopqrstuvwxyz0123456789";
   std::string const uid1 = GenerateClientUid();
   std::string const uid2 = GenerateClientUid();
-  EXPECT_THAT(uid1, MatchesRegex("^[a-z0-9]{16}$"));
-  EXPECT_THAT(uid2, MatchesRegex("^[a-z0-9]{16}$"));
+  EXPECT_EQ(uid1.size(), 16U);
+  EXPECT_EQ(uid1.find_first_not_of(kAllowedChars), std::string::npos);
+  EXPECT_EQ(uid2.size(), 16U);
+  EXPECT_EQ(uid2.find_first_not_of(kAllowedChars), std::string::npos);
   EXPECT_NE(uid1, uid2);
-}
-
-TEST(BuiltinMetricsTest, ShouldEnableMetricsExport) {
-  {
-    ScopedEnvironment tmpdir("TEST_TMPDIR", std::nullopt);
-    ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR",
-                                std::nullopt);
-    EXPECT_TRUE(ShouldEnableMetricsExport());
-  }
-  {
-    ScopedEnvironment tmpdir("TEST_TMPDIR", "/tmp/test");
-    ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR",
-                                std::nullopt);
-    EXPECT_FALSE(ShouldEnableMetricsExport());
-  }
-  {
-    ScopedEnvironment tmpdir("TEST_TMPDIR", "/tmp/test");
-    ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
-    EXPECT_TRUE(ShouldEnableMetricsExport());
-  }
-  {
-    ScopedEnvironment tmpdir("TEST_TMPDIR", std::nullopt);
-    ScopedEnvironment collector("GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR", "1");
-    EXPECT_TRUE(ShouldEnableMetricsExport());
-  }
 }
 
 }  // namespace

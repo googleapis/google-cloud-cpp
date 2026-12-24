@@ -23,7 +23,7 @@
 #include "google/cloud/bigtable/internal/table_schema_metrics.h"
 #include "google/cloud/monitoring/v3/metric_connection.h"
 #include "absl/base/call_once.h"
-#include <opentelemetry/metrics/provider.h>
+#include <opentelemetry/metrics/meter_provider.h>
 #include <opentelemetry/sdk/resource/resource.h>
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 #include <memory>

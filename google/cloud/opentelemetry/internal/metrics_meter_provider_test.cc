@@ -250,6 +250,45 @@ TEST(MetricsMeterProviderTest, DynamicResourceModeStripsFilteredKeys) {
                     Not(Contains(Pair("project_id", _)))));
 }
 
+TEST(MetricsMeterProviderTest, DefaultAndInvalidExportInterval) {
+  MetricsMeterProviderConfig default_config;
+  EXPECT_THAT(default_config.export_interval, Eq(std::chrono::seconds(60)));
+
+  auto mock_conn =
+      std::make_shared<monitoring_v3_mocks::MockMetricServiceConnection>();
+  EXPECT_CALL(*mock_conn, options()).WillRepeatedly(Return(Options{}));
+  std::mutex mu;
+  std::vector<google::monitoring::v3::CreateTimeSeriesRequest> requests;
+  EXPECT_CALL(*mock_conn, CreateServiceTimeSeries)
+      .WillRepeatedly(
+          [&](google::monitoring::v3::CreateTimeSeriesRequest const& req) {
+            std::lock_guard<std::mutex> lk(mu);
+            requests.push_back(req);
+            return Status{};
+          });
+
+  MetricsMeterProviderConfig config;
+  config.export_interval = std::chrono::milliseconds(0);
+  config.metric_name_prefix = "spanner.googleapis.com/internal/client/";
+  config.project = Project("test-project");
+
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> provider =
+      MakeMetricsMeterProvider(std::move(config), mock_conn, Options{});
+  auto counter = provider->GetMeter("Commit", "v1")
+                     ->CreateUInt64Counter("operation_count");
+  counter->Add(1,
+               std::unordered_map<std::string, std::string>{{"status", "OK"}},
+               opentelemetry::context::RuntimeContext::GetCurrent());
+
+  static_cast<opentelemetry::sdk::metrics::MeterProvider*>(provider.get())
+      ->ForceFlush();
+  provider.reset();
+
+  std::lock_guard<std::mutex> lk(mu);
+  ASSERT_FALSE(requests.empty());
+  EXPECT_THAT(requests.back().name(), Eq("projects/test-project"));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace otel_internal

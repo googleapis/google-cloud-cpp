@@ -73,6 +73,12 @@ class Metric {
 
 /**
  * Composable helper for recording end-to-end operation latency histograms.
+ *
+ * `Record()` always emits durations in milliseconds
+ * (`Metric::LatencyDuration`), so callers specifying a non-empty @p unit should
+ * pass `"ms"`. Passing a null
+ * @p provider (or one returning a null meter/histogram) produces a no-op
+ * helper.
  */
 class OperationLatencyHelper {
  public:
@@ -89,6 +95,7 @@ class OperationLatencyHelper {
   template <typename Attributes>
   void Record(opentelemetry::context::Context const& context,
               OnDoneParams const& p, Attributes const& attributes) const {
+    if (!histogram_) return;
     Metric::LatencyDuration const elapsed =
         std::chrono::duration_cast<Metric::LatencyDuration>(p.operation_end -
                                                             operation_start_);
@@ -103,6 +110,12 @@ class OperationLatencyHelper {
 
 /**
  * Composable helper for recording per-attempt latency histograms.
+ *
+ * `Record()` always emits durations in milliseconds
+ * (`Metric::LatencyDuration`), so callers specifying a non-empty @p unit should
+ * pass `"ms"`. Passing a null
+ * @p provider (or one returning a null meter/histogram) produces a no-op
+ * helper.
  */
 class AttemptLatencyHelper {
  public:
@@ -119,6 +132,7 @@ class AttemptLatencyHelper {
   template <typename Attributes>
   void Record(opentelemetry::context::Context const& context,
               PostCallParams const& p, Attributes const& attributes) const {
+    if (!histogram_) return;
     Metric::LatencyDuration const elapsed =
         std::chrono::duration_cast<Metric::LatencyDuration>(p.attempt_end -
                                                             attempt_start_);
@@ -160,12 +174,6 @@ std::optional<double> ParseServerTiming(
 
 /// Generates a random 16-character lowercase alphanumeric client identifier.
 std::string GenerateClientUid();
-
-/**
- * Returns false inside Bazel/Blaze unit test sandboxes (`TEST_TMPDIR` set)
- * unless `GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR` is also set.
- */
-bool ShouldEnableMetricsExport();
 
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
