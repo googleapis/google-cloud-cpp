@@ -281,27 +281,29 @@ bool ObjectDescriptorImpl::IsOpen() const {
 }
 
 void ObjectDescriptorImpl::Cancel() {
-  std::unique_lock<std::mutex> lk(mu_);
-  if (cancelled_) return;
-  cancelled_ = true;
+  // An inline callback may release the last external owner before we use
+  // `cq_`. In the destructor the weak pointer is already expired.
+  std::shared_ptr<ObjectDescriptorImpl> const self = weak_from_this().lock();
+  std::vector<std::shared_ptr<ReadStream>> streams;
   std::vector<std::shared_ptr<ReadRange>> active_ranges;
-  if (stream_manager_) {
-    stream_manager_->CancelAll();
-    auto opening_ranges = stream_manager_->RemoveStreamsAndExtractRangesIf(
-        [](StreamManager::Stream const& s) {
-          return s.stream && s.stream->opening;
-        });
-    active_ranges = stream_manager_->TakeActiveRanges();
-    active_ranges.reserve(active_ranges.size() + opening_ranges.size());
-    for (auto& [id, range] : opening_ranges) {
-      active_ranges.push_back(std::move(range));
-    }
-  }
   std::unordered_map<std::int64_t, future<void>> pending_opens;
-  pending_opens.swap(pending_opens_);
-  // Cancelling a future or notifying ranges may run continuations inline, and
-  // the continuations may acquire `mu_`.
-  lk.unlock();
+  {
+    std::scoped_lock<std::mutex> lk(mu_);
+    if (cancelled_) return;
+    cancelled_ = true;
+    if (stream_manager_) {
+      // Detach all ranges (including any parked on opening placeholders) and
+      // snapshot every stream before releasing `mu_`. Opening placeholders have
+      // a null `OpenStream`, so `ReadStream::Cancel()` is a no-op for them.
+      active_ranges = stream_manager_->TakeActiveRanges();
+      streams = stream_manager_->GetStreams();
+    }
+    pending_opens.swap(pending_opens_);
+  }
+  // Cancelling a stream or an open can run a continuation that takes `mu_`.
+  for (std::shared_ptr<ReadStream> const& stream : streams) {
+    stream->Cancel();
+  }
   for (auto& [id, open] : pending_opens) {
     if (open.valid()) open.cancel();
   }
@@ -595,10 +597,19 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
       p.start, limit, std::move(hash_function), std::move(hash_validator),
       read_object_spec_.bucket(), read_object_spec_.object());
 
-  if (stream_manager_->Empty()) {
+  // A cache hit claims an existing range, but a new range would miss the
+  // cancellation notification. Preserve the existing error for no streams.
+  bool const streams_empty = stream_manager_->Empty();
+  if (streams_empty || cancelled_) {
     lk.unlock();
-    range->OnFinish(Status(StatusCode::kFailedPrecondition,
-                           "Cannot read object, all streams failed"));
+    Status status =
+        streams_empty
+            ? Status(StatusCode::kFailedPrecondition,
+                     "Cannot read object, all streams failed")
+            : internal::CancelledError(
+                  "the ObjectDescriptor was cancelled before the read started",
+                  GCP_ERROR_INFO());
+    range->OnFinish(std::move(status));
     return MakeReader(std::move(range), CacheStatusToString(cache_status),
                       std::nullopt);
   }
@@ -794,7 +805,8 @@ void ObjectDescriptorImpl::OnWrite(
 void ObjectDescriptorImpl::DoRead(
     std::unique_lock<std::mutex> lk,
     std::shared_ptr<ReadStream> const& read_stream) {
-  if (!read_stream || read_stream->read_pending) return;
+  // `Cancel()` releases `mu_` before it cancels this stream.
+  if (cancelled_ || !read_stream || read_stream->read_pending) return;
   read_stream->read_pending = true;
   // Without active ranges, the `Read()` waits for server-initiated messages,
   // such as a stream close or a new read handle, and must not time out.
