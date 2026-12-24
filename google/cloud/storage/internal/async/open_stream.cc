@@ -89,12 +89,23 @@ future<OpenStream::ReadType> OpenStream::Read() {
   ArmReadTimer(std::move(lk));
   return rpc_->Read().then([s = std::move(self)](future<ReadType> f) mutable {
     std::shared_ptr<OpenStream> self = std::move(s);
+    auto complete_read = [&](bool has_value) {
+      std::unique_lock<std::mutex> lk(self->mu_);
+      self->read_pending_ = false;
+      if (self->stalled_ && has_value) self->discarded_read_ = true;
+      self->DisarmReadTimer(std::move(lk));
+      return self->EndOp();
+    };
+    struct ReadGuard {
+      decltype(complete_read)& complete;
+      bool active = true;
+      ~ReadGuard() {
+        if (active) complete(false);
+      }
+    } guard{complete_read};
     ReadType result = f.get();
-    std::unique_lock<std::mutex> lk(self->mu_);
-    self->read_pending_ = false;
-    if (self->stalled_ && result.has_value()) self->discarded_read_ = true;
-    self->DisarmReadTimer(std::move(lk));
-    bool const cancelled = self->EndOp();
+    guard.active = false;
+    bool const cancelled = complete_read(result.has_value());
     if (cancelled) return ReadType(std::nullopt);
     return result;
   });

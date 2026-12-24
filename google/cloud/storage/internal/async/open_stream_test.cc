@@ -15,12 +15,14 @@
 #include "google/cloud/storage/internal/async/open_stream.h"
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/port_platform.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/storage/v2/storage.pb.h"
 #include <gmock/gmock.h>
 #include <chrono>
+#include <future>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -954,6 +956,44 @@ TEST(OpenStream, ReadTimeoutFinishStatusHandling) {
     }
   }
 }
+
+#ifdef GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+TEST(OpenStream, ReadBrokenPromiseDisarmsTimerAndDrainsFinish) {
+  std::optional<promise<ReadType>> read_promise;
+  bool timer_cancelled = false;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise(
+      [&timer_cancelled] { timer_cancelled = true; });
+
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&read_promise] {
+    read_promise.emplace();
+    return read_promise->get_future();
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(Status{});
+  });
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([&timer_promise](auto) {
+    return timer_promise.get_future();
+  });
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1));
+  future<ReadType> read = actual->Read();
+  future<Status> finish = actual->Finish();
+  EXPECT_FALSE(finish.is_ready());
+  EXPECT_FALSE(timer_cancelled);
+
+  read_promise.reset();
+  EXPECT_TRUE(timer_cancelled);
+  timer_promise.set_value(
+      internal::CancelledError("cancelled", GCP_ERROR_INFO()));
+  EXPECT_TRUE(finish.is_ready());
+  EXPECT_STATUS_OK(finish.get());
+  EXPECT_THROW((void)read.get(), std::future_error);
+}
+#endif  // GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

@@ -62,8 +62,8 @@ class AsyncStreamingWriteRpcTimeout
       std::chrono::milliseconds per_write_timeout,
       std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> child)
       : AsyncStreamingWriteRpcTimeout(std::move(cq), start_timeout,
-                                      per_write_timeout, std::move(child), {}) {
-  }
+                                      per_write_timeout, std::move(child), {},
+                                      {}) {}
 
   /// Same as above, invoking @p on_stall at most once from `Finish()`'s
   /// continuation after `child->Finish()` resolves with a result (regardless of
@@ -78,9 +78,23 @@ class AsyncStreamingWriteRpcTimeout
       std::chrono::milliseconds per_write_timeout,
       std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> child,
       std::function<void()> on_stall)
-      : state_(std::make_shared<State>(std::move(cq), start_timeout,
-                                       per_write_timeout, std::move(child),
-                                       std::move(on_stall))) {}
+      : AsyncStreamingWriteRpcTimeout(std::move(cq), start_timeout,
+                                      per_write_timeout, std::move(child),
+                                      std::move(on_stall), {}) {}
+
+  /// Same as above, preserving an `OK` `Finish()` response after a stall when
+  /// @p preserve_ok_response is non-empty and returns true (for example, when a
+  /// final write races with cancellation and still returns a finalized
+  /// resource). @p on_stall still fires for the stall.
+  AsyncStreamingWriteRpcTimeout(
+      CompletionQueue cq, std::chrono::milliseconds start_timeout,
+      std::chrono::milliseconds per_write_timeout,
+      std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> child,
+      std::function<void()> on_stall,
+      std::function<bool(Response const&)> preserve_ok_response)
+      : state_(std::make_shared<State>(
+            std::move(cq), start_timeout, per_write_timeout, std::move(child),
+            std::move(on_stall), std::move(preserve_ok_response))) {}
 
   void Cancel() override { state_->Cancel(); }
 
@@ -108,12 +122,14 @@ class AsyncStreamingWriteRpcTimeout
     State(CompletionQueue c, std::chrono::milliseconds s,
           std::chrono::milliseconds p,
           std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> ch,
-          std::function<void()> cb)
+          std::function<void()> cb,
+          std::function<bool(Response const&)> preserve_ok)
         : cq(std::move(c)),
           start_timeout(s),
           per_write_timeout(p),
           child(std::move(ch)),
-          on_stall(std::move(cb)) {}
+          on_stall(std::move(cb)),
+          preserve_ok_response(std::move(preserve_ok)) {}
 
     std::weak_ptr<State> WeakFromThis() { return this->shared_from_this(); }
 
@@ -137,8 +153,10 @@ class AsyncStreamingWriteRpcTimeout
       if (!observe) return child->Finish();
       return FinishWithStallNotification(
           this->shared_from_this(),
-          [](State&, StatusOr<Response> result, bool was_stalled) {
-            if (result.ok() && was_stalled) {
+          [](State& self, StatusOr<Response> result, bool was_stalled) {
+            if (result.ok() && was_stalled &&
+                (!self.preserve_ok_response ||
+                 !self.preserve_ok_response(*result))) {
               return StatusOr<Response>(internal::DeadlineExceededError(
                   "write timed out before response was delivered",
                   GCP_ERROR_INFO()));
@@ -225,6 +243,7 @@ class AsyncStreamingWriteRpcTimeout
     bool cancelled = false;
     bool stalled = false;
     std::function<void()> on_stall;
+    std::function<bool(Response const&)> const preserve_ok_response;
   };
   std::shared_ptr<State> state_;
 };
