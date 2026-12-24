@@ -159,7 +159,8 @@ class AsyncConnectionImpl
   Options options_;
   std::shared_ptr<storage::internal::HedgeLimiter> hedge_limiter_;
   std::shared_ptr<storage::internal::HedgedReadMetrics> hedged_read_metrics_;
-  google::cloud::internal::InvocationIdGenerator invocation_id_generator_;
+  std::shared_ptr<google::cloud::internal::InvocationIdGenerator>
+      invocation_id_generator_;
 };
 
 /// Create a connection and the default stub.
