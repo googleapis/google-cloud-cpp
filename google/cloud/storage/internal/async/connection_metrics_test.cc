@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/connection_metrics.h"
+#include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
 #include "google/cloud/storage/async/connection.h"
 #include "google/cloud/storage/async/object_descriptor_connection.h"
 #include "google/cloud/storage/async/object_responses.h"
@@ -20,6 +21,8 @@
 #include "google/cloud/storage/async/rewriter_connection.h"
 #include "google/cloud/storage/async/write_payload.h"
 #include "google/cloud/storage/async/writer_connection.h"
+#include "google/cloud/storage/internal/async/writer_connection_impl.h"
+#include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
 #include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/storage/mocks/mock_async_connection.h"
@@ -33,6 +36,7 @@
 #include "google/cloud/rpc_metadata.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/storage/v2/storage.pb.h"
@@ -55,6 +59,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -2520,6 +2525,115 @@ TEST(AsyncMetricsConnectionTest,
   EXPECT_TRUE(harness->response_payloads.empty());
 }
 #endif  // GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+
+/// @test Characterizes `AsyncMetricsWriterConnection` over a real
+/// `AsyncWriterConnectionImpl` when a caller triggers a locally rejected
+/// overlapping `Flush()` during an in-flight `Write()` and then recovers with a
+/// second `Write()` and `Finalize()`. `AsyncMetricsWriterConnection::Flush()`
+/// calls `Finish(status)` on any non-OK status, so the rejection latches
+/// `FAILED_PRECONDITION` and later writes record no payload size.
+TEST(AsyncMetricsConnectionTest,
+     UnbufferedOverlapFlushRejectionLatchesMetricsAndDropsLaterBytes) {
+  using MockStream = ::google::cloud::mocks::MockAsyncStreamingReadWriteRpc<
+      google::storage::v2::BidiWriteObjectRequest,
+      google::storage::v2::BidiWriteObjectResponse>;
+
+  google::cloud::testing_util::AsyncSequencer<bool> sequencer;
+  auto stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream, Cancel).Times(1);
+  EXPECT_CALL(*stream, Write)
+      .WillOnce(
+          [&](google::storage::v2::BidiWriteObjectRequest const&,
+              grpc::WriteOptions) { return sequencer.PushBack("Write1"); })
+      .WillOnce(
+          [&](google::storage::v2::BidiWriteObjectRequest const&,
+              grpc::WriteOptions) { return sequencer.PushBack("Write2"); })
+      .WillOnce(
+          [&](google::storage::v2::BidiWriteObjectRequest const&,
+              grpc::WriteOptions) { return sequencer.PushBack("Write3"); });
+  EXPECT_CALL(*stream, Read)
+      .WillOnce([&] {
+        return sequencer.PushBack("Read1").then([](future<bool> f) {
+          f.get();
+          google::storage::v2::BidiWriteObjectResponse response;
+          response.mutable_resource()->set_bucket(
+              "projects/_/buckets/test-bucket");
+          response.mutable_resource()->set_name("test-object");
+          response.mutable_resource()->set_size(9);
+          return std::make_optional(std::move(response));
+        });
+      })
+      .WillOnce([&] {
+        return sequencer.PushBack("Read2").then([](future<bool> f) {
+          f.get();
+          return std::optional<google::storage::v2::BidiWriteObjectResponse>();
+        });
+      });
+  EXPECT_CALL(*stream, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then([](future<bool> f) {
+      return f.get() ? Status{} : Status(StatusCode::kInternal, "fail");
+    });
+  });
+
+  google::storage::v2::BidiWriteObjectRequest request;
+  request.set_upload_id("test-upload-id");
+  auto impl = std::make_unique<AsyncWriterConnectionImpl>(
+      google::cloud::internal::MakeImmutableOptions(Options{}),
+      std::move(request), std::move(stream),
+      std::shared_ptr<storage::internal::HashFunction>(
+          storage::internal::CreateNullHashFunction()),
+      /*persisted_size=*/0);
+
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  EXPECT_CALL(*mock, StartUnbufferedUpload)
+      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
+          std::unique_ptr<storage::AsyncWriterConnection>(std::move(impl)))))));
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+      conn->StartUnbufferedUpload({}).get();
+  ASSERT_STATUS_OK(writer);
+
+  future<Status> write1 = (*writer)->Write(storage::WritePayload("aaaa"));
+  ASSERT_FALSE(sequencer.empty()) << "Missing RPC: Write1";
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write1");
+
+  future<Status> overlap_flush = (*writer)->Flush(storage::WritePayload{});
+  ASSERT_TRUE(overlap_flush.is_ready());
+  EXPECT_THAT(overlap_flush.get(), StatusIs(StatusCode::kFailedPrecondition));
+
+  next.first.set_value(true);
+  ASSERT_TRUE(write1.is_ready());
+  EXPECT_STATUS_OK(write1.get());
+
+  future<Status> write2 = (*writer)->Write(storage::WritePayload("bbb"));
+  ASSERT_FALSE(sequencer.empty()) << "Missing RPC: Write2";
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Write2");
+  next.first.set_value(true);
+  ASSERT_TRUE(write2.is_ready());
+  EXPECT_STATUS_OK(write2.get());
+
+  future<StatusOr<google::storage::v2::Object>> finalized =
+      (*writer)->Finalize(storage::WritePayload("cc"));
+  for (std::string_view const step : {"Write3", "Read1", "Read2", "Finish"}) {
+    ASSERT_FALSE(sequencer.empty()) << "Missing RPC: " << step;
+    next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, step);
+    next.first.set_value(true);
+  }
+  ASSERT_TRUE(finalized.is_ready());
+  EXPECT_STATUS_OK(finalized.get());
+
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "FAILED_PRECONDITION");
+  // `Finish(FAILED_PRECONDITION)` ran before `write1`, `write2`, or
+  // `Finalize()` added bytes, so no request payload size is recorded.
+  EXPECT_TRUE(harness->req_payloads.empty());
+}
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
