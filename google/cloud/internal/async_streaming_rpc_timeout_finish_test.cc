@@ -19,7 +19,6 @@
 #include <gmock/gmock.h>
 #include <functional>
 #include <memory>
-#include <mutex>
 
 namespace google {
 namespace cloud {
@@ -40,9 +39,21 @@ struct FakeChild {
   }
 };
 
+struct TrackingMutex {
+  bool locked = false;
+  void lock() {
+    EXPECT_FALSE(locked);
+    locked = true;
+  }
+  void unlock() {
+    EXPECT_TRUE(locked);
+    locked = false;
+  }
+};
+
 struct FakeState {
   std::unique_ptr<FakeChild> child = std::make_unique<FakeChild>();
-  std::mutex mu;
+  TrackingMutex mu;
   bool cancelled = false;
   bool stalled = false;
   std::function<void()> on_stall;
@@ -55,11 +66,8 @@ TEST(AsyncStreamingRpcTimeoutFinish, InvokesOnStallWithMutexUnlocked) {
   int stall_calls = 0;
   state->on_stall = [&] {
     ++stall_calls;
-    unlocked_during_callback = state->mu.try_lock();
-    if (unlocked_during_callback) {
-      state->stalled = false;
-      state->mu.unlock();
-    }
+    unlocked_during_callback = !state->mu.locked;
+    if (unlocked_during_callback) state->stalled = false;
   };
 
   bool seen_stalled = false;
@@ -74,6 +82,7 @@ TEST(AsyncStreamingRpcTimeoutFinish, InvokesOnStallWithMutexUnlocked) {
   EXPECT_THAT(out.get(), StatusIs(StatusCode::kDeadlineExceeded));
   EXPECT_EQ(stall_calls, 1);
   EXPECT_TRUE(unlocked_during_callback);
+  EXPECT_FALSE(state->mu.locked);
   EXPECT_TRUE(seen_stalled);
   EXPECT_EQ(state->on_stall, nullptr);
 }
@@ -82,11 +91,8 @@ TEST(AsyncStreamingRpcTimeoutFinish, HandleWatchdogTimeoutMarksAndCancels) {
   auto attach_cancel_check = [](FakeState& state, bool& unlocked,
                                 bool& stalled_matches) {
     state.child->on_cancel = [&state, &unlocked, &stalled_matches] {
-      unlocked = state.mu.try_lock();
-      if (unlocked) {
-        stalled_matches = (state.stalled == !state.cancelled);
-        state.mu.unlock();
-      }
+      unlocked = !state.mu.locked;
+      stalled_matches = (state.stalled == !state.cancelled);
     };
   };
 

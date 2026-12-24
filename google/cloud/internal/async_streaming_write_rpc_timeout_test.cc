@@ -465,6 +465,62 @@ TEST(AsyncStreamingWriteRpcTimeout,
   }
 }
 
+TEST(AsyncStreamingWriteRpcTimeout,
+     StalledWriteWithPreservedOkFinishReturnsResponseAndRecordsStall) {
+  auto const preserve_non_empty = [](std::string const& r) {
+    return !r.empty();
+  };
+  for (std::string const& response :
+       {std::string("finalized"), std::string()}) {
+    for (bool const with_callback : {false, true}) {
+      SCOPED_TRACE(response + (with_callback ? "_with_cb" : "_no_cb"));
+      AsyncSequencer<bool> sequencer;
+      auto mock = std::make_unique<MockStream>();
+      EXPECT_CALL(*mock, Write(42, _)).WillOnce([&] {
+        return sequencer.PushBack("Write");
+      });
+      EXPECT_CALL(*mock, Cancel).Times(1);
+      EXPECT_CALL(*mock, Finish).WillOnce([response] {
+        return make_ready_future(StatusOr<std::string>(response));
+      });
+
+      auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+      EXPECT_CALL(*mock_cq,
+                  MakeRelativeTimer(std::chrono::nanoseconds(kWriteTimeout)))
+          .WillOnce([&](auto) {
+            return sequencer.PushBack("Timer").then(MakeTimerStatus);
+          });
+
+      int stall_calls = 0;
+      std::function<void()> on_stall;
+      if (with_callback) {
+        on_stall = [&stall_calls] { ++stall_calls; };
+      }
+      TestedStream uut(CompletionQueue(mock_cq), kStartTimeout, kWriteTimeout,
+                       std::move(mock), std::move(on_stall),
+                       preserve_non_empty);
+      future<bool> write_result = uut.Write(42, grpc::WriteOptions{});
+      auto timer = sequencer.PopFrontWithName();
+      auto write = sequencer.PopFrontWithName();
+      ASSERT_EQ(timer.second, "Timer");
+      ASSERT_EQ(write.second, "Write");
+      timer.first.set_value(true);
+      write.first.set_value(true);
+      EXPECT_FALSE(write_result.get());
+
+      StatusOr<std::string> actual = uut.Finish().get();
+      if (!response.empty()) {
+        EXPECT_THAT(actual, IsOkAndHolds(response));
+      } else {
+        EXPECT_THAT(actual, ::google::cloud::testing_util::StatusIs(
+                                StatusCode::kDeadlineExceeded,
+                                ::testing::HasSubstr("write timed out")));
+      }
+      EXPECT_EQ(stall_calls, with_callback ? 1 : 0);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

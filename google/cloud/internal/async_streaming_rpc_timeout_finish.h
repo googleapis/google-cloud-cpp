@@ -43,7 +43,7 @@ auto FinishWithStallNotification(std::shared_ptr<State> state,
         std::function<void()> cb;
         bool invoke = false;
         {
-          std::lock_guard<std::mutex> lk(self->mu);
+          std::lock_guard<decltype(self->mu)> lk(self->mu);
           cb = std::exchange(self->on_stall, nullptr);
           invoke = self->stalled;
         }
@@ -60,7 +60,7 @@ template <typename State>
 bool HandleWatchdogTimeout(State& state, bool expired) {
   if (expired) {
     {
-      std::lock_guard<std::mutex> lk(state.mu);
+      std::lock_guard<decltype(state.mu)> lk(state.mu);
       if (!state.cancelled) state.stalled = true;
     }
     state.child->Cancel();

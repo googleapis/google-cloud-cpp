@@ -768,20 +768,33 @@ TEST_F(AsyncConnectionImplTest,
   auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
   std::vector<std::pair<double, std::map<std::string, std::string>>> recorded;
   EXPECT_CALL(*stall_hist, Record(_, _, _))
-      .WillOnce([&recorded](double v,
-                            opentelemetry::common::KeyValueIterable const& kv,
-                            opentelemetry::context::Context const&) {
-        recorded.emplace_back(v, ExtractStringMetricAttrs(kv));
-      });
+      .Times(2)
+      .WillRepeatedly(
+          [&recorded](double v,
+                      opentelemetry::common::KeyValueIterable const& kv,
+                      opentelemetry::context::Context const&) {
+            recorded.emplace_back(v, ExtractStringMetricAttrs(kv));
+          });
   std::shared_ptr<DebugRequestMetrics> debug_metrics =
       MakeStallDebugRequestMetrics(std::move(stall_hist),
                                    "private.googleapis.com");
 
   auto mock = std::make_shared<MockStorageStub>();
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
-  EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillOnce([] {
-    return make_ready_future(make_status_or(std::chrono::system_clock::now()));
-  });
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillOnce([] {
+        return make_ready_future(
+            make_status_or(std::chrono::system_clock::now()));
+      })
+      .WillOnce([] {
+        return make_ready_future(
+            StatusOr<std::chrono::system_clock::time_point>(
+                Status(StatusCode::kCancelled, "start-ok")));
+      })
+      .WillOnce([] {
+        return make_ready_future(
+            make_status_or(std::chrono::system_clock::now()));
+      });
   CompletionQueue cq(mock_cq);
   Options const opts = TestOptions(
       Options{}
@@ -791,28 +804,56 @@ TEST_F(AsyncConnectionImplTest,
   std::shared_ptr<storage::AsyncConnection> conn =
       MakeAsyncConnection(cq, mock, opts, debug_metrics);
 
-  EXPECT_CALL(*mock, AsyncWriteObject).WillOnce([] {
-    auto stream = std::make_unique<MockAsyncInsertStream>();
-    EXPECT_CALL(*stream, Start).WillOnce([] {
-      return make_ready_future(true);
-    });
-    EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(1));
-    EXPECT_CALL(*stream, Finish).WillOnce([] {
-      return make_ready_future(
-          make_status_or(google::storage::v2::WriteObjectResponse{}));
-    });
-    return stream;
-  });
+  // Empty response after a stalled Start() is rewritten to DEADLINE_EXCEEDED.
+  EXPECT_CALL(*mock, AsyncWriteObject)
+      .WillOnce([] {
+        auto stream = std::make_unique<MockAsyncInsertStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(true);
+        });
+        EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(1));
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(
+              make_status_or(google::storage::v2::WriteObjectResponse{}));
+        });
+        return stream;
+      })
+      // Finalized resource returned when the final Write() races with
+      // cancellation is preserved while still recording the stall.
+      .WillOnce([] {
+        auto stream = std::make_unique<MockAsyncInsertStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(true);
+        });
+        EXPECT_CALL(*stream, Write).WillOnce([] {
+          return make_ready_future(true);
+        });
+        EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(1));
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          google::storage::v2::WriteObjectResponse resp;
+          resp.mutable_resource()->set_name("finalized-object");
+          return make_ready_future(make_status_or(std::move(resp)));
+        });
+        return stream;
+      });
 
   EXPECT_THAT(conn->InsertObject({google::storage::v2::WriteObjectRequest{},
                                   storage::WritePayload("data"), opts})
                   .get(),
               StatusIs(StatusCode::kDeadlineExceeded));
-  ASSERT_EQ(recorded.size(), 1U);
-  EXPECT_THAT(recorded[0].first, DoubleNear(10.0, 1e-9));
-  EXPECT_EQ(recorded[0].second.at("gcp.storage.operation"), "WriteObject");
-  EXPECT_EQ(recorded[0].second.at("rpc.method"),
-            "google.storage.v2.Storage/WriteObject");
+  StatusOr<google::storage::v2::Object> finalized =
+      conn->InsertObject({google::storage::v2::WriteObjectRequest{},
+                          storage::WritePayload("data"), opts})
+          .get();
+  ASSERT_STATUS_OK(finalized);
+  EXPECT_EQ(finalized->name(), "finalized-object");
+  ASSERT_EQ(recorded.size(), 2U);
+  for (std::size_t i = 0; i != recorded.size(); ++i) {
+    EXPECT_THAT(recorded[i].first, DoubleNear(10.0, 1e-9));
+    EXPECT_EQ(recorded[i].second.at("gcp.storage.operation"), "WriteObject");
+    EXPECT_EQ(recorded[i].second.at("rpc.method"),
+              "google.storage.v2.Storage/WriteObject");
+  }
 }
 
 TEST_F(AsyncConnectionImplTest, StallDurationRecordedAcrossRetries) {
@@ -935,6 +976,7 @@ TEST_F(AsyncConnectionImplTest, StallDurationRecordedForUnaryControlRpcs) {
   auto mock = std::make_shared<MockStorageStub>();
   using StartResp = StatusOr<google::storage::v2::StartResumableWriteResponse>;
   using QueryResp = StatusOr<google::storage::v2::QueryWriteStatusResponse>;
+  std::chrono::system_clock::time_point observed_start_deadline;
   EXPECT_CALL(*mock, AsyncStartResumableWrite)
       .WillOnce([&sequencer] {
         return sequencer.PushBack("StartResumableWrite").then([](auto) {
@@ -949,10 +991,16 @@ TEST_F(AsyncConnectionImplTest, StallDurationRecordedForUnaryControlRpcs) {
         return make_ready_future(
             StartResp(Status(StatusCode::kUnavailable, "try-again")));
       })
-      .WillRepeatedly([] {
-        return make_ready_future(
-            StartResp(Status(StatusCode::kDeadlineExceeded, "skipped")));
-      });
+      .WillRepeatedly(
+          [&observed_start_deadline](
+              CompletionQueue&,
+              std::shared_ptr<grpc::ClientContext> const& context,
+              google::cloud::internal::ImmutableOptions const&,
+              google::storage::v2::StartResumableWriteRequest const&) {
+            observed_start_deadline = context->deadline();
+            return make_ready_future(
+                StartResp(Status(StatusCode::kDeadlineExceeded, "skipped")));
+          });
   std::chrono::system_clock::time_point observed_query_deadline;
   EXPECT_CALL(*mock, AsyncQueryWriteStatus)
       .WillOnce([&sequencer] {
@@ -1032,6 +1080,7 @@ TEST_F(AsyncConnectionImplTest, StallDurationRecordedForUnaryControlRpcs) {
        {std::chrono::system_clock::now() + std::chrono::hours(1),
         std::chrono::system_clock::now() + std::chrono::seconds(1),
         std::chrono::system_clock::time_point::max()}) {
+    observed_start_deadline = std::chrono::system_clock::time_point{};
     EXPECT_THAT(
         conn->StartUnbufferedUpload(
                 {google::storage::v2::StartResumableWriteRequest{},
@@ -1041,6 +1090,7 @@ TEST_F(AsyncConnectionImplTest, StallDurationRecordedForUnaryControlRpcs) {
                      })})
             .get(),
         StatusIs(StatusCode::kDeadlineExceeded));
+    EXPECT_EQ(observed_start_deadline, deadline);
   }
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
@@ -1083,6 +1133,7 @@ TEST_F(AsyncConnectionImplTest, StallDurationRecordedForUnaryControlRpcs) {
        {std::chrono::system_clock::now() + std::chrono::hours(1),
         std::chrono::system_clock::now() + std::chrono::seconds(1),
         std::chrono::system_clock::time_point::max()}) {
+    observed_query_deadline = std::chrono::system_clock::time_point{};
     EXPECT_THAT(conn->ResumeUnbufferedUpload(
                         {google::storage::v2::QueryWriteStatusRequest{},
                          Options(base)
@@ -1092,6 +1143,7 @@ TEST_F(AsyncConnectionImplTest, StallDurationRecordedForUnaryControlRpcs) {
                                  })})
                     .get(),
                 StatusIs(StatusCode::kDeadlineExceeded));
+    EXPECT_EQ(observed_query_deadline, deadline);
   }
   // Finite deadline set earlier via `GrpcSetupOption` (in `AsyncRetryLoop`) is
   // preserved unchanged by `ApplyUnaryRpcDeadline` and records no stall.

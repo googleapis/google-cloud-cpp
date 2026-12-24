@@ -457,7 +457,10 @@ future<StatusOr<google::storage::v2::Object>> AsyncConnectionImpl::InsertObject(
         "google.storage.v2.Storage/WriteObject", timeout);
     auto rpc = stub->AsyncWriteObject(cq, std::move(context), options);
     rpc = std::make_unique<StreamingRpcTimeout>(
-        cq, timeout, timeout, std::move(rpc), std::move(on_stall));
+        cq, timeout, timeout, std::move(rpc), std::move(on_stall),
+        [](google::storage::v2::WriteObjectResponse const& r) {
+          return r.has_resource();
+        });
     auto running = InsertObject::Call(
         std::move(rpc), std::move(hash_function), request,
         WritePayloadImpl::GetImpl(payload), std::move(options));
