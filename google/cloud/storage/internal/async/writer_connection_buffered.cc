@@ -93,8 +93,7 @@ Status ValidateFinalizedSize(std::int64_t buffer_offset,
       static_cast<std::uint64_t>(finalized_size - buffer_offset) < buffered_u64;
   bool const is_equal =
       finalized_size >= buffer_offset &&
-      static_cast<std::uint64_t>(finalized_size - buffer_offset) ==
-          buffered_u64;
+      static_cast<std::uint64_t>(finalized_size - buffer_offset) == buffered_u64;
   if (is_equal) return Status{};
   char const* msg =
       is_too_small ? "upload finalized before all buffered bytes were persisted"

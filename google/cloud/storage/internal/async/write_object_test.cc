@@ -382,15 +382,17 @@ TEST_P(WriteObjectCancelRaceTest, LateSuccessStillFinishesAndCancels) {
   EXPECT_THAT(pending.get(), StatusIs(StatusCode::kCancelled));
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    CancelStages, WriteObjectCancelRaceTest,
-    ::testing::Values(CancelStage::kStart, CancelStage::kWrite,
-                      CancelStage::kRead),
-    [](::testing::TestParamInfo<CancelStage> const& info) {
-      if (info.param == CancelStage::kStart) return "Start";
-      if (info.param == CancelStage::kWrite) return "Write";
-      return "Read";
-    });
+INSTANTIATE_TEST_SUITE_P(CancelStages, WriteObjectCancelRaceTest,
+                         ::testing::Values(CancelStage::kStart,
+                                           CancelStage::kWrite,
+                                           CancelStage::kRead),
+                         [](::testing::TestParamInfo<CancelStage> const& info) {
+                           if (info.param == CancelStage::kStart)
+                             return "Start";
+                           if (info.param == CancelStage::kWrite)
+                             return "Write";
+                           return "Read";
+                         });
 
 TEST(WriteObject, StateLookupSkipsHandleOnlyReplies) {
   // 1. Repeated handle-only replies followed by persisted_size preserve the
