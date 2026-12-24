@@ -785,9 +785,10 @@ AsyncConnectionImpl::ResumeBufferedUpload(ResumeUploadParams p) {
   // it and wrap its result with a BufferedWriterConnection. Cleverly (too
   // cleverly?) this wrapper calls the factory again if it needs to resume an
   // upload.
-  auto make_unbuffered = [c = current, query = p.request,
-                          w = WeakFromThis()]() mutable {
-    if (auto self = w.lock()) return self->ResumeUpload(c, std::move(query));
+  auto make_unbuffered = [c = current, query = std::move(p.request),
+                          w = WeakFromThis()]() {
+    // Do not move `query` here; this factory is called again on resumes.
+    if (auto self = w.lock()) return self->ResumeUpload(c, query);
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>{
             internal::CancelledError("Cannot lock self", GCP_ERROR_INFO())});

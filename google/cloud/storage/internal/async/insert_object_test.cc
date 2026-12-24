@@ -14,6 +14,7 @@
 
 #include "google/cloud/storage/internal/async/insert_object.h"
 #include "google/cloud/storage/internal/crc32c.h"
+#include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/hash_function_impl.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
@@ -25,6 +26,8 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -461,6 +464,167 @@ TEST(InsertObject, ErrorOnChecksums) {
   auto metadata = result.get();
   EXPECT_THAT(metadata, StatusIs(StatusCode::kInvalidArgument));
 }
+
+enum class HashKind {
+  kNull,
+  kCrc32c,
+  kMd5,
+};
+
+struct CallerChecksumCase {
+  std::string name;
+  std::size_t payload_size;
+  std::size_t expected_chunks;
+  bool set_empty_checksums;
+  std::optional<std::uint32_t> caller_crc32c;
+  std::optional<std::string> caller_md5;
+  HashKind hash_kind;
+};
+
+std::unique_ptr<storage::internal::HashFunction> MakeHashFunction(
+    HashKind kind) {
+  switch (kind) {
+    case HashKind::kNull:
+      return std::make_unique<storage::internal::NullHashFunction>();
+    case HashKind::kCrc32c:
+      return std::make_unique<storage::internal::Crc32cHashFunction>();
+    case HashKind::kMd5:
+      return storage::internal::MD5HashFunction::Create();
+  }
+  return nullptr;
+}
+
+class InsertObjectCallerChecksumsTest
+    : public ::testing::TestWithParam<CallerChecksumCase> {};
+
+TEST_P(InsertObjectCallerChecksumsTest, DefersAndPreservesCallerChecksums) {
+  CallerChecksumCase const& param = GetParam();
+  google::cloud::internal::DefaultPRNG generator(42);
+  std::string const buffer = RandomData(generator, param.payload_size);
+  std::string_view const view(buffer.data(), buffer.size());
+  std::uint32_t const computed_crc32c = Crc32c(view);
+  std::string const computed_md5 = ComputeMD5Hash(view);
+
+  bool const expect_crc32c =
+      param.caller_crc32c.has_value() || param.hash_kind == HashKind::kCrc32c;
+  std::uint32_t const expected_crc32c =
+      param.caller_crc32c.value_or(computed_crc32c);
+  if (param.caller_crc32c.has_value() && param.hash_kind == HashKind::kCrc32c) {
+    ASSERT_NE(computed_crc32c, *param.caller_crc32c);
+  }
+
+  std::string expected_md5;
+  if (param.caller_md5.has_value() && !param.caller_md5->empty()) {
+    expected_md5 = *param.caller_md5;
+  } else if (param.hash_kind == HashKind::kMd5) {
+    expected_md5 = computed_md5;
+  }
+  if (param.caller_md5.has_value() && param.hash_kind == HashKind::kMd5) {
+    ASSERT_NE(computed_md5, *param.caller_md5);
+  }
+
+  AsyncSequencer<bool> sequencer;
+  std::size_t chunk_index = 0;
+  auto rpc = std::make_unique<MockStream>();
+  EXPECT_CALL(*rpc, Start).WillOnce([&sequencer] {
+    return sequencer.PushBack("Start");
+  });
+  EXPECT_CALL(*rpc, Write)
+      .Times(static_cast<int>(param.expected_chunks))
+      .WillRepeatedly([&](Request const& request, grpc::WriteOptions wopt) {
+        SCOPED_TRACE("chunk_index=" + std::to_string(chunk_index));
+        EXPECT_EQ(request.write_offset(),
+                  static_cast<std::int64_t>(chunk_index * kExpectedChunkSize));
+        bool const is_last = (chunk_index + 1 == param.expected_chunks);
+        EXPECT_EQ(request.finish_write(), is_last);
+        EXPECT_EQ(wopt.is_last_message(), is_last);
+        if (!is_last) {
+          EXPECT_FALSE(request.has_object_checksums());
+        } else {
+          EXPECT_TRUE(request.has_object_checksums());
+          EXPECT_EQ(request.object_checksums().has_crc32c(), expect_crc32c);
+          if (expect_crc32c) {
+            EXPECT_EQ(request.object_checksums().crc32c(), expected_crc32c);
+          }
+          EXPECT_EQ(request.object_checksums().md5_hash(), expected_md5);
+        }
+        ++chunk_index;
+        return sequencer.PushBack("Write");
+      });
+  Response response;
+  ASSERT_TRUE(
+      TextFormat::ParseFromString(kExpectedProto, response.mutable_resource()));
+  EXPECT_CALL(*rpc, Finish).WillOnce([&] {
+    return sequencer.PushBack("Finish").then(
+        [&](future<bool>) { return make_status_or(response); });
+  });
+
+  Request request;
+  if (param.set_empty_checksums) request.mutable_object_checksums();
+  if (param.caller_crc32c.has_value()) {
+    request.mutable_object_checksums()->set_crc32c(*param.caller_crc32c);
+  }
+  if (param.caller_md5.has_value()) {
+    request.mutable_object_checksums()->set_md5_hash(*param.caller_md5);
+  }
+
+  std::unique_ptr<storage::internal::HashFunction> hash =
+      MakeHashFunction(param.hash_kind);
+  std::shared_ptr<InsertObject> call = InsertObject::Call(
+      std::move(rpc), std::move(hash), request, absl::Cord(buffer),
+      internal::MakeImmutableOptions(TestOptions()));
+
+  future<StatusOr<google::storage::v2::Object>> result = call->Start();
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_THAT(next.second, "Start");
+  next.first.set_value(true);
+
+  for (std::size_t i = 0; i < param.expected_chunks; ++i) {
+    next = sequencer.PopFrontWithName();
+    ASSERT_THAT(next.second, "Write");
+    next.first.set_value(true);
+  }
+
+  next = sequencer.PopFrontWithName();
+  ASSERT_THAT(next.second, "Finish");
+  next.first.set_value(true);
+
+  EXPECT_EQ(chunk_index, param.expected_chunks);
+  ASSERT_TRUE(result.is_ready());
+  EXPECT_THAT(result.get(), IsOkAndHolds(IsProtoEqual(MakeExpectedObject())));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    , InsertObjectCallerChecksumsTest,
+    ::testing::Values(
+        CallerChecksumCase{"EmptyCallerCrc32c", 0, 1, false, 0x12345678U,
+                           std::nullopt, HashKind::kCrc32c},
+        CallerChecksumCase{"SingleChunkCallerCrc32c", 1024, 1, false,
+                           0x12345678U, std::nullopt, HashKind::kCrc32c},
+        CallerChecksumCase{"SingleChunkCallerMd5", 1024, 1, false, std::nullopt,
+                           std::string(16, 'x'), HashKind::kMd5},
+        CallerChecksumCase{"TwoChunksCallerMd5WithCrc32c",
+                           2 * kExpectedChunkSize, 2, false, std::nullopt,
+                           std::string(16, 'm'), HashKind::kCrc32c},
+        CallerChecksumCase{"TwoChunksCallerCrc32cWithMd5",
+                           2 * kExpectedChunkSize, 2, false, 0x12345678U,
+                           std::nullopt, HashKind::kMd5},
+        CallerChecksumCase{"ThreeChunksBothCallerWithNull",
+                           2 * kExpectedChunkSize + 1024, 3, false, 0x12345678U,
+                           std::string(16, 'm'), HashKind::kNull},
+        CallerChecksumCase{"ThreeChunksCallerZeroCrc32c",
+                           2 * kExpectedChunkSize + 1024, 3, false, 0U,
+                           std::nullopt, HashKind::kCrc32c},
+        CallerChecksumCase{"ThreeChunksEmptyObjectChecksums",
+                           2 * kExpectedChunkSize + 1024, 3, true, std::nullopt,
+                           std::nullopt, HashKind::kCrc32c},
+        CallerChecksumCase{"ThreeChunksNonStandardMd5",
+                           2 * kExpectedChunkSize + 1024, 3, false,
+                           std::nullopt, "short", HashKind::kMd5}),
+    [](::testing::TestParamInfo<CallerChecksumCase> const& info) {
+      return info.param.name;
+    });
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

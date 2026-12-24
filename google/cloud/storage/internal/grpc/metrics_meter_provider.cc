@@ -142,15 +142,21 @@ std::shared_ptr<opentelemetry::metrics::MeterProvider> MakeGrpcMeterProvider(
     std::unique_ptr<opentelemetry::sdk::metrics::PushMetricExporter> exporter,
     opentelemetry::sdk::metrics::PeriodicExportingMetricReaderOptions
         reader_options) {
+// Use an empty resource rather than `Resource::Create({})`, which injects
+// `service.name="unknown_service"` (and `service.namespace` /
+// `service.instance.id` from `OTEL_*` environment variables) that the Cloud
+// Monitoring exporter copies into undeclared metric labels.
+// `storage.googleapis.com/Client` already provides a unique `instance_id` on
+// the monitored resource.
 #if OPENTELEMETRY_VERSION_MAJOR > 1 || \
     (OPENTELEMETRY_VERSION_MAJOR == 1 && OPENTELEMETRY_VERSION_MINOR >= 10)
   auto provider = opentelemetry::sdk::metrics::MeterProviderFactory::Create(
       std::make_unique<opentelemetry::sdk::metrics::ViewRegistry>(),
-      opentelemetry::sdk::resource::Resource::Create({}));
+      opentelemetry::sdk::resource::Resource::GetEmpty());
 #else
   auto provider = std::make_unique<opentelemetry::sdk::metrics::MeterProvider>(
       std::make_unique<opentelemetry::sdk::metrics::ViewRegistry>(),
-      opentelemetry::sdk::resource::Resource::Create({}));
+      opentelemetry::sdk::resource::Resource::GetEmpty());
 #endif
   auto* p =
       static_cast<opentelemetry::sdk::metrics::MeterProvider*>(provider.get());
@@ -172,7 +178,8 @@ std::shared_ptr<opentelemetry::metrics::MeterProvider> MakeGrpcMeterProvider(
     AddSizeHistogramView(*p, storage_scope, std::string(name));
   }
 
-#if OPENTELEMETRY_VERSION_MAJOR > 1 || OPENTELEMETRY_VERSION_MINOR >= 10
+#if OPENTELEMETRY_VERSION_MAJOR > 1 || \
+    (OPENTELEMETRY_VERSION_MAJOR == 1 && OPENTELEMETRY_VERSION_MINOR >= 10)
   p->AddMetricReader(
       opentelemetry::sdk::metrics::PeriodicExportingMetricReaderFactory::Create(
           std::move(exporter), std::move(reader_options)));

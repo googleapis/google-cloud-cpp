@@ -16,8 +16,14 @@
 
 #include "google/cloud/storage/internal/grpc/monitoring_project.h"
 #include "google/cloud/storage/options.h"
+#include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/unified_rest_credentials.h"
+#include "google/cloud/status_or.h"
+#include <opentelemetry/nostd/variant.h>
 #include <opentelemetry/semconv/incubating/cloud_attributes.h>
+#include <memory>
+#include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -37,10 +43,15 @@ std::optional<Project> MonitoringProject(
 }
 
 std::optional<Project> MonitoringProject(Credentials const& credentials) {
-  auto rest_credentials =
+  std::shared_ptr<oauth2_internal::Credentials> const rest_credentials =
       google::cloud::rest_internal::MapCredentials(credentials);
-  auto project_id = rest_credentials->project_id();
-  if (!project_id) return std::nullopt;
+  return MonitoringProject(*rest_credentials);
+}
+
+std::optional<Project> MonitoringProject(
+    oauth2_internal::Credentials const& credentials) {
+  StatusOr<std::string> project_id = credentials.project_id();
+  if (!project_id || project_id->empty()) return std::nullopt;
   return Project(*std::move(project_id));
 }
 
@@ -49,13 +60,16 @@ std::optional<Project> MonitoringProject(
   namespace sc = ::opentelemetry::semconv;
   auto const& attributes = resource.GetAttributes();
   auto l = attributes.find(sc::cloud::kCloudProvider);
-  if (l == attributes.end() ||
-      opentelemetry::nostd::get<std::string>(l->second) != "gcp") {
-    return std::nullopt;
-  }
+  if (l == attributes.end()) return std::nullopt;
+  std::string const* const provider =
+      opentelemetry::nostd::get_if<std::string>(&l->second);
+  if (provider == nullptr || *provider != "gcp") return std::nullopt;
   l = attributes.find(sc::cloud::kCloudAccountId);
   if (l == attributes.end()) return std::nullopt;
-  return Project(opentelemetry::nostd::get<std::string>(l->second));
+  std::string const* const account_id =
+      opentelemetry::nostd::get_if<std::string>(&l->second);
+  if (account_id == nullptr || account_id->empty()) return std::nullopt;
+  return Project(*account_id);
 }
 
 std::optional<Project> MonitoringProject(Options const& options) {
