@@ -659,16 +659,15 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
             function_name);
       });
 
+  using WriterStatus =
+      StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>;
   auto pending = factory(std::move(request));
   return pending.then(
       [current, request = std::move(p.request), hash = std::move(hash_function),
-       fa = std::move(factory)](auto f) mutable
-      -> future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> {
+       fa = std::move(factory)](auto f) mutable -> future<WriterStatus> {
         StatusOr<WriteObject::WriteResult> rpc = f.get();
         if (!rpc) {
-          return make_ready_future(
-              StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
-                  std::move(rpc).status()));
+          return make_ready_future(WriterStatus(std::move(rpc).status()));
         }
         if (rpc->first_response.has_resource() &&
             rpc->first_response.resource().has_finalize_time()) {
@@ -681,8 +680,8 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
           future<Status> finish = stream->Finish();
           return finish.then(
               [stream = std::move(stream), upload_id = std::move(upload_id),
-               object = std::move(object)](future<Status>) mutable
-              -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+               object =
+                   std::move(object)](future<Status>) mutable -> WriterStatus {
                 return std::unique_ptr<storage::AsyncWriterConnection>(
                     std::make_unique<AsyncWriterConnectionFinalized>(
                         std::move(upload_id), std::move(object)));
@@ -698,11 +697,9 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
               current, request, std::move(rpc->stream), hash,
               rpc->first_response.persisted_size(), false);
         }
-        return make_ready_future(
-            StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
-                MakeWriterConnectionResumed(std::move(fa), std::move(impl),
-                                            std::move(request), std::move(hash),
-                                            rpc->first_response, *current)));
+        return make_ready_future(WriterStatus(MakeWriterConnectionResumed(
+            std::move(fa), std::move(impl), std::move(request), std::move(hash),
+            rpc->first_response, *current)));
       });
 }
 
