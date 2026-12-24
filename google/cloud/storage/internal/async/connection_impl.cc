@@ -663,9 +663,31 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
   return pending.then(
       [current, request = std::move(p.request), hash = std::move(hash_function),
        fa = std::move(factory)](auto f) mutable
-      -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-        auto rpc = f.get();
-        if (!rpc) return std::move(rpc).status();
+          -> future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> {
+        StatusOr<WriteObject::WriteResult> rpc = f.get();
+        if (!rpc) {
+          return make_ready_future(
+              StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+                  std::move(rpc).status()));
+        }
+        if (rpc->first_response.has_resource() &&
+            rpc->first_response.resource().has_finalize_time()) {
+          std::unique_ptr<AsyncWriterConnectionImpl::StreamingRpc> stream =
+              std::move(rpc->stream);
+          google::storage::v2::Object object =
+              std::move(*rpc->first_response.mutable_resource());
+          std::string upload_id = std::move(*request.mutable_upload_id());
+          stream->Cancel();
+          future<Status> finish = stream->Finish();
+          return finish.then(
+              [stream = std::move(stream), upload_id = std::move(upload_id),
+               object = std::move(object)](future<Status>) mutable
+                  -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+                return std::unique_ptr<storage::AsyncWriterConnection>(
+                    std::make_unique<AsyncWriterConnectionFinalized>(
+                        std::move(upload_id), std::move(object)));
+              });
+        }
         std::unique_ptr<AsyncWriterConnectionImpl> impl;
         if (rpc->first_response.has_resource()) {
           impl = std::make_unique<AsyncWriterConnectionImpl>(
@@ -676,9 +698,11 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
               current, request, std::move(rpc->stream), hash,
               rpc->first_response.persisted_size(), false);
         }
-        return MakeWriterConnectionResumed(std::move(fa), std::move(impl),
-                                           std::move(request), std::move(hash),
-                                           rpc->first_response, *current);
+        return make_ready_future(
+            StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+                MakeWriterConnectionResumed(std::move(fa), std::move(impl),
+                                            std::move(request), std::move(hash),
+                                            rpc->first_response, *current)));
       });
 }
 
@@ -718,7 +742,7 @@ AsyncConnectionImpl::StartBufferedUpload(UploadParams p) {
   return StartUnbufferedUpload(std::move(p))
       .then([current = std::move(current),
              async_write_object = std::move(async_write_object)](auto f) mutable
-            -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+                -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
         auto w = f.get();
         if (!w) return std::move(w).status();
         auto factory = [upload_id = (*w)->UploadId(),
@@ -753,14 +777,15 @@ AsyncConnectionImpl::ResumeBufferedUpload(ResumeUploadParams p) {
   };
 
   auto f = make_unbuffered();
-  return f.then([current = std::move(current),
-                 make_unbuffered = std::move(make_unbuffered)](auto f) mutable
-                -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-    auto w = f.get();
-    if (!w) return std::move(w).status();
-    return MakeWriterConnectionBuffered(std::move(make_unbuffered),
-                                        *std::move(w), *current);
-  });
+  return f.then(
+      [current = std::move(current),
+       make_unbuffered = std::move(make_unbuffered)](auto f) mutable
+          -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+        auto w = f.get();
+        if (!w) return std::move(w).status();
+        return MakeWriterConnectionBuffered(std::move(make_unbuffered),
+                                            *std::move(w), *current);
+      });
 }
 
 future<StatusOr<google::storage::v2::Object>>
