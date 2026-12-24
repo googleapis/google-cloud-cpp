@@ -91,9 +91,9 @@ Status ValidateFinalizedSize(std::int64_t buffer_offset,
   bool const is_too_small =
       finalized_size < buffer_offset ||
       static_cast<std::uint64_t>(finalized_size - buffer_offset) < buffered_u64;
-  bool const is_equal =
-      finalized_size >= buffer_offset &&
-      static_cast<std::uint64_t>(finalized_size - buffer_offset) == buffered_u64;
+  bool const is_equal = finalized_size >= buffer_offset &&
+                        static_cast<std::uint64_t>(
+                            finalized_size - buffer_offset) == buffered_u64;
   if (is_equal) return Status{};
   char const* msg =
       is_too_small ? "upload finalized before all buffered bytes were persisted"
@@ -642,9 +642,9 @@ class AsyncWriterConnectionBufferedState
           std::get<google::storage::v2::Object>(std::move(state));
       // Validate before replacing `impl_` or clearing `resend_buffer_` whether
       // Finalize()/Close() already ran, is queued, or arrives after reconnect.
-      Status size_status = ValidateFinalizedSize(
-          buffer_offset_, resend_buffer_.size(), object.size(),
-          GCP_ERROR_INFO());
+      Status size_status =
+          ValidateFinalizedSize(buffer_offset_, resend_buffer_.size(),
+                                object.size(), GCP_ERROR_INFO());
       if (!size_status.ok()) {
         return SetError(std::move(lk), std::move(size_status));
       }
