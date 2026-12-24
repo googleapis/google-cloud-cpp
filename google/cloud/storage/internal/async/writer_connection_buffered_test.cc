@@ -4193,10 +4193,11 @@ TEST(WriteConnectionBuffered,
   EXPECT_CALL(*mock, Flush)
       .WillOnce([&sequencer, persisted](storage::WritePayload const& p) {
         auto const size = static_cast<std::int64_t>(p.size());
-        return sequencer.PushBack("Flush1").then([persisted, size](future<bool>) {
-          *persisted += size;
-          return Status{};
-        });
+        return sequencer.PushBack("Flush1").then(
+            [persisted, size](future<bool>) {
+              *persisted += size;
+              return Status{};
+            });
       })
       .WillOnce([](storage::WritePayload const&) {
         return make_ready_future(TransientError());
@@ -4205,8 +4206,8 @@ TEST(WriteConnectionBuffered,
   EXPECT_CALL(mock_factory, Call).WillOnce([] {
     google::storage::v2::Object obj = TestObject();
     obj.set_size(2048);
-    return make_ready_future(make_status_or(
-        std::unique_ptr<storage::AsyncWriterConnection>(
+    return make_ready_future(
+        make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
             MakeBufferedMock(std::move(obj)))));
   });
   std::unique_ptr<storage::AsyncWriterConnection> connection =
@@ -4259,7 +4260,9 @@ TEST(WriteConnectionBuffered,
   EXPECT_CALL(mock_factory, Call).WillOnce([&] {
     return sequencer.PushBack("Resume").then([&](future<bool>) {
       auto stream = std::make_unique<MockStream>();
-      EXPECT_CALL(*stream, Cancel).WillOnce([&] { events.push_back("Cancel"); });
+      EXPECT_CALL(*stream, Cancel).WillOnce([&] {
+        events.push_back("Cancel");
+      });
       EXPECT_CALL(*stream, Finish).WillOnce([&] {
         events.push_back("Finish");
         return make_ready_future(Status{});
