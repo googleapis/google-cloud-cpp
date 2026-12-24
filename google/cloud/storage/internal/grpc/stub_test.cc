@@ -15,9 +15,11 @@
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/debug_request_metrics.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/storage_metadata_decorator.h"
 #include "google/cloud/storage/internal/tracked_features.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
@@ -1669,6 +1671,71 @@ TEST_F(GrpcClientTest, UserProjectOptionForwardedForUnsupportedRequests) {
                                                                   "src", "dst"))
                 .status(),
             PermanentError());
+}
+
+TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, ListBuckets)
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::ListBucketsRequest const&) {
+        EXPECT_FALSE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        return v2::ListBucketsResponse{};
+      })
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::ListBucketsRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return v2::ListBucketsResponse{};
+      })
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::ListBucketsRequest const&) {
+        EXPECT_FALSE(options.has<UserProjectOption>());
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return v2::ListBucketsResponse{};
+      });
+  EXPECT_CALL(*mock, MoveObject)
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::MoveObjectRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return v2::Object{};
+      });
+  EXPECT_CALL(*mock, ReadObject)
+      .WillOnce([](std::shared_ptr<grpc::ClientContext> const&,
+                   Options const& options, v2::ReadObjectRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return std::make_unique<
+            google::cloud::storage::testing::MockObjectMediaStream>();
+      });
+
+  std::unique_ptr<GrpcStub> client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  storage::internal::ListBucketsRequest const request("test-project");
+  Options const enabled =
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(true);
+
+  EXPECT_STATUS_OK(client->ListBuckets(
+      context,
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(false),
+      request));
+  EXPECT_STATUS_OK(client->ListBuckets(context, enabled, request));
+  storage::internal::ListBucketsRequest override_request("test-project");
+  override_request.set_option(storage::UserProject("req-proj"));
+  EXPECT_STATUS_OK(client->ListBuckets(
+      context, Options(enabled).set<UserProjectOption>("opt-proj"),
+      override_request));
+  EXPECT_STATUS_OK(client->MoveObject(
+      context, enabled,
+      storage::internal::MoveObjectRequest("test-bucket", "src", "dst")));
+  EXPECT_STATUS_OK(client->ReadObject(
+      context, enabled,
+      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")));
 }
 
 }  // namespace

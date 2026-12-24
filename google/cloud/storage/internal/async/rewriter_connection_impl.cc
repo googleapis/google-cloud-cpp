@@ -20,6 +20,8 @@
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
 #include "google/cloud/internal/async_retry_loop.h"
 #include "google/cloud/internal/make_status.h"
+#include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -46,11 +48,14 @@ RewriterConnectionImpl::RewriterConnectionImpl(
 future<StatusOr<google::storage::v2::RewriteResponse>>
 RewriterConnectionImpl::Iterate() {
   auto policy = current_->get<storage::AsyncIdempotencyPolicyOption>()();
+  std::string id = invocation_id_generator_.MakeInvocationId();
+  google::cloud::internal::ImmutableOptions loop_options =
+      WithAttemptIdempotencyToken(current_, id);
   return google::cloud::internal::AsyncRetryLoop(
              current_->get<storage::AsyncRetryPolicyOption>()->clone(),
              current_->get<storage::BackoffPolicyOption>()->clone(),
              policy->RewriteObject(request_), cq_,
-             [stub = stub_, id = invocation_id_generator_.MakeInvocationId()](
+             [stub = stub_, id = std::move(id)](
                  CompletionQueue& cq,
                  std::shared_ptr<grpc::ClientContext> context,
                  google::cloud::internal::ImmutableOptions options,
@@ -60,7 +65,7 @@ RewriterConnectionImpl::Iterate() {
                return stub->AsyncRewriteObject(cq, std::move(context),
                                                std::move(options), proto);
              },
-             current_, request_, __func__)
+             std::move(loop_options), request_, __func__)
       .then([w = WeakFromThis()](auto f) {
         if (auto self = w.lock()) return self->OnRewrite(f.get());
         return CannotLockSelf(GCP_ERROR_INFO());
