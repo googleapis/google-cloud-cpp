@@ -49,6 +49,17 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * This API does not support resuming uploading data from streaming data
  * sources. If the upload is interrupted you must be able to start sending data
  * from an arbitrary point.
+ *
+ * For unbuffered uploads, wait for each `Write()` or `Flush()` future before
+ * calling `Write()`, `Flush()`, `Finalize()`, or `Close()`. The connection
+ * rejects overlapping operations and operations on a finished stream with
+ * `StatusCode::kFailedPrecondition`. A rejected `Write()` or `Finalize()` does
+ * not return the token passed to it. A rejected `Flush()` does not consume a
+ * token.
+ *
+ * Buffered and appendable uploads can queue flushes while earlier operations
+ * are pending. For all uploads, issue at most one terminal call (`Finalize()`
+ * or `Close()`) and do not write or flush after starting it.
  */
 class AsyncWriter {
  public:
@@ -132,8 +143,9 @@ class AsyncWriter {
    * only be in ephemeral storage. To query the amount of persisted data use
    * `PersistedState()` after the flush completes.
    *
-   * @note This is not a terminal operation. The `AsyncWriter` can be used for
-   *     further `Write()` or `Finalize()` operations.
+   * @note This is not a terminal operation. For unbuffered uploads, wait for
+   *     this future before starting another operation, even if you still hold
+   *     a valid `AsyncToken`.
    */
   future<Status> Flush();
 
@@ -141,7 +153,8 @@ class AsyncWriter {
    * Close the upload by flushing the remaining data in buffer.
    *
    * @warning This is a terminal operation. The `AsyncWriter` object is not
-   *     usable after this call.
+   *     usable after this call, even if `Close()` is rejected because an
+   *     unbuffered operation is still pending.
    */
   future<Status> Close();
 

@@ -28,6 +28,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -109,15 +111,14 @@ class AsyncWriterConnectionImpl::State
   }
 
   future<Status> Write(storage::WritePayload const& payload) {
-    std::unique_lock<std::mutex> lk(mu_);
-    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
-    ++in_flight_;
-    lk.unlock();
+    StatusOr<google::storage::v2::BidiWriteObjectRequest> request =
+        TryStartOperation("Write");
+    if (!request) return make_ready_future(std::move(request).status());
 
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
     std::shared_ptr<PartialUpload> coro =
-        PartialUpload::Call(impl_, hash_function_, std::move(write),
+        PartialUpload::Call(impl_, hash_function_, *std::move(request),
                             std::move(p), PartialUpload::kNone);
 
     return coro->Start().then([coro, size, self = shared_from_this()](
@@ -129,10 +130,12 @@ class AsyncWriterConnectionImpl::State
 
   future<StatusOr<google::storage::v2::Object>> Finalize(
       storage::WritePayload const& payload) {
-    std::unique_lock<std::mutex> lk(mu_);
-    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
-    ++in_flight_;
-    lk.unlock();
+    StatusOr<google::storage::v2::BidiWriteObjectRequest> request =
+        TryStartOperation("Finalize");
+    if (!request) {
+      return make_ready_future(
+          StatusOr<google::storage::v2::Object>(std::move(request).status()));
+    }
 
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
@@ -183,7 +186,7 @@ class AsyncWriterConnectionImpl::State
     }
 
     std::shared_ptr<PartialUpload> coro =
-        PartialUpload::Call(impl_, hash_function_, std::move(write),
+        PartialUpload::Call(impl_, hash_function_, *std::move(request),
                             std::move(p), action, std::move(object_checksums));
     return coro->Start().then([coro, size, self = shared_from_this()](
                                   future<StatusOr<bool>> f) mutable {
@@ -193,15 +196,14 @@ class AsyncWriterConnectionImpl::State
   }
 
   future<Status> Flush(storage::WritePayload const& payload) {
-    std::unique_lock<std::mutex> lk(mu_);
-    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
-    ++in_flight_;
-    lk.unlock();
+    StatusOr<google::storage::v2::BidiWriteObjectRequest> request =
+        TryStartOperation("Flush");
+    if (!request) return make_ready_future(std::move(request).status());
 
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
     std::shared_ptr<PartialUpload> coro =
-        PartialUpload::Call(impl_, hash_function_, std::move(write),
+        PartialUpload::Call(impl_, hash_function_, *std::move(request),
                             std::move(p), PartialUpload::kFlush);
 
     return coro->Start().then([coro, size, self = shared_from_this()](
@@ -212,15 +214,14 @@ class AsyncWriterConnectionImpl::State
   }
 
   future<Status> Close(storage::WritePayload const& payload) {
-    std::unique_lock<std::mutex> lk(mu_);
-    google::storage::v2::BidiWriteObjectRequest write = MakeRequestLocked();
-    ++in_flight_;
-    lk.unlock();
+    StatusOr<google::storage::v2::BidiWriteObjectRequest> request =
+        TryStartOperation("Close");
+    if (!request) return make_ready_future(std::move(request).status());
 
     absl::Cord p = WritePayloadImpl::GetImpl(payload);
     std::size_t const size = p.size();
     std::shared_ptr<PartialUpload> coro =
-        PartialUpload::Call(impl_, hash_function_, std::move(write),
+        PartialUpload::Call(impl_, hash_function_, *std::move(request),
                             std::move(p), PartialUpload::kFlushAndClose);
 
     return coro->Start().then([coro, size, self = shared_from_this()](
@@ -246,6 +247,32 @@ class AsyncWriterConnectionImpl::State
   RpcMetadata GetRequestMetadata() { return impl_->GetRequestMetadata(); }
 
  private:
+  // Every completion path of `Finalize()`, `Close()`, or a failing operation
+  // decrements `in_flight_` from 1 to 0 and sets `finish_called_ = true` under
+  // the same `mu_` lock acquisition (`FinishAndCompleteOp()` /
+  // `FinishOnShutdownLocked()`). Checking `finish_called_` and `in_flight_ > 0`
+  // before `MakeRequestLocked()` mutates `first_request_` enforces both
+  // single-in-flight and post-terminal preconditions with no gap between them.
+  StatusOr<google::storage::v2::BidiWriteObjectRequest> TryStartOperation(
+      std::string_view op) {
+    std::string_view reason;
+    {
+      std::scoped_lock<std::mutex> const lk(mu_);
+      if (finish_called_) {
+        reason = "cannot be called on a finished stream";
+      } else if (in_flight_ > 0) {
+        reason = "cannot be called while another operation is in flight";
+      } else {
+        google::storage::v2::BidiWriteObjectRequest request =
+            MakeRequestLocked();
+        ++in_flight_;
+        return request;
+      }
+    }
+    return internal::FailedPreconditionError(
+        std::string(op) + "() " + std::string(reason), GCP_ERROR_INFO());
+  }
+
   google::storage::v2::BidiWriteObjectRequest MakeRequestLocked() {
     google::storage::v2::BidiWriteObjectRequest request = request_;
     if (first_request_) {

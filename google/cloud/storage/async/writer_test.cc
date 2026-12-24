@@ -363,6 +363,171 @@ TEST_F(AsyncWriterLifetimeTest, CloseSurvivesWriterDestroyedByCallback) {
   EXPECT_STATUS_OK(actual);
 }
 
+/// @test Verify `AsyncWriter::Flush()` rejected while `Write()` is pending
+/// preserves token ownership so `Write()` returns the token and a follow-up
+/// `Finalize()` succeeds.
+TEST(AsyncWriterTest, FlushRejectedDuringPendingWritePreservesToken) {
+  promise<Status> write_promise;
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Write).WillOnce([&] {
+    return write_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Flush).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kFailedPrecondition,
+                                    "Flush() while Write() in flight"));
+  });
+  EXPECT_CALL(*mock, Finalize).WillOnce([] {
+    return make_ready_future(make_status_or(google::storage::v2::Object{}));
+  });
+
+  AsyncToken token = storage_internal::MakeAsyncToken(mock.get());
+  AsyncWriter writer(std::move(mock));
+
+  future<StatusOr<AsyncToken>> pending_write =
+      writer.Write(std::move(token), WritePayload{std::string("aaa")});
+  ASSERT_FALSE(pending_write.is_ready());
+
+  future<Status> rejected_flush = writer.Flush();
+  ASSERT_TRUE(rejected_flush.is_ready());
+  EXPECT_THAT(rejected_flush.get(), StatusIs(StatusCode::kFailedPrecondition));
+
+  write_promise.set_value(Status{});
+  ASSERT_TRUE(pending_write.is_ready());
+  StatusOr<AsyncToken> returned_token = pending_write.get();
+  ASSERT_STATUS_OK(returned_token);
+  EXPECT_STATUS_OK(writer.Finalize(*std::move(returned_token)).get());
+}
+
+/// @test Verify `AsyncWriter::Write()` rejected while `Flush()` is pending
+/// consumes its moved-in `AsyncToken` (no replacement token is returned on
+/// error) while the pending `Flush()` still completes `OK`.
+TEST(AsyncWriterTest, WriteRejectedDuringPendingFlushConsumesToken) {
+  promise<Status> flush_promise;
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Flush).WillOnce([&] {
+    return flush_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Write).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kFailedPrecondition,
+                                    "Write() while Flush() in flight"));
+  });
+
+  AsyncToken token = storage_internal::MakeAsyncToken(mock.get());
+  AsyncWriter writer(std::move(mock));
+
+  future<Status> pending_flush = writer.Flush();
+  ASSERT_FALSE(pending_flush.is_ready());
+
+  future<StatusOr<AsyncToken>> rejected_write =
+      writer.Write(std::move(token), WritePayload{std::string("aaa")});
+  ASSERT_TRUE(rejected_write.is_ready());
+  EXPECT_THAT(rejected_write.get(), StatusIs(StatusCode::kFailedPrecondition));
+
+  flush_promise.set_value(Status{});
+  ASSERT_TRUE(pending_flush.is_ready());
+  EXPECT_STATUS_OK(pending_flush.get());
+}
+
+/// @test Verify `AsyncWriter::Finalize()` rejected while `Flush()` is pending
+/// consumes its moved-in `AsyncToken` while the pending `Flush()` completes
+/// `OK`.
+TEST(AsyncWriterTest, FinalizeRejectedDuringPendingFlushConsumesToken) {
+  promise<Status> flush_promise;
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Flush).WillOnce([&] {
+    return flush_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Finalize).WillOnce([] {
+    return make_ready_future(StatusOr<google::storage::v2::Object>(
+        Status(StatusCode::kFailedPrecondition,
+               "Finalize() while Flush() in flight")));
+  });
+
+  AsyncToken token = storage_internal::MakeAsyncToken(mock.get());
+  AsyncWriter writer(std::move(mock));
+
+  future<Status> pending_flush = writer.Flush();
+  ASSERT_FALSE(pending_flush.is_ready());
+
+  future<StatusOr<google::storage::v2::Object>> rejected_finalize =
+      writer.Finalize(std::move(token), WritePayload{});
+  ASSERT_TRUE(rejected_finalize.is_ready());
+  EXPECT_THAT(rejected_finalize.get(),
+              StatusIs(StatusCode::kFailedPrecondition));
+
+  flush_promise.set_value(Status{});
+  ASSERT_TRUE(pending_flush.is_ready());
+  EXPECT_STATUS_OK(pending_flush.get());
+}
+
+/// @test Verify `AsyncWriter::Close()` rejected while `Flush()` is pending
+/// detaches the writer so subsequent wrapper calls return
+/// `CANCELLED("closed stream")`, while the pending `Flush()` keeps the
+/// connection alive and completes `OK`.
+TEST(AsyncWriterTest, CloseRejectedDuringPendingFlushDetachesWriter) {
+  promise<Status> flush_promise;
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Flush).WillOnce([&] {
+    return flush_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Close).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kFailedPrecondition,
+                                    "Close() while Flush() in flight"));
+  });
+
+  AsyncWriter writer(std::move(mock));
+
+  future<Status> pending_flush = writer.Flush();
+  ASSERT_FALSE(pending_flush.is_ready());
+
+  future<Status> rejected_close = writer.Close();
+  ASSERT_TRUE(rejected_close.is_ready());
+  EXPECT_THAT(rejected_close.get(), StatusIs(StatusCode::kFailedPrecondition));
+  EXPECT_THAT(writer.Flush().get(),
+              StatusIs(StatusCode::kCancelled, "closed stream"));
+
+  ASSERT_FALSE(pending_flush.is_ready());
+  flush_promise.set_value(Status{});
+  ASSERT_TRUE(pending_flush.is_ready());
+  EXPECT_STATUS_OK(pending_flush.get());
+}
+
+/// @test Verify `AsyncWriter::Close()` rejected while `Write()` is pending
+/// detaches the writer from its underlying connection so subsequent wrapper
+/// calls return `CANCELLED("closed stream")`, while the pending `Write()` keeps
+/// the connection alive and completes `OK`.
+TEST(AsyncWriterTest, CloseRejectedDuringPendingWriteDetachesWriter) {
+  promise<Status> write_promise;
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, Write).WillOnce([&] {
+    return write_promise.get_future();
+  });
+  EXPECT_CALL(*mock, Close).WillOnce([] {
+    return make_ready_future(Status(StatusCode::kFailedPrecondition,
+                                    "Close() while Write() in flight"));
+  });
+
+  AsyncToken token = storage_internal::MakeAsyncToken(mock.get());
+  AsyncWriter writer(std::move(mock));
+
+  future<StatusOr<AsyncToken>> pending_write =
+      writer.Write(std::move(token), WritePayload{std::string("aaa")});
+  ASSERT_FALSE(pending_write.is_ready());
+
+  future<Status> rejected_close = writer.Close();
+  ASSERT_TRUE(rejected_close.is_ready());
+  EXPECT_THAT(rejected_close.get(), StatusIs(StatusCode::kFailedPrecondition));
+  EXPECT_THAT(writer.Flush().get(),
+              StatusIs(StatusCode::kCancelled, HasSubstr("closed stream")));
+
+  write_promise.set_value(Status{});
+  ASSERT_TRUE(pending_write.is_ready());
+  StatusOr<AsyncToken> returned_token = pending_write.get();
+  ASSERT_STATUS_OK(returned_token);
+  EXPECT_THAT(writer.Finalize(*std::move(returned_token)).get(),
+              StatusIs(StatusCode::kCancelled, HasSubstr("closed stream")));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage
