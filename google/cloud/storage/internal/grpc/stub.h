@@ -266,7 +266,7 @@ class GrpcStub : public GenericStub {
   // loop to make such changes.
   StatusOr<google::storage::v2::Bucket> ModifyBucketAccessControl(
       Options const& options,
-      storage::internal::GetBucketMetadataRequest const& request,
+      storage::internal::GetBucketMetadataRequest request,
       BucketAclUpdater const& updater);
 
   using ObjectAccessControlList = google::protobuf::RepeatedPtrField<
@@ -279,7 +279,7 @@ class GrpcStub : public GenericStub {
   // loop to make such changes.
   StatusOr<google::storage::v2::Object> ModifyObjectAccessControl(
       Options const& options,
-      storage::internal::GetObjectMetadataRequest const& request,
+      storage::internal::GetObjectMetadataRequest request,
       ObjectAclUpdater const& updater);
 
   using DefaultObjectAclUpdater =
@@ -291,7 +291,7 @@ class GrpcStub : public GenericStub {
   // implement an OCC loop to make such changes.
   StatusOr<google::storage::v2::Bucket> ModifyDefaultAccessControl(
       Options const& options,
-      storage::internal::GetBucketMetadataRequest const& request,
+      storage::internal::GetBucketMetadataRequest request,
       DefaultObjectAclUpdater const& updater);
 
   Options options_;

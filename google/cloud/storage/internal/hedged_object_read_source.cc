@@ -17,6 +17,7 @@
 #include "google/cloud/internal/make_status.h"
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <future>
 #include <mutex>
@@ -36,7 +37,7 @@ namespace {
 // re-race on every read and issue an unbounded number of duplicate requests,
 // because the rate limit and concurrency backstops are both disabled by
 // default.
-int constexpr kMaxHedgeRoundsPerStream = 8;
+std::int64_t constexpr kMaxHedgeRoundsPerStream = 8;
 
 struct RaceResult {
   StatusOr<ReadSourceResult> result;
@@ -262,7 +263,10 @@ bool HedgedObjectReadSource::ShouldRace(std::size_t n) const {
   if (AtEnd()) return false;
   // Every read is raced, so a uniformly slow stream would otherwise dispatch a
   // hedge on every read for the life of the stream.
-  if (total_hedges_ >= max_hedges_ * kMaxHedgeRoundsPerStream) return false;
+  if (total_hedges_ >=
+      static_cast<std::int64_t>(max_hedges_) * kMaxHedgeRoundsPerStream) {
+    return false;
+  }
   // Every remaining read is raced. Racing does not dispatch a hedge on its
   // own: `ReadRaced()` only does that once `delay_` elapses within this read,
   // so a read that returns promptly still issues exactly one request.

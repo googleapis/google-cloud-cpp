@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1390,6 +1391,62 @@ TEST(HedgedObjectReadSourceTest, HedgesAreBoundedPerStream) {
 
   std::lock_guard<std::mutex> lock(*mu);
   EXPECT_THAT(*factory_calls, Eq(kExpectedCalls));
+}
+
+TEST(HedgedObjectReadSourceTest, LargeMaxHedgesDoesNotOverflowPerStreamLimit) {
+  // With `max_hedges == INT_MAX`, checking the per-stream hedge budget on a
+  // mid-stream read must not overflow signed `int` arithmetic or disable
+  // hedging.
+  auto unblock_primary = std::make_shared<std::promise<void>>();
+  auto primary_closed = std::make_shared<std::promise<void>>();
+  auto read_returned = std::make_shared<std::promise<void>>();
+  auto factory_calls = std::make_shared<std::atomic<int>>(0);
+  PrimaryReadPool read_pool;
+  std::thread::id const primary_thread = read_pool.worker_id();
+
+  auto factory =
+      [unblock_primary, primary_closed, factory_calls,
+       primary_thread]() -> StatusOr<std::unique_ptr<ObjectReadSource>> {
+    ++*factory_calls;
+    auto mock = std::make_unique<MockObjectReadSource>();
+    if (OnPrimaryThread(primary_thread)) {
+      EXPECT_CALL(*mock, Read)
+          .WillOnce(ImmediateRead("chunk-1"))
+          .WillOnce(BlockedRead(unblock_primary, "chunk-2-slow"));
+      EXPECT_CALL(*mock, Close).WillOnce(NotifyClose(primary_closed));
+    } else {
+      EXPECT_CALL(*mock, Read).WillOnce(ImmediateRead("chunk-2-hedge"));
+    }
+    return std::unique_ptr<ObjectReadSource>(std::move(mock));
+  };
+
+  auto hedge_pool = std::make_shared<HedgingThreadPool>(
+      /*max_threads=*/2, /*rate_limit=*/0.0, /*capacity=*/0.0,
+      /*max_concurrent=*/1, /*max_total=*/0);
+  HedgedObjectReadSource source(
+      read_pool.pool(), std::move(hedge_pool), Adapt(factory), kDelay,
+      (std::numeric_limits<int>::max)(), kUnlimitedBuffer);
+
+  std::vector<char> buffer(100);
+  StatusOr<ReadSourceResult> r1 = source.Read(buffer.data(), buffer.size());
+  ASSERT_THAT(r1, IsOk());
+  EXPECT_THAT(std::string(buffer.data(), r1->bytes_received), Eq("chunk-1"));
+
+  std::thread unblocker([unblock_primary, read_returned] {
+    read_returned->get_future().wait_for(std::chrono::seconds(10));
+    unblock_primary->set_value();
+  });
+
+  StatusOr<ReadSourceResult> r2 = source.Read(buffer.data(), buffer.size());
+  read_returned->set_value();
+  unblocker.join();
+
+  ASSERT_THAT(r2, IsOk());
+  EXPECT_THAT(std::string(buffer.data(), r2->bytes_received),
+              Eq("chunk-2-hedge"));
+  EXPECT_THAT(factory_calls->load(), Eq(2));
+  EXPECT_THAT(primary_closed->get_future().wait_for(std::chrono::seconds(10)),
+              Eq(std::future_status::ready));
 }
 
 TEST(HedgedObjectReadSourceTest, DirectReadFailureClosesStream) {
