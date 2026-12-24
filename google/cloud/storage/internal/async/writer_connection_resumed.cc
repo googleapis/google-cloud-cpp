@@ -256,9 +256,8 @@ class AsyncWriterConnectionResumedState
           "Close() cannot be called after Finalize()", GCP_ERROR_INFO()));
     }
     close_called_ = true;
-    if (resume_status_.ok()) {
-      resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
-    }
+    if (!resume_status_.ok()) return make_ready_future(resume_status_);
+    resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
     close_ = true;
     // `HandleNewData()` may invoke a callback synchronously that destroys the
     // connection and `*this`, so move `closed_future_` before calling it.
@@ -338,6 +337,22 @@ class AsyncWriterConnectionResumedState
       void Execute(Status status) override { p.set_value(std::move(status)); }
     };
     return std::make_unique<Impl>(std::move(p));
+  }
+
+  static std::unique_ptr<BufferShrinkHandler> MakeObjectWaiter(
+      promise<StatusOr<google::storage::v2::Object>> p,
+      google::storage::v2::Object object) {
+    struct Impl : public BufferShrinkHandler {
+      promise<StatusOr<google::storage::v2::Object>> p;
+      google::storage::v2::Object object;
+
+      Impl(promise<StatusOr<google::storage::v2::Object>> pr,
+           google::storage::v2::Object obj)
+          : p(std::move(pr)), object(std::move(obj)) {}
+      ~Impl() override = default;
+      void Execute(Status) override { p.set_value(std::move(object)); }
+    };
+    return std::make_unique<Impl>(std::move(p), std::move(object));
   }
 
   future<Status> HandleNewData(std::unique_lock<std::mutex> lk,
@@ -676,11 +691,21 @@ class AsyncWriterConnectionResumedState
     future<void> resume_future =
         factory_(std::move(request))
             .then([s, was_finalizing, was_closing, resume_id,
-                   opts = std::move(opts), w = WeakFromThis()](auto f) {
+                   opts = std::move(opts), w = WeakFromThis()](
+                      future<StatusOr<WriteObject::WriteResult>> f) {
               internal::OptionsSpan span(opts);
-              if (auto self = w.lock()) {
+              StatusOr<WriteObject::WriteResult> res = f.get();
+              if (std::shared_ptr<AsyncWriterConnectionResumedState> self =
+                      w.lock()) {
                 return self->OnResume(resume_id, s, was_finalizing, was_closing,
-                                      f.get());
+                                      std::move(res));
+              }
+              if (res && res->stream) {
+                auto stream = std::shared_ptr<WriteObject::StreamingRpc>(
+                    std::move(res->stream));
+                stream->Cancel();
+                (void)stream->Finish().then(
+                    [stream](future<Status>) mutable { stream.reset(); });
               }
             });
     std::unique_lock<std::mutex> lk(mu_);
@@ -853,18 +878,31 @@ class AsyncWriterConnectionResumedState
     finalized_promise_completed_ = true;
     auto handlers = ClearHandlers(lk);
     // Also clear any pending flush promises on success.
-    auto pending_flushes = std::move(pending_flush_promises_);
-    auto p = std::move(finalized_);  // Move the member promise
-    lk.unlock();
-    // Complete `closed_` before running callbacks so a re-entrant `Close()`
-    // sees a ready future.
-    if (complete_closed) {
-      closed_to_complete.set_value(std::move(close_status));
+    std::vector<promise<Status>> pending_flushes;
+    pending_flushes.reserve(pending_flush_promises_.size());
+    for (auto& pf : pending_flush_promises_) {
+      pending_flushes.push_back(std::move(pf.p));
     }
-    // Notify handlers and pending flushes *after* releasing the lock.
-    for (auto& h : handlers) h->Execute(Status{});
-    for (auto& pf : pending_flushes) pf.p.set_value(Status{});  // Success
-    p.set_value(std::move(object));  // Set value on the moved promise
+    pending_flush_promises_.clear();
+    promise<StatusOr<google::storage::v2::Object>> p = std::move(finalized_);
+    // Complete `closed_` before handlers and flushes so a re-entrant `Close()`
+    // sees a ready future, and queue notifications through
+    // `NotifyAndStartWriting()` so inline finalized reconnects stay FIFO behind
+    // earlier flushes.
+    if (complete_closed) {
+      pending_notifications_.push_back(
+          {MakeLwmWaiter(std::move(closed_to_complete)),
+           std::move(close_status)});
+    }
+    for (auto& h : handlers) {
+      pending_notifications_.push_back({std::move(h), Status{}});
+    }
+    for (auto& f : pending_flushes) {
+      pending_notifications_.push_back({MakeLwmWaiter(std::move(f)), Status{}});
+    }
+    pending_notifications_.push_back(
+        {MakeObjectWaiter(std::move(p), std::move(object)), Status{}});
+    NotifyAndStartWriting(std::move(lk), {}, {}, Status{});
   }
 
   void SetClosed(std::unique_lock<std::mutex> lk, Status status) {

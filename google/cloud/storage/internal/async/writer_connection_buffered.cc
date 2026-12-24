@@ -228,9 +228,8 @@ class AsyncWriterConnectionBufferedState
           "Close() cannot be called after Finalize()", GCP_ERROR_INFO()));
     }
     close_called_ = true;
-    if (resume_status_.ok()) {
-      resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
-    }
+    if (!resume_status_.ok()) return make_ready_future(resume_status_);
+    resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
     close_ = true;
     // `HandleNewData()` may invoke a callback synchronously that destroys the
     // connection and `*this`, so move `closed_future_` before calling it.
@@ -290,6 +289,34 @@ class AsyncWriterConnectionBufferedState
       void Execute(Status status) override { p.set_value(std::move(status)); }
     };
     return std::make_unique<Impl>(std::move(p));
+  }
+
+  static std::unique_ptr<BufferShrinkHandler> MakeObjectWaiter(
+      promise<StatusOr<google::storage::v2::Object>> p,
+      google::storage::v2::Object object) {
+    struct Impl : public BufferShrinkHandler {
+      promise<StatusOr<google::storage::v2::Object>> p;
+      google::storage::v2::Object object;
+
+      Impl(promise<StatusOr<google::storage::v2::Object>> pr,
+           google::storage::v2::Object obj)
+          : p(std::move(pr)), object(std::move(obj)) {}
+      ~Impl() override = default;
+      void Execute(Status) override { p.set_value(std::move(object)); }
+    };
+    return std::make_unique<Impl>(std::move(p), std::move(object));
+  }
+
+  void RejectUnadoptedResume(
+      std::unique_lock<std::mutex> lk,
+      std::unique_ptr<storage::AsyncWriterConnection> unadopted,
+      Status const& status) {
+    // Release the unadopted connection outside `mu_` so its destructor starts
+    // `Cancel()`/`Finish()` before `SetError()` wakes any waiter callback.
+    lk.unlock();
+    unadopted.reset();
+    lk.lock();
+    SetError(std::move(lk), status);
   }
 
   future<Status> HandleNewData(std::unique_lock<std::mutex> lk,
@@ -632,8 +659,9 @@ class AsyncWriterConnectionBufferedState
 
     if (!impl) return SetError(std::move(lk), std::move(impl).status());
     if (cancelled_) {
-      return SetError(std::move(lk), internal::CancelledError(
-                                         "upload cancelled", GCP_ERROR_INFO()));
+      return RejectUnadoptedResume(
+          std::move(lk), std::move(*impl),
+          internal::CancelledError("upload cancelled", GCP_ERROR_INFO()));
     }
     std::variant<std::int64_t, google::storage::v2::Object> state =
         (*impl)->PersistedState();
@@ -646,7 +674,8 @@ class AsyncWriterConnectionBufferedState
           ValidateFinalizedSize(buffer_offset_, resend_buffer_.size(),
                                 object.size(), GCP_ERROR_INFO());
       if (!size_status.ok()) {
-        return SetError(std::move(lk), std::move(size_status));
+        return RejectUnadoptedResume(std::move(lk), std::move(*impl),
+                                     size_status);
       }
       impl_ = std::move(*impl);
       if (was_finalizing) {
@@ -670,7 +699,8 @@ class AsyncWriterConnectionBufferedState
       // Use the original status that triggered the resume. Reset finalizing_
       // before setting the error, as the attempt is now over.
       finalizing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
+      return RejectUnadoptedResume(std::move(lk), std::move(*impl),
+                                   original_status);
     }
 
     if (was_closing) {
@@ -679,7 +709,8 @@ class AsyncWriterConnectionBufferedState
       // Use the original status that triggered the resume. Reset closing_
       // before setting the error, as the attempt is now over.
       closing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
+      return RejectUnadoptedResume(std::move(lk), std::move(*impl),
+                                   original_status);
     }
 
     impl_ = std::move(*impl);
@@ -727,18 +758,31 @@ class AsyncWriterConnectionBufferedState
     finalized_promise_completed_ = true;
     auto handlers = ClearHandlers(lk);
     // Also clear any pending flush promises on success.
-    auto pending_flushes = std::move(pending_flush_promises_);
-    auto p = std::move(finalized_);  // Move the member promise
-    lk.unlock();
-    // Complete `closed_` before running callbacks so a re-entrant `Close()`
-    // sees a ready future.
-    if (complete_closed) {
-      closed_to_complete.set_value(std::move(close_status));
+    std::vector<promise<Status>> pending_flushes;
+    pending_flushes.reserve(pending_flush_promises_.size());
+    for (auto& pf : pending_flush_promises_) {
+      pending_flushes.push_back(std::move(pf.p));
     }
-    // Notify handlers and pending flushes *after* releasing the lock.
-    for (auto& h : handlers) h->Execute(Status{});
-    for (auto& pf : pending_flushes) pf.p.set_value(Status{});  // Success
-    p.set_value(std::move(object));  // Set value on the moved promise
+    pending_flush_promises_.clear();
+    promise<StatusOr<google::storage::v2::Object>> p = std::move(finalized_);
+    // Complete `closed_` before handlers and flushes so a re-entrant `Close()`
+    // sees a ready future, and queue notifications through
+    // `NotifyAndStartWriting()` so inline finalized reconnects stay FIFO behind
+    // earlier flushes.
+    if (complete_closed) {
+      pending_notifications_.push_back(
+          {MakeLwmWaiter(std::move(closed_to_complete)),
+           std::move(close_status)});
+    }
+    for (auto& h : handlers) {
+      pending_notifications_.push_back({std::move(h), Status{}});
+    }
+    for (auto& f : pending_flushes) {
+      pending_notifications_.push_back({MakeLwmWaiter(std::move(f)), Status{}});
+    }
+    pending_notifications_.push_back(
+        {MakeObjectWaiter(std::move(p), std::move(object)), Status{}});
+    NotifyAndStartWriting(std::move(lk), {}, {}, Status{});
   }
 
   void SetClosed(std::unique_lock<std::mutex> lk, Status const& status) {
