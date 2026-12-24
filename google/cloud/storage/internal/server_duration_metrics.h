@@ -43,6 +43,13 @@ struct ServerDurationLabels {
 /// across gRPC and HTTP transports via `RecordGrpcServerDuration` and
 /// `RecordHttpServerDuration`.
 /// When constructed with a null provider, all methods are no-ops.
+///
+/// Currently unwired (the metric is not emitted yet): gRPC C++ does not expose
+/// `grpc-server-stats-bin` in
+/// `grpc::ClientContext::GetServerTrailingMetadata()`, and standard Cloud
+/// Storage HTTP responses do not emit `X-Goog-Gfe-Service-Time`. Wire this
+/// recorder once server-reported timing is exposed by the transport and
+/// service.
 class ServerDurationMetrics {
  public:
   ServerDurationMetrics(

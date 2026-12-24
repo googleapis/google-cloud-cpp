@@ -60,6 +60,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -978,10 +979,31 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
   }
 }
 
-TEST_F(ClientTest, OTelWriteObjectRecordsSuccessAndCreateFailure) {
-  using ::google::cloud::storage::testing::ExtractContextMarker;
-  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
-  using ::google::cloud::storage::testing::MockClient;
+struct RecordedUploadOp {
+  std::map<std::string, std::string> attrs;
+  std::int64_t marker;
+};
+
+struct RecordedUploadDur {
+  double seconds;
+  std::map<std::string, std::string> attrs;
+  std::int64_t marker;
+};
+
+struct RecordedUploadPayload {
+  std::uint64_t bytes;
+  std::map<std::string, std::string> attrs;
+  std::int64_t marker;
+};
+
+struct UploadMetricsHarness {
+  std::vector<RecordedUploadOp> ops;
+  std::vector<RecordedUploadDur> durs;
+  std::vector<RecordedUploadPayload> req_payloads;
+  Options opts;
+};
+
+std::unique_ptr<UploadMetricsHarness> MakeUploadMetricsHarness() {
   using ::google::cloud::storage_internal::OTelMeterProviderOption;
   using ::google::cloud::storage_internal::StandardOperationMetrics;
   using ::google::cloud::storage_internal::StandardOperationMetricsOption;
@@ -992,46 +1014,32 @@ TEST_F(ClientTest, OTelWriteObjectRecordsSuccessAndCreateFailure) {
   using ::testing::_;
   using ::testing::ByMove;
   using ::testing::Eq;
-  using ::testing::Ge;
 
-  struct RecordedOp {
-    std::map<std::string, std::string> attrs;
-    std::int64_t marker;
-  };
-  struct RecordedDur {
-    double seconds;
-    std::map<std::string, std::string> attrs;
-    std::int64_t marker;
-  };
-  struct RecordedPayload {
-    std::uint64_t bytes;
-    std::map<std::string, std::string> attrs;
-  };
-  std::vector<RecordedOp> ops;
-  std::vector<RecordedDur> durs;
-  std::vector<RecordedPayload> req_payloads;
+  auto harness = std::make_unique<UploadMetricsHarness>();
+  UploadMetricsHarness* raw = harness.get();
   auto ops_counter = std::make_unique<MockCounter<std::uint64_t>>();
   EXPECT_CALL(*ops_counter, Add(std::uint64_t{1}, _, _))
-      .WillRepeatedly([&](std::uint64_t,
-                          opentelemetry::common::KeyValueIterable const& kv,
-                          opentelemetry::context::Context const& ctx) {
-        ops.push_back(
-            {ExtractStringMetricAttrs(kv), ExtractContextMarker(ctx)});
+      .WillRepeatedly([raw](std::uint64_t,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const& ctx) {
+        raw->ops.push_back({testing::ExtractStringMetricAttrs(kv),
+                            testing::ExtractContextMarker(ctx)});
       });
   auto dur_hist = std::make_unique<MockHistogram<double>>();
   EXPECT_CALL(*dur_hist, Record(_, _, _))
-      .WillRepeatedly([&](double v,
-                          opentelemetry::common::KeyValueIterable const& kv,
-                          opentelemetry::context::Context const& ctx) {
-        durs.push_back(
-            {v, ExtractStringMetricAttrs(kv), ExtractContextMarker(ctx)});
+      .WillRepeatedly([raw](double v,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const& ctx) {
+        raw->durs.push_back({v, testing::ExtractStringMetricAttrs(kv),
+                             testing::ExtractContextMarker(ctx)});
       });
   auto req_hist = std::make_unique<MockHistogram<std::uint64_t>>();
   EXPECT_CALL(*req_hist, Record(_, _, _))
-      .WillRepeatedly([&](std::uint64_t v,
-                          opentelemetry::common::KeyValueIterable const& kv,
-                          opentelemetry::context::Context const&) {
-        req_payloads.push_back({v, ExtractStringMetricAttrs(kv)});
+      .WillRepeatedly([raw](std::uint64_t v,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const& ctx) {
+        raw->req_payloads.push_back({v, testing::ExtractStringMetricAttrs(kv),
+                                     testing::ExtractContextMarker(ctx)});
       });
 
   opentelemetry::nostd::shared_ptr<MockMeter> op_meter =
@@ -1069,16 +1077,31 @@ TEST_F(ClientTest, OTelWriteObjectRecordsSuccessAndCreateFailure) {
       .WillOnce(Return(
           opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
               payload_meter)));
-  Options opts = internal::DefaultOptions()
-                     .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
-                     .set<storage_experimental::EnableOTelMetricsOption>(true)
-                     .set<OTelMeterProviderOption>(
-                         opentelemetry::nostd::shared_ptr<
-                             opentelemetry::metrics::MeterProvider>(provider));
+  harness->opts = internal::DefaultOptions()
+                      .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+                      .set<storage_experimental::EnableOTelMetricsOption>(true)
+                      .set<OTelMeterProviderOption>(
+                          opentelemetry::nostd::shared_ptr<
+                              opentelemetry::metrics::MeterProvider>(provider));
   StandardOperationMetrics metrics =
       storage_internal::MakeStandardOperationMetrics(
-          opts, "http", "https://private.googleapis.com");
-  opts.set<StandardOperationMetricsOption>(std::move(metrics));
+          harness->opts, "http", "https://private.googleapis.com");
+  harness->opts.set<StandardOperationMetricsOption>(std::move(metrics));
+  return harness;
+}
+
+TEST_F(ClientTest, OTelWriteObjectRecordsSuccessAndCreateFailure) {
+  using ::google::cloud::storage::testing::MockClient;
+  using ::google::cloud::storage_internal::StandardOperationMetrics;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::testing::Ge;
+
+  std::unique_ptr<UploadMetricsHarness> const harness =
+      MakeUploadMetricsHarness();
+  Options const& opts = harness->opts;
+  std::vector<RecordedUploadOp>& ops = harness->ops;
+  std::vector<RecordedUploadDur>& durs = harness->durs;
+  std::vector<RecordedUploadPayload>& req_payloads = harness->req_payloads;
 
   auto mock = std::make_shared<MockClient>();
   EXPECT_CALL(*mock, options).WillRepeatedly(Return(opts));
@@ -1216,6 +1239,285 @@ TEST_F(ClientTest, OTelWriteObjectRecordsSuccessAndCreateFailure) {
   EXPECT_EQ(ops.size(), 3U);
   EXPECT_EQ(durs.size(), 3U);
   EXPECT_EQ(req_payloads.size(), 3U);
+}
+
+TEST_F(ClientTest, OTelUploadStreamResumableRecordsMetrics) {
+  using ::google::cloud::storage::testing::MockClient;
+  using ::google::cloud::testing_util::StatusIs;
+  using ::testing::Ge;
+  using ::testing::HasSubstr;
+
+  std::unique_ptr<UploadMetricsHarness> const harness =
+      MakeUploadMetricsHarness();
+  std::size_t const quantum = internal::UploadChunkRequest::kChunkSizeQuantum;
+  Options const opts =
+      Options(harness->opts).set<UploadBufferSizeOption>(quantum);
+
+  auto mock = std::make_shared<MockClient>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(opts));
+  EXPECT_CALL(*mock, CreateResumableUpload)
+      .WillOnce(Return(internal::CreateResumableUploadResponse{"u1"}))
+      .WillOnce(Return(Status(StatusCode::kPermissionDenied, "denied")))
+      .WillOnce(Return(internal::CreateResumableUploadResponse{"u2"}))
+      .WillOnce(Return(internal::CreateResumableUploadResponse{"u3"}))
+      .WillOnce(Return(internal::CreateResumableUploadResponse{"u4"}));
+  EXPECT_CALL(*mock, QueryResumableUpload)
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::nullopt, ObjectMetadata{}, {}}))
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::uint64_t{10}, std::nullopt, {}}))
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::uint64_t{10}, std::nullopt, {}}))
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::uint64_t{4}, std::nullopt, {}}))
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::uint64_t{4}, std::nullopt, {}}));
+  EXPECT_CALL(*mock, UploadChunk)
+      // Case 1: 3-chunk upload (2 intermediate + final) verifies both += paths.
+      .WillOnce(Return(
+          internal::QueryResumableUploadResponse{quantum, std::nullopt, {}}))
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          2 * quantum, std::nullopt, {}}))
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::nullopt, ObjectMetadata{}, {}}))
+      // Case 5: partial chunk succeeds, second chunk fails.
+      .WillOnce(Return(
+          internal::QueryResumableUploadResponse{quantum, std::nullopt, {}}))
+      .WillOnce(Return(Status(StatusCode::kUnavailable, "try again")))
+      // Case 6: chunk 1 commits `quantum`, chunk 2 mismatches at `quantum + 5`
+      // (starts from `bytes_uploaded > 0` to pin `+=` vs `=`).
+      .WillOnce(Return(
+          internal::QueryResumableUploadResponse{quantum, std::nullopt, {}}))
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          quantum + std::uint64_t{5}, std::nullopt, {}}))
+      // Case 6b: regressed committed size (< 10) credits 0 bytes (omitted).
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::uint64_t{3}, std::nullopt, {}}))
+      // Case 6c: over-reported committed size from offset 4 clamps to gcount.
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          4 + quantum + 100, std::nullopt, {}}))
+      // Case 7: empty stream reaches EOF without finalizing payload.
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::uint64_t{0}, std::nullopt, {}}))
+      // Case 8: partial resume from offset 4, uploads remaining 3 bytes.
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::nullopt, ObjectMetadata{}, {}}));
+
+  Client client = ClientImplDetails::CreateWithoutDecorations(mock);
+  google::cloud::internal::OptionsSpan const span(opts);
+  auto run_upload = [&](std::string const& data,
+                        internal::ResumableUploadRequest const& req,
+                        std::int64_t marker) {
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", marker));
+    std::istringstream is(data);
+    return internal::ClientImplDetails::UploadStreamResumable(client, is, req);
+  };
+
+  // 1. Multi-chunk success (2 intermediate + final chunk).
+  EXPECT_STATUS_OK(run_upload(std::string(2 * quantum + 7, 'a'),
+                              internal::ResumableUploadRequest("b", "o"), 11));
+  // 2. Already-finalized resume (0 bytes uploaded, still recorded on OK).
+  internal::ResumableUploadRequest resumed("b", "o");
+  resumed.set_multiple_options(UseResumableUploadSession("u-done"));
+  EXPECT_STATUS_OK(run_upload("ignored", resumed, 12));
+  // 3. CreateOrResume failure (0 bytes omitted from request.body.size).
+  EXPECT_THAT(
+      run_upload("hello", internal::ResumableUploadRequest("b", "o"), 13),
+      StatusIs(StatusCode::kPermissionDenied));
+  // 4. UploadLimit exceeded before uploading (0 bytes omitted).
+  internal::ResumableUploadRequest over_limit("b", "o");
+  over_limit.set_multiple_options(UseResumableUploadSession("u-limit"),
+                                  UploadLimit(5));
+  EXPECT_THAT(run_upload("ignored", over_limit, 14),
+              StatusIs(StatusCode::kOutOfRange));
+  // 5. Partial chunk succeeds, second chunk fails (records first chunk bytes).
+  EXPECT_THAT(run_upload(std::string(quantum + 7, 'x'),
+                         internal::ResumableUploadRequest("b", "o"), 15),
+              StatusIs(StatusCode::kUnavailable));
+
+  // 6. Committed-size mismatch after 1 full chunk credits `quantum + 5`.
+  EXPECT_THAT(
+      run_upload(std::string(2 * quantum, 'm'),
+                 internal::ResumableUploadRequest("b", "o"), 16),
+      StatusIs(StatusCode::kInternal, HasSubstr("Mismatch in committed size")));
+  // 6b. Regressed committed size (< prior 10) credits 0 bytes (omitted).
+  internal::ResumableUploadRequest regressed("b", "o");
+  regressed.set_multiple_options(UseResumableUploadSession("u-reg"));
+  EXPECT_THAT(
+      run_upload(std::string(10 + quantum, 'r'), regressed, 20),
+      StatusIs(StatusCode::kInternal, HasSubstr("Mismatch in committed size")));
+  // 6c. Over-reported committed size from offset 4 clamps to gcount (quantum).
+  internal::ResumableUploadRequest over_reported("b", "o");
+  over_reported.set_multiple_options(UseResumableUploadSession("u-over"));
+  EXPECT_THAT(
+      run_upload(std::string(4 + quantum, 'v'), over_reported, 21),
+      StatusIs(StatusCode::kInternal, HasSubstr("Mismatch in committed size")));
+  // 7. Source exhausted without completion (0 bytes omitted).
+  EXPECT_THAT(
+      run_upload("", internal::ResumableUploadRequest("b", "o"), 17),
+      StatusIs(StatusCode::kInternal, HasSubstr("Upload did not complete")));
+  // 8. Partial resume excludes previously committed 4 bytes.
+  internal::ResumableUploadRequest partial("b", "o");
+  partial.set_multiple_options(UseResumableUploadSession("u-part"));
+  EXPECT_STATUS_OK(run_upload("1234xyz", partial, 18));
+
+  // 9. Payload-only mode (null operation_metrics) still captures context.
+  {
+    storage_internal::StandardOperationMetrics payload_only =
+        opts.get<storage_internal::StandardOperationMetricsOption>();
+    payload_only.operation_metrics.reset();
+    Options const payload_opts =
+        Options(opts).set<storage_internal::StandardOperationMetricsOption>(
+            std::move(payload_only));
+    auto payload_mock = std::make_shared<MockClient>();
+    EXPECT_CALL(*payload_mock, options).WillRepeatedly(Return(payload_opts));
+    EXPECT_CALL(*payload_mock, CreateResumableUpload)
+        .WillOnce(Return(internal::CreateResumableUploadResponse{"u-p"}));
+    EXPECT_CALL(*payload_mock, UploadChunk)
+        .WillOnce(Return(internal::QueryResumableUploadResponse{
+            std::nullopt, ObjectMetadata{}, {}}));
+    Client payload_client =
+        ClientImplDetails::CreateWithoutDecorations(payload_mock);
+    google::cloud::internal::OptionsSpan const payload_span(payload_opts);
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{19}));
+    std::istringstream is("hi");
+    EXPECT_STATUS_OK(internal::ClientImplDetails::UploadStreamResumable(
+        payload_client, is, internal::ResumableUploadRequest("b", "o")));
+  }
+
+  // 9b. Operation-only mode (null payload_metrics) records op/dur with context.
+  {
+    storage_internal::StandardOperationMetrics op_only =
+        opts.get<storage_internal::StandardOperationMetricsOption>();
+    op_only.payload_metrics.reset();
+    Options const op_opts =
+        Options(opts).set<storage_internal::StandardOperationMetricsOption>(
+            std::move(op_only));
+    auto op_mock = std::make_shared<MockClient>();
+    EXPECT_CALL(*op_mock, options).WillRepeatedly(Return(op_opts));
+    EXPECT_CALL(*op_mock, CreateResumableUpload)
+        .WillOnce(Return(internal::CreateResumableUploadResponse{"u-o"}));
+    EXPECT_CALL(*op_mock, UploadChunk)
+        .WillOnce(Return(internal::QueryResumableUploadResponse{
+            std::nullopt, ObjectMetadata{}, {}}));
+    Client op_client = ClientImplDetails::CreateWithoutDecorations(op_mock);
+    google::cloud::internal::OptionsSpan const op_span(op_opts);
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{22}));
+    std::istringstream is("hi");
+    EXPECT_STATUS_OK(internal::ClientImplDetails::UploadStreamResumable(
+        op_client, is, internal::ResumableUploadRequest("b", "o")));
+  }
+
+  // 10. Absent StandardOperationMetricsOption (when disabled at construction)
+  // skips both operation and payload recording on OK.
+  Options disabled_opts =
+      Options(opts).set<storage_experimental::EnableOTelMetricsOption>(false);
+  disabled_opts.unset<storage_internal::StandardOperationMetricsOption>();
+  auto disabled_mock = std::make_shared<MockClient>();
+  EXPECT_CALL(*disabled_mock, options).WillRepeatedly(Return(disabled_opts));
+  EXPECT_CALL(*disabled_mock, CreateResumableUpload)
+      .WillOnce(Return(internal::CreateResumableUploadResponse{"u-dis"}));
+  EXPECT_CALL(*disabled_mock, UploadChunk)
+      .WillOnce(Return(internal::QueryResumableUploadResponse{
+          std::nullopt, ObjectMetadata{}, {}}));
+  Client disabled_client =
+      ClientImplDetails::CreateWithoutDecorations(disabled_mock);
+  google::cloud::internal::OptionsSpan const disabled_span(disabled_opts);
+  std::istringstream disabled_is("hello");
+  EXPECT_STATUS_OK(internal::ClientImplDetails::UploadStreamResumable(
+      disabled_client, disabled_is,
+      internal::ResumableUploadRequest("b", "o")));
+
+  std::vector<std::string> const expected_errors = {
+      "OK",           "OK",          "PERMISSION_DENIED",
+      "OUT_OF_RANGE", "UNAVAILABLE", "INTERNAL",
+      "INTERNAL",     "INTERNAL",    "INTERNAL",
+      "OK",           "OK"};
+  std::vector<std::int64_t> const expected_markers = {11, 12, 13, 14, 15, 16,
+                                                      20, 21, 17, 18, 22};
+  ASSERT_EQ(harness->ops.size(), expected_errors.size());
+  ASSERT_EQ(harness->durs.size(), expected_errors.size());
+  for (std::size_t i = 0; i < expected_errors.size(); ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(harness->ops[i].attrs["gcp.storage.operation"], "WriteObject");
+    EXPECT_EQ(harness->ops[i].attrs["gcp.client.method"], "Client::UploadFile");
+    EXPECT_EQ(harness->ops[i].attrs["server.address"],
+              "private.googleapis.com");
+    EXPECT_EQ(harness->ops[i].attrs["rpc.system.name"], "http");
+    EXPECT_EQ(harness->ops[i].attrs["error.type"], expected_errors[i]);
+    EXPECT_EQ(harness->ops[i].marker, expected_markers[i]);
+    EXPECT_THAT(harness->durs[i].seconds, Ge(0.0));
+    EXPECT_EQ(harness->durs[i].attrs["rpc.method"],
+              "google.storage.v2.Storage/WriteObject");
+    EXPECT_EQ(harness->durs[i].attrs["error.type"], expected_errors[i]);
+    EXPECT_EQ(harness->durs[i].marker, expected_markers[i]);
+  }
+
+  std::vector<std::pair<std::uint64_t, std::int64_t>> const expected_payloads =
+      {{2 * quantum + 7, 11}, {0, 12}, {quantum, 15}, {quantum + 5, 16},
+       {quantum, 21},         {3, 18}, {2, 19}};
+  ASSERT_EQ(harness->req_payloads.size(), expected_payloads.size());
+  for (std::size_t i = 0; i < expected_payloads.size(); ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(harness->req_payloads[i].bytes, expected_payloads[i].first);
+    EXPECT_EQ(harness->req_payloads[i].marker, expected_payloads[i].second);
+    EXPECT_EQ(harness->req_payloads[i].attrs["gcp.storage.operation"],
+              "WriteObject");
+    EXPECT_EQ(harness->req_payloads[i].attrs["gcp.client.method"],
+              "Client::UploadFile");
+  }
+
+  // 11. `SuppressOperationMetricsOption` suppresses both operation and payload.
+  {
+    auto sup_mock = std::make_shared<MockClient>();
+    EXPECT_CALL(*sup_mock, options).WillRepeatedly(Return(opts));
+    EXPECT_CALL(*sup_mock, CreateResumableUpload)
+        .WillOnce(Return(internal::CreateResumableUploadResponse{"u-sup"}));
+    EXPECT_CALL(*sup_mock, UploadChunk)
+        .WillOnce(Return(internal::QueryResumableUploadResponse{
+            std::nullopt, ObjectMetadata{}, {}}));
+    Client sup_client = ClientImplDetails::CreateWithoutDecorations(sup_mock);
+    google::cloud::internal::OptionsSpan const span(
+        Options(opts).set<storage_internal::SuppressOperationMetricsOption>(
+            true));
+    std::istringstream sup_is("hello");
+    EXPECT_STATUS_OK(internal::ClientImplDetails::UploadStreamResumable(
+        sup_client, sup_is, internal::ResumableUploadRequest("b", "o")));
+    EXPECT_EQ(harness->ops.size(), expected_errors.size());
+    EXPECT_EQ(harness->req_payloads.size(), expected_payloads.size());
+  }
+
+#if GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
+  // 12. Exception from `source.read()` records CANCELLED and partial bytes.
+  {
+    auto throw_mock = std::make_shared<MockClient>();
+    EXPECT_CALL(*throw_mock, options).WillRepeatedly(Return(opts));
+    EXPECT_CALL(*throw_mock, CreateResumableUpload)
+        .WillOnce(Return(internal::CreateResumableUploadResponse{"u-throw"}));
+    Client throw_client =
+        ClientImplDetails::CreateWithoutDecorations(throw_mock);
+    google::cloud::internal::OptionsSpan const span(opts);
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const tok =
+        opentelemetry::context::RuntimeContext::Attach(
+            opentelemetry::context::Context("trace_marker", std::int64_t{23}));
+    std::istringstream throw_is("hi");
+    throw_is.exceptions(std::ios::failbit);
+    EXPECT_THROW(
+        (void)internal::ClientImplDetails::UploadStreamResumable(
+            throw_client, throw_is, internal::ResumableUploadRequest("b", "o")),
+        std::ios_base::failure);
+    ASSERT_EQ(harness->ops.size(), expected_errors.size() + 1);
+    EXPECT_EQ(harness->ops.back().attrs["error.type"], "CANCELLED");
+    EXPECT_EQ(harness->ops.back().marker, 23);
+    EXPECT_EQ(harness->req_payloads.size(), expected_payloads.size());
+  }
+#endif  // GOOGLE_CLOUD_CPP_HAVE_EXCEPTIONS
 }
 
 TEST_F(ClientTest, EndpointsDefault) {
