@@ -22,16 +22,19 @@
 #include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
+#include <opentelemetry/metrics/meter_provider.h>
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/string_view.h>
 #include <opentelemetry/nostd/unique_ptr.h>
 #include <opentelemetry/nostd/variant.h>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace google {
@@ -144,6 +147,36 @@ MakeStallDebugRequestMetrics(
           provider),
       std::move(server_address));
 }
+
+inline std::string UniqueMetricsTestAuthority(std::string_view prefix) {
+  static std::atomic<std::uint64_t> counter{0};
+  return std::string(prefix) + "-" +
+         std::to_string(counter.fetch_add(1, std::memory_order_relaxed)) +
+         ".example.com";
+}
+
+template <typename SdkMeterProvider>
+class ScopedMeterProviderShutdown {
+ public:
+  explicit ScopedMeterProviderShutdown(
+      std::shared_ptr<opentelemetry::metrics::MeterProvider> provider)
+      : provider_(std::move(provider)) {}
+  ScopedMeterProviderShutdown(ScopedMeterProviderShutdown const&) = delete;
+  ScopedMeterProviderShutdown& operator=(ScopedMeterProviderShutdown const&) =
+      delete;
+  ~ScopedMeterProviderShutdown() {
+    if (!provider_) return;
+    static_cast<SdkMeterProvider*>(provider_.get())->Shutdown();
+  }
+
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> const& provider()
+      const {
+    return provider_;
+  }
+
+ private:
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> provider_;
+};
 
 }  // namespace testing
 }  // namespace storage

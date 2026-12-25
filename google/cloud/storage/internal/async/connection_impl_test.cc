@@ -19,8 +19,12 @@
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/async/write_payload_impl.h"
+#include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/internal/grpc/enable_metrics.h"
+#include "google/cloud/storage/internal/operation_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -30,13 +34,30 @@
 #include "google/cloud/testing_util/chrono_output.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/metrics/meter.h>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/metrics/sync_instruments.h>
+#include <opentelemetry/nostd/shared_ptr.h>
+#include <opentelemetry/nostd/unique_ptr.h>
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
+#include <string>
+#ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
+#include "google/cloud/storage/internal/grpc/metrics_exporter_impl.h"
+#include <opentelemetry/sdk/metrics/meter_provider.h>
+#endif  // GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 namespace google {
 namespace cloud {
@@ -500,6 +521,260 @@ TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionWithGrpcCredentialOption) {
   EXPECT_FALSE(options.has<UnifiedCredentialsOption>());
   EXPECT_TRUE(options.has<GrpcCredentialOption>());
 }
+
+TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionStandardMetricsWiring) {
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::Return;
+
+  testing_util::ScopedEnvironment otel_metrics(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+  testing_util::ScopedEnvironment otel_debug_metrics(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+  testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+
+  auto base = [] {
+    return Options{}
+        .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials())
+        .set<EndpointOption>("localhost:1")
+        .set<GrpcNumChannelsOption>(1)
+        .set<storage_experimental::EnableGrpcMetricsOption>(false)
+        .set<storage_experimental::EnableOTelDebugMetricsOption>(false);
+  };
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  auto provider = std::make_shared<MockMeterProvider>();
+  // 2 meters for operation/payload + 3 meters for attempt/timing/unreached.
+  EXPECT_CALL(*provider, GetMeter)
+      .Times(5)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+  std::shared_ptr<storage::AsyncConnection> const enabled = MakeAsyncConnection(
+      pool.cq(), base()
+                     .set<storage_experimental::EnableOTelMetricsOption>(true)
+                     .set<OTelMeterProviderOption>(
+                         opentelemetry::nostd::shared_ptr<
+                             opentelemetry::metrics::MeterProvider>(provider)));
+  ASSERT_THAT(enabled, ::testing::NotNull());
+  EXPECT_EQ(dynamic_cast<AsyncConnectionImpl*>(enabled.get()), nullptr);
+  EXPECT_FALSE(enabled->options().has<StandardOperationMetricsOption>());
+  EXPECT_FALSE(enabled->options().has<OTelMeterProviderOption>());
+
+  std::shared_ptr<storage::AsyncConnection> const null_provider =
+      MakeAsyncConnection(
+          pool.cq(),
+          base()
+              .set<storage_experimental::EnableOTelMetricsOption>(true)
+              .set<OTelMeterProviderOption>(
+                  opentelemetry::nostd::shared_ptr<
+                      opentelemetry::metrics::MeterProvider>{}));
+  ASSERT_THAT(null_provider, ::testing::NotNull());
+  EXPECT_NE(dynamic_cast<AsyncConnectionImpl*>(null_provider.get()), nullptr);
+  EXPECT_FALSE(null_provider->options().has<StandardOperationMetricsOption>());
+
+  auto unused_provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*unused_provider, GetMeter).Times(0);
+  std::shared_ptr<storage::AsyncConnection> const disabled =
+      MakeAsyncConnection(
+          pool.cq(),
+          base()
+              .set<storage_experimental::EnableOTelMetricsOption>(false)
+              .set<OTelMeterProviderOption>(
+                  opentelemetry::nostd::shared_ptr<
+                      opentelemetry::metrics::MeterProvider>(unused_provider)));
+  ASSERT_THAT(disabled, ::testing::NotNull());
+  EXPECT_NE(dynamic_cast<AsyncConnectionImpl*>(disabled.get()), nullptr);
+  EXPECT_FALSE(disabled->options().has<StandardOperationMetricsOption>());
+
+  // AttachGrpcStandardOperationMetrics snapshots OTelMeterProviderOption even
+  // when null, and preserves an already-attached
+  // StandardOperationMetricsOption.
+  Options snapshot_opts =
+      Options{}
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<AuthorityOption>("unregistered-authority.invalid");
+  StandardOperationMetrics const empty =
+      AttachGrpcStandardOperationMetrics(snapshot_opts, {});
+  EXPECT_EQ(empty.operation_metrics, nullptr);
+  EXPECT_EQ(empty.payload_metrics, nullptr);
+  EXPECT_TRUE(snapshot_opts.has<OTelMeterProviderOption>());
+  EXPECT_EQ(snapshot_opts.get<OTelMeterProviderOption>(), nullptr);
+
+  auto preset_provider = std::make_shared<MockMeterProvider>();
+  // 2 for `preset_src_opts` + 3 each for `op_only` and `payload_only` stubs.
+  EXPECT_CALL(*preset_provider, GetMeter)
+      .Times(8)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+  Options preset_src_opts =
+      Options{}
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(preset_provider));
+  StandardOperationMetrics const preset =
+      AttachGrpcStandardOperationMetrics(preset_src_opts, {});
+  ASSERT_THAT(preset.operation_metrics, ::testing::NotNull());
+  ASSERT_THAT(preset.payload_metrics, ::testing::NotNull());
+  Options preset_opts =
+      Options{}
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(preset_provider))
+          .set<StandardOperationMetricsOption>(preset);
+  StandardOperationMetrics const reused =
+      AttachGrpcStandardOperationMetrics(preset_opts, {});
+  EXPECT_EQ(reused.operation_metrics, preset.operation_metrics);
+  EXPECT_EQ(reused.payload_metrics, preset.payload_metrics);
+
+  // Forwarding only operation_metrics or only payload_metrics still wraps when
+  // the provider is non-null; explicit null provider clears the preset.
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> const
+      nostd_preset(preset_provider);
+  StandardOperationMetrics op_only{preset.operation_metrics, nullptr};
+  StandardOperationMetrics payload_only{nullptr, preset.payload_metrics};
+  EXPECT_EQ(
+      dynamic_cast<AsyncConnectionImpl*>(
+          MakeAsyncConnection(
+              pool.cq(),
+              base()
+                  .set<storage_experimental::EnableOTelMetricsOption>(true)
+                  .set<OTelMeterProviderOption>(nostd_preset)
+                  .set<StandardOperationMetricsOption>(std::move(op_only)))
+              .get()),
+      nullptr);
+  EXPECT_EQ(
+      dynamic_cast<AsyncConnectionImpl*>(
+          MakeAsyncConnection(
+              pool.cq(),
+              base()
+                  .set<storage_experimental::EnableOTelMetricsOption>(true)
+                  .set<OTelMeterProviderOption>(nostd_preset)
+                  .set<StandardOperationMetricsOption>(std::move(payload_only)))
+              .get()),
+      nullptr);
+  EXPECT_NE(
+      dynamic_cast<AsyncConnectionImpl*>(
+          MakeAsyncConnection(
+              pool.cq(),
+              base()
+                  .set<storage_experimental::EnableOTelMetricsOption>(true)
+                  .set<OTelMeterProviderOption>({})
+                  .set<StandardOperationMetricsOption>(preset))
+              .get()),
+      nullptr);
+
+  // Disabled early return neither snapshots `OTelMeterProviderOption` nor
+  // returns a preset `StandardOperationMetricsOption`.
+  Options disabled_attach =
+      Options{}
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<StandardOperationMetricsOption>(preset);
+  StandardOperationMetrics const disabled_res =
+      AttachGrpcStandardOperationMetrics(disabled_attach, {});
+  EXPECT_EQ(disabled_res.operation_metrics, nullptr);
+  EXPECT_EQ(disabled_res.payload_metrics, nullptr);
+  EXPECT_FALSE(disabled_attach.has<OTelMeterProviderOption>());
+
+  // Verify `AttachGrpcStandardOperationMetrics` passes `"grpc"` and normalized
+  // `EndpointOption` as `server.address`.
+  auto ops_counter = std::make_unique<
+      google::cloud::testing_util::MockCounter<std::uint64_t>>();
+  std::map<std::string, std::string> recorded_attrs;
+  EXPECT_CALL(*ops_counter, Add(std::uint64_t{1}, ::testing::_, ::testing::_))
+      .WillOnce([&](std::uint64_t,
+                    opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const&) {
+        recorded_attrs = storage::testing::ExtractStringMetricAttrs(kv);
+      });
+  opentelemetry::nostd::shared_ptr<google::cloud::testing_util::MockMeter>
+      op_meter = std::make_shared<google::cloud::testing_util::MockMeter>();
+  EXPECT_CALL(*op_meter, CreateUInt64Counter(
+                             ::testing::Eq("gcp.storage.client.operations"),
+                             ::testing::_, ::testing::_))
+      .WillOnce(Return(
+          ::testing::ByMove(opentelemetry::nostd::unique_ptr<
+                            opentelemetry::metrics::Counter<std::uint64_t>>(
+              ops_counter.release()))));
+  EXPECT_CALL(*op_meter, CreateDoubleHistogram)
+      .WillOnce(Return(
+          ::testing::ByMove(opentelemetry::nostd::unique_ptr<
+                            opentelemetry::metrics::Histogram<double>>{})));
+  auto label_provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*label_provider, GetMeter)
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              op_meter)))
+      .WillOnce(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+  Options label_opts =
+      Options{}
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<EndpointOption>("https://private.googleapis.com:8443")
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(label_provider));
+  StandardOperationMetrics const label_metrics =
+      AttachGrpcStandardOperationMetrics(label_opts, {});
+  ASSERT_THAT(label_metrics.operation_metrics, ::testing::NotNull());
+  ASSERT_THAT(label_metrics.payload_metrics, ::testing::NotNull());
+  label_metrics.operation_metrics->RecordOperation(
+      {"GetBucket", "AsyncClient::GetBucket",
+       "google.storage.v2.Storage/GetBucket", "OK"},
+      std::chrono::milliseconds(1), opentelemetry::context::Context{});
+  EXPECT_EQ(recorded_attrs["rpc.system.name"], "grpc");
+  EXPECT_EQ(recorded_attrs["server.address"], "private.googleapis.com");
+}
+
+#ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
+TEST_F(AsyncConnectionImplTest,
+       MakeAsyncConnectionFreshAuthorityWithoutInjectedProvider) {
+  testing_util::ScopedEnvironment otel_tracing(
+      "GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING", std::nullopt);
+  testing_util::ScopedEnvironment otel_metrics(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+  testing_util::ScopedEnvironment otel_debug_metrics(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+  testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment testbench(
+      "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
+  testing_util::ScopedEnvironment universe("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment project("GOOGLE_CLOUD_PROJECT", std::nullopt);
+
+  std::string const authority = storage::testing::UniqueMetricsTestAuthority(
+      "test-only-async-conn-fresh-authority");
+  ASSERT_THAT(FindMeterProvider(authority), ::testing::IsNull());
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> const conn = MakeAsyncConnection(
+      pool.cq(),
+      Options{}
+          .set<UnifiedCredentialsOption>(MakeAccessTokenCredentials(
+              "test-only-invalid",
+              std::chrono::system_clock::now() + std::chrono::minutes(15)))
+          .set<storage::ProjectIdOption>("test-only-project")
+          .set<AuthorityOption>(authority)
+          .set<GrpcNumChannelsOption>(1)
+          .set<storage_experimental::EnableGrpcMetricsOption>(false)
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<storage_experimental::EnableOTelDebugMetricsOption>(false)
+          .set<storage_experimental::GrpcMetricsPeriodOption>(
+              std::chrono::hours(24)));
+  storage::testing::ScopedMeterProviderShutdown<
+      opentelemetry::sdk::metrics::MeterProvider> const
+      shutdown(FindMeterProvider(authority));
+  ASSERT_THAT(shutdown.provider(), ::testing::NotNull());
+  ASSERT_THAT(conn, ::testing::NotNull());
+  EXPECT_EQ(dynamic_cast<AsyncConnectionImpl*>(conn.get()), nullptr);
+  EXPECT_FALSE(conn->options().has<StandardOperationMetricsOption>());
+  EXPECT_FALSE(conn->options().has<OTelMeterProviderOption>());
+}
+#endif  // GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

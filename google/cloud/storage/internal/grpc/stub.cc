@@ -15,6 +15,7 @@
 #include "google/cloud/internal/disable_deprecation_warnings.inc"
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/internal/checksum_helpers.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/crc32c.h"
 #include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/grpc/bucket_access_control_parser.h"
@@ -284,6 +285,8 @@ GrpcStub::GrpcStub(Options opts)
       background_(MakeBackgroundThreadsFactory(options_)()),
       iam_stub_(CreateStorageIamStub(background_->cq(), options_)) {
   std::tie(refresh_, stub_) = CreateStorageStub(background_->cq(), options_);
+  options_.unset<OTelMeterProviderOption>();
+  options_.unset<StandardOperationMetricsOption>();
 }
 
 GrpcStub::GrpcStub(
