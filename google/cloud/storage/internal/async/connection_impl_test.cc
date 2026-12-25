@@ -848,10 +848,11 @@ TEST_F(AsyncConnectionImplTest,
   ASSERT_STATUS_OK(finalized);
   EXPECT_EQ(finalized->name(), "finalized-object");
   ASSERT_EQ(recorded.size(), 2U);
-  for (std::size_t i = 0; i != recorded.size(); ++i) {
-    EXPECT_THAT(recorded[i].first, DoubleNear(10.0, 1e-9));
-    EXPECT_EQ(recorded[i].second.at("gcp.storage.operation"), "WriteObject");
-    EXPECT_EQ(recorded[i].second.at("rpc.method"),
+  for (std::pair<double, std::map<std::string, std::string>> const& entry :
+       recorded) {
+    EXPECT_THAT(entry.first, DoubleNear(10.0, 1e-9));
+    EXPECT_EQ(entry.second.at("gcp.storage.operation"), "WriteObject");
+    EXPECT_EQ(entry.second.at("rpc.method"),
               "google.storage.v2.Storage/WriteObject");
   }
 }
