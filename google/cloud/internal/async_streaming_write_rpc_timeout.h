@@ -16,10 +16,15 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_ASYNC_STREAMING_WRITE_RPC_TIMEOUT_H
 
 #include "google/cloud/completion_queue.h"
+#include "google/cloud/internal/async_streaming_rpc_timeout_finish.h"
 #include "google/cloud/internal/async_streaming_write_rpc.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/version.h"
 #include <chrono>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -56,10 +61,42 @@ class AsyncStreamingWriteRpcTimeout
       CompletionQueue cq, std::chrono::milliseconds start_timeout,
       std::chrono::milliseconds per_write_timeout,
       std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> child)
-      : state_(std::make_shared<State>(std::move(cq), start_timeout,
-                                       per_write_timeout, std::move(child))) {}
+      : AsyncStreamingWriteRpcTimeout(std::move(cq), start_timeout,
+                                      per_write_timeout, std::move(child), {},
+                                      {}) {}
 
-  void Cancel() override { state_->child->Cancel(); }
+  /// Same as above, invoking @p on_stall at most once from `Finish()`'s
+  /// continuation after `child->Finish()` resolves with a result (regardless of
+  /// whether the status is `OK`) when a watchdog timeout cancels the stream.
+  /// Suppressed and released by a prior `Cancel()`, preserved across decorator
+  /// destruction after a stall, and a no-op when empty. After any watchdog
+  /// stall (including a masked `Start()` whose `Finish()` returns `OK`),
+  /// `Finish()` rewrites an `OK` result to `DEADLINE_EXCEEDED` (even when
+  /// @p on_stall is empty).
+  AsyncStreamingWriteRpcTimeout(
+      CompletionQueue cq, std::chrono::milliseconds start_timeout,
+      std::chrono::milliseconds per_write_timeout,
+      std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> child,
+      std::function<void()> on_stall)
+      : AsyncStreamingWriteRpcTimeout(std::move(cq), start_timeout,
+                                      per_write_timeout, std::move(child),
+                                      std::move(on_stall), {}) {}
+
+  /// Same as above, preserving an `OK` `Finish()` response after a stall when
+  /// @p preserve_ok_response is non-empty and returns true (for example, when a
+  /// final write races with cancellation and still returns a finalized
+  /// resource). @p on_stall still fires for the stall.
+  AsyncStreamingWriteRpcTimeout(
+      CompletionQueue cq, std::chrono::milliseconds start_timeout,
+      std::chrono::milliseconds per_write_timeout,
+      std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> child,
+      std::function<void()> on_stall,
+      std::function<bool(Response const&)> preserve_ok_response)
+      : state_(std::make_shared<State>(
+            std::move(cq), start_timeout, per_write_timeout, std::move(child),
+            std::move(on_stall), std::move(preserve_ok_response))) {}
+
+  void Cancel() override { state_->Cancel(); }
 
   future<bool> Start() override { return state_->Start(); }
 
@@ -70,9 +107,7 @@ class AsyncStreamingWriteRpcTimeout
 
   future<bool> WritesDone() override { return state_->WritesDone(); }
 
-  future<StatusOr<Response>> Finish() override {
-    return state_->child->Finish();
-  }
+  future<StatusOr<Response>> Finish() override { return state_->Finish(); }
 
   RpcMetadata GetRequestMetadata() const override {
     return state_->child->GetRequestMetadata();
@@ -86,13 +121,49 @@ class AsyncStreamingWriteRpcTimeout
   struct State : public std::enable_shared_from_this<State> {
     State(CompletionQueue c, std::chrono::milliseconds s,
           std::chrono::milliseconds p,
-          std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> ch)
+          std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> ch,
+          std::function<void()> cb,
+          std::function<bool(Response const&)> preserve_ok)
         : cq(std::move(c)),
           start_timeout(s),
           per_write_timeout(p),
-          child(std::move(ch)) {}
+          child(std::move(ch)),
+          on_stall(std::move(cb)),
+          preserve_ok_response(std::move(preserve_ok)) {}
 
     std::weak_ptr<State> WeakFromThis() { return this->shared_from_this(); }
+
+    void Cancel() {
+      std::shared_ptr<State> self = this->shared_from_this();
+      std::function<void()> dropped;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        cancelled = true;
+        if (!stalled) dropped = std::exchange(on_stall, nullptr);
+      }
+      child->Cancel();
+    }
+
+    future<StatusOr<Response>> Finish() {
+      bool observe = false;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        observe = static_cast<bool>(on_stall) || stalled;
+      }
+      if (!observe) return child->Finish();
+      return FinishWithStallNotification(
+          this->shared_from_this(),
+          [](State& self, StatusOr<Response> result, bool was_stalled) {
+            if (result.ok() && was_stalled &&
+                (!self.preserve_ok_response ||
+                 !self.preserve_ok_response(*result))) {
+              return StatusOr<Response>(internal::DeadlineExceededError(
+                  "write timed out before response was delivered",
+                  GCP_ERROR_INFO()));
+            }
+            return result;
+          });
+    }
 
     future<bool> Start() {
       auto watchdog = CreateWatchdog(start_timeout);
@@ -152,7 +223,7 @@ class AsyncStreamingWriteRpcTimeout
     }
 
     future<bool> CreateWatchdog(std::chrono::milliseconds timeout) {
-      if (timeout == std::chrono::milliseconds(0)) {
+      if (timeout <= std::chrono::milliseconds(0)) {
         return make_ready_future(false);
       }
 
@@ -162,15 +233,17 @@ class AsyncStreamingWriteRpcTimeout
       });
     }
 
-    bool OnTimer(bool expired) {
-      if (expired) child->Cancel();
-      return expired;
-    }
+    bool OnTimer(bool expired) { return HandleWatchdogTimeout(*this, expired); }
 
     CompletionQueue cq;
     std::chrono::milliseconds start_timeout;
     std::chrono::milliseconds per_write_timeout;
     std::unique_ptr<AsyncStreamingWriteRpc<Request, Response>> child;
+    std::mutex mu;
+    bool cancelled = false;
+    bool stalled = false;
+    std::function<void()> on_stall;
+    std::function<bool(Response const&)> const preserve_ok_response;
   };
   std::shared_ptr<State> state_;
 };

@@ -66,9 +66,19 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
 
   explicit OpenStream(std::unique_ptr<StreamingRpc> rpc);
   /// Cancels the stream when an active `Read()` (see `SetReadActive()`) takes
-  /// longer than @p read_timeout. A zero @p read_timeout disables the timeout.
+  /// longer than @p read_timeout. A zero or negative @p read_timeout disables
+  /// the timeout.
   OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
              std::chrono::milliseconds read_timeout);
+  /// Same as above, invoking @p on_stall at most once after the underlying
+  /// `Finish()` completes when an active `Read()` is cancelled by the read
+  /// timeout. Suppressed and released by a prior `Cancel()`, and a no-op when
+  /// empty. When a read timeout discards a nonempty response, `Finish()`
+  /// rewrites an `OK` status to `DEADLINE_EXCEEDED` (even when @p on_stall is
+  /// empty).
+  OpenStream(std::unique_ptr<StreamingRpc> rpc, CompletionQueue cq,
+             std::chrono::milliseconds read_timeout,
+             std::function<void()> on_stall);
 
   /// Cancels the stream and calls `Finish()` once pending operations drain.
   void Cancel();
@@ -104,12 +114,15 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
   /// Disarms the read timer. Releases @p lk.
   void DisarmReadTimer(std::unique_lock<std::mutex> lk);
   void OnReadTimeout(std::uint64_t timer_id);
+  Status OnFinish(Status status);
 
   std::mutex mu_;
   /// Active `Start()`, `Write()`, `Read()`, and `Cancel()` calls blocking
   /// deferred `rpc_->Finish()`.
   int pending_ops_ = 0;
   bool cancel_ = false;
+  bool stalled_ = false;
+  bool discarded_read_ = false;
   bool finish_issued_ = false;
   bool finish_deferred_ = false;
   bool read_pending_ = false;
@@ -123,6 +136,7 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
   future<Status> finish_;
   std::optional<CompletionQueue> cq_;
   std::chrono::milliseconds read_timeout_{0};
+  std::function<void()> on_stall_;
   std::unique_ptr<StreamingRpc> rpc_;
 };
 
