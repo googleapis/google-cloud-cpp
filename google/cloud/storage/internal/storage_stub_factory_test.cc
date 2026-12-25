@@ -988,13 +988,13 @@ TEST_F(StorageStubFactory, StandardMetricsInsideTracingAndRespectsOptOut) {
     opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
         prev;
     explicit ScopedGlobalProvider(
-        opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-            next)
+        opentelemetry::nostd::shared_ptr<
+            opentelemetry::metrics::MeterProvider> const& next)
         : prev(opentelemetry::metrics::Provider::GetMeterProvider()) {
-      opentelemetry::metrics::Provider::SetMeterProvider(std::move(next));
+      opentelemetry::metrics::Provider::SetMeterProvider(next);
     }
     ~ScopedGlobalProvider() {
-      opentelemetry::metrics::Provider::SetMeterProvider(std::move(prev));
+      opentelemetry::metrics::Provider::SetMeterProvider(prev);
     }
   };
   auto global_provider = std::make_shared<MockMeterProvider>();
