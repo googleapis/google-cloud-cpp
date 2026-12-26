@@ -17,6 +17,7 @@
 
 #include "google/cloud/storage/async/object_descriptor_connection.h"
 #include "google/cloud/storage/async/resume_policy.h"
+#include "google/cloud/storage/internal/async/bidi_stream_budget.h"
 #include "google/cloud/storage/internal/async/multi_stream_manager.h"
 #include "google/cloud/storage/internal/async/object_descriptor_reader.h"
 #include "google/cloud/storage/internal/async/open_stream.h"
@@ -28,6 +29,8 @@
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include "google/storage/v2/storage.pb.h"
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -45,6 +48,13 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
+enum class StreamLifecycle {
+  kOpening,
+  kActive,
+  kIdle,
+  kClosing,
+};
+
 struct ReadStream : public storage_internal::StreamBase {
   ReadStream(std::shared_ptr<OpenStream> stream,
              std::unique_ptr<storage::ResumePolicy> resume_policy)
@@ -57,6 +67,14 @@ struct ReadStream : public storage_internal::StreamBase {
   std::shared_ptr<OpenStream> stream;
   std::unique_ptr<storage::ResumePolicy> resume_policy;
   google::storage::v2::BidiReadObjectRequest next_request;
+  // Ranges already piggybacked in the initial open RPC while `opening == true`.
+  // Kept separate from `next_request` so `OnSubsequentStream()` never sends
+  // them twice, yet `OnSubsequentStreamFailure()` can fail them over cleanly.
+  // Guarded by `mu_`.
+  std::vector<google::storage::v2::ReadRange> opening_initial_ranges;
+  StreamLifecycle lifecycle = StreamLifecycle::kActive;
+  std::chrono::steady_clock::time_point idle_since;
+  BidiStreamBudgetLease budget_lease;
   bool write_pending = false;
   bool read_pending = false;
   bool finish_pending = false;
@@ -144,6 +162,14 @@ class ObjectDescriptorImpl
                        std::shared_ptr<OpenStream> stream, Options options,
                        std::function<bool()> transport_ok);
 
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
+                       OpenStreamFactories factories,
+                       google::storage::v2::BidiReadObjectSpec read_object_spec,
+                       std::shared_ptr<OpenStream> stream, Options options,
+                       std::function<bool()> transport_ok,
+                       std::shared_ptr<BidiStreamBudget> budget);
+
   ~ObjectDescriptorImpl() override;
 
   // Start the read loop.
@@ -203,10 +229,49 @@ class ObjectDescriptorImpl
   // Selects a stream for a new range (`Read()`). Requires `stream_manager_`
   // non-empty.
   StreamIterator SelectStreamForRead(std::unique_lock<std::mutex> const&);
+  // Selects an unsaturated non-closing stream for a new range (`Read()`), or
+  // returns `stream_manager_->End()` if all candidate streams are saturated.
+  StreamIterator SelectUnsaturatedStreamForRead(
+      std::unique_lock<std::mutex> const&);
   // Selects a stream for ranges failing over from a failed opening placeholder,
-  // preferring established streams over other opening placeholders. Requires
-  // `stream_manager_` non-empty.
+  // preferring established non-closing streams over other opening placeholders.
+  // Requires `stream_manager_` non-empty.
   StreamIterator SelectStreamForFailover(std::unique_lock<std::mutex> const&);
+  std::size_t EffectiveMaxStreams() const;
+  std::size_t ScaleOutRangeThreshold() const;
+  std::int64_t ScaleOutBytesThreshold() const;
+  std::int64_t ComputeInitialUnreadBytes(
+      ReadParams const& p, std::unique_lock<std::mutex> const&) const;
+  bool IsStreamSaturated(StreamManager::Stream const& s) const;
+  std::size_t NonClosingStreamCountLocked(
+      std::unique_lock<std::mutex> const&) const;
+  std::size_t EstablishedNonClosingStreamCountLocked(
+      std::unique_lock<std::mutex> const&) const;
+  bool CanScaleOutLocked(std::unique_lock<std::mutex> const&) const;
+  struct IdleSweepSchedule {
+    std::uint64_t epoch;
+    std::chrono::milliseconds interval;
+  };
+  std::chrono::milliseconds IdleSecondaryTimeout() const;
+  std::chrono::milliseconds IdleSweepInterval() const;
+  // Returns a schedule to arm the coalesced sweep timer when more than one
+  // established non-closing stream is present and at least one is idle.
+  std::optional<IdleSweepSchedule> MaybeArmIdleSweepLocked(
+      std::unique_lock<std::mutex> const&);
+  // Marks @p it idle when drained and returns a schedule to arm the coalesced
+  // sweep timer after releasing `mu_`, or `std::nullopt` if no timer should be
+  // armed.
+  std::optional<IdleSweepSchedule> MaybeMarkStreamIdleLocked(
+      StreamIterator it, std::unique_lock<std::mutex> const&);
+  // Must be invoked without holding `mu_`.
+  void ArmIdleSweepTimer(IdleSweepSchedule schedule);
+  void OnIdleSweepTimer(std::uint64_t epoch, bool ok, bool allow_rearm);
+  // Launches a secondary stream open piggybacking @p initial_range (if set).
+  // Releases @p lk.
+  void LaunchSubsequentStream(
+      std::unique_lock<std::mutex> lk, BidiStreamBudgetLease lease,
+      std::optional<google::storage::v2::ReadRange> initial_range,
+      std::shared_ptr<ReadRange> range_state, std::int64_t unread_bytes);
 
   void Flush(std::unique_lock<std::mutex> lk,
              std::shared_ptr<ReadStream> const& read_stream);
@@ -344,11 +409,18 @@ class ObjectDescriptorImpl
       5 * 1024 * 1024;  // Default 5 MiB pacing limit
 
   Options options_;
+  std::shared_ptr<BidiStreamBudget> budget_;
   std::unique_ptr<StreamManager> stream_manager_;
   // Opens started by `MakeSubsequentStream()` or `Resume()` that have not
   // completed yet. `Cancel()` cancels them.
   std::int64_t pending_open_id_generator_ = 0;
   std::unordered_map<std::int64_t, future<void>> pending_opens_;
+  // Exponential backoff guarding secondary stream opens after open failures.
+  std::chrono::seconds scale_out_backoff_{0};
+  std::chrono::steady_clock::time_point next_scale_out_allowed_;
+  bool idle_sweep_armed_ = false;
+  std::uint64_t idle_sweep_epoch_ = 0;
+  future<void> idle_sweep_timer_;
   bool cancelled_ = false;
   bool has_initial_read_ranges_ = false;
   std::function<bool()> transport_ok_;

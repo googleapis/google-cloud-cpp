@@ -17,6 +17,8 @@
 
 #include "google/cloud/internal/attributes.h"
 #include "google/cloud/version.h"
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -112,6 +114,47 @@ struct EnableMultiStreamOptimizationOption {
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage
+
+namespace storage_experimental {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+
+/**
+ * Maximum number of concurrent bidirectional read streams opened for a single
+ * `storage::ObjectDescriptor` (default: 4).
+ *
+ * Values smaller than 1 are clamped to 1. Setting this option to 1 (or setting
+ * `storage::EnableMultiStreamOptimizationOption` to `false`) disables
+ * multi-stream scale-out.
+ */
+struct MaxStreamsPerDescriptorOption {
+  using Type = std::size_t;
+};
+
+/**
+ * Maximum number of concurrent bidirectional read streams targeted across all
+ * `storage::ObjectDescriptor` instances owned by one `AsyncConnection`
+ * (default: 64).
+ *
+ * Primary streams always open even if active descriptors exceed this value.
+ * Secondary streams open only while active streams remain below this budget.
+ */
+struct BidiStreamBudgetOption {
+  using Type = std::size_t;
+};
+
+/**
+ * Idle duration after which an unused secondary bidirectional read stream on
+ * a `storage::ObjectDescriptor` is closed (default: 15,000 ms).
+ *
+ * Setting this option to zero or a negative duration disables timeout-based
+ * pruning while retaining budget-pressure pruning.
+ */
+struct IdleSecondaryStreamTimeoutOption {
+  using Type = std::chrono::milliseconds;
+};
+
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage_experimental
 }  // namespace cloud
 }  // namespace google
 

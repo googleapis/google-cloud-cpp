@@ -489,6 +489,86 @@ TEST(MultiStreamManagerTest, CountIf) {
               Eq(std::size_t{0}));
 }
 
+TEST(MultiStreamManagerTest, UnreadByteAccountingAndSaturatingSubtraction) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto it = mgr.GetFirstStream();
+  auto r1 = std::make_shared<FakeRange>();
+  auto r2 = std::make_shared<FakeRange>();
+
+  mgr.AddRange(it, 1, r1, 1024);
+  mgr.AddRange(it, 2, r2, 4096);
+  EXPECT_EQ(it->total_unread_bytes, 5120);
+  EXPECT_EQ(mgr.UnreadBytesForRange(it, 1), 1024);
+  EXPECT_EQ(mgr.UnreadBytesForRange(it, 2), 4096);
+
+  // Saturating subtraction: receiving more bytes than tracked clamps to 0.
+  mgr.RecordBytesReceived(it, 1, 2000);
+  EXPECT_EQ(mgr.UnreadBytesForRange(it, 1), 0);
+  EXPECT_EQ(it->total_unread_bytes, 4096);
+
+  mgr.RecordBytesReceived(it, 2, 1096);
+  EXPECT_EQ(mgr.UnreadBytesForRange(it, 2), 3000);
+  EXPECT_EQ(it->total_unread_bytes, 3000);
+
+  // Marking range 2 done and cleaning up restores total_unread_bytes to 0.
+  r1->done = true;
+  r2->done = true;
+  mgr.CleanupDoneRanges(it);
+  EXPECT_EQ(it->total_unread_bytes, 0);
+  EXPECT_TRUE(it->range_unread_bytes.empty());
+}
+
+TEST(MultiStreamManagerTest, GetLeastLoadedStreamIsSlotFirstThenUnreadBytes) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto it0 = mgr.GetFirstStream();
+  auto it1 = mgr.AddStream(std::make_shared<FakeStream>());
+  auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
+
+  // it0: 1 x 128 MiB (unsaturated slot, high byte load)
+  mgr.AddRange(it0, 1, std::make_shared<FakeRange>(), 128 * 1024 * 1024L);
+  // it1: 3 x 1 MiB (unsaturated slot, low byte load)
+  mgr.AddRange(it1, 2, std::make_shared<FakeRange>(), 1 * 1024 * 1024L);
+  mgr.AddRange(it1, 3, std::make_shared<FakeRange>(), 1 * 1024 * 1024L);
+  mgr.AddRange(it1, 4, std::make_shared<FakeRange>(), 1 * 1024 * 1024L);
+  // it2: 4 x 1 KiB (slot-saturated at M=4 despite tiny bytes)
+  mgr.AddRange(it2, 5, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it2, 6, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it2, 7, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it2, 8, std::make_shared<FakeRange>(), 1024);
+
+  auto const always = [](Manager::Stream const&) { return true; };
+  // Prefers unsaturated it1 (3 MiB) over unsaturated it0 (128 MiB) and
+  // slot-saturated it2 (4 KiB, 4 ranges >= 4).
+  EXPECT_EQ(mgr.GetLeastLoadedStream(always, 4), it1);
+
+  // Once it1 also reaches 4 ranges, it0 (only unsaturated stream) wins over
+  // slot-saturated streams.
+  mgr.AddRange(it1, 9, std::make_shared<FakeRange>(), 1 * 1024 * 1024L);
+  EXPECT_EQ(mgr.GetLeastLoadedStream(always, 4), it0);
+
+  // When all streams are slot-saturated, lowest unread bytes wins (it2).
+  mgr.AddRange(it0, 10, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it0, 11, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it0, 12, std::make_shared<FakeRange>(), 1024);
+  EXPECT_EQ(mgr.GetLeastLoadedStream(always, 4), it2);
+}
+
+TEST(MultiStreamManagerTest, EraseRangeAndMoveActiveRangesMaintainUnreadBytes) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto it1 = mgr.GetFirstStream();
+  auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
+
+  mgr.AddRange(it1, 10, std::make_shared<FakeRange>(), 5000);
+  mgr.AddRange(it1, 20, std::make_shared<FakeRange>(), 3000);
+  Manager::EraseRange(it1, 10);
+  EXPECT_EQ(it1->total_unread_bytes, 3000);
+
+  mgr.MoveActiveRanges(it1, it2);
+  EXPECT_EQ(it1->total_unread_bytes, 0);
+  EXPECT_EQ(it2->total_unread_bytes, 3000);
+  EXPECT_EQ(mgr.UnreadBytesForRange(it2, 20), 3000);
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
 }  // namespace cloud
