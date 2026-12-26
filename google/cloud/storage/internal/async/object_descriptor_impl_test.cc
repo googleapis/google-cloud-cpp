@@ -9356,7 +9356,7 @@ TEST(ObjectDescriptorImpl, NewRangeAvoidsStreamDrainingCancelledRange) {
 
   // Put two ranges on stream1: reader1 (will be cancelled) and sibling.
   std::unique_ptr<storage::AsyncReaderConnection> reader1 =
-      tested->Read({0, 0});
+      tested->Read({0, 10});
   std::unique_ptr<storage::AsyncReaderConnection> sibling =
       tested->Read({10, 10});
 
@@ -10702,7 +10702,7 @@ TEST(ObjectDescriptorImpl,
   // stream1 has reader1 + sibling (2 active ranges); stream2 has 3 active
   // ranges so it is busier than stream1.
   std::unique_ptr<storage::AsyncReaderConnection> reader1 =
-      tested->Read({0, 0});
+      tested->Read({0, 10});
   std::unique_ptr<storage::AsyncReaderConnection> sibling =
       tested->Read({10, 10});
   tested->MakeSubsequentStream();
@@ -13498,7 +13498,7 @@ TEST(ObjectDescriptorImpl,
   // stream1).
   tested->MakeSubsequentStream();
   std::unique_ptr<storage::AsyncReaderConnection> s2_cancelled =
-      tested->Read({100, 0});
+      tested->Read({100, 10});
   std::unique_ptr<storage::AsyncReaderConnection> s2_active =
       tested->Read({110, 10});
   s2_cancelled->Cancel();
@@ -13560,7 +13560,7 @@ TEST(ObjectDescriptorImpl,
 
   // stream1: draining with 2 active ranges.
   std::unique_ptr<storage::AsyncReaderConnection> s1_cancelled =
-      tested->Read({0, 0});
+      tested->Read({0, 10});
   std::unique_ptr<storage::AsyncReaderConnection> s1_r1 =
       tested->Read({10, 10});
   std::unique_ptr<storage::AsyncReaderConnection> s1_r2 =
@@ -13921,6 +13921,387 @@ TEST(ObjectDescriptorImpl,
   factory_call.first.set_value(false);
   read1.first.set_value(false);
   EXPECT_TRUE(weak.expired());
+}
+
+TEST(ObjectDescriptorImpl, BoundedScaleOutOnRangeCountPiggybacksInitialRange) {
+  AsyncSequencer<bool> sequencer;
+  std::shared_ptr<BidiStreamBudget> budget = BidiStreamBudget::Create(4);
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write)
+      .Times(4)
+      .WillRepeatedly([](Request const&, grpc::WriteOptions) {
+        return make_ready_future(true);
+      });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const& req) {
+    // 5th read must be piggybacked in initial_request (1-RTT scale-out).
+    EXPECT_EQ(req.read_ranges_size(), 1);
+    EXPECT_EQ(req.read_ranges(0).read_offset(), 400);
+    EXPECT_EQ(req.read_ranges(0).read_length(), 100);
+    std::int64_t const piggybacked_id = req.read_ranges(0).read_id();
+
+    auto stream2 = std::make_unique<MockStream>();
+    // Piggybacked range must NOT be sent a second time via Write().
+    EXPECT_CALL(*stream2, Write).Times(0);
+    EXPECT_CALL(*stream2, Read).WillOnce([&sequencer] {
+      return sequencer.PushBack("Read[2]").then(
+          [](future<bool>) { return std::optional<Response>{}; });
+    });
+    EXPECT_CALL(*stream2, Finish).WillOnce(Return(make_ready_future(Status{})));
+    EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+    Response first_resp;
+    auto* range_data = first_resp.add_object_data_ranges();
+    range_data->mutable_read_range()->set_read_id(piggybacked_id);
+    range_data->mutable_read_range()->set_read_offset(400);
+    range_data->mutable_read_range()->set_read_length(5);
+    range_data->mutable_checksummed_data()->set_content("hello");
+    range_data->set_range_end(true);
+    return make_ready_future(make_status_or(OpenStreamResult{
+        std::make_shared<OpenStream>(std::move(stream2)), first_resp}));
+  });
+
+  Options options =
+      Options{}
+          .set<storage::EnableMultiStreamOptimizationOption>(true)
+          .set<storage_experimental::MaxStreamsPerDescriptorOption>(4)
+          .set<MultiStreamScaleOutRangeThresholdOption>(4)
+          .set<MultiStreamScaleOutBytesThresholdOption>(16 * 1024 * 1024L);
+  OpenStreamFactories factories;
+  factories.make_stream = factory.AsStdFunction();
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), std::move(factories),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options,
+      std::function<bool()>{}, budget);
+  tested->Start(Response{});
+  EXPECT_EQ(budget->in_use(), std::size_t{1});
+
+  // First 4 reads stay on stream1.
+  std::vector<std::unique_ptr<storage::AsyncReaderConnection>> readers;
+  readers.reserve(4);
+  for (int i = 0; i < 4; ++i) {
+    readers.push_back(tested->Read({i * 100, 100}));
+  }
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+  EXPECT_EQ(budget->in_use(), std::size_t{1});
+
+  // 5th read sees stream1 saturated (4 >= 4) and scales out via 1-RTT open.
+  std::unique_ptr<storage::AsyncReaderConnection> r5 = tested->Read({400, 100});
+  EXPECT_EQ(tested->StreamSize(), std::size_t{2});
+  EXPECT_EQ(budget->in_use(), std::size_t{2});
+
+  // First-response piggybacked data must be delivered to reader 5.
+  auto chunk = r5->Read().get();
+  ASSERT_TRUE(std::holds_alternative<storage::ReadPayload>(chunk));
+  EXPECT_THAT(std::get<storage::ReadPayload>(chunk).contents(),
+              ElementsAre("hello"));
+  EXPECT_THAT(r5->Read().get(), VariantWith<Status>(IsOk()));
+
+  tested->Cancel();
+  auto read1 = sequencer.PopFrontWithName();
+  auto read2 = sequencer.PopFrontWithName();
+  read1.first.set_value(false);
+  read2.first.set_value(false);
+  tested.reset();
+  EXPECT_EQ(budget->in_use(), std::size_t{0});
+}
+
+TEST(ObjectDescriptorImpl, BoundedScaleOutOnUnreadByteBacklog) {
+  AsyncSequencer<bool> sequencer;
+  std::shared_ptr<BidiStreamBudget> budget = BidiStreamBudget::Create(4);
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const& req) {
+    EXPECT_EQ(req.read_ranges_size(), 1);
+    EXPECT_EQ(req.read_ranges(0).read_offset(), 0);
+    EXPECT_EQ(req.read_ranges(0).read_length(), 1024);
+    auto stream2 = std::make_unique<MockStream>();
+    EXPECT_CALL(*stream2, Read).WillOnce([&sequencer] {
+      return sequencer.PushBack("Read[2]").then(
+          [](future<bool>) { return std::optional<Response>{}; });
+    });
+    EXPECT_CALL(*stream2, Finish).WillOnce(Return(make_ready_future(Status{})));
+    EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+    return make_ready_future(make_status_or(OpenStreamResult{
+        std::make_shared<OpenStream>(std::move(stream2)), Response{}}));
+  });
+
+  Options options =
+      Options{}
+          .set<storage::EnableMultiStreamOptimizationOption>(true)
+          .set<storage_experimental::MaxStreamsPerDescriptorOption>(4)
+          .set<MultiStreamScaleOutRangeThresholdOption>(4)
+          .set<MultiStreamScaleOutBytesThresholdOption>(16 * 1024 * 1024L);
+  OpenStreamFactories factories;
+  factories.make_stream = factory.AsStdFunction();
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), std::move(factories),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options,
+      std::function<bool()>{}, budget);
+  tested->Start(Response{});
+
+  // Single 16 MiB read saturates stream1 by unread bytes (1 < 4 ranges).
+  auto r1 = tested->Read({0, 16 * 1024 * 1024L});
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+
+  // Second small read immediately scales out to stream2.
+  auto r2 = tested->Read({0, 1024});
+  EXPECT_EQ(tested->StreamSize(), std::size_t{2});
+
+  tested->Cancel();
+  sequencer.PopFrontWithName().first.set_value(false);
+  sequencer.PopFrontWithName().first.set_value(false);
+  tested.reset();
+}
+
+TEST(ObjectDescriptorImpl, ConnectionBudgetCapsSecondaryStreamsAcrossHandles) {
+  AsyncSequencer<bool> sequencer;
+  // Budget = 2 total streams shared by 2 descriptors: both primaries open
+  // unconditionally, leaving 0 slots for secondaries until one closes.
+  std::shared_ptr<BidiStreamBudget> budget = BidiStreamBudget::Create(2);
+
+  auto make_stream = [&](std::string const& tag) {
+    auto s = std::make_unique<MockStream>();
+    EXPECT_CALL(*s, Read).WillOnce([&sequencer, tag] {
+      return sequencer.PushBack(tag).then(
+          [](future<bool>) { return std::optional<Response>{}; });
+    });
+    EXPECT_CALL(*s, Write).WillRepeatedly(
+        [](Request const&, grpc::WriteOptions) {
+          return make_ready_future(true);
+        });
+    EXPECT_CALL(*s, Finish).WillOnce(Return(make_ready_future(Status{})));
+    EXPECT_CALL(*s, Cancel).Times(AtMost(1));
+    return s;
+  };
+
+  MockFactory factory1;
+  EXPECT_CALL(factory1, Call).Times(0);
+  MockFactory factory2;
+  EXPECT_CALL(factory2, Call).Times(0);
+
+  Options options =
+      Options{}
+          .set<storage::EnableMultiStreamOptimizationOption>(true)
+          .set<storage_experimental::MaxStreamsPerDescriptorOption>(4)
+          .set<MultiStreamScaleOutRangeThresholdOption>(2)
+          .set<MultiStreamScaleOutBytesThresholdOption>(16 * 1024 * 1024L);
+
+  OpenStreamFactories f1;
+  f1.make_stream = factory1.AsStdFunction();
+  auto desc1 = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), std::move(f1),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(make_stream("Read[1]")), options,
+      std::function<bool()>{}, budget);
+  desc1->Start(Response{});
+
+  OpenStreamFactories f2;
+  f2.make_stream = factory2.AsStdFunction();
+  auto desc2 = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), std::move(f2),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(make_stream("Read[2]")), options,
+      std::function<bool()>{}, budget);
+  desc2->Start(Response{});
+  EXPECT_EQ(budget->in_use(), std::size_t{2});
+  EXPECT_TRUE(budget->IsUnderPressure());
+
+  // Even when desc1 exceeds range threshold (2) and calls MakeSubsequentStream,
+  // budget exhaustion blocks secondary stream creation.
+  auto r1 = desc1->Read({0, 100});
+  auto r2 = desc1->Read({100, 100});
+  auto r3 = desc1->Read({200, 100});
+  desc1->MakeSubsequentStream();
+  EXPECT_EQ(desc1->StreamSize(), std::size_t{1});
+  EXPECT_EQ(budget->in_use(), std::size_t{2});
+
+  desc1->Cancel();
+  desc2->Cancel();
+  sequencer.PopFrontWithName().first.set_value(false);
+  sequencer.PopFrontWithName().first.set_value(false);
+  desc1.reset();
+  desc2.reset();
+  EXPECT_EQ(budget->in_use(), std::size_t{0});
+}
+
+TEST(ObjectDescriptorImpl, PiggybackedScaleOutFailoverAndBackoff) {
+  AsyncSequencer<bool> sequencer;
+  std::shared_ptr<BidiStreamBudget> budget = BidiStreamBudget::Create(4);
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  std::vector<std::int64_t> written_ids;
+  EXPECT_CALL(*stream1, Write)
+      .WillRepeatedly([&](Request const& req, grpc::WriteOptions) {
+        for (auto const& rr : req.read_ranges()) {
+          written_ids.push_back(rr.read_id());
+        }
+        return make_ready_future(true);
+      });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory factory;
+  // Factory must be called exactly once: the 3rd read fails over to stream1 and
+  // activates backoff, so the 4th read does not immediately retry scale-out.
+  EXPECT_CALL(factory, Call).WillOnce([](Request const& req) {
+    EXPECT_EQ(req.read_ranges_size(), 1);
+    return make_ready_future(StatusOr<OpenStreamResult>(TransientError()));
+  });
+
+  Options options =
+      Options{}
+          .set<storage::EnableMultiStreamOptimizationOption>(true)
+          .set<storage_experimental::MaxStreamsPerDescriptorOption>(4)
+          .set<MultiStreamScaleOutRangeThresholdOption>(2)
+          .set<MultiStreamScaleOutBytesThresholdOption>(16 * 1024 * 1024L);
+  OpenStreamFactories factories;
+  factories.make_stream = factory.AsStdFunction();
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), std::move(factories),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options,
+      std::function<bool()>{}, budget);
+  tested->Start(Response{});
+
+  auto r1 = tested->Read({0, 100});
+  auto r2 = tested->Read({100, 100});
+  // Triggers scale-out, which fails synchronously and fails over range 3 onto
+  // stream1 while releasing the secondary lease.
+  auto r3 = tested->Read({200, 100});
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+  EXPECT_EQ(budget->in_use(), std::size_t{1});
+  // Backoff suppresses an immediate retry on the 4th read.
+  auto r4 = tested->Read({300, 100});
+  EXPECT_THAT(written_ids, ElementsAre(1, 2, 3, 4));
+
+  tested->Cancel();
+  sequencer.PopFrontWithName().first.set_value(false);
+  tested.reset();
+  EXPECT_EQ(budget->in_use(), std::size_t{0});
+}
+
+TEST(ObjectDescriptorImpl, CancelPiggybackedRangeWhileOpeningClosesSecondary) {
+  AsyncSequencer<bool> sequencer;
+  AsyncSequencer<bool> open_seq;
+  std::shared_ptr<BidiStreamBudget> budget = BidiStreamBudget::Create(4);
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Write)
+      .Times(2)
+      .WillRepeatedly([](Request const&, grpc::WriteOptions) {
+        return make_ready_future(true);
+      });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  bool stream2_cancelled = false;
+  MockFactory factory;
+  EXPECT_CALL(factory, Call).WillOnce([&](Request const& req) {
+    EXPECT_EQ(req.read_ranges_size(), 1);
+    return open_seq.PushBack("Open[2]").then(
+        [&](future<bool>) -> StatusOr<OpenStreamResult> {
+          auto stream2 = std::make_unique<MockStream>();
+          EXPECT_CALL(*stream2, Cancel).WillOnce([&] {
+            stream2_cancelled = true;
+          });
+          EXPECT_CALL(*stream2, Finish)
+              .WillOnce(Return(make_ready_future(
+                  Status(StatusCode::kCancelled, "closed unused secondary"))));
+          return OpenStreamResult{
+              std::make_shared<OpenStream>(std::move(stream2)), Response{}};
+        });
+  });
+
+  Options options =
+      Options{}
+          .set<storage::EnableMultiStreamOptimizationOption>(true)
+          .set<storage_experimental::MaxStreamsPerDescriptorOption>(4)
+          .set<MultiStreamScaleOutRangeThresholdOption>(2)
+          .set<MultiStreamScaleOutBytesThresholdOption>(16 * 1024 * 1024L);
+  OpenStreamFactories factories;
+  factories.make_stream = factory.AsStdFunction();
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), NoResume(), std::move(factories),
+      google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), options,
+      std::function<bool()>{}, budget);
+  tested->Start(Response{});
+
+  auto r1 = tested->Read({0, 100});
+  auto r2 = tested->Read({100, 100});
+  auto r3 = tested->Read({200, 100});
+  EXPECT_EQ(budget->in_use(), std::size_t{2});
+
+  // Cancel reader 3 before the piggybacked secondary open finishes.
+  r3->Cancel();
+  auto open2 = open_seq.PopFrontWithName();
+  open2.first.set_value(true);
+
+  EXPECT_TRUE(stream2_cancelled);
+  EXPECT_EQ(tested->StreamSize(), std::size_t{1});
+  EXPECT_EQ(budget->in_use(), std::size_t{1});
+
+  tested->Cancel();
+  sequencer.PopFrontWithName().first.set_value(false);
+  tested.reset();
+  EXPECT_EQ(budget->in_use(), std::size_t{0});
+}
+
+TEST(ObjectDescriptorImpl, CancelDoesNotDeadlockOnInlineReadCompletion) {
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, RunAsync).WillRepeatedly([](auto) {});
+
+  promise<std::optional<Response>> read_promise;
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&] {
+    return read_promise.get_future();
+  });
+  EXPECT_CALL(*stream1, Cancel).WillOnce([&] {
+    // Completes Read() synchronously inside Cancel() -> re-enters OnRead().
+    read_promise.set_value(std::nullopt);
+  });
+  EXPECT_CALL(*stream1, Finish)
+      .WillOnce(Return(
+          make_ready_future(Status(StatusCode::kCancelled, "inline cancel"))));
+
+  MockFactory factory;
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      CompletionQueue(mock_cq), storage::LimitedErrorCountResumePolicy(3)(),
+      factory.AsStdFunction(), google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)));
+  tested->Start(Response{});
+  tested->Cancel();
+  EXPECT_FALSE(tested->IsOpen());
 }
 
 }  // namespace
