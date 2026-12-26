@@ -20,6 +20,7 @@
 #include "google/cloud/future.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <iterator>
@@ -125,6 +126,7 @@ class AsyncStreamingReadWriteRpcTimeout
 
     struct Watchdog {
       std::uint64_t id = 0;
+      std::shared_ptr<std::atomic<bool>> done;
       future<bool> expired;
     };
 
@@ -176,10 +178,13 @@ class AsyncStreamingReadWriteRpcTimeout
       Watchdog wd = CreateWatchdog(timeout);
       return std::forward<Op>(op)().then(
           [wd = std::move(wd), w = WeakFromThis()](future<bool> f) mutable {
+            bool const timed_out =
+                wd.done && wd.done->exchange(true, std::memory_order_acq_rel);
             std::shared_ptr<State> self = w.lock();
             if (!self) return make_ready_future(false);
             self->CancelWatchdog(wd.id);
             bool const ok = f.get();
+            if (!timed_out) return make_ready_future(ok);
             return wd.expired.then(
                 [ok](future<bool> expired) { return !expired.get() && ok; });
           });
@@ -199,10 +204,13 @@ class AsyncStreamingReadWriteRpcTimeout
       Watchdog wd = CreateWatchdog(per_read_timeout);
       return child->Read().then([wd = std::move(wd), w = WeakFromThis()](
                                     future<std::optional<Response>> f) mutable {
+        bool const timed_out =
+            wd.done && wd.done->exchange(true, std::memory_order_acq_rel);
         std::shared_ptr<State> self = w.lock();
         if (!self) return make_ready_future(std::optional<Response>{});
         self->CancelWatchdog(wd.id);
         std::optional<Response> response = f.get();
+        if (!timed_out) return make_ready_future(std::move(response));
         return wd.expired.then(
             [r = std::move(response)](future<bool> expired) mutable {
               if (expired.get()) return std::optional<Response>{};
@@ -225,24 +233,28 @@ class AsyncStreamingReadWriteRpcTimeout
 
     Watchdog CreateWatchdog(std::chrono::milliseconds timeout) {
       if (timeout <= std::chrono::milliseconds(0)) {
-        return {0, make_ready_future(false)};
+        return {0, nullptr, make_ready_future(false)};
       }
       std::uint64_t id = 0;
       {
         std::lock_guard<std::mutex> lk(mu);
-        if (cancelled) return {0, make_ready_future(false)};
+        if (cancelled) return {0, nullptr, make_ready_future(false)};
         id = ++next_watchdog_id;
       }
 
-      promise<bool> done;
-      future<bool> expired = done.get_future();
+      auto done = std::make_shared<std::atomic<bool>>(false);
+      promise<bool> expired_promise;
+      future<bool> expired = expired_promise.get_future();
       future<void> timer = cq.MakeRelativeTimer(timeout).then(
-          [w = WeakFromThis(), p = std::move(done)](
+          [w = WeakFromThis(), done, p = std::move(expired_promise)](
               future<StatusOr<std::chrono::system_clock::time_point>>
                   f) mutable {
             bool timed_out = false;
-            if (std::shared_ptr<State> self = w.lock()) {
-              timed_out = self->OnTimer(f.get().ok());
+            if (f.get().ok() &&
+                !done->exchange(true, std::memory_order_acq_rel)) {
+              if (std::shared_ptr<State> self = w.lock()) {
+                timed_out = self->OnTimer(true);
+              }
             }
             p.set_value(timed_out);
           });
@@ -250,11 +262,13 @@ class AsyncStreamingReadWriteRpcTimeout
         std::lock_guard<std::mutex> lk(mu);
         if (!cancelled) {
           active_timers.emplace_back(id, std::move(timer));
-          return {id, std::move(expired)};
+          return {id, std::move(done), std::move(expired)};
         }
       }
+      bool const timer_won = done->exchange(true, std::memory_order_acq_rel);
       if (timer.valid()) timer.cancel();
-      return {0, std::move(expired)};
+      if (!timer_won) return {0, nullptr, make_ready_future(false)};
+      return {0, std::move(done), std::move(expired)};
     }
 
     bool OnTimer(bool expired) {
