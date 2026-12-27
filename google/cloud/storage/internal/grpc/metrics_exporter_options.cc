@@ -21,13 +21,15 @@
 #include "google/cloud/internal/invocation_id_generator.h"
 #include "absl/strings/match.h"
 #include "google/api/monitored_resource.pb.h"
+#include <opentelemetry/nostd/variant.h>
 #include <opentelemetry/semconv/incubating/cloud_attributes.h>
+#include <opentelemetry/semconv/incubating/faas_attributes.h>
 #include <opentelemetry/semconv/incubating/host_attributes.h>
 #include <algorithm>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 
 namespace google {
 namespace cloud {
@@ -35,11 +37,32 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
-auto ByName(opentelemetry::sdk::resource::ResourceAttributes const& attributes,
-            std::string const& name, std::string default_value) {
+std::string ByName(
+    opentelemetry::sdk::resource::ResourceAttributes const& attributes,
+    std::string const& name, std::string default_value) {
   auto const l = attributes.find(name);
   if (l == attributes.end()) return default_value;
-  return std::get<std::string>(l->second);
+  std::string const* const value =
+      opentelemetry::nostd::get_if<std::string>(&l->second);
+  if (value == nullptr || value->empty()) return default_value;
+  return *value;
+}
+
+std::string Location(
+    opentelemetry::sdk::resource::ResourceAttributes const& attributes) {
+  namespace sc = ::opentelemetry::semconv;
+  std::string region = ByName(attributes, sc::cloud::kCloudRegion, "");
+  if (!region.empty()) return region;
+  std::string zone = ByName(attributes, sc::cloud::kCloudAvailabilityZone, "");
+  if (zone.empty()) return "global";
+  // On zonal GKE clusters, the resource detector populates
+  // `cloud.availability_zone` (for example `us-west1-a`) without
+  // `cloud.region`.
+  if (std::count(zone.begin(), zone.end(), '-') == 2) {
+    std::size_t const pos = zone.rfind('-');
+    if (pos + 1 < zone.size()) return zone.substr(0, pos);
+  }
+  return zone;
 }
 
 }  // namespace
@@ -54,13 +77,13 @@ Options MetricsExporterOptions(
   monitored_resource.set_type("storage.googleapis.com/Client");
   auto& labels = *monitored_resource.mutable_labels();
   labels["project_id"] = project.project_id();
-  labels["location"] =
-      ByName(attributes, sc::cloud::kCloudAvailabilityZone,
-             ByName(attributes, sc::cloud::kCloudRegion, "global"));
+  labels["location"] = Location(attributes);
   labels["cloud_platform"] =
       ByName(attributes, sc::cloud::kCloudPlatform, "unknown");
-  labels["host_id"] = ByName(attributes, "faas.id",
-                             ByName(attributes, sc::host::kHostId, "unknown"));
+  labels["host_id"] =
+      ByName(attributes, "faas.id",
+             ByName(attributes, sc::faas::kFaasInstance,
+                    ByName(attributes, sc::host::kHostId, "unknown")));
 
   // We need a UUID because there may be multiple monitored resources within the
   // same process, and we need these monitored resources to be globally unique
