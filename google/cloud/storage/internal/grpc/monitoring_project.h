@@ -18,6 +18,7 @@
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 #include "google/cloud/credentials.h"
+#include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/options.h"
 #include "google/cloud/project.h"
 #include "google/cloud/version.h"
@@ -40,6 +41,12 @@ std::optional<Project> MonitoringProject(
  * Returns the project associated with @p credentials, if any.
  */
 std::optional<Project> MonitoringProject(Credentials const& credentials);
+
+/**
+ * Returns the project associated with REST/OAuth2 @p credentials, if any.
+ */
+std::optional<Project> MonitoringProject(
+    oauth2_internal::Credentials const& credentials);
 
 /**
  * Returns the project associated with @p resource.

@@ -32,8 +32,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 // Defines the interface contract that any stream type (e.g., ReadStream,
 // WriteStream) managed by MultiStreamManager must implement. This explicit base
-// class ensures we have a clear, enforceable interface for operations like
-// CancelAll().
+// class ensures we have a clear, enforceable interface for cancelling managed
+// streams.
 class StreamBase {
  public:
   virtual ~StreamBase() = default;
@@ -126,10 +126,16 @@ class MultiStreamManager {
     return streams_.begin();
   }
 
-  void CancelAll() {
-    for (auto& s : streams_) {
-      if (s.stream) s.stream->Cancel();
+  // Returns a snapshot of every non-null managed stream, leaving the streams
+  // in place so callers can invoke operations such as `Cancel()` after
+  // releasing their external mutex.
+  std::vector<std::shared_ptr<StreamT>> GetStreams() const {
+    std::vector<std::shared_ptr<StreamT>> streams;
+    streams.reserve(streams_.size());
+    for (Stream const& s : streams_) {
+      if (s.stream) streams.push_back(s.stream);
     }
+    return streams;
   }
 
   std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
