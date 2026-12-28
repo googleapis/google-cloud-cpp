@@ -34,7 +34,8 @@ class PayloadMetrics;
 
 /// Internal option allowing callers (such as the gRPC plugin or unit tests) to
 /// inject the OpenTelemetry `MeterProvider` used when
-/// `storage_experimental::EnableOTelMetricsOption` is enabled.
+/// `storage_experimental::EnableOTelMetricsOption` or
+/// `storage_experimental::EnableOTelDebugMetricsOption` is enabled.
 struct OTelMeterProviderOption {
   using Type =
       opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>;

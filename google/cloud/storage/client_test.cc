@@ -14,6 +14,8 @@
 
 #include "google/cloud/storage/client.h"
 #include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/internal/generic_stub.h"
+#include "google/cloud/storage/internal/generic_stub_factory.h"
 #include "google/cloud/storage/internal/metrics_connection.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
 #include "google/cloud/storage/internal/payload_metrics.h"
@@ -25,10 +27,12 @@
 #include "google/cloud/storage/testing/temp_file.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
+#include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/curl_options.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/random.h"
+#include "google/cloud/internal/rest_context.h"
 #include "google/cloud/internal/rest_options.h"
 #include "google/cloud/internal/rest_response.h"
 #include "google/cloud/opentelemetry_options.h"
@@ -49,6 +53,7 @@
 #include <opentelemetry/metrics/provider.h>
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/shared_ptr.h>
+#include <opentelemetry/nostd/string_view.h>
 #include <opentelemetry/nostd/unique_ptr.h>
 #include <chrono>
 #include <cstddef>
@@ -2207,6 +2212,400 @@ TEST_F(ClientTest, DefaultReadHedgingOptions) {
       Options{}.set<storage_experimental::MaxReadHedgesOption>(3));
   EXPECT_THAT(overridden.get<storage_experimental::MaxReadHedgesOption>(),
               Eq(3));
+}
+
+TEST_F(ClientTest, OTelDebugMetricsFactoryWiring) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::storage_internal::StandardOperationMetrics;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::google::cloud::testing_util::MockCounter;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::google::cloud::testing_util::MockMeter;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::_;
+  using ::testing::Contains;
+  using ::testing::DoubleEq;
+  using ::testing::NiceMock;
+  using ::testing::Not;
+  using ::testing::StrictMock;
+
+  struct RecordedStall {
+    double seconds;
+    std::map<std::string, std::string> attrs;
+  };
+  auto make_recording_meter = [](std::set<std::string>* created,
+                                 std::vector<RecordedStall>* stalls)
+      -> opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> {
+    auto meter = std::make_shared<NiceMock<MockMeter>>();
+    ON_CALL(*meter, CreateUInt64Counter)
+        .WillByDefault([created](opentelemetry::nostd::string_view name,
+                                 opentelemetry::nostd::string_view,
+                                 opentelemetry::nostd::string_view) {
+          created->emplace(name.data(), name.size());
+          return std::make_unique<NiceMock<MockCounter<std::uint64_t>>>();
+        });
+    ON_CALL(*meter, CreateInt64UpDownCounter)
+        .WillByDefault([created](opentelemetry::nostd::string_view name,
+                                 opentelemetry::nostd::string_view,
+                                 opentelemetry::nostd::string_view) {
+          created->emplace(name.data(), name.size());
+          return opentelemetry::nostd::unique_ptr<
+              opentelemetry::metrics::UpDownCounter<std::int64_t>>{};
+        });
+    ON_CALL(*meter, CreateDoubleHistogram)
+        .WillByDefault([created, stalls](opentelemetry::nostd::string_view name,
+                                         opentelemetry::nostd::string_view,
+                                         opentelemetry::nostd::string_view) {
+          std::string const name_str(name.data(), name.size());
+          created->insert(name_str);
+          auto hist = std::make_unique<NiceMock<MockHistogram<double>>>();
+          if (stalls != nullptr &&
+              name_str == "gcp.storage.client.stall.duration") {
+            ON_CALL(*hist, Record(_, _, _))
+                .WillByDefault(
+                    [stalls](double v,
+                             opentelemetry::common::KeyValueIterable const& kv,
+                             opentelemetry::context::Context const&) {
+                      stalls->push_back({v, ExtractStringMetricAttrs(kv)});
+                    });
+          }
+          return hist;
+        });
+    ON_CALL(*meter, CreateUInt64Histogram)
+        .WillByDefault([created](opentelemetry::nostd::string_view name,
+                                 opentelemetry::nostd::string_view,
+                                 opentelemetry::nostd::string_view) {
+          created->emplace(name.data(), name.size());
+          return std::make_unique<NiceMock<MockHistogram<std::uint64_t>>>();
+        });
+    return opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+        std::move(meter));
+  };
+
+  struct ScopedGlobalMeterProvider {
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+        prev;
+    explicit ScopedGlobalMeterProvider(
+        opentelemetry::nostd::shared_ptr<
+            opentelemetry::metrics::MeterProvider> const& next)
+        : prev(opentelemetry::metrics::Provider::GetMeterProvider()) {
+      opentelemetry::metrics::Provider::SetMeterProvider(next);
+    }
+    ~ScopedGlobalMeterProvider() {
+      opentelemetry::metrics::Provider::SetMeterProvider(prev);
+    }
+  };
+
+  StandardOperationMetrics const dummy_standard{
+      std::make_shared<storage_internal::OperationMetrics>(
+          opentelemetry::nostd::shared_ptr<
+              opentelemetry::metrics::MeterProvider>{},
+          "storage.googleapis.com", "http"),
+      std::make_shared<storage_internal::PayloadMetrics>(
+          opentelemetry::nostd::shared_ptr<
+              opentelemetry::metrics::MeterProvider>{},
+          "storage.googleapis.com", "http")};
+
+  // 1. Debug-only mode (`EnableOTelMetricsOption(false)`,
+  // `EnableOTelDebugMetricsOption(true)`) creates only debug recorders, strips
+  // internal options (including any pre-set `StandardOperationMetricsOption`),
+  // does not insert `MetricsConnection`, and wires `DebugRequestMetrics` into
+  // `RestStub` with the normalized `server.address`.
+  {
+    std::set<std::string> debug_only_instruments;
+    std::vector<RecordedStall> stalls;
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> const
+        debug_only_meter =
+            make_recording_meter(&debug_only_instruments, &stalls);
+    auto injected_provider = std::make_shared<MockMeterProvider>();
+    EXPECT_CALL(*injected_provider, GetMeter)
+        .Times(2)
+        .WillRepeatedly(Return(debug_only_meter));
+    auto unused_global = std::make_shared<StrictMock<MockMeterProvider>>();
+    EXPECT_CALL(*unused_global, GetMeter).Times(0);
+    ScopedGlobalMeterProvider const guard{
+        opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+            unused_global)};
+
+    Client debug_only_client(
+        Options{}
+            .set<UnifiedCredentialsOption>(
+                google::cloud::internal::MakeErrorCredentials(
+                    Status(StatusCode::kDeadlineExceeded, "simulated stall")))
+            .set<RestEndpointOption>("https://private.googleapis.com:8443")
+            .set<DownloadStallTimeoutOption>(std::chrono::seconds(42))
+            .set<RetryPolicyOption>(LimitedErrorCountRetryPolicy(0).clone())
+            .set<LoggingComponentsOption>({})
+            .set<storage_experimental::EnableOTelMetricsOption>(false)
+            .set<storage_experimental::EnableOTelDebugMetricsOption>(true)
+            .set<OTelMeterProviderOption>(
+                opentelemetry::nostd::shared_ptr<
+                    opentelemetry::metrics::MeterProvider>(injected_provider))
+            .set<StandardOperationMetricsOption>(dummy_standard));
+    std::shared_ptr<internal::StorageConnection> const debug_only_conn =
+        ClientImplDetails::GetConnection(debug_only_client);
+    EXPECT_THAT(debug_only_conn->InspectStackStructure(),
+                ElementsAre("RestStub", "StorageConnectionImpl"));
+    EXPECT_FALSE(debug_only_conn->options().has<OTelMeterProviderOption>());
+    EXPECT_FALSE(
+        debug_only_conn->options().has<StandardOperationMetricsOption>());
+    EXPECT_THAT(debug_only_instruments,
+                UnorderedElementsAre(
+                    "gcp.storage.client.network.dns.lookup.duration",
+                    "gcp.storage.client.network.tcp.connect.duration",
+                    "gcp.storage.client.network.tls.handshake.duration",
+                    "gcp.storage.client.network.io",
+                    "gcp.storage.client.request.active",
+                    "gcp.storage.client.stall.duration",
+                    "gcp.storage.client.auth.credential_refresh.duration"));
+    ObjectReadStream stream = debug_only_client.ReadObject("b", "o");
+    EXPECT_THAT(stream.status(),
+                testing_util::StatusIs(StatusCode::kDeadlineExceeded));
+    ASSERT_EQ(stalls.size(), 1U);
+    EXPECT_THAT(stalls[0].seconds, DoubleEq(42.0));
+    EXPECT_EQ(stalls[0].attrs["server.address"], "private.googleapis.com");
+    EXPECT_EQ(stalls[0].attrs["rpc.system.name"], "http");
+    EXPECT_EQ(stalls[0].attrs["gcp.storage.operation"], "ReadObject");
+    EXPECT_EQ(stalls[0].attrs["rpc.method"],
+              "google.storage.v2.Storage/ReadObject");
+    EXPECT_EQ(stalls[0].attrs["network.path"], "cloudpath");
+  }
+
+  // 2. Explicit null `OTelMeterProviderOption` suppresses global fallback even
+  // when `EnableOTelDebugMetricsOption` is true (both via `Client` and direct
+  // `MakeDefaultStorageStub()`).
+  {
+    auto unused_global = std::make_shared<StrictMock<MockMeterProvider>>();
+    EXPECT_CALL(*unused_global, GetMeter).Times(0);
+    ScopedGlobalMeterProvider const guard{
+        opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+            unused_global)};
+
+    Client null_debug_client(
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+            .set<LoggingComponentsOption>({})
+            .set<storage_experimental::EnableOTelMetricsOption>(false)
+            .set<storage_experimental::EnableOTelDebugMetricsOption>(true)
+            .set<OTelMeterProviderOption>({}));
+    EXPECT_FALSE(ClientImplDetails::GetConnection(null_debug_client)
+                     ->options()
+                     .has<OTelMeterProviderOption>());
+
+    std::unique_ptr<storage_internal::GenericStub> const null_direct_stub =
+        storage_internal::MakeDefaultStorageStub(
+            internal::DefaultOptions()
+                .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+                .set<LoggingComponentsOption>({})
+                .set<storage_experimental::EnableOTelMetricsOption>(false)
+                .set<storage_experimental::EnableOTelDebugMetricsOption>(true)
+                .set<OTelMeterProviderOption>({}));
+    EXPECT_FALSE(null_direct_stub->options().has<OTelMeterProviderOption>());
+  }
+
+  // 3. Standard-only mode does not construct debug instruments.
+  {
+    std::set<std::string> standard_only_instruments;
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> const
+        standard_only_meter =
+            make_recording_meter(&standard_only_instruments, nullptr);
+    auto standard_only_provider = std::make_shared<MockMeterProvider>();
+    EXPECT_CALL(*standard_only_provider, GetMeter)
+        .Times(6)
+        .WillRepeatedly(Return(standard_only_meter));
+    Client standard_only_client(
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+            .set<LoggingComponentsOption>({})
+            .set<storage_experimental::EnableOTelMetricsOption>(true)
+            .set<storage_experimental::EnableOTelDebugMetricsOption>(false)
+            .set<OTelMeterProviderOption>(
+                opentelemetry::nostd::shared_ptr<
+                    opentelemetry::metrics::MeterProvider>(
+                    standard_only_provider)));
+    EXPECT_THAT(
+        standard_only_instruments,
+        Not(Contains("gcp.storage.client.network.dns.lookup.duration")));
+    EXPECT_THAT(standard_only_instruments,
+                Not(Contains("gcp.storage.client.stall.duration")));
+  }
+
+  // 4. Standard + debug together via `Client` share one global provider
+  // snapshot (2 op + 4 standard attempt + 2 debug = 8 `GetMeter` calls), even
+  // if the global provider changes mid-construction.
+  {
+    std::set<std::string> both_instruments;
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> const
+        both_meter = make_recording_meter(&both_instruments, nullptr);
+    auto initial_global = std::make_shared<MockMeterProvider>();
+    auto swapped_global = std::make_shared<StrictMock<MockMeterProvider>>();
+    EXPECT_CALL(*swapped_global, GetMeter).Times(0);
+    bool swapped = false;
+    EXPECT_CALL(*initial_global, GetMeter).Times(8).WillRepeatedly([&] {
+      if (!swapped) {
+        swapped = true;
+        opentelemetry::metrics::Provider::SetMeterProvider(
+            opentelemetry::nostd::shared_ptr<
+                opentelemetry::metrics::MeterProvider>(swapped_global));
+      }
+      return both_meter;
+    });
+    ScopedGlobalMeterProvider const guard{
+        opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+            initial_global)};
+
+    Client both_client(
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+            .set<LoggingComponentsOption>({})
+            .set<storage_experimental::EnableOTelMetricsOption>(true)
+            .set<storage_experimental::EnableOTelDebugMetricsOption>(true));
+    std::shared_ptr<internal::StorageConnection> const both_conn =
+        ClientImplDetails::GetConnection(both_client);
+    EXPECT_THAT(
+        both_conn->InspectStackStructure(),
+        ElementsAre("RestStub", "StorageConnectionImpl", "MetricsConnection"));
+    EXPECT_FALSE(both_conn->options().has<OTelMeterProviderOption>());
+    EXPECT_TRUE(both_conn->options().has<StandardOperationMetricsOption>());
+    EXPECT_TRUE(swapped);
+    EXPECT_THAT(both_instruments,
+                Contains("gcp.storage.client.network.dns.lookup.duration"));
+    EXPECT_THAT(both_instruments,
+                Contains("gcp.storage.client.stall.duration"));
+    EXPECT_THAT(both_instruments, Contains("gcp.storage.client.operations"));
+    EXPECT_THAT(both_instruments, Contains("gcp.storage.client.attempts"));
+  }
+
+  // 4b. Debug-only `Client` without `OTelMeterProviderOption` falls back to
+  // the global provider via `MakeStorageConnection()`, strips internal options,
+  // and does not insert `MetricsConnection`.
+  {
+    std::set<std::string> global_debug_instruments;
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> const
+        global_debug_meter =
+            make_recording_meter(&global_debug_instruments, nullptr);
+    auto global_debug_provider = std::make_shared<MockMeterProvider>();
+    EXPECT_CALL(*global_debug_provider, GetMeter)
+        .Times(2)
+        .WillRepeatedly(Return(global_debug_meter));
+    ScopedGlobalMeterProvider const guard{
+        opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+            global_debug_provider)};
+
+    Client global_debug_client(
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+            .set<LoggingComponentsOption>({})
+            .set<storage_experimental::EnableOTelMetricsOption>(false)
+            .set<storage_experimental::EnableOTelDebugMetricsOption>(true));
+    std::shared_ptr<internal::StorageConnection> const global_debug_conn =
+        ClientImplDetails::GetConnection(global_debug_client);
+    EXPECT_THAT(global_debug_conn->InspectStackStructure(),
+                ElementsAre("RestStub", "StorageConnectionImpl"));
+    EXPECT_FALSE(global_debug_conn->options().has<OTelMeterProviderOption>());
+    EXPECT_FALSE(
+        global_debug_conn->options().has<StandardOperationMetricsOption>());
+    EXPECT_THAT(global_debug_instruments,
+                UnorderedElementsAre(
+                    "gcp.storage.client.network.dns.lookup.duration",
+                    "gcp.storage.client.network.tcp.connect.duration",
+                    "gcp.storage.client.network.tls.handshake.duration",
+                    "gcp.storage.client.network.io",
+                    "gcp.storage.client.request.active",
+                    "gcp.storage.client.stall.duration",
+                    "gcp.storage.client.auth.credential_refresh.duration"));
+  }
+
+  // 5. Direct `MakeDefaultStorageStub()` in debug-only mode uses the global
+  // provider, strips internal options, and wraps the storage `RestClient` with
+  // `NetworkMetrics` (verified by `RestContext` timing reset).
+  {
+    std::set<std::string> stub_instruments;
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> const
+        stub_meter = make_recording_meter(&stub_instruments, nullptr);
+    auto stub_global = std::make_shared<MockMeterProvider>();
+    EXPECT_CALL(*stub_global, GetMeter)
+        .Times(2)
+        .WillRepeatedly(Return(stub_meter));
+    ScopedGlobalMeterProvider const guard{
+        opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+            stub_global)};
+
+    Options const stub_opts =
+        internal::DefaultOptions()
+            .set<UnifiedCredentialsOption>(
+                google::cloud::internal::MakeErrorCredentials(
+                    Status(StatusCode::kPermissionDenied, "denied")))
+            .set<LoggingComponentsOption>({})
+            .set<storage_experimental::EnableOTelMetricsOption>(false)
+            .set<storage_experimental::EnableOTelDebugMetricsOption>(true)
+            .set<StandardOperationMetricsOption>(dummy_standard);
+    std::unique_ptr<storage_internal::GenericStub> const direct_stub =
+        storage_internal::MakeDefaultStorageStub(stub_opts);
+    EXPECT_FALSE(direct_stub->options().has<OTelMeterProviderOption>());
+    EXPECT_FALSE(direct_stub->options().has<StandardOperationMetricsOption>());
+    EXPECT_THAT(stub_instruments,
+                UnorderedElementsAre(
+                    "gcp.storage.client.network.dns.lookup.duration",
+                    "gcp.storage.client.network.tcp.connect.duration",
+                    "gcp.storage.client.network.tls.handshake.duration",
+                    "gcp.storage.client.network.io",
+                    "gcp.storage.client.request.active",
+                    "gcp.storage.client.stall.duration",
+                    "gcp.storage.client.auth.credential_refresh.duration"));
+
+    rest_internal::RestContext storage_ctx;
+    storage_ctx.set_namelookup_time(std::chrono::microseconds(10));
+    storage_ctx.set_connect_time(std::chrono::microseconds(20));
+    storage_ctx.set_appconnect_time(std::chrono::microseconds(30));
+    EXPECT_THAT(direct_stub->GetBucketMetadata(
+                    storage_ctx, direct_stub->options(),
+                    internal::GetBucketMetadataRequest("test-bucket")),
+                testing_util::StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_FALSE(storage_ctx.namelookup_time().has_value());
+    EXPECT_FALSE(storage_ctx.connect_time().has_value());
+    EXPECT_FALSE(storage_ctx.appconnect_time().has_value());
+  }
+
+  // 6. Direct `MakeDefaultStorageStub()` with both flags enabled snapshots the
+  // global provider once (4 standard + 2 debug = 6 `GetMeter` calls).
+  {
+    std::set<std::string> both_stub_instruments;
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> const
+        both_stub_meter = make_recording_meter(&both_stub_instruments, nullptr);
+    auto initial_global = std::make_shared<MockMeterProvider>();
+    auto swapped_global = std::make_shared<StrictMock<MockMeterProvider>>();
+    EXPECT_CALL(*swapped_global, GetMeter).Times(0);
+    bool swapped = false;
+    EXPECT_CALL(*initial_global, GetMeter).Times(6).WillRepeatedly([&] {
+      if (!swapped) {
+        swapped = true;
+        opentelemetry::metrics::Provider::SetMeterProvider(
+            opentelemetry::nostd::shared_ptr<
+                opentelemetry::metrics::MeterProvider>(swapped_global));
+      }
+      return both_stub_meter;
+    });
+    ScopedGlobalMeterProvider const guard{
+        opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+            initial_global)};
+
+    std::unique_ptr<storage_internal::GenericStub> const both_direct_stub =
+        storage_internal::MakeDefaultStorageStub(
+            internal::DefaultOptions()
+                .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+                .set<LoggingComponentsOption>({})
+                .set<storage_experimental::EnableOTelMetricsOption>(true)
+                .set<storage_experimental::EnableOTelDebugMetricsOption>(true));
+    EXPECT_FALSE(both_direct_stub->options().has<OTelMeterProviderOption>());
+    EXPECT_TRUE(swapped);
+    EXPECT_THAT(both_stub_instruments, Contains("gcp.storage.client.attempts"));
+    EXPECT_THAT(both_stub_instruments,
+                Contains("gcp.storage.client.network.dns.lookup.duration"));
+    EXPECT_THAT(both_stub_instruments,
+                Contains("gcp.storage.client.stall.duration"));
+  }
 }
 
 }  // namespace
