@@ -351,6 +351,12 @@ class AsyncWriterConnectionResumedState
     virtual void Execute(Status status) = 0;
   };
 
+  // A callback and the status to deliver to it.
+  struct PendingNotification {
+    std::unique_ptr<BufferShrinkHandler> handler;
+    Status status;
+  };
+
   static std::unique_ptr<BufferShrinkHandler> MakeLwmWaiter(promise<Status> p) {
     struct Impl : public BufferShrinkHandler {
       promise<Status> p;
@@ -1194,12 +1200,6 @@ class AsyncWriterConnectionResumedState
   // - A Flush() call that returns an unsatisified future until the buffer is
   //   small enough.
   std::vector<std::unique_ptr<BufferShrinkHandler>> flush_handlers_;
-
-  // A callback and the status to deliver to it.
-  struct PendingNotification {
-    std::unique_ptr<BufferShrinkHandler> handler;
-    Status status;
-  };
 
   // Callbacks awaiting delivery, oldest first. See `NotifyAndStartWriting()`.
   std::deque<PendingNotification> pending_notifications_;
