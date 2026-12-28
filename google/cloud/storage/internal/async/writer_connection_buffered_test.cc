@@ -4672,9 +4672,9 @@ TEST(WriteConnectionBuffered, MultiChunkFirstChunkFailureRejectsFullFinalized) {
   using MockStream =
       ::google::cloud::mocks::MockAsyncStreamingReadWriteRpc<Request, Response>;
 
-  auto constexpr kMax = static_cast<std::size_t>(
+  static auto constexpr kMax = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
-  std::size_t constexpr kPayloadSize = kMax + 1024;
+  static std::size_t constexpr kPayloadSize = kMax + 1024;
   AsyncSequencer<bool> sequencer;
 
   auto mock_stream = std::make_unique<MockStream>();

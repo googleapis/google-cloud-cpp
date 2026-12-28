@@ -4370,9 +4370,9 @@ INSTANTIATE_TEST_SUITE_P(Op, WriterConnectionResumedFailedTerminalResumeTest,
                          });
 
 TEST(WriterConnectionResumed, MultiChunkFirstChunkFailureRejectsFullFinalized) {
-  auto constexpr kMax = static_cast<std::size_t>(
+  static auto constexpr kMax = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
-  std::size_t constexpr kPayloadSize = kMax + 1024;
+  static std::size_t constexpr kPayloadSize = kMax + 1024;
   AsyncSequencer<bool> sequencer;
 
   auto mock_stream = std::make_unique<MockStream>();
