@@ -190,9 +190,9 @@ TEST(GrpcPluginTest, OTelStandardMetricsWiringAndOrdering) {
   };
 
   auto provider = std::make_shared<MockMeterProvider>();
-  // 2 meters for operation/payload + 3 meters for attempt/timing/unreached.
+  // 2 meters for operation/payload + 2 meters for attempt/timing.
   EXPECT_CALL(*provider, GetMeter)
-      .Times(5)
+      .Times(4)
       .WillRepeatedly(Return(
           opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
   Client enabled = MakeGrpcClient(

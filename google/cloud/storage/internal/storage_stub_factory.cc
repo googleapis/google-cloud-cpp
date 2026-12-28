@@ -21,7 +21,6 @@
 #include "google/cloud/storage/internal/grpc/channel_telemetry.h"
 #include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
-#include "google/cloud/storage/internal/server_unreached_metrics.h"
 #include "google/cloud/storage/internal/storage_auth_decorator.h"
 #include "google/cloud/storage/internal/storage_logging_decorator.h"
 #include "google/cloud/storage/internal/storage_metadata_decorator.h"
@@ -164,8 +163,6 @@ CreateDecoratedStubs(google::cloud::CompletionQueue cq, Options const& options,
         std::make_shared<AttemptMetrics>(provider, server_address);
     config.attempt_timing_metrics =
         std::make_shared<AttemptTimingMetrics>(provider, server_address);
-    config.server_unreached_metrics =
-        std::make_shared<ServerUnreachedMetrics>(provider, server_address);
     stub = MakeStorageMetricsStub(std::move(stub), std::move(config));
   }
   if (internal::TracingEnabled(options)) {

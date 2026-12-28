@@ -859,9 +859,6 @@ TEST_F(StorageStubFactory, StandardMetricsInsideTracingAndRespectsOptOut) {
               attempt_meter)))
       .WillOnce(Return(
           opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
-              extra_meter)))
-      .WillOnce(Return(
-          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
               extra_meter)));
 
   MockFactory factory;
@@ -903,60 +900,6 @@ TEST_F(StorageStubFactory, StandardMetricsInsideTracingAndRespectsOptOut) {
   EXPECT_TRUE(error_inside_active_span);
   EXPECT_EQ(duration_attrs["server.address"], "private.googleapis.com");
   EXPECT_TRUE(duration_inside_active_span);
-
-  // `StorageTracingStub::EndSpan()` calls `GetServerInitialMetadata()`, which
-  // asserts unless a real RPC ran, while `ValidatePropagator()` populates
-  // `peer()`. Verify `server.unreached` wiring with `DisableTracing({})` so
-  // `peer()` stays empty.
-  auto unreached_counter = std::make_unique<MockCounter<std::uint64_t>>();
-  std::map<std::string, std::string> unreached_attrs;
-  EXPECT_CALL(*unreached_counter, Add(std::uint64_t{1}, _, _))
-      .WillOnce([&](std::uint64_t,
-                    opentelemetry::common::KeyValueIterable const& kv,
-                    opentelemetry::context::Context const&) {
-        unreached_attrs = ExtractStringMetricAttrs(kv);
-      });
-  auto unreached_meter = std::make_shared<::testing::NiceMock<MockMeter>>();
-  EXPECT_CALL(*unreached_meter, CreateUInt64Counter)
-      .WillRepeatedly([](opentelemetry::nostd::string_view,
-                         opentelemetry::nostd::string_view,
-                         opentelemetry::nostd::string_view) {
-        return std::make_unique<
-            ::testing::NiceMock<MockCounter<std::uint64_t>>>();
-      });
-  EXPECT_CALL(
-      *unreached_meter,
-      CreateUInt64Counter(Eq("gcp.storage.client.server.unreached"), _, _))
-      .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
-                              opentelemetry::metrics::Counter<std::uint64_t>>(
-          unreached_counter.release()))));
-  auto unreached_provider = std::make_shared<MockMeterProvider>();
-  EXPECT_CALL(*unreached_provider, GetMeter)
-      .WillRepeatedly(Return(
-          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
-              unreached_meter)));
-  MockFactory unreached_factory;
-  EXPECT_CALL(unreached_factory, Call)
-      .WillOnce([](std::shared_ptr<grpc::Channel> const&) {
-        auto mock = std::make_shared<MockStorageStub>();
-        EXPECT_CALL(*mock, DeleteBucket).WillOnce([] {
-          return internal::UnavailableError("no peer");
-        });
-        return mock;
-      });
-  std::shared_ptr<StorageStub> unreached_stub = CreateTestStub(
-      pool.cq(), unreached_factory.AsStdFunction(),
-      DisableTracing({})
-          .set<GrpcNumChannelsOption>(1)
-          .set<EndpointOption>("https://private.googleapis.com:8443")
-          .set<storage_experimental::EnableOTelMetricsOption>(true)
-          .set<OTelMeterProviderOption>(
-              opentelemetry::nostd::shared_ptr<
-                  opentelemetry::metrics::MeterProvider>(unreached_provider)));
-  grpc::ClientContext unreached_context;
-  EXPECT_THAT(unreached_stub->DeleteBucket(unreached_context, Options{}, {}),
-              testing_util::StatusIs(StatusCode::kUnavailable));
-  EXPECT_EQ(unreached_attrs["server.address"], "private.googleapis.com");
 
   // Disabled option and explicit null provider skip GetMeter completely.
   auto unused_provider = std::make_shared<MockMeterProvider>();

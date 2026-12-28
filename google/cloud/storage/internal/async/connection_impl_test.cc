@@ -546,9 +546,9 @@ TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionStandardMetricsWiring) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto provider = std::make_shared<MockMeterProvider>();
-  // 2 meters for operation/payload + 3 meters for attempt/timing/unreached.
+  // 2 meters for operation/payload + 2 meters for attempt/timing.
   EXPECT_CALL(*provider, GetMeter)
-      .Times(5)
+      .Times(4)
       .WillRepeatedly(Return(
           opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
   std::shared_ptr<storage::AsyncConnection> const enabled = MakeAsyncConnection(
@@ -603,9 +603,9 @@ TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionStandardMetricsWiring) {
   EXPECT_EQ(snapshot_opts.get<OTelMeterProviderOption>(), nullptr);
 
   auto preset_provider = std::make_shared<MockMeterProvider>();
-  // 2 for `preset_src_opts` + 3 each for `op_only` and `payload_only` stubs.
+  // 2 for `preset_src_opts` + 2 each for `op_only` and `payload_only` stubs.
   EXPECT_CALL(*preset_provider, GetMeter)
-      .Times(8)
+      .Times(6)
       .WillRepeatedly(Return(
           opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
   Options preset_src_opts =
