@@ -636,9 +636,9 @@ class AsyncWriterConnectionBufferedState
             MakeNegativeOffsetError(buffer_offset_, size, GCP_ERROR_INFO()));
       }
       if (size > max_submitted_offset_) {
-        return SetError(std::move(lk),
-                        MakeFastForwardError(UploadId(lk), buffer_offset_, size,
-                                             GCP_ERROR_INFO()));
+        Status status = MakeFastForwardError(UploadId(lk), buffer_offset_, size,
+                                             GCP_ERROR_INFO());
+        return SetError(std::move(lk), std::move(status));
       }
       impl_ = std::move(*impl);
       if (was_finalizing) {
