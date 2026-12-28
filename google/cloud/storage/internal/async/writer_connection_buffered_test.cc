@@ -3703,6 +3703,22 @@ bool IsPostResumeTrigger(CloseFinalizedTrigger trigger) {
          trigger == CloseFinalizedTrigger::kAfterResumeFinalizePayload;
 }
 
+bool HasSecondWrite(CloseFinalizedTrigger trigger) {
+  return trigger == CloseFinalizedTrigger::kQueuedUnsentWriteBehindWrite ||
+         trigger == CloseFinalizedTrigger::kSecondWriteAfterUnpersistedWrite;
+}
+
+bool NeedsQueuedClose(CloseFinalizedTrigger trigger) {
+  return trigger != CloseFinalizedTrigger::kCalledDuringResume &&
+         !IsPostResumeTrigger(trigger);
+}
+
+std::uint64_t ExpectedPayloadBytes(CloseFinalizedTrigger trigger) {
+  if (trigger == CloseFinalizedTrigger::kAfterEmptyCloseFailed) return 0;
+  if (HasSecondWrite(trigger)) return 2048;
+  return 1024;
+}
+
 char const* ExpectedTriggerOpName(CloseFinalizedTrigger trigger) {
   if (IsFlushTrigger(trigger)) return "Flush";
   if (trigger == CloseFinalizedTrigger::kAfterCloseFailed ||
@@ -3882,11 +3898,11 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
   future<Status> close;
   future<StatusOr<google::storage::v2::Object>> finalize;
   bool flush_cb_ran = false;
-  if (param.trigger == CloseFinalizedTrigger::kAfterCloseFailed ||
-      param.trigger == CloseFinalizedTrigger::kAfterEmptyCloseFailed) {
-    close = param.trigger == CloseFinalizedTrigger::kAfterEmptyCloseFailed
-                ? connection->Close({})
-                : connection->Close(TestPayload(1024));
+  if (param.trigger == CloseFinalizedTrigger::kAfterCloseFailed) {
+    close = connection->Close(TestPayload(1024));
+    ASSERT_FALSE(close.is_ready());
+  } else if (param.trigger == CloseFinalizedTrigger::kAfterEmptyCloseFailed) {
+    close = connection->Close({});
     ASSERT_FALSE(close.is_ready());
   } else if (param.trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) {
     finalize = connection->Finalize(TestPayload(1024));
@@ -3894,9 +3910,7 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
   } else {
     op = IsFlushTrigger(param.trigger) ? connection->Flush(TestPayload(1024))
                                        : connection->Write(TestPayload(1024));
-    if (param.trigger == CloseFinalizedTrigger::kQueuedUnsentWriteBehindWrite ||
-        param.trigger ==
-            CloseFinalizedTrigger::kSecondWriteAfterUnpersistedWrite) {
+    if (HasSecondWrite(param.trigger)) {
       future<Status> queued = connection->Write(TestPayload(1024));
       ASSERT_TRUE(queued.is_ready());
       EXPECT_STATUS_OK(queued.get());
@@ -3908,8 +3922,7 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
         flush_cb_ran = true;
         return st;
       });
-    } else if (param.trigger != CloseFinalizedTrigger::kCalledDuringResume &&
-               !IsPostResumeTrigger(param.trigger)) {
+    } else if (NeedsQueuedClose(param.trigger)) {
       close = connection->Close({});
       ASSERT_FALSE(close.is_ready());
     }
@@ -3929,15 +3942,9 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
 
   bool const unsent_write =
       param.trigger == CloseFinalizedTrigger::kQueuedUnsentWriteBehindWrite;
-  std::uint64_t const payload_bytes =
-      param.trigger == CloseFinalizedTrigger::kAfterEmptyCloseFailed ? 0
-      : (unsent_write ||
-         param.trigger ==
-             CloseFinalizedTrigger::kSecondWriteAfterUnpersistedWrite)
-          ? 2048
-          : 1024;
   std::uint64_t const expected_size =
-      static_cast<std::uint64_t>(param.initial_offset) + payload_bytes;
+      static_cast<std::uint64_t>(param.initial_offset) +
+      ExpectedPayloadBytes(param.trigger);
   std::optional<std::int64_t> const submitted_size =
       unsent_write ? std::make_optional(param.initial_offset + 1024)
                    : std::nullopt;
@@ -4471,7 +4478,7 @@ TEST(WriteConnectionBuffered, MultiChunkFirstChunkFailureRejectsFullFinalized) {
   using MockStream =
       ::google::cloud::mocks::MockAsyncStreamingReadWriteRpc<Request, Response>;
 
-  std::size_t constexpr kMax = static_cast<std::size_t>(
+  auto constexpr kMax = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
   std::size_t constexpr kPayloadSize = kMax + 1024;
   AsyncSequencer<bool> sequencer;
