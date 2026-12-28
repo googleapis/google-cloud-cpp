@@ -34,6 +34,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -144,14 +145,14 @@ class AsyncConnectionImpl
       internal::ImmutableOptions current,
       google::storage::v2::StartResumableWriteRequest request,
       StatusOr<google::storage::v2::StartResumableWriteResponse> response,
-      std::string write_token);
+      std::string_view write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   ResumeUnbufferedUploadImpl(
       internal::ImmutableOptions current,
       google::storage::v2::QueryWriteStatusRequest query,
       StatusOr<google::storage::v2::QueryWriteStatusResponse> response,
-      std::string write_token);
+      std::string_view write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   UnbufferedUploadImpl(
@@ -159,7 +160,7 @@ class AsyncConnectionImpl
       std::function<void(grpc::ClientContext&)> configure_context,
       google::storage::v2::BidiWriteObjectRequest request,
       std::shared_ptr<storage::internal::HashFunction> hash_function,
-      std::int64_t persisted_size, std::string write_token);
+      std::int64_t persisted_size, std::string_view write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   AppendableObjectUploadImpl(AppendableUploadParams p);

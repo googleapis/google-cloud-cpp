@@ -130,7 +130,7 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
 struct OpenStreamResult {
   std::shared_ptr<OpenStream> stream;
   google::storage::v2::BidiReadObjectResponse first_response;
-  std::string retry_token;
+  std::string retry_token = {};
 };
 
 using OpenStreamFactory = std::function<future<StatusOr<OpenStreamResult>>(

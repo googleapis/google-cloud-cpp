@@ -282,9 +282,8 @@ future<StatusOr<OpenStreamResult>> RunOpenStreamAttempt(
              std::move(policy), backoff->clone(), Idempotency::kIdempotent, cq,
              std::move(call), std::move(loop_options), DummyRequest{},
              function_name)
-      .then([token =
-                 std::move(token)](future<StatusOr<OpenStreamResult>> f) mutable
-                -> StatusOr<OpenStreamResult> {
+      .then([token = std::move(token)](
+                future<StatusOr<OpenStreamResult>> f) mutable {
         StatusOr<OpenStreamResult> result = f.get();
         if (result) result->retry_token = std::move(token);
         return result;
@@ -799,9 +798,8 @@ AsyncConnectionImpl::StartUnbufferedUploadWithToken(UploadParams p,
                         request = std::move(p.request),
                         write_token = std::move(write_token)](auto f) mutable {
     if (auto self = w.lock()) {
-      return self->StartUnbufferedUploadImpl(std::move(current),
-                                             std::move(request), f.get(),
-                                             std::move(write_token));
+      return self->StartUnbufferedUploadImpl(
+          std::move(current), std::move(request), f.get(), write_token);
     }
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
@@ -829,19 +827,21 @@ AsyncConnectionImpl::StartBufferedUpload(UploadParams p) {
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>{
             internal::CancelledError("Cannot lock self", GCP_ERROR_INFO())});
   };
+  auto transform = [current = std::move(current),
+                    async_write_object =
+                        std::move(async_write_object)](auto f) mutable
+      -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+    auto w = f.get();
+    if (!w) return std::move(w).status();
+    auto factory = [upload_id = (*w)->UploadId(),
+                    f = std::move(async_write_object)]() mutable {
+      return f(upload_id);
+    };
+    return MakeWriterConnectionBuffered(std::move(factory), *std::move(w),
+                                        *current);
+  };
   return StartUnbufferedUploadWithToken(std::move(p), std::move(write_token))
-      .then([current = std::move(current),
-             async_write_object = std::move(async_write_object)](auto f) mutable
-                -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-        auto w = f.get();
-        if (!w) return std::move(w).status();
-        auto factory = [upload_id = (*w)->UploadId(),
-                        f = std::move(async_write_object)]() mutable {
-          return f(upload_id);
-        };
-        return MakeWriterConnectionBuffered(std::move(factory), *std::move(w),
-                                            *current);
-      });
+      .then(std::move(transform));
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
@@ -1083,7 +1083,7 @@ AsyncConnectionImpl::ResumeUpload(
                         write_token = std::move(write_token)](auto f) mutable {
     if (auto self = w.lock()) {
       return self->ResumeUnbufferedUploadImpl(std::move(c), std::move(q),
-                                              f.get(), std::move(write_token));
+                                              f.get(), write_token);
     }
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
@@ -1096,7 +1096,7 @@ AsyncConnectionImpl::StartUnbufferedUploadImpl(
     internal::ImmutableOptions current,
     google::storage::v2::StartResumableWriteRequest request,
     StatusOr<google::storage::v2::StartResumableWriteResponse> response,
-    std::string write_token) {
+    std::string_view write_token) {
   if (!response) {
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
@@ -1116,7 +1116,7 @@ AsyncConnectionImpl::StartUnbufferedUploadImpl(
 
   return UnbufferedUploadImpl(std::move(current), std::move(configure),
                               std::move(proto), std::move(hash_function), 0,
-                              std::move(write_token));
+                              write_token);
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
@@ -1124,7 +1124,7 @@ AsyncConnectionImpl::ResumeUnbufferedUploadImpl(
     internal::ImmutableOptions current,
     google::storage::v2::QueryWriteStatusRequest query,
     StatusOr<google::storage::v2::QueryWriteStatusResponse> response,
-    std::string write_token) {
+    std::string_view write_token) {
   if (!response) {
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
@@ -1157,8 +1157,7 @@ AsyncConnectionImpl::ResumeUnbufferedUploadImpl(
       std::move(*query.mutable_common_object_request_params());
   return UnbufferedUploadImpl(std::move(current), std::move(configure),
                               std::move(proto), std::move(hash_function),
-                              response->persisted_size(),
-                              std::move(write_token));
+                              response->persisted_size(), write_token);
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
@@ -1167,7 +1166,7 @@ AsyncConnectionImpl::UnbufferedUploadImpl(
     std::function<void(grpc::ClientContext&)> configure_context,
     google::storage::v2::BidiWriteObjectRequest request,
     std::shared_ptr<storage::internal::HashFunction> hash_function,
-    std::int64_t persisted_size, std::string write_token) {
+    std::int64_t persisted_size, std::string_view write_token) {
   using StreamingRpc = AsyncWriterConnectionImpl::StreamingRpc;
   using StreamingRpcTimeout =
       google::cloud::internal::AsyncStreamingReadWriteRpcTimeout<
