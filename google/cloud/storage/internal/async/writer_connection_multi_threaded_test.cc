@@ -439,18 +439,18 @@ future<Status> Chain(AsyncWriterConnection& w, future<Status> f, bool fl,
     Status st = r.get();
     (void)w.PersistedState();
     if (!st.ok()) return make_ready_future(st);
-    return w.Query().then([&w, fl, worker_tid,
-                           reentry_hits](future<StatusOr<std::int64_t>> q) {
-      StatusOr<std::int64_t> v = q.get();
-      if (v && fl) {
-        if (reentry_hits != nullptr &&
-            std::this_thread::get_id() == worker_tid) {
-          ++(*reentry_hits);
-        }
-        return w.Flush(WritePayload{});
-      }
-      return make_ready_future(v.status());
-    });
+    return w.Query().then(
+        [&w, fl, worker_tid, reentry_hits](future<StatusOr<std::int64_t>> q) {
+          StatusOr<std::int64_t> v = q.get();
+          if (v && fl) {
+            if (reentry_hits != nullptr &&
+                std::this_thread::get_id() == worker_tid) {
+              ++(*reentry_hits);
+            }
+            return w.Flush(WritePayload{});
+          }
+          return make_ready_future(v.status());
+        });
   });
 }
 ConnPtr MakeWriter(Kind kind, FakeStreamServer& s) {
