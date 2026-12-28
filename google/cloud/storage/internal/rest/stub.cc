@@ -482,6 +482,13 @@ StatusOr<QueryResumableUploadResponse> RestStub::ParseUploadResponse(
       *result->committed_size <= chunk->offset()) {
     return UnexpectedResumeIncomplete();
   }
+  // A final chunk cannot report more bytes committed than the total upload
+  // size.
+  if (chunk != nullptr && result->committed_size.has_value() &&
+      chunk->upload_size().has_value() &&
+      *result->committed_size > *chunk->upload_size()) {
+    return UnexpectedResumeIncomplete();
+  }
 
   // Drain the body on accepted 308 replies so pooled connections can be reused.
   StatusOr<std::string> payload =

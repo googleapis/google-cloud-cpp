@@ -842,16 +842,17 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
                                   request.RemainingChunk(committed_size));
       });
   int reset_count = 0;
-  auto query_once =
-      Action([&reset_count, &current, &request, this](std::uint64_t) {
-        // After a size-less upload reply, send a single status query so the
-        // outer upload loop owns retry and backoff accounting.
-        rest_internal::RestContext context(current);
-        context.AddHeader(kIdempotencyTokenHeader, MakeIdempotencyToken());
-        ++reset_count;
-        return stub_->QueryResumableUpload(context, current,
-                                           MakeUploadStatusQuery(request));
-      });
+  std::string query_idempotency_token;
+  auto query_once = Action([&reset_count, &query_idempotency_token, &current,
+                            &request, this](std::uint64_t) {
+    // After a size-less upload reply, send a single status query so the
+    // outer upload loop owns retry and backoff accounting.
+    rest_internal::RestContext context(current);
+    context.AddHeader(kIdempotencyTokenHeader, query_idempotency_token);
+    ++reset_count;
+    return stub_->QueryResumableUpload(context, current,
+                                       MakeUploadStatusQuery(request));
+  });
   auto reset = Action([&reset_count, &request, this](std::uint64_t) {
     ++reset_count;
     return this->QueryResumableUpload(MakeUploadStatusQuery(request));
@@ -911,6 +912,7 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
                                          std::move(last_status));
       if (operation == &upload) {
         committed_size_unknown = true;
+        query_idempotency_token = MakeIdempotencyToken();
         operation = &query_once;
         continue;
       }

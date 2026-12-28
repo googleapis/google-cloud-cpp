@@ -1203,13 +1203,22 @@ TEST(RetryClientTest, UploadWithoutProgressConsultsRetryPolicy) {
   EXPECT_EQ(*backoff_count, 1);
 }
 
+std::string ExtractIdempotencyToken(rest_internal::RestContext const& context) {
+  rest_internal::HttpHeader const header =
+      context.GetHeader("x-goog-gcs-idempotency-token");
+  EXPECT_THAT(header.values(), ElementsAre(Not(IsEmpty())));
+  return header.values().empty() ? std::string{} : header.values().front();
+}
+
 /// @test A failed recovery status query uses the upload retry policy once; a
 /// following zero-progress status response does not charge a second time for
-/// the same upload attempt.
+/// the same upload attempt. Retries of that status query reuse one idempotency
+/// token.
 TEST(RetryClientTest, UploadStatusTransientErrorDoesNotDoubleCharge) {
   std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
   std::string const payload(quantum, '0');
 
+  std::vector<std::string> query_tokens;
   auto mock = std::make_unique<MockGenericStub>();
   ::testing::InSequence sequence;
   EXPECT_CALL(*mock, options);  // Required in RetryClient::Create()
@@ -1217,8 +1226,18 @@ TEST(RetryClientTest, UploadStatusTransientErrorDoesNotDoubleCharge) {
   // One transient error consumes the upload loop's single retry slot. The
   // retried status query succeeds with zero bytes committed.
   EXPECT_CALL(*mock, QueryResumableUpload)
-      .WillOnce(Return(TransientError()))
-      .WillOnce(Return(QueryResumableUploadResponse{0, std::nullopt}));
+      .WillOnce([&](rest_internal::RestContext& context, auto const&,
+                    QueryResumableUploadRequest const&)
+                    -> StatusOr<QueryResumableUploadResponse> {
+        query_tokens.push_back(ExtractIdempotencyToken(context));
+        return TransientError();
+      })
+      .WillOnce([&](rest_internal::RestContext& context, auto const&,
+                    QueryResumableUploadRequest const&)
+                    -> StatusOr<QueryResumableUploadResponse> {
+        query_tokens.push_back(ExtractIdempotencyToken(context));
+        return QueryResumableUploadResponse{0, std::nullopt};
+      });
   EXPECT_CALL(*mock, UploadChunk)
       .WillOnce(Return(QueryResumableUploadResponse{quantum, std::nullopt}));
 
@@ -1234,14 +1253,18 @@ TEST(RetryClientTest, UploadStatusTransientErrorDoesNotDoubleCharge) {
   ASSERT_STATUS_OK(response);
   EXPECT_EQ(response->committed_size.value_or(0), quantum);
   EXPECT_EQ(*backoff_count, 1);
+  ASSERT_EQ(query_tokens.size(), 2);
+  EXPECT_EQ(query_tokens[0], query_tokens[1]);
 }
 
 /// @test Repeated transient failures on the status query after a size-less
-/// upload reply are bounded by the upload retry policy without nested retries.
+/// upload reply are bounded by the upload retry policy without nested retries,
+/// and reuse the same idempotency token across attempts.
 TEST(RetryClientTest, UploadStatusRepeatedTransientErrorsRespectRetryBudget) {
   std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
   std::string const payload(quantum, '0');
 
+  std::vector<std::string> query_tokens;
   auto mock = std::make_unique<MockGenericStub>();
   ::testing::InSequence sequence;
   EXPECT_CALL(*mock, options);  // Required in RetryClient::Create()
@@ -1249,8 +1272,13 @@ TEST(RetryClientTest, UploadStatusRepeatedTransientErrorsRespectRetryBudget) {
   // With 1 retry allowed, the status query runs once initially and once after
   // backoff, then exhausts the upload retry policy.
   EXPECT_CALL(*mock, QueryResumableUpload)
-      .WillOnce(Return(TransientError()))
-      .WillOnce(Return(TransientError()));
+      .Times(2)
+      .WillRepeatedly([&](rest_internal::RestContext& context, auto const&,
+                          QueryResumableUploadRequest const&)
+                          -> StatusOr<QueryResumableUploadResponse> {
+        query_tokens.push_back(ExtractIdempotencyToken(context));
+        return TransientError();
+      });
 
   std::shared_ptr<StorageConnectionImpl> client =
       StorageConnectionImpl::Create(std::move(mock));
@@ -1263,6 +1291,8 @@ TEST(RetryClientTest, UploadStatusRepeatedTransientErrorsRespectRetryBudget) {
           "test-only-upload-id", 0, {{payload}}, CreateNullHashFunction()));
   EXPECT_THAT(response, StatusIs(TransientError().code()));
   EXPECT_EQ(*backoff_count, 1);
+  ASSERT_EQ(query_tokens.size(), 2);
+  EXPECT_EQ(query_tokens[0], query_tokens[1]);
 }
 
 /// Records the per-clone step number on each backoff call so tests can verify
@@ -1339,10 +1369,10 @@ TEST(RetryClientTest, UploadProgressAfterStallResetsBackoffAndForwardsOptions) {
   std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
   std::string const payload(2 * quantum, '0');
 
-  auto expect_query_options = [](rest_internal::RestContext const& context,
-                                 QueryResumableUploadRequest const& r) {
-    EXPECT_THAT(context.GetHeader("x-goog-gcs-idempotency-token").values(),
-                ElementsAre(Not(IsEmpty())));
+  std::vector<std::string> query_tokens;
+  auto expect_query_options = [&](rest_internal::RestContext const& context,
+                                  QueryResumableUploadRequest const& r) {
+    query_tokens.push_back(ExtractIdempotencyToken(context));
     EXPECT_TRUE(r.HasOption<QuotaUser>());
     EXPECT_EQ(r.GetOption<QuotaUser>().value_or(""), "test-quota-user");
     EXPECT_TRUE(r.HasOption<UserIp>());
@@ -1406,6 +1436,8 @@ TEST(RetryClientTest, UploadProgressAfterStallResetsBackoffAndForwardsOptions) {
       client->UploadChunk(request);
   EXPECT_THAT(response, StatusIs(StatusCode::kDeadlineExceeded));
   EXPECT_THAT(*steps, ElementsAre(1, 1));
+  ASSERT_EQ(query_tokens.size(), 2);
+  EXPECT_NE(query_tokens[0], query_tokens[1]);
 }
 
 /// Retry policy whose exhaustion flag can be toggled externally, simulating a

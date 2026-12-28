@@ -2282,29 +2282,31 @@ TEST_P(UploadResponseEndpointEnvTest, EnvironmentEndpointDecidesLocation) {
   EXPECT_THAT(upload_rejected.status(), RejectedUploadResponse());
 }
 
+std::vector<UploadEndpointEnvCase> MakeUploadEndpointEnvCases() {
+  std::vector<UploadEndpointEnvCase> cases{
+      {"Emulator", "http://localhost:9000", std::nullopt,
+       "http://localhost:9000/upload", "https://storage.googleapis.com/upload"},
+      {"SchemelessEmulator", "localhost:9000", std::nullopt,
+       "http://localhost:9000/upload", "https://localhost:9000/upload"},
+      {"Testbench", std::nullopt, "http://localhost:9100",
+       "http://localhost:9100/upload", "https://storage.googleapis.com/upload"},
+      {"EmulatorBeforeTestbench", "http://localhost:9000",
+       "http://localhost:9100", "http://localhost:9000/upload",
+       "http://localhost:9100/upload"},
+  };
+#ifndef _WIN32
+  // Windows _putenv_s(name, "") unsets the variable instead of setting it to an
+  // empty string.
+  cases.push_back(
+      UploadEndpointEnvCase{"EmptyEmulator", "", std::nullopt, std::nullopt,
+                            "https://storage.googleapis.com/upload"});
+#endif
+  return cases;
+}
+
 INSTANTIATE_TEST_SUITE_P(
     RestStubTest, UploadResponseEndpointEnvTest,
-    ::testing::Values(
-        UploadEndpointEnvCase{"Emulator", "http://localhost:9000", std::nullopt,
-                              "http://localhost:9000/upload",
-                              "https://storage.googleapis.com/upload"},
-        UploadEndpointEnvCase{"SchemelessEmulator", "localhost:9000",
-                              std::nullopt, "http://localhost:9000/upload",
-                              "https://localhost:9000/upload"},
-#ifndef _WIN32
-        // Windows _putenv_s(name, "") unsets the variable instead of setting
-        // it to an empty string.
-        UploadEndpointEnvCase{"EmptyEmulator", "", std::nullopt, std::nullopt,
-                              "https://storage.googleapis.com/upload"},
-#endif
-        UploadEndpointEnvCase{"Testbench", std::nullopt,
-                              "http://localhost:9100",
-                              "http://localhost:9100/upload",
-                              "https://storage.googleapis.com/upload"},
-        UploadEndpointEnvCase{"EmulatorBeforeTestbench",
-                              "http://localhost:9000", "http://localhost:9100",
-                              "http://localhost:9000/upload",
-                              "http://localhost:9100/upload"}),
+    ::testing::ValuesIn(MakeUploadEndpointEnvCases()),
     [](::testing::TestParamInfo<UploadEndpointEnvCase> const& info) {
       return info.param.case_name;
     });
@@ -2499,8 +2501,78 @@ INSTANTIATE_TEST_SUITE_P(
                                                 1000,
                                                 100,
                                                 false,
-                                                {{"range", "bytes=0-999"}}}),
+                                                {{"range", "bytes=0-999"}}},
+        UploadResponseRejectedBeforePayloadCase{"LastChunkPastTotalSize",
+                                                false,
+                                                1000,
+                                                100,
+                                                true,
+                                                {{"range", "bytes=0-1100"}}}),
     [](::testing::TestParamInfo<UploadResponseRejectedBeforePayloadCase> const&
+           info) { return info.param.case_name; });
+
+struct UploadResponseAcceptedDrainsPayloadCase {
+  std::string case_name;
+  bool status_query;
+  std::multimap<std::string, std::string> headers;
+};
+
+class UploadResponseAcceptedDrainsPayloadTest
+    : public ::testing::TestWithParam<UploadResponseAcceptedDrainsPayloadCase> {
+ private:
+  UploadSessionUrlEnvScope env_scope_;
+};
+
+/// @test An accepted HTTP 308 drains its response payload and propagates a
+/// payload read failure rather than returning progress.
+TEST_P(UploadResponseAcceptedDrainsPayloadTest, PropagatesPayloadReadError) {
+  auto mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
+      .WillOnce([&]() -> std::unique_ptr<rest_internal::RestResponse> {
+        auto mock_response = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*mock_response, StatusCode)
+            .WillRepeatedly(Return(HttpStatusCode::kResumeIncomplete));
+        EXPECT_CALL(*mock_response, Headers)
+            .WillRepeatedly(Return(GetParam().headers));
+        EXPECT_CALL(std::move(*mock_response), ExtractPayload).WillOnce([] {
+          auto payload = std::make_unique<MockHttpPayload>();
+          EXPECT_CALL(*payload, HasUnreadData).WillRepeatedly(Return(true));
+          EXPECT_CALL(*payload, Read).WillRepeatedly(Return(TransientError()));
+          return payload;
+        });
+        return mock_response;
+      });
+  auto tested = std::make_unique<RestStub>(
+      Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)), mock,
+      mock);
+  RestContext context = TestContext();
+  if (GetParam().status_query) {
+    StatusOr<QueryResumableUploadResponse> response =
+        tested->QueryResumableUpload(
+            context, TestOptions(),
+            QueryResumableUploadRequest(std::string(kUploadSession)));
+    EXPECT_THAT(response,
+                StatusIs(TransientError().code(), TransientError().message()));
+    return;
+  }
+  std::string const payload(100, 'A');
+  StatusOr<QueryResumableUploadResponse> response = tested->UploadChunk(
+      context, TestOptions(),
+      UploadChunkRequest(std::string(kUploadSession), 1000, {{payload}},
+                         std::make_shared<NoOpHashFunction>()));
+  EXPECT_THAT(response,
+              StatusIs(TransientError().code(), TransientError().message()));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubUploadTest, UploadResponseAcceptedDrainsPayloadTest,
+    ::testing::Values(
+        UploadResponseAcceptedDrainsPayloadCase{
+            "ChunkAdvancingRange", false, {{"range", "bytes=0-1049"}}},
+        UploadResponseAcceptedDrainsPayloadCase{"ChunkMissingRange", false, {}},
+        UploadResponseAcceptedDrainsPayloadCase{
+            "StatusQuery", true, {{"range", "bytes=0-1049"}}}),
+    [](::testing::TestParamInfo<UploadResponseAcceptedDrainsPayloadCase> const&
            info) { return info.param.case_name; });
 
 struct UploadResponseLocationsCase {
@@ -2775,6 +2847,14 @@ INSTANTIATE_TEST_SUITE_P(
                                 {{"range", "bytes=0-1099"}},
                                 StatusCode::kOk,
                                 1100},
+        UploadChunkResponseCase{"LastChunkPastTotalSize",
+                                HttpStatusCode::kResumeIncomplete,
+                                1000,
+                                100,
+                                true,
+                                {{"range", "bytes=0-1100"}},
+                                StatusCode::kFailedPrecondition,
+                                std::nullopt},
         UploadChunkResponseCase{"FinalizeNoRange",
                                 HttpStatusCode::kResumeIncomplete,
                                 1000,
