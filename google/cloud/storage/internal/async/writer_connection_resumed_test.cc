@@ -3431,10 +3431,9 @@ INSTANTIATE_TEST_SUITE_P(
         ResumedCloseFinalizedCase{"AfterCloseFailedMissingBytes",
                                   CloseFinalizedTrigger::kAfterCloseFailed, 0,
                                   512, StatusCode::kDataLoss},
-        ResumedCloseFinalizedCase{
-            "AfterEmptyCloseFailedNonZeroOffset",
-            CloseFinalizedTrigger::kAfterEmptyCloseFailed, 512, 512,
-            StatusCode::kOk},
+        ResumedCloseFinalizedCase{"AfterEmptyCloseFailedNonZeroOffset",
+                                  CloseFinalizedTrigger::kAfterEmptyCloseFailed,
+                                  512, 512, StatusCode::kOk},
         ResumedCloseFinalizedCase{"AfterFinalizeFailedCompleteSize",
                                   CloseFinalizedTrigger::kAfterFinalizeFailed,
                                   0, 1024, StatusCode::kOk},
