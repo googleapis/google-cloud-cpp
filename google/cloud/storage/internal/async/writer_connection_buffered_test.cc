@@ -1205,10 +1205,11 @@ TEST(WriteConnectionBuffered,
   ASSERT_TRUE(flush.is_ready());
   Status status = flush.get();
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("too high")));
-  EXPECT_THAT(status.error_info().metadata(),
-              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset", "0"),
-                            Pair("gcloud-cpp.storage.persisted_size",
-                                 std::to_string(kMaxChunk + 1))}));
+  EXPECT_THAT(
+      status.error_info().metadata(),
+      IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset", std::string("0")),
+                    Pair("gcloud-cpp.storage.persisted_size",
+                         std::to_string(kMaxChunk + 1))}));
   EXPECT_THAT(connection->PersistedState(), VariantWith<std::int64_t>(0));
 }
 
