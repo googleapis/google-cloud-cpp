@@ -194,16 +194,8 @@ ReadRange::ReadChunkResult ReadRange::ApplyReadChunk(
 bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
                        bool is_transcoded,
                        std::optional<std::int64_t> object_size) {
-  return OnRead(std::move(data), is_transcoded, object_size, {});
-}
-
-bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
-                       bool is_transcoded,
-                       std::optional<std::int64_t> object_size,
-                       std::function<void()> const& before_error_notify) {
   ReadChunkResult result =
       ApplyReadChunk(std::move(data), is_transcoded, object_size);
-  if (result.checksum_error && before_error_notify) before_error_notify();
   result.Notify();
   return result.buffered;
 }

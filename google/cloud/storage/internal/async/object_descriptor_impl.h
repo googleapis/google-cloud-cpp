@@ -261,10 +261,11 @@ class ObjectDescriptorImpl
   ResumeKind ClassifyFinish(std::shared_ptr<ReadStream> const& read_stream,
                             Status const& status,
                             google::rpc::Status const& proto_status);
-  // Must be invoked while holding `mu_`.
-  static void RecordAndCleanupDoneRanges(StreamIterator it,
-                                         std::vector<std::int64_t> touched_ids,
-                                         std::vector<std::int64_t> ended_ids);
+  // Must be invoked while holding `mu_`. `touched_ids` and `ended_ids` must be
+  // sorted and deduplicated.
+  static void RecordAndCleanupDoneRanges(
+      StreamIterator it, std::vector<std::int64_t> const& touched_ids,
+      std::vector<std::int64_t> const& ended_ids);
   // Acquires `mu_`, so it must be invoked without holding it.
   void OnRangeCancelled(std::int64_t id);
   // Cancels `it->stream->stream` (releasing `lk`) if no active or queued ranges

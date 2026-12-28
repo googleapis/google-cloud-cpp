@@ -172,6 +172,11 @@ bool IsIdleEstablishedStream(
          !rs->resuming && !rs->finish_pending && !rs->opening;
 }
 
+void SortAndUnique(std::vector<std::int64_t>& ids) {
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+}
+
 }  // namespace
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
@@ -880,14 +885,15 @@ void ObjectDescriptorImpl::OnRead(
       break;
     }
   }
+  SortAndUnique(ended_ids);
+  SortAndUnique(touched_ids);
   lk.lock();
   auto it_final = stream_manager_->Find(read_stream);
   if (it_final == stream_manager_->End() || !it_final->stream ||
       it_final->stream->stream != stream || it_final->stream->finish_pending) {
     return;
   }
-  RecordAndCleanupDoneRanges(it_final, std::move(touched_ids),
-                             std::move(ended_ids));
+  RecordAndCleanupDoneRanges(it_final, touched_ids, ended_ids);
   if (it_final->stream->self_cancelled) {
     // `self_cancelled` already cancelled `stream`, so finish instead of issuing
     // a redundant `DoRead()`.
@@ -1003,14 +1009,8 @@ bool ObjectDescriptorImpl::DeliverRangeData(
 }
 
 void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
-    StreamIterator it, std::vector<std::int64_t> touched_ids,
-    std::vector<std::int64_t> ended_ids) {
-  std::sort(ended_ids.begin(), ended_ids.end());
-  ended_ids.erase(std::unique(ended_ids.begin(), ended_ids.end()),
-                  ended_ids.end());
-  std::sort(touched_ids.begin(), touched_ids.end());
-  touched_ids.erase(std::unique(touched_ids.begin(), touched_ids.end()),
-                    touched_ids.end());
+    StreamIterator it, std::vector<std::int64_t> const& touched_ids,
+    std::vector<std::int64_t> const& ended_ids) {
   for (std::int64_t const id : touched_ids) {
     auto const range_it = it->active_ranges.find(id);
     if (range_it == it->active_ranges.end() || !range_it->second->IsDone() ||
