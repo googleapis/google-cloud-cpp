@@ -1035,8 +1035,8 @@ TEST(WriteConnectionBuffered,
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&] {
     return sequencer.PushBack("Resume").then([](future<bool>) {
-      return make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
-          MakeOffsetMock(16)));
+      return make_status_or(
+          std::unique_ptr<storage::AsyncWriterConnection>(MakeOffsetMock(16)));
     });
   });
   std::unique_ptr<storage::AsyncWriterConnection> connection =
