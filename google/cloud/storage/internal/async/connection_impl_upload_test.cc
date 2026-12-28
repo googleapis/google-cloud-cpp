@@ -1734,6 +1734,34 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadZeroPersistedSize) {
   next.first.set_value(true);
 }
 
+TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMissingWriteStatus) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus).WillOnce([&] {
+    return sequencer.PushBack("QueryWriteStatus").then([](future<bool>) {
+      return make_status_or(google::storage::v2::QueryWriteStatusResponse{});
+    });
+  });
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).Times(0);
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock);
+  google::storage::v2::QueryWriteStatusRequest request;
+  request.set_upload_id("resume-upload-id");
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeBufferedUpload(
+          {std::move(request), connection->options()});
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "QueryWriteStatus");
+  next.first.set_value(true);
+
+  EXPECT_THAT(pending.get(),
+              StatusIs(StatusCode::kInternal,
+                       ::testing::HasSubstr("persisted_size")));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

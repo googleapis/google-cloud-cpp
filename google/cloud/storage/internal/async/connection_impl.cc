@@ -1050,6 +1050,13 @@ AsyncConnectionImpl::ResumeUnbufferedUploadImpl(
                 std::move(*query.mutable_upload_id()),
                 std::move(*response->mutable_resource()))));
   }
+  if (!response->has_persisted_size()) {
+    return make_ready_future(
+        StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+            internal::InternalError(
+                "QueryWriteStatus returned neither resource nor persisted_size",
+                GCP_ERROR_INFO())));
+  }
   std::int64_t const persisted_size = response->persisted_size();
   if (persisted_size < 0) {
     return make_ready_future(

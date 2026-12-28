@@ -22,6 +22,7 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/cord.h"
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <limits>
@@ -350,10 +351,21 @@ class AsyncWriterConnectionResumedState
     // If we are writing data, continue doing so.
     if (has_data) {
       state_ = State::kWriting;
-      // Still data to write, determine the next chunk.
-      auto const n = resend_buffer_.size() - write_offset_;
-      auto payload = resend_buffer_.Subcord(write_offset_, n);
-      if (flush_) return FlushStep(std::move(lk), std::move(payload));
+      // Send at most one `BidiWriteObjectRequest` chunk at a time so
+      // `max_submitted_offset_` never advances past a chunk whose `Write()`
+      // has not been submitted yet.
+      std::size_t constexpr kMaxChunk = static_cast<std::size_t>(
+          google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+      std::size_t const remaining = resend_buffer_.size() - write_offset_;
+      std::size_t const n = (std::min)(remaining, kMaxChunk);
+      absl::Cord payload = resend_buffer_.Subcord(write_offset_, n);
+      bool const reaches_flush =
+          !pending_flush_promises_.empty() && buffer_offset_ >= 0 &&
+          buffer_offset_ + static_cast<std::int64_t>(write_offset_ + n) >=
+              pending_flush_promises_.front().target_offset;
+      if (flush_ && (n == remaining || reaches_flush)) {
+        return FlushStep(std::move(lk), std::move(payload));
+      }
       return WriteStep(std::move(lk), std::move(payload));
     }
 
