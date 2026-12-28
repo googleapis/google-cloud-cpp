@@ -95,11 +95,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * restrictions above. Connections returned by `StartUnbufferedUpload()` or
  * `ResumeUnbufferedUpload()` have these additional restrictions:
  *
- * - Have at most one call to `Write()`, `Flush()`, or `Close()` pending.
- * - Do not issue a `Write()` call while a `Flush()` or `Close()` call is
- *   pending or vice-versa.
- * - Do not issue `Finalize()` or `Close()` while a `Write()`, `Flush()`, or
- *   `Query()` call is pending.
+ * - Wait for each `Write()` or `Flush()` future to complete before calling
+ *   `Write()`, `Flush()`, `Finalize()`, or `Close()`.
+ * - Do not call these four operations after the stream finishes. The
+ *   connection rejects overlapping calls and calls on a finished stream with
+ *   `StatusCode::kFailedPrecondition`.
+ *
+ * `Query()` does not count as an in-flight operation for these restrictions.
+ * On a live upload it returns the last known persisted size without issuing
+ * an RPC. To see the result of a `Flush()`, wait for its future to complete.
  * @endparblock
  */
 class AsyncWriterConnection {
@@ -112,8 +116,9 @@ class AsyncWriterConnection {
   /// Returns the upload id. Used to checkpoint the state and resume uploads.
   virtual std::string UploadId() const = 0;
 
-  /// Returns the last known state of the upload. Updated during initialization
-  /// and by successful `Query()` or `Finalize()` requests.
+  /// Returns the last known state of the upload. The connection initializes
+  /// this state when it opens the upload and updates it as it processes
+  /// `Flush()` and `Finalize()` responses. `Query()` only reads this state.
   virtual std::variant<std::int64_t, google::storage::v2::Object>
   PersistedState() const = 0;
 
