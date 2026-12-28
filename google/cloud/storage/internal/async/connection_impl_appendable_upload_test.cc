@@ -679,6 +679,10 @@ TEST_P(AsyncConnectionImplNegativeOffsetTest, RejectsNegativeInitialSize) {
               response.mutable_resource()->set_size(param.value);
               if (param.has_write_handle) {
                 response.mutable_write_handle()->set_handle("handle");
+              } else {
+                response.mutable_resource()
+                    ->mutable_finalize_time()
+                    ->set_seconds(1);
               }
             } else {
               response.set_persisted_size(param.value);

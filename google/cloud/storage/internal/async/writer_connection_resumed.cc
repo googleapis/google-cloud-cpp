@@ -162,7 +162,7 @@ class AsyncWriterConnectionResumedState
     // Check before appending so rejected payloads are not retained in
     // `resend_buffer_`; `HandleNewData()` only runs after the append.
     if (!resume_status_.ok()) return make_ready_future(resume_status_);
-    if (!CanBufferPayload(p.size())) {
+    if (!CanBufferPayload(lk, p.size())) {
       return make_ready_future(MakeOffsetOverflowError(
           buffer_offset_, resend_buffer_.size(), p.size(), GCP_ERROR_INFO()));
     }
@@ -183,7 +183,7 @@ class AsyncWriterConnectionResumedState
           internal::FailedPreconditionError(
               "Finalize() cannot be called after Close()", GCP_ERROR_INFO())));
     }
-    if (!CanBufferPayload(p.size())) {
+    if (!CanBufferPayload(lk, p.size())) {
       return make_ready_future(StatusOr<google::storage::v2::Object>(
           MakeOffsetOverflowError(buffer_offset_, resend_buffer_.size(),
                                   p.size(), GCP_ERROR_INFO())));
@@ -205,7 +205,7 @@ class AsyncWriterConnectionResumedState
     // `HandleNewData()` returns a separate future without starting the write
     // loop, which would leave a newly queued promise unresolved.
     if (!resume_status_.ok()) return make_ready_future(resume_status_);
-    if (!CanBufferPayload(p.size())) {
+    if (!CanBufferPayload(lk, p.size())) {
       return make_ready_future(MakeOffsetOverflowError(
           buffer_offset_, resend_buffer_.size(), p.size(), GCP_ERROR_INFO()));
     }
@@ -233,7 +233,7 @@ class AsyncWriterConnectionResumedState
       return make_ready_future(internal::FailedPreconditionError(
           "Close() cannot be called after Finalize()", GCP_ERROR_INFO()));
     }
-    if (!CanBufferPayload(p.size())) {
+    if (!CanBufferPayload(lk, p.size())) {
       return make_ready_future(MakeOffsetOverflowError(
           buffer_offset_, resend_buffer_.size(), p.size(), GCP_ERROR_INFO()));
     }
@@ -499,7 +499,8 @@ class AsyncWriterConnectionResumedState
     return !pending_flush_promises_.empty() || HasUnsentDataAtOrAboveLwm(lk);
   }
 
-  bool CanBufferPayload(std::size_t payload_size) const {
+  bool CanBufferPayload(std::unique_lock<std::mutex> const& /* lk */,
+                        std::size_t payload_size) const {
     auto const max_offset =
         static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)());
     std::uint64_t const remaining =
@@ -688,11 +689,16 @@ class AsyncWriterConnectionResumedState
     }
 
     if (finalized) {
-      if (finalized_object.size() < 0) {
+      std::int64_t const size = finalized_object.size();
+      if (buffer_offset_ < 0 || size < 0) {
         return RejectInvalidResume(
             std::move(lk), std::move(res->stream),
-            MakeNegativeOffsetError(buffer_offset_, finalized_object.size(),
-                                    GCP_ERROR_INFO()));
+            MakeNegativeOffsetError(buffer_offset_, size, GCP_ERROR_INFO()));
+      }
+      if (size > max_submitted_offset_) {
+        return RejectInvalidResume(
+            std::move(lk), std::move(res->stream),
+            MakeFastForwardError(buffer_offset_, size, GCP_ERROR_INFO()));
       }
       if (was_closing) {
         return SetClosed(std::move(lk), Status{});
