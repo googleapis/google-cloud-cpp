@@ -1757,9 +1757,8 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMissingWriteStatus) {
   ASSERT_EQ(next.second, "QueryWriteStatus");
   next.first.set_value(true);
 
-  EXPECT_THAT(pending.get(),
-              StatusIs(StatusCode::kInternal,
-                       ::testing::HasSubstr("persisted_size")));
+  EXPECT_THAT(pending.get(), StatusIs(StatusCode::kInternal,
+                                      ::testing::HasSubstr("persisted_size")));
 }
 
 }  // namespace

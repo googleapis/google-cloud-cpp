@@ -834,34 +834,32 @@ TEST_P(WriterConnectionBufferedResumedInvalidStateTest,
       break;
   }
 
+  class TrackedMock : public MockAsyncWriterConnection {
+   public:
+    explicit TrackedMock(std::shared_ptr<bool> destroyed)
+        : destroyed_(std::move(destroyed)) {}
+    ~TrackedMock() override { *destroyed_ = true; }
+
+   private:
+    std::shared_ptr<bool> destroyed_;
+  };
   auto resumed_destroyed = std::make_shared<bool>(false);
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&] {
-    return sequencer.PushBack("Resume").then(
-        [param, resumed_destroyed](future<bool>) {
-          class TrackedMock : public MockAsyncWriterConnection {
-           public:
-            explicit TrackedMock(std::shared_ptr<bool> destroyed)
-                : destroyed_(std::move(destroyed)) {}
-            ~TrackedMock() override { *destroyed_ = true; }
-
-           private:
-            std::shared_ptr<bool> destroyed_;
-          };
-          auto resumed = std::make_unique<TrackedMock>(resumed_destroyed);
-          if (param.finalized) {
-            google::storage::v2::Object object = TestObject();
-            object.set_size(param.resumed_value);
-            EXPECT_CALL(*resumed, PersistedState)
-                .WillRepeatedly(Return(object));
-          } else {
-            EXPECT_CALL(*resumed, PersistedState)
-                .WillRepeatedly(
-                    Return(MakePersistedState(param.resumed_value)));
-          }
-          return make_status_or(std::unique_ptr<storage::AsyncWriterConnection>(
-              std::move(resumed)));
-        });
+    return sequencer.PushBack("Resume").then([param,
+                                              resumed_destroyed](future<bool>) {
+      auto resumed = std::make_unique<TrackedMock>(resumed_destroyed);
+      if (param.finalized) {
+        google::storage::v2::Object object = TestObject();
+        object.set_size(param.resumed_value);
+        EXPECT_CALL(*resumed, PersistedState).WillRepeatedly(Return(object));
+      } else {
+        EXPECT_CALL(*resumed, PersistedState)
+            .WillRepeatedly(Return(MakePersistedState(param.resumed_value)));
+      }
+      return make_status_or(
+          std::unique_ptr<storage::AsyncWriterConnection>(std::move(resumed)));
+    });
   });
 
   std::unique_ptr<storage::AsyncWriterConnection> connection =
