@@ -402,7 +402,7 @@ class GrpcClientAclTest : public ::testing::Test {
       EXPECT_CALL(*mock, UpdateObject)
           .WillOnce([](grpc::ClientContext&, Options const&,
                        v2::UpdateObjectRequest const& ureq) {
-            v2::Object resp = ParseProto<v2::Object>(kObjectProtoText);
+            auto resp = ParseProto<v2::Object>(kObjectProtoText);
             EXPECT_EQ(ureq.object().bucket(),
                       "projects/_/buckets/test-bucket-id");
             EXPECT_EQ(ureq.object().name(), "test-object-id");
@@ -418,7 +418,7 @@ class GrpcClientAclTest : public ::testing::Test {
                        v2::UpdateBucketRequest const& ureq) {
             bool constexpr kIsDefault =
                 std::is_same_v<Request, PatchDefaultObjectAclRequest>;
-            v2::Bucket resp = ParseProto<v2::Bucket>(kBucketProtoText);
+            auto resp = ParseProto<v2::Bucket>(kBucketProtoText);
             EXPECT_EQ(ureq.bucket().name(),
                       "projects/_/buckets/test-bucket-id");
             EXPECT_EQ(ureq.if_metageneration_match(), resp.metageneration());
