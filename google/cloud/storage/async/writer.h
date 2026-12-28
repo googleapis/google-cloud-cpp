@@ -90,9 +90,9 @@ class AsyncWriter {
   /**
    * The state of the current upload.
    *
-   * This returns the last "known" state of the upload. The values are updated
-   * (1) when the `AsyncWriter` object is created, and (2) on calls to `Query()`
-   * and `Finalize()`.
+   * Returns the last known state of the upload. The writer initializes this
+   * state when it opens the upload and updates it as it processes `Flush()`
+   * and `Finalize()` responses.
    *
    * Applications may finalize an upload, and then try to resume the upload. In
    * this case this function returns `google::storage::v2::Object`.
@@ -152,9 +152,8 @@ class AsyncWriter {
   /**
    * Close the upload by flushing the remaining data in buffer.
    *
-   * @warning This is a terminal operation. The `AsyncWriter` object is not
-   *     usable after this call, even if `Close()` is rejected because an
-   *     unbuffered operation is still pending.
+   * @warning This is a terminal operation. The `AsyncWriter` is no longer
+   *     usable after this call, even if `Close()` fails or is rejected.
    */
   future<Status> Close();
 

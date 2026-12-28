@@ -2587,8 +2587,7 @@ TEST(AsyncMetricsConnectionTest,
   std::unique_ptr<MetricsHarness> harness = MakeHarness();
   auto mock = std::make_shared<MockAsyncConnection>();
   EXPECT_CALL(*mock, StartUnbufferedUpload)
-      .WillOnce(Return(ByMove(make_ready_future(make_status_or(
-          std::unique_ptr<storage::AsyncWriterConnection>(std::move(impl)))))));
+      .WillOnce(ReturnWriter(std::move(impl)));
 
   std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
       mock, harness->metrics, harness->payload_metrics);

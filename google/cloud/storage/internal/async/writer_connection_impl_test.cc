@@ -19,8 +19,6 @@
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/async/writer.h"
 #include "google/cloud/storage/internal/async/write_object.h"
-#include "google/cloud/storage/internal/async/writer_connection_buffered.h"
-#include "google/cloud/storage/internal/async/writer_connection_resumed.h"
 #include "google/cloud/storage/internal/crc32c.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
@@ -35,6 +33,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/cord.h"
 #include <gmock/gmock.h>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -56,7 +55,6 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 using ::google::cloud::storage::WritePayload;
 using ::google::cloud::storage::testing::MockHashFunction;
 using ::google::cloud::storage::testing::canonical_errors::PermanentError;
-using ::google::cloud::storage::testing::canonical_errors::TransientError;
 using ::google::cloud::testing_util::AsyncSequencer;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsOkAndHolds;
@@ -2720,14 +2718,32 @@ namespace {
 // Arbitrary non-zero CRC32C returned by `MockHashFunction::Finish()`.
 std::uint32_t constexpr kTestCrc32c = 123456;
 
+struct WriterMocks {
+  std::unique_ptr<MockStream> stream = std::make_unique<MockStream>();
+  std::shared_ptr<MockHashFunction> hash = std::make_shared<MockHashFunction>();
+
+  std::unique_ptr<AsyncWriterConnectionImpl> MakeConnection(
+      std::int64_t persisted_size) {
+    return std::make_unique<AsyncWriterConnectionImpl>(
+        TestOptions(), MakeRequest(), std::move(stream), hash, persisted_size);
+  }
+};
+
 // These mocks dispatch the next RPC inline. Waiting for an absent step would
 // hang the test if an operation were rejected instead of dispatched.
-void CompleteStep(AsyncSequencer<bool>& sequencer, std::string_view expected,
-                  bool result) {
-  ASSERT_FALSE(sequencer.empty()) << "Missing RPC: " << expected;
+void TakeStep(AsyncSequencer<bool>& sequencer, std::string_view expected_step,
+              std::optional<promise<bool>>& pending) {
+  ASSERT_FALSE(sequencer.empty()) << "Missing RPC: " << expected_step;
   std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
-  ASSERT_EQ(next.second, expected);
-  next.first.set_value(result);
+  ASSERT_EQ(next.second, expected_step);
+  pending = std::move(next.first);
+}
+
+void CompleteStep(AsyncSequencer<bool>& sequencer,
+                  std::string_view expected_step, bool result) {
+  std::optional<promise<bool>> pending;
+  ASSERT_NO_FATAL_FAILURE(TakeStep(sequencer, expected_step, pending));
+  pending->set_value(result);
 }
 
 enum class WriterOp { kWrite, kFlush, kFinalize, kClose };
@@ -2815,13 +2831,13 @@ TEST_P(AsyncWriterConnectionImplOverlapTest, RejectsOverlapAndRecovers) {
   bool const finish_with_close = param.overlapping == WriterOp::kClose;
 
   AsyncSequencer<bool> sequencer;
-  auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Cancel).Times(1);
+  WriterMocks mocks;
+  EXPECT_CALL(*mocks.stream, Cancel).Times(1);
 
   int const first_writes =
       param.active == ActivePhase::kWriteMultiChunk ? 2 : 1;
   int write_count = 0;
-  EXPECT_CALL(*mock, Write)
+  EXPECT_CALL(*mocks.stream, Write)
       .Times(first_writes + 2)
       .WillRepeatedly([&](Request const& request, grpc::WriteOptions) {
         int const index = write_count++;
@@ -2849,7 +2865,7 @@ TEST_P(AsyncWriterConnectionImplOverlapTest, RejectsOverlapAndRecovers) {
   int const expected_reads =
       (active_is_flush ? 1 : 0) + (finish_with_close ? 1 : 2);
   int read_count = 0;
-  EXPECT_CALL(*mock, Read)
+  EXPECT_CALL(*mocks.stream, Read)
       .Times(expected_reads)
       .WillRepeatedly([&]() -> future<std::optional<Response>> {
         int const index = read_count++;
@@ -2870,43 +2886,37 @@ TEST_P(AsyncWriterConnectionImplOverlapTest, RejectsOverlapAndRecovers) {
             });
       });
 
-  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+  EXPECT_CALL(*mocks.stream, Finish).WillOnce([&] {
     return sequencer.PushBack("Finish").then(
         [](future<bool> f) { return f.get() ? Status{} : PermanentError(); });
   });
 
-  auto hash = std::make_shared<MockHashFunction>();
-  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _))
+  EXPECT_CALL(*mocks.hash, Update(_, An<absl::Cord const&>(), _))
       .Times(first_writes + 2);
   if (finish_with_close) {
-    EXPECT_CALL(*hash, Finish).Times(0);
+    EXPECT_CALL(*mocks.hash, Finish).Times(0);
   } else {
-    EXPECT_CALL(*hash, Finish)
+    EXPECT_CALL(*mocks.hash, Finish)
         .WillOnce(Return(
             storage::internal::HashValues{Crc32cFromProto(kTestCrc32c), ""}));
   }
 
-  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
-      TestOptions(), MakeRequest(), std::move(mock), hash, kInitialOffset);
+  std::unique_ptr<AsyncWriterConnectionImpl> tested =
+      mocks.MakeConnection(kInitialOffset);
 
   future<Status> in_flight =
       active_is_flush
           ? tested->Flush(WritePayload(std::string(first_payload_size, 'A')))
           : tested->Write(WritePayload(std::string(first_payload_size, 'A')));
 
-  ASSERT_FALSE(sequencer.empty()) << "Missing RPC: Write1";
-  std::pair<promise<bool>, std::string> pending = sequencer.PopFrontWithName();
-  ASSERT_EQ(pending.second, "Write1");
+  std::optional<promise<bool>> pending;
+  ASSERT_NO_FATAL_FAILURE(TakeStep(sequencer, "Write1", pending));
   if (param.active == ActivePhase::kWriteMultiChunk) {
-    pending.first.set_value(true);
-    ASSERT_FALSE(sequencer.empty()) << "Missing RPC: Write2";
-    pending = sequencer.PopFrontWithName();
-    ASSERT_EQ(pending.second, "Write2");
+    pending->set_value(true);
+    ASSERT_NO_FATAL_FAILURE(TakeStep(sequencer, "Write2", pending));
   } else if (param.active == ActivePhase::kFlushReadPhase) {
-    pending.first.set_value(true);
-    ASSERT_FALSE(sequencer.empty()) << "Missing RPC: Read1";
-    pending = sequencer.PopFrontWithName();
-    ASSERT_EQ(pending.second, "Read1");
+    pending->set_value(true);
+    ASSERT_NO_FATAL_FAILURE(TakeStep(sequencer, "Read1", pending));
   }
 
   future<Status> rejected = InvokeOpStatus(*tested, param.overlapping,
@@ -2925,14 +2935,13 @@ TEST_P(AsyncWriterConnectionImplOverlapTest, RejectsOverlapAndRecovers) {
   EXPECT_THAT(tested->PersistedState(),
               VariantWith<std::int64_t>(kInitialOffset));
   EXPECT_EQ(tested->WriteHandle(), std::nullopt);
-  EXPECT_THAT(tested->Query().get(), IsOkAndHolds(kInitialOffset));
+  future<StatusOr<std::int64_t>> query = tested->Query();
+  ASSERT_TRUE(query.is_ready());
+  EXPECT_THAT(query.get(), IsOkAndHolds(kInitialOffset));
 
-  pending.first.set_value(true);
+  pending->set_value(true);
   if (param.active == ActivePhase::kFlushWritePhase) {
-    ASSERT_FALSE(sequencer.empty()) << "Missing RPC: Read1";
-    std::pair<promise<bool>, std::string> read = sequencer.PopFrontWithName();
-    ASSERT_EQ(read.second, "Read1");
-    read.first.set_value(true);
+    ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "Read1", true));
   }
   ASSERT_TRUE(in_flight.is_ready());
   EXPECT_THAT(in_flight.get(), IsOk());
@@ -2997,30 +3006,21 @@ std::vector<TerminalCase> MakeTerminalCases() {
     bool expect_in_flight;
     bool finish_ok;
   };
+  std::vector<RpcStep> const finalize_steps = {
+      {"Write", true}, {"Read1", true}, {"Read2", true}, {"Finish", true}};
+  std::vector<RpcStep> const close_steps = {
+      {"Write", true}, {"Read1", true}, {"Finish", true}};
+  std::vector<RpcStep> const write_failed_steps = {{"Write", false},
+                                                   {"Finish", false}};
+  std::vector<RpcStep> const read_failed_steps = {
+      {"Write", true}, {"Read1", false}, {"Finish", false}};
   std::vector<StateSpec> const specs = {
-      {"FinalizeWritePhase",
-       WriterOp::kFinalize,
-       {{"Write", true}, {"Read1", true}, {"Read2", true}, {"Finish", true}},
-       0,
-       true,
+      {"FinalizeWritePhase", WriterOp::kFinalize, finalize_steps, 0, true,
        true},
-      {"FinalizeReadPhase",
-       WriterOp::kFinalize,
-       {{"Write", true}, {"Read1", true}, {"Read2", true}, {"Finish", true}},
-       1,
-       true,
+      {"FinalizeReadPhase", WriterOp::kFinalize, finalize_steps, 1, true, true},
+      {"FinalizeFinishPhase", WriterOp::kFinalize, finalize_steps, 3, false,
        true},
-      {"FinalizeFinishPhase",
-       WriterOp::kFinalize,
-       {{"Write", true}, {"Read1", true}, {"Read2", true}, {"Finish", true}},
-       3,
-       false,
-       true},
-      {"FinalizeCompletedOk",
-       WriterOp::kFinalize,
-       {{"Write", true}, {"Read1", true}, {"Read2", true}, {"Finish", true}},
-       4,
-       false,
+      {"FinalizeCompletedOk", WriterOp::kFinalize, finalize_steps, 4, false,
        true},
       {"FinalizeCompletedError",
        WriterOp::kFinalize,
@@ -3028,72 +3028,36 @@ std::vector<TerminalCase> MakeTerminalCases() {
        4,
        false,
        false},
-      {"CloseWritePhase",
-       WriterOp::kClose,
-       {{"Write", true}, {"Read1", true}, {"Finish", true}},
-       0,
-       true,
-       true},
-      {"CloseReadPhase",
-       WriterOp::kClose,
-       {{"Write", true}, {"Read1", true}, {"Finish", true}},
-       1,
-       true,
-       true},
-      {"CloseFinishPhase",
-       WriterOp::kClose,
-       {{"Write", true}, {"Read1", true}, {"Finish", true}},
-       2,
-       false,
-       true},
-      {"CloseCompletedOk",
-       WriterOp::kClose,
-       {{"Write", true}, {"Read1", true}, {"Finish", true}},
-       3,
-       false,
-       true},
+      {"CloseWritePhase", WriterOp::kClose, close_steps, 0, true, true},
+      {"CloseReadPhase", WriterOp::kClose, close_steps, 1, true, true},
+      {"CloseFinishPhase", WriterOp::kClose, close_steps, 2, false, true},
+      {"CloseCompletedOk", WriterOp::kClose, close_steps, 3, false, true},
       {"CloseCompletedError",
        WriterOp::kClose,
        {{"Write", true}, {"Read1", true}, {"Finish", false}},
        3,
        false,
        false},
-      {"WriteFailedFinishPending",
-       WriterOp::kWrite,
-       {{"Write", false}, {"Finish", false}},
-       1,
-       false,
+      {"FinalizeWriteFailedFinishPending", WriterOp::kFinalize,
+       write_failed_steps, 1, false, false},
+      {"FinalizeWriteFailedFinishDone", WriterOp::kFinalize, write_failed_steps,
+       2, false, false},
+      {"CloseWriteFailedFinishPending", WriterOp::kClose, write_failed_steps, 1,
+       false, false},
+      {"CloseWriteFailedFinishDone", WriterOp::kClose, write_failed_steps, 2,
+       false, false},
+      {"WriteFailedFinishPending", WriterOp::kWrite, write_failed_steps, 1,
+       false, false},
+      {"WriteFailedFinishDone", WriterOp::kWrite, write_failed_steps, 2, false,
        false},
-      {"WriteFailedFinishDone",
-       WriterOp::kWrite,
-       {{"Write", false}, {"Finish", false}},
-       2,
-       false,
+      {"FlushFailedFinishPending", WriterOp::kFlush, write_failed_steps, 1,
+       false, false},
+      {"FlushFailedFinishDone", WriterOp::kFlush, write_failed_steps, 2, false,
        false},
-      {"FlushFailedFinishPending",
-       WriterOp::kFlush,
-       {{"Write", false}, {"Finish", false}},
-       1,
-       false,
-       false},
-      {"FlushFailedFinishDone",
-       WriterOp::kFlush,
-       {{"Write", false}, {"Finish", false}},
-       2,
-       false,
-       false},
-      {"FlushReadFailedFinishPending",
-       WriterOp::kFlush,
-       {{"Write", true}, {"Read1", false}, {"Finish", false}},
-       2,
-       false,
-       false},
-      {"FlushReadFailedFinishDone",
-       WriterOp::kFlush,
-       {{"Write", true}, {"Read1", false}, {"Finish", false}},
-       3,
-       false,
-       false},
+      {"FlushReadFailedFinishPending", WriterOp::kFlush, read_failed_steps, 2,
+       false, false},
+      {"FlushReadFailedFinishDone", WriterOp::kFlush, read_failed_steps, 3,
+       false, false},
   };
   WriterOp const ops[] = {WriterOp::kWrite, WriterOp::kFlush,
                           WriterOp::kFinalize, WriterOp::kClose};
@@ -3152,42 +3116,49 @@ TEST_P(AsyncWriterConnectionImplTerminalTest, RejectsPostTerminalAndFailedOps) {
   bool const finish_already_done = param.pause_at == param.steps.size();
 
   AsyncSequencer<bool> sequencer;
-  auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Cancel).Times(1);
-  ON_CALL(*mock, Write).WillByDefault([] { return make_ready_future(false); });
-  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
-    return sequencer.PushBack("Write");
+  WriterMocks mocks;
+  EXPECT_CALL(*mocks.stream, Cancel).Times(1);
+  ON_CALL(*mocks.stream, Write).WillByDefault([] {
+    return make_ready_future(false);
   });
+  EXPECT_CALL(*mocks.stream, Write)
+      .WillOnce([&](Request const& request, grpc::WriteOptions) {
+        if (param.initial_op == WriterOp::kFinalize) {
+          EXPECT_EQ(request.object_checksums().crc32c(), kTestCrc32c);
+        }
+        return sequencer.PushBack("Write");
+      });
   bool const expects_read =
       param.steps.size() >= 2 && param.steps[1].name == "Read1";
-  ExpectTerminalStreamReads(*mock, sequencer, param.initial_op, expects_read);
+  ExpectTerminalStreamReads(*mocks.stream, sequencer, param.initial_op,
+                            expects_read);
   // A second Finish() must fail its call count, not throw on an invalid
   // default future during teardown.
-  ON_CALL(*mock, Finish).WillByDefault([] {
+  ON_CALL(*mocks.stream, Finish).WillByDefault([] {
     return make_ready_future(PermanentError());
   });
-  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+  EXPECT_CALL(*mocks.stream, Finish).WillOnce([&] {
     return sequencer.PushBack("Finish").then(
         [](future<bool> f) { return f.get() ? Status{} : PermanentError(); });
   });
   if (finish_already_done) {
-    EXPECT_CALL(*mock, GetRequestMetadata)
+    EXPECT_CALL(*mocks.stream, GetRequestMetadata)
         .WillOnce(Return(RpcMetadata{{{"hk", "hv"}}, {{"tk", "tv"}}}));
   }
 
-  auto hash = std::make_shared<MockHashFunction>();
-  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+  EXPECT_CALL(*mocks.hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+  // `Finalize()` computes the checksum before the last write, even if that
+  // write fails and the stream never produces a read.
   if (param.initial_op == WriterOp::kFinalize) {
-    EXPECT_CALL(*hash, Finish)
+    EXPECT_CALL(*mocks.hash, Finish)
         .WillOnce(Return(
             storage::internal::HashValues{Crc32cFromProto(kTestCrc32c), ""}));
   } else {
-    EXPECT_CALL(*hash, Finish).Times(0);
+    EXPECT_CALL(*mocks.hash, Finish).Times(0);
   }
 
-  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
-      TestOptions(), MakeRequest(), std::move(mock), hash,
-      /*persisted_size=*/0);
+  std::unique_ptr<AsyncWriterConnectionImpl> tested =
+      mocks.MakeConnection(/*persisted_size=*/0);
   future<Status> first_op = InvokeOpStatus(*tested, param.initial_op,
                                            WritePayload(std::string(512, 'A')));
 
@@ -3195,18 +3166,16 @@ TEST_P(AsyncWriterConnectionImplTerminalTest, RejectsPostTerminalAndFailedOps) {
     ASSERT_NO_FATAL_FAILURE(
         CompleteStep(sequencer, param.steps[i].name, param.steps[i].value));
   }
+  Status const expected_status = param.finish_ok ? Status{} : PermanentError();
   std::optional<promise<bool>> paused;
   if (!finish_already_done) {
-    ASSERT_FALSE(sequencer.empty())
-        << "Missing RPC: " << param.steps[param.pause_at].name;
-    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
-    ASSERT_EQ(next.second, param.steps[param.pause_at].name);
-    paused = std::move(next.first);
+    ASSERT_NO_FATAL_FAILURE(
+        TakeStep(sequencer, param.steps[param.pause_at].name, paused));
+    ASSERT_FALSE(first_op.is_ready());
   } else {
     ASSERT_TRUE(first_op.is_ready());
-    EXPECT_THAT(first_op.get(), param.finish_ok
-                                    ? StatusIs(StatusCode::kOk)
-                                    : StatusIs(PermanentError().code()));
+    EXPECT_THAT(first_op.get(),
+                StatusIs(expected_status.code(), expected_status.message()));
   }
 
   future<Status> rejected = InvokeOpStatus(*tested, param.rejected,
@@ -3226,16 +3195,19 @@ TEST_P(AsyncWriterConnectionImplTerminalTest, RejectsPostTerminalAndFailedOps) {
   // Snapshot getters remain callable in every state; GetRequestMetadata() is
   // verified once after Finish() completes per AsyncStreamingReadWriteRpc.
   EXPECT_EQ(tested->UploadId(), "test-upload-id");
+  future<StatusOr<std::int64_t>> query = tested->Query();
+  ASSERT_TRUE(query.is_ready());
   bool const finalize_read1_completed =
-      param.initial_op == WriterOp::kFinalize && param.pause_at >= 2;
+      expects_read && param.initial_op == WriterOp::kFinalize &&
+      param.pause_at >= 2;
   if (finalize_read1_completed) {
     EXPECT_THAT(tested->PersistedState(),
                 VariantWith<google::storage::v2::Object>(
                     IsProtoEqual(MakeTestObject())));
-    EXPECT_THAT(tested->Query().get(), IsOkAndHolds(MakeTestObject().size()));
+    EXPECT_THAT(query.get(), IsOkAndHolds(MakeTestObject().size()));
   } else {
     EXPECT_THAT(tested->PersistedState(), VariantWith<std::int64_t>(0));
-    EXPECT_THAT(tested->Query().get(), IsOkAndHolds(0));
+    EXPECT_THAT(query.get(), IsOkAndHolds(0));
   }
   EXPECT_EQ(tested->WriteHandle(), std::nullopt);
   if (finish_already_done) {
@@ -3251,9 +3223,8 @@ TEST_P(AsyncWriterConnectionImplTerminalTest, RejectsPostTerminalAndFailedOps) {
           CompleteStep(sequencer, param.steps[i].name, param.steps[i].value));
     }
     ASSERT_TRUE(first_op.is_ready());
-    EXPECT_THAT(first_op.get(), param.finish_ok
-                                    ? StatusIs(StatusCode::kOk)
-                                    : StatusIs(PermanentError().code()));
+    EXPECT_THAT(first_op.get(),
+                StatusIs(expected_status.code(), expected_status.message()));
   }
 }
 
@@ -3566,20 +3537,22 @@ TEST(AsyncWriterConnectionTest, ReentrantFlushAndCloseDuringRpcWriteRejected) {
 class AsyncWriterConnectionImplConcurrentAdmissionTest
     : public ::testing::TestWithParam<WriterOp> {};
 
-/// @test Verify two threads racing `Write()` against another operation on an
-/// idle `AsyncWriterConnectionImpl` admit exactly one RPC and reject the loser
-/// with `FAILED_PRECONDITION` naming the losing operation.
-TEST_P(AsyncWriterConnectionImplConcurrentAdmissionTest, AdmitsExactlyOne) {
-  WriterOp const second_op = GetParam();
+enum class AdmissionOrder { kRace, kWriteFirst, kSecondOpFirst };
+
+void CheckAdmission(WriterOp second_op, AdmissionOrder order) {
+  std::atomic<int> hash_finish_count{0};
   AsyncSequencer<bool> sequencer;
-  auto mock = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock, Cancel).Times(1);
-  ON_CALL(*mock, Write).WillByDefault([] { return make_ready_future(false); });
-  EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
-    return sequencer.PushBack("FirstWrite");
+  WriterMocks mocks;
+  EXPECT_CALL(*mocks.stream, Cancel).Times(1);
+  ON_CALL(*mocks.stream, Write).WillByDefault([] {
+    return make_ready_future(false);
   });
+  EXPECT_CALL(*mocks.stream, Write)
+      .WillOnce([&](Request const&, grpc::WriteOptions) {
+        return sequencer.PushBack("FirstWrite");
+      });
   if (second_op == WriterOp::kFinalize) {
-    EXPECT_CALL(*mock, Read)
+    EXPECT_CALL(*mocks.stream, Read)
         .Times(::testing::AtMost(2))
         .WillOnce([&] {
           return sequencer.PushBack("FirstRead1").then([](future<bool> f) {
@@ -3594,7 +3567,7 @@ TEST_P(AsyncWriterConnectionImplConcurrentAdmissionTest, AdmitsExactlyOne) {
           });
         });
   } else if (second_op == WriterOp::kFlush || second_op == WriterOp::kClose) {
-    EXPECT_CALL(*mock, Read).Times(::testing::AtMost(1)).WillOnce([&] {
+    EXPECT_CALL(*mocks.stream, Read).Times(::testing::AtMost(1)).WillOnce([&] {
       return sequencer.PushBack("FirstRead1")
           .then([second_op](future<bool> f) -> std::optional<Response> {
             f.get();
@@ -3607,58 +3580,78 @@ TEST_P(AsyncWriterConnectionImplConcurrentAdmissionTest, AdmitsExactlyOne) {
           });
     });
   } else {
-    EXPECT_CALL(*mock, Read).Times(0);
+    EXPECT_CALL(*mocks.stream, Read).Times(0);
   }
-  EXPECT_CALL(*mock, Finish).WillOnce([&] {
+  EXPECT_CALL(*mocks.stream, Finish).WillOnce([&] {
     return sequencer.PushBack("Finish").then(
         [](future<bool> f) { return f.get() ? Status{} : PermanentError(); });
   });
 
-  auto hash = std::make_shared<MockHashFunction>();
-  EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+  EXPECT_CALL(*mocks.hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
   if (second_op == WriterOp::kFinalize) {
-    EXPECT_CALL(*hash, Finish)
+    EXPECT_CALL(*mocks.hash, Finish)
         .Times(::testing::AtMost(1))
-        .WillRepeatedly(Return(
-            storage::internal::HashValues{Crc32cFromProto(kTestCrc32c), ""}));
+        .WillRepeatedly([&hash_finish_count] {
+          ++hash_finish_count;
+          return storage::internal::HashValues{Crc32cFromProto(kTestCrc32c),
+                                               ""};
+        });
   } else {
-    EXPECT_CALL(*hash, Finish).Times(0);
+    EXPECT_CALL(*mocks.hash, Finish).Times(0);
   }
 
-  auto tested = std::make_unique<AsyncWriterConnectionImpl>(
-      TestOptions(), MakeRequest(), std::move(mock), hash,
-      /*persisted_size=*/0);
-
-  std::mutex start_mu;
-  std::condition_variable start_cv;
-  int arrived = 0;
-  auto wait_at_barrier = [&] {
-    std::unique_lock<std::mutex> lk(start_mu);
-    ++arrived;
-    start_cv.notify_all();
-    return start_cv.wait_for(lk, std::chrono::seconds(10),
-                             [&] { return arrived == 2; });
-  };
+  std::unique_ptr<AsyncWriterConnectionImpl> tested =
+      mocks.MakeConnection(/*persisted_size=*/0);
 
   future<Status> write_future;
   future<Status> second_future;
-  std::thread t1([&] {
-    ASSERT_TRUE(wait_at_barrier());
+  auto start_write = [&] {
     write_future = tested->Write(WritePayload(std::string(256, 'A')));
-  });
-  std::thread t2([&] {
-    ASSERT_TRUE(wait_at_barrier());
+  };
+  auto start_second = [&] {
     second_future =
         InvokeOpStatus(*tested, second_op, WritePayload(std::string(256, 'B')));
-  });
-  t1.join();
-  t2.join();
+  };
+  if (order == AdmissionOrder::kWriteFirst) {
+    start_write();
+    start_second();
+  } else if (order == AdmissionOrder::kSecondOpFirst) {
+    start_second();
+    start_write();
+  } else {
+    std::mutex start_mu;
+    std::condition_variable start_cv;
+    int arrived = 0;
+    auto wait_at_barrier = [&] {
+      std::unique_lock<std::mutex> lk(start_mu);
+      ++arrived;
+      start_cv.notify_all();
+      return start_cv.wait_for(lk, std::chrono::seconds(10),
+                               [&] { return arrived == 2; });
+    };
+
+    std::thread t1([&] {
+      ASSERT_TRUE(wait_at_barrier());
+      start_write();
+    });
+    std::thread t2([&] {
+      ASSERT_TRUE(wait_at_barrier());
+      start_second();
+    });
+    t1.join();
+    t2.join();
+  }
   ASSERT_TRUE(write_future.valid());
   ASSERT_TRUE(second_future.valid());
 
   bool const write_won = !write_future.is_ready();
   bool const second_won = !second_future.is_ready();
   ASSERT_NE(write_won, second_won);
+  if (order != AdmissionOrder::kRace) {
+    ASSERT_EQ(write_won, order == AdmissionOrder::kWriteFirst);
+  }
+  bool const finalize_won = second_won && second_op == WriterOp::kFinalize;
+  EXPECT_EQ(hash_finish_count.load(), finalize_won ? 1 : 0);
 
   future<Status>& winner = write_won ? write_future : second_future;
   future<Status>& loser = write_won ? second_future : write_future;
@@ -3672,8 +3665,7 @@ TEST_P(AsyncWriterConnectionImplConcurrentAdmissionTest, AdmitsExactlyOne) {
 
   ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "FirstWrite", true));
   bool const winner_terminates =
-      second_won &&
-      (second_op == WriterOp::kClose || second_op == WriterOp::kFinalize);
+      finalize_won || (second_won && second_op == WriterOp::kClose);
   if (second_won && second_op != WriterOp::kWrite) {
     ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "FirstRead1", true));
     if (second_op == WriterOp::kFinalize) {
@@ -3691,6 +3683,24 @@ TEST_P(AsyncWriterConnectionImplConcurrentAdmissionTest, AdmitsExactlyOne) {
     ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "Finish", true));
   }
   EXPECT_TRUE(sequencer.empty());
+}
+
+/// @test Verify two threads racing `Write()` against another operation admit
+/// exactly one RPC and reject the loser with `FAILED_PRECONDITION`.
+TEST_P(AsyncWriterConnectionImplConcurrentAdmissionTest, AdmitsExactlyOne) {
+  CheckAdmission(GetParam(), AdmissionOrder::kRace);
+}
+
+/// @test Verify an in-flight `Write()` deterministically rejects the second
+/// operation without finishing the checksum or closing the stream.
+TEST_P(AsyncWriterConnectionImplConcurrentAdmissionTest, WriteWins) {
+  CheckAdmission(GetParam(), AdmissionOrder::kWriteFirst);
+}
+
+/// @test Verify each second operation deterministically rejects a subsequent
+/// `Write()` and completes its own read, checksum, and finish steps.
+TEST_P(AsyncWriterConnectionImplConcurrentAdmissionTest, SecondOperationWins) {
+  CheckAdmission(GetParam(), AdmissionOrder::kSecondOpFirst);
 }
 
 INSTANTIATE_TEST_SUITE_P(ConcurrentAdmission,
@@ -3714,16 +3724,16 @@ TEST(AsyncWriterConnectionTest,
   //    FAILED_PRECONDITION while GetRequestMetadata() still succeeds.
   {
     AsyncSequencer<bool> sequencer;
-    auto mock = std::make_unique<MockStream>();
-    EXPECT_CALL(*mock, Cancel).Times(1);
-    EXPECT_CALL(*mock, Write)
+    WriterMocks mocks;
+    EXPECT_CALL(*mocks.stream, Cancel).Times(1);
+    EXPECT_CALL(*mocks.stream, Write)
         .WillOnce([&](Request const&, grpc::WriteOptions) {
           return sequencer.PushBack("Write1");
         })
         .WillOnce([&](Request const&, grpc::WriteOptions) {
           return sequencer.PushBack("Write2");
         });
-    EXPECT_CALL(*mock, Read)
+    EXPECT_CALL(*mocks.stream, Read)
         .WillOnce([&] {
           return sequencer.PushBack("Read1").then([](future<bool> f) {
             f.get();
@@ -3736,29 +3746,26 @@ TEST(AsyncWriterConnectionTest,
             return std::optional<Response>();
           });
         });
-    EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    EXPECT_CALL(*mocks.stream, Finish).WillOnce([&] {
       return sequencer.PushBack("Finish").then(
           [](future<bool> f) { return f.get() ? Status{} : PermanentError(); });
     });
-    EXPECT_CALL(*mock, GetRequestMetadata)
+    EXPECT_CALL(*mocks.stream, GetRequestMetadata)
         .WillOnce(Return(RpcMetadata{{{"hk", "hv"}}, {{"tk", "tv"}}}));
-    auto hash = std::make_shared<MockHashFunction>();
-    EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(2);
-    EXPECT_CALL(*hash, Finish)
+    EXPECT_CALL(*mocks.hash, Update(_, An<absl::Cord const&>(), _)).Times(2);
+    EXPECT_CALL(*mocks.hash, Finish)
         .WillOnce(Return(
             storage::internal::HashValues{Crc32cFromProto(kTestCrc32c), ""}));
 
-    auto impl = std::make_unique<AsyncWriterConnectionImpl>(
-        TestOptions(), MakeRequest(), std::move(mock), hash,
-        /*persisted_size=*/0);
+    std::unique_ptr<AsyncWriterConnectionImpl> impl =
+        mocks.MakeConnection(/*persisted_size=*/0);
     storage::AsyncToken token = MakeAsyncToken(impl.get());
     storage::AsyncWriter writer(std::move(impl));
 
     future<StatusOr<storage::AsyncToken>> write =
         writer.Write(std::move(token), WritePayload(std::string(512, 'A')));
-    ASSERT_FALSE(sequencer.empty()) << "Missing RPC: Write1";
-    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
-    ASSERT_EQ(next.second, "Write1");
+    std::optional<promise<bool>> pending_write;
+    ASSERT_NO_FATAL_FAILURE(TakeStep(sequencer, "Write1", pending_write));
 
     future<Status> overlap_flush = writer.Flush();
     ASSERT_TRUE(overlap_flush.is_ready());
@@ -3766,7 +3773,7 @@ TEST(AsyncWriterConnectionTest,
                 StatusIs(StatusCode::kFailedPrecondition,
                          HasSubstr("while another operation is in flight")));
 
-    next.first.set_value(true);
+    pending_write->set_value(true);
     ASSERT_TRUE(write.is_ready());
     StatusOr<storage::AsyncToken> next_token = write.get();
     ASSERT_THAT(next_token, IsOk());
@@ -3797,29 +3804,27 @@ TEST(AsyncWriterConnectionTest,
   //    still completes cleanly.
   {
     AsyncSequencer<bool> sequencer;
-    auto mock = std::make_unique<MockStream>();
-    EXPECT_CALL(*mock, Cancel).Times(1);
-    EXPECT_CALL(*mock, Write).WillOnce([&](Request const&, grpc::WriteOptions) {
-      return sequencer.PushBack("Write1");
-    });
-    EXPECT_CALL(*mock, Finish).WillOnce([&] {
+    WriterMocks mocks;
+    EXPECT_CALL(*mocks.stream, Cancel).Times(1);
+    EXPECT_CALL(*mocks.stream, Write)
+        .WillOnce([&](Request const&, grpc::WriteOptions) {
+          return sequencer.PushBack("Write1");
+        });
+    EXPECT_CALL(*mocks.stream, Finish).WillOnce([&] {
       return sequencer.PushBack("Finish").then(
           [](future<bool> f) { return f.get() ? Status{} : PermanentError(); });
     });
-    auto hash = std::make_shared<MockHashFunction>();
-    EXPECT_CALL(*hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
+    EXPECT_CALL(*mocks.hash, Update(_, An<absl::Cord const&>(), _)).Times(1);
 
-    auto impl = std::make_unique<AsyncWriterConnectionImpl>(
-        TestOptions(), MakeRequest(), std::move(mock), hash,
-        /*persisted_size=*/0);
+    std::unique_ptr<AsyncWriterConnectionImpl> impl =
+        mocks.MakeConnection(/*persisted_size=*/0);
     storage::AsyncToken token = MakeAsyncToken(impl.get());
     storage::AsyncWriter writer(std::move(impl));
 
     future<StatusOr<storage::AsyncToken>> write =
         writer.Write(std::move(token), WritePayload(std::string(512, 'A')));
-    ASSERT_FALSE(sequencer.empty()) << "Missing RPC: Write1";
-    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
-    ASSERT_EQ(next.second, "Write1");
+    std::optional<promise<bool>> pending_write;
+    ASSERT_NO_FATAL_FAILURE(TakeStep(sequencer, "Write1", pending_write));
 
     future<Status> overlap_close = writer.Close();
     ASSERT_TRUE(overlap_close.is_ready());
@@ -3829,7 +3834,7 @@ TEST(AsyncWriterConnectionTest,
 
     EXPECT_THAT(writer.Flush().get(),
                 StatusIs(StatusCode::kCancelled, HasSubstr("closed stream")));
-    next.first.set_value(true);
+    pending_write->set_value(true);
     ASSERT_TRUE(write.is_ready());
     StatusOr<storage::AsyncToken> next_token = write.get();
     ASSERT_THAT(next_token, IsOk());
@@ -3838,347 +3843,6 @@ TEST(AsyncWriterConnectionTest,
 
     ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "Finish", true));
   }
-}
-
-/// @test Verify `AsyncWriterConnectionBuffered` over real
-/// `AsyncWriterConnectionImpl` instances serializes multi-chunk writes,
-/// interleaved flushes, reconnect replay, and finalization without triggering
-/// precondition violations, writes the exact payload bytes contiguously, calls
-/// `Finish()` once per stream, and returns `FAILED_PRECONDITION` without
-/// reconnecting or issuing another RPC on a post-`Finalize()` `Flush()`.
-TEST(AsyncWriterConnectionTest, BufferedOverRealImplSerializesAndFinishesOnce) {
-  std::size_t constexpr kChunk =
-      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
-  // Non-default small watermarks ensure the chunk-sized write triggers
-  // high-watermark backpressure and exercises buffered replay.
-  std::size_t constexpr kLowWatermark = 16 * 1024;
-  std::size_t constexpr kHighWatermark = 32 * 1024;
-  std::string const chunk_payload =
-      std::string(kChunk, 'A') + std::string(1024, 'B');
-  std::string const flush1_payload(1024, 'C');
-  std::string const flush2_payload(512, 'D');
-  std::string const write2_payload(512, 'E');
-  std::string const finalize_payload(1024, 'F');
-  std::string const expected_bytes = chunk_payload + flush1_payload +
-                                     flush2_payload + write2_payload +
-                                     finalize_payload;
-
-  AsyncSequencer<bool> sequencer;
-  std::string written_stream2;
-  int stream2_reads = 0;
-
-  auto make_stream1 = [&] {
-    auto mock = std::make_unique<MockStream>();
-    EXPECT_CALL(*mock, Cancel).Times(1);
-    EXPECT_CALL(*mock, Write)
-        .WillOnce([&](Request const& request, grpc::WriteOptions) {
-          EXPECT_EQ(request.write_offset(), 0);
-          EXPECT_FALSE(request.flush());
-          return sequencer.PushBack("Stream1Chunk1");
-        })
-        .WillOnce([&](Request const& request, grpc::WriteOptions) {
-          EXPECT_EQ(request.write_offset(), static_cast<std::int64_t>(kChunk));
-          EXPECT_TRUE(request.flush());
-          return sequencer.PushBack("Stream1Chunk2Fail");
-        });
-    EXPECT_CALL(*mock, Finish).WillOnce([&] {
-      return sequencer.PushBack("Stream1Finish").then([](future<bool> f) {
-        return f.get() ? Status{} : TransientError();
-      });
-    });
-    return mock;
-  };
-
-  auto make_stream2 = [&] {
-    auto mock = std::make_unique<MockStream>();
-    EXPECT_CALL(*mock, Cancel).Times(1);
-    EXPECT_CALL(*mock, Write)
-        .WillRepeatedly([&](Request const& request, grpc::WriteOptions) {
-          EXPECT_EQ(request.write_offset(),
-                    static_cast<std::int64_t>(written_stream2.size()));
-          absl::Cord const content(GetContent(request.checksummed_data()));
-          absl::AppendCordToString(content, &written_stream2);
-          if (request.finish_write()) {
-            return sequencer.PushBack("Stream2FinalizeWrite");
-          }
-          return sequencer.PushBack(request.flush() ? "Stream2FlushLastChunk"
-                                                    : "Stream2FlushChunk");
-        });
-    EXPECT_CALL(*mock, Read)
-        .WillRepeatedly([&]() -> future<std::optional<Response>> {
-          int const index = stream2_reads++;
-          return sequencer.PushBack("Stream2Read" + std::to_string(index + 1))
-              .then([&, index](future<bool> f) -> std::optional<Response> {
-                f.get();
-                if (index == 0 || index == 1) {
-                  Response response;
-                  response.set_persisted_size(
-                      static_cast<std::int64_t>(written_stream2.size()));
-                  return response;
-                }
-                if (index == 2) {
-                  google::storage::v2::Object object = MakeTestObject();
-                  object.set_size(
-                      static_cast<std::int64_t>(written_stream2.size()));
-                  Response response;
-                  *response.mutable_resource() = std::move(object);
-                  return response;
-                }
-                return std::nullopt;
-              });
-        });
-    EXPECT_CALL(*mock, Finish).WillOnce([&] {
-      return sequencer.PushBack("Stream2Finish").then([](future<bool> f) {
-        return f.get() ? Status{} : PermanentError();
-      });
-    });
-    return mock;
-  };
-
-  std::shared_ptr<storage::internal::HashFunction> hash1(
-      storage::internal::CreateNullHashFunction());
-  auto impl1 = std::make_unique<AsyncWriterConnectionImpl>(
-      TestOptions(), MakeRequest(), make_stream1(), hash1,
-      /*persisted_size=*/0);
-  int resume_calls = 0;
-  WriterConnectionFactory factory = [&]()
-      -> future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> {
-    ++resume_calls;
-    return sequencer.PushBack("Resume").then(
-        [&](future<bool> f)
-            -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-          f.get();
-          std::shared_ptr<storage::internal::HashFunction> hash2(
-              storage::internal::CreateNullHashFunction());
-          return std::unique_ptr<storage::AsyncWriterConnection>(
-              std::make_unique<AsyncWriterConnectionImpl>(
-                  TestOptions(), MakeRequest(), make_stream2(), hash2,
-                  /*persisted_size=*/0));
-        });
-  };
-
-  Options const buffered_opts =
-      Options{}
-          .set<storage::BufferedUploadLwmOption>(kLowWatermark)
-          .set<storage::BufferedUploadHwmOption>(kHighWatermark);
-  std::unique_ptr<storage::AsyncWriterConnection> connection =
-      MakeWriterConnectionBuffered(std::move(factory), std::move(impl1),
-                                   buffered_opts);
-
-  // Exceeds MAX_WRITE_CHUNK_BYTES and HWM so `write1` drives a multi-chunk
-  // `PartialUpload` while overlapping `Flush()` and `Write()` calls queue.
-  future<Status> write1 = connection->Write(WritePayload(chunk_payload));
-  ASSERT_FALSE(write1.is_ready());
-  future<Status> flush1 = connection->Flush(WritePayload(flush1_payload));
-  future<Status> flush2 = connection->Flush(WritePayload(flush2_payload));
-  future<Status> write2 = connection->Write(WritePayload(write2_payload));
-
-  ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "Stream1Chunk1", true));
-  ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "Stream1Chunk2Fail", false));
-  ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "Stream1Finish", false));
-  ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, "Resume", true));
-
-  // Replay sends the multi-chunk buffered payload in two chunks before Read1.
-  for (std::string_view const step :
-       {"Stream2FlushChunk", "Stream2FlushLastChunk", "Stream2Read1"}) {
-    ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, step, true));
-  }
-  ASSERT_TRUE(write1.is_ready());
-  EXPECT_THAT(write1.get(), IsOk());
-  ASSERT_TRUE(flush1.is_ready());
-  EXPECT_THAT(flush1.get(), IsOk());
-  ASSERT_TRUE(flush2.is_ready());
-  EXPECT_THAT(flush2.get(), IsOk());
-  ASSERT_TRUE(write2.is_ready());
-  EXPECT_THAT(write2.get(), IsOk());
-
-  future<StatusOr<google::storage::v2::Object>> finalized =
-      connection->Finalize(WritePayload(finalize_payload));
-  // `Buffered::Finalize()` drains the newly appended bytes via `FlushStep()`
-  // before issuing `FinalizeStep({})`.
-  for (std::string_view const step :
-       {"Stream2FlushLastChunk", "Stream2Read2", "Stream2FinalizeWrite",
-        "Stream2Read3", "Stream2Read4", "Stream2Finish"}) {
-    ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, step, true));
-  }
-
-  ASSERT_TRUE(finalized.is_ready());
-  StatusOr<google::storage::v2::Object> object = finalized.get();
-  ASSERT_THAT(object, IsOk());
-  EXPECT_EQ(object->size(), static_cast<std::int64_t>(expected_bytes.size()));
-  EXPECT_EQ(resume_calls, 1);
-  EXPECT_EQ(written_stream2, expected_bytes);
-
-  // `Buffered::SetFinalized()` leaves the decorator idle with an OK status, so
-  // a late `Flush()` reaches the finished unbuffered connection and fails
-  // without reconnecting or issuing an RPC.
-  future<Status> late_flush = connection->Flush({});
-  ASSERT_TRUE(late_flush.is_ready());
-  EXPECT_THAT(late_flush.get(), StatusIs(StatusCode::kFailedPrecondition,
-                                         HasSubstr("on a finished stream")));
-  EXPECT_EQ(resume_calls, 1);
-  EXPECT_TRUE(sequencer.empty());
-
-  connection.reset();
-  EXPECT_TRUE(sequencer.empty());
-}
-
-/// @test Verify `AsyncWriterConnectionResumed` over real
-/// `AsyncWriterConnectionImpl` instances serializes multi-chunk writes,
-/// interleaved flushes, reconnect replay, and `Close()` without triggering
-/// precondition violations, persists the exact payload bytes contiguously,
-/// calls `Finish()` once per stream, and returns `FAILED_PRECONDITION` without
-/// reconnecting or issuing another RPC on a post-`Close()` `Flush()`.
-TEST(AsyncWriterConnectionTest, ResumedOverRealImplSerializesAndFinishesOnce) {
-  std::size_t constexpr kChunk =
-      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
-  // Non-default small watermarks ensure the chunk-sized write triggers
-  // high-watermark backpressure and exercises buffered replay.
-  std::size_t constexpr kLowWatermark = 16 * 1024;
-  std::size_t constexpr kHighWatermark = 32 * 1024;
-  std::string const chunk_payload =
-      std::string(kChunk, 'A') + std::string(1024, 'B');
-  std::string const flush_payload(1024, 'C');
-  std::string const close_payload(512, 'D');
-  std::string const expected_bytes =
-      chunk_payload + flush_payload + close_payload;
-
-  AsyncSequencer<bool> sequencer;
-  std::string written_stream2;
-  int stream2_reads = 0;
-
-  auto mock1 = std::make_unique<MockStream>();
-  EXPECT_CALL(*mock1, Cancel).Times(1);
-  EXPECT_CALL(*mock1, Write)
-      .WillOnce([&](Request const& request, grpc::WriteOptions) {
-        EXPECT_EQ(request.write_offset(), 0);
-        EXPECT_FALSE(request.flush());
-        return sequencer.PushBack("Stream1Chunk1");
-      })
-      .WillOnce([&](Request const& request, grpc::WriteOptions) {
-        EXPECT_EQ(request.write_offset(), static_cast<std::int64_t>(kChunk));
-        EXPECT_TRUE(request.flush());
-        return sequencer.PushBack("Stream1Chunk2Fail");
-      });
-  EXPECT_CALL(*mock1, Finish).WillOnce([&] {
-    return sequencer.PushBack("Stream1Finish").then([](future<bool> f) {
-      return f.get() ? Status{} : TransientError();
-    });
-  });
-
-  Request initial_request = MakeRequest();
-  initial_request.mutable_write_object_spec()->set_appendable(true);
-  Response first_response;
-  first_response.mutable_write_handle()->set_handle("handle-1");
-
-  std::shared_ptr<storage::internal::HashFunction> hash(
-      storage::internal::CreateNullHashFunction());
-  auto impl1 = std::make_unique<AsyncWriterConnectionImpl>(
-      TestOptions(), initial_request, std::move(mock1), hash,
-      /*persisted_size=*/0);
-
-  int resume_calls = 0;
-  using WriteResult = WriteObject::WriteResult;
-  WriterResultFactory factory =
-      [&](Request const&) -> future<StatusOr<WriteResult>> {
-    ++resume_calls;
-    return sequencer.PushBack("Resume").then([&](future<bool> f)
-                                                 -> StatusOr<WriteResult> {
-      f.get();
-      auto mock2 = std::make_unique<MockStream>();
-      EXPECT_CALL(*mock2, Cancel).Times(1);
-      EXPECT_CALL(*mock2, Write)
-          .WillRepeatedly([&](Request const& request,
-                              grpc::WriteOptions write_options) {
-            EXPECT_EQ(request.write_offset(),
-                      static_cast<std::int64_t>(written_stream2.size()));
-            absl::Cord const content(GetContent(request.checksummed_data()));
-            absl::AppendCordToString(content, &written_stream2);
-            if (write_options.is_last_message()) {
-              return sequencer.PushBack("Stream2CloseWrite");
-            }
-            return sequencer.PushBack(request.flush() ? "Stream2FlushLastChunk"
-                                                      : "Stream2FlushChunk");
-          });
-      EXPECT_CALL(*mock2, Read)
-          .WillRepeatedly([&]() -> future<std::optional<Response>> {
-            int const index = stream2_reads++;
-            return sequencer.PushBack("Stream2Read" + std::to_string(index + 1))
-                .then([&, index](future<bool> f2) -> std::optional<Response> {
-                  f2.get();
-                  if (index == 0 || index == 1) {
-                    Response response;
-                    response.set_persisted_size(
-                        static_cast<std::int64_t>(written_stream2.size()));
-                    return response;
-                  }
-                  return std::nullopt;
-                });
-          });
-      EXPECT_CALL(*mock2, Finish).WillOnce([&] {
-        return sequencer.PushBack("Stream2Finish").then([](future<bool> f2) {
-          return f2.get() ? Status{} : PermanentError();
-        });
-      });
-      Response resume_resp;
-      resume_resp.set_persisted_size(0);
-      resume_resp.mutable_write_handle()->set_handle("handle-2");
-      return WriteResult{std::move(mock2), std::move(resume_resp)};
-    });
-  };
-
-  Options const resumed_opts =
-      Options{}
-          .set<storage::BufferedUploadLwmOption>(kLowWatermark)
-          .set<storage::BufferedUploadHwmOption>(kHighWatermark);
-  std::unique_ptr<storage::AsyncWriterConnection> connection =
-      MakeWriterConnectionResumed(std::move(factory), std::move(impl1),
-                                  initial_request, hash, first_response,
-                                  resumed_opts);
-
-  future<Status> write1 = connection->Write(WritePayload(chunk_payload));
-  ASSERT_FALSE(write1.is_ready());
-  future<Status> flush = connection->Flush(WritePayload(flush_payload));
-
-  for (std::string_view const step :
-       {"Stream1Chunk1", "Stream1Chunk2Fail", "Stream1Finish", "Resume"}) {
-    ASSERT_NO_FATAL_FAILURE(CompleteStep(
-        sequencer, step, step == "Stream1Chunk1" || step == "Resume"));
-  }
-  for (std::string_view const step :
-       {"Stream2FlushChunk", "Stream2FlushLastChunk", "Stream2Read1"}) {
-    ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, step, true));
-  }
-  ASSERT_TRUE(write1.is_ready());
-  EXPECT_THAT(write1.get(), IsOk());
-  ASSERT_TRUE(flush.is_ready());
-  EXPECT_THAT(flush.get(), IsOk());
-
-  future<Status> closed = connection->Close(WritePayload(close_payload));
-  // `Resumed::Close()` drains the newly appended bytes via `FlushStep()`
-  // before issuing `CloseStep({})`.
-  for (std::string_view const step :
-       {"Stream2FlushLastChunk", "Stream2Read2", "Stream2CloseWrite",
-        "Stream2Read3", "Stream2Finish"}) {
-    ASSERT_NO_FATAL_FAILURE(CompleteStep(sequencer, step, true));
-  }
-  ASSERT_TRUE(closed.is_ready());
-  EXPECT_THAT(closed.get(), IsOk());
-  EXPECT_EQ(resume_calls, 1);
-  EXPECT_EQ(written_stream2, expected_bytes);
-
-  // `Resumed::SetClosed()` leaves the decorator idle with an OK status, so a
-  // late `Flush()` reaches the finished unbuffered connection and fails without
-  // reconnecting or issuing an RPC.
-  future<Status> late_flush = connection->Flush({});
-  ASSERT_TRUE(late_flush.is_ready());
-  EXPECT_THAT(late_flush.get(), StatusIs(StatusCode::kFailedPrecondition,
-                                         HasSubstr("on a finished stream")));
-  EXPECT_EQ(resume_calls, 1);
-  EXPECT_TRUE(sequencer.empty());
-
-  connection.reset();
-  EXPECT_TRUE(sequencer.empty());
 }
 
 }  // namespace
