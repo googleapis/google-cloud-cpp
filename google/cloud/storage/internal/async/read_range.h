@@ -29,6 +29,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace google {
@@ -96,6 +97,30 @@ class ReadRange {
   // range had already finished.
   void OnFinish(Status status, std::function<void()> const& before_notify);
 
+  struct ReadChunkResult {
+    struct Overrun {
+      std::int64_t bytes = 0;
+      std::string bucket_name;
+      std::string object_name;
+    };
+    bool buffered = false;
+    bool checksum_error = false;
+    std::optional<promise<ReadResponse>> wait;
+    std::optional<ReadResponse> response;
+    std::optional<Overrun> overrun;
+    // Logs any deferred overrun warning and completes the waiting `Read()`
+    // without holding any locks.
+    void Notify();
+  };
+
+  // Applies @p data under `ReadRange::mu_` without logging overrun warnings or
+  // notifying any pending `Read()` continuation, so callers holding another
+  // lock can update range state before releasing it and calling
+  // `ReadChunkResult::Notify()`.
+  ReadChunkResult ApplyReadChunk(google::storage::v2::ObjectRangeData data,
+                                 bool is_transcoded,
+                                 std::optional<std::int64_t> object_size);
+
   // Returns `true` if @p data was delivered or buffered, or `false` if it was
   // discarded because the range had already finished or failed chunk checksum
   // validation. On a checksum failure a pending `Read()` completes with the
@@ -103,11 +128,6 @@ class ReadRange {
   bool OnRead(google::storage::v2::ObjectRangeData data,
               bool is_transcoded = false,
               std::optional<std::int64_t> object_size = std::nullopt);
-  // As above, invoking @p before_error_notify after recording a chunk checksum
-  // error (with `mu_` released) and before fulfilling any pending `Read()`.
-  bool OnRead(google::storage::v2::ObjectRangeData data, bool is_transcoded,
-              std::optional<std::int64_t> object_size,
-              std::function<void()> const& before_error_notify);
 
   // Upgrades a range to perform full-object checksum validation once object
   // metadata is available. No-op if data has already been received or the
@@ -118,10 +138,8 @@ class ReadRange {
       bool is_transcoded, std::optional<std::int64_t> object_size);
 
  private:
-  std::optional<std::int64_t> ClaimOverrunLocked()
+  std::optional<ReadChunkResult::Overrun> ClaimOverrunLocked()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
-  void LogOverrun(std::optional<std::int64_t> overrun) const
-      ABSL_LOCKS_EXCLUDED(mu_);
 
   mutable Mutex mu_;
   std::int64_t offset_ ABSL_GUARDED_BY(mu_);
