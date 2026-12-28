@@ -2436,8 +2436,8 @@ TEST_F(ClientTest, OTelDebugMetricsFactoryWiring) {
   // if the global provider changes mid-construction.
   {
     std::set<std::string> both_instruments;
-    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> const
-        both_meter = make_recording_meter(&both_instruments, nullptr);
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> both_meter =
+        make_recording_meter(&both_instruments, nullptr);
     auto initial_global = std::make_shared<MockMeterProvider>();
     auto swapped_global = std::make_shared<StrictMock<MockMeterProvider>>();
     EXPECT_CALL(*swapped_global, GetMeter).Times(0);
@@ -2572,7 +2572,7 @@ TEST_F(ClientTest, OTelDebugMetricsFactoryWiring) {
   // global provider once (4 standard + 2 debug = 6 `GetMeter` calls).
   {
     std::set<std::string> both_stub_instruments;
-    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter> const
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>
         both_stub_meter = make_recording_meter(&both_stub_instruments, nullptr);
     auto initial_global = std::make_shared<MockMeterProvider>();
     auto swapped_global = std::make_shared<StrictMock<MockMeterProvider>>();
