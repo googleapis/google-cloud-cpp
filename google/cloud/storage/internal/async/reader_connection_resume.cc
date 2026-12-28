@@ -201,8 +201,8 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
       // compressed object size, or if the size is unknown). If they match, the
       // file was downloaded as compressed, and we must validate the checksums
       // to detect transit corruption.
-      transcoded_download = is_transcoded_ &&
-                            (!object_size_.has_value() ||
+      transcoded_download =
+          is_transcoded_ && (!object_size_.has_value() ||
                              (total_received_bytes_ != *object_size_));
     }
     LogOverrun(overrun);

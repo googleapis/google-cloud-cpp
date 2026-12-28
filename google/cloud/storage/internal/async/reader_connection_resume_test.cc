@@ -1574,8 +1574,8 @@ TEST(AsyncReaderConnectionResume, OverrunLogBackendCanDestroyReader) {
                     ReadResponse(ReadPayload(std::string(15, '1'))));
               })
               .WillOnce([&sequencer] { return sequencer.PushBack("Read"); });
-          return make_ready_future(make_status_or(
-              std::unique_ptr<storage::AsyncReaderConnection>(
+          return make_ready_future(
+              make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
                   std::move(mock))));
         });
 
