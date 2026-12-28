@@ -3014,12 +3014,14 @@ INSTANTIATE_TEST_SUITE_P(WriteOutcome, WriterConnectionResumedDestroyTest,
 
 enum class CloseFinalizedTrigger {
   kQueuedBehindWrite,
+  kQueuedUnsentWriteBehindWrite,
   kQueuedBehindFlush,
   kCalledDuringResume,
   kAfterCloseFailed,
   kAfterFinalizeFailed,
   kAfterResumeFinalized,
   kAfterResumeFinalizedFromFlush,
+  kAfterResumeFinalizeFromFlush,
   kAfterResumeFinalizePayload,
 };
 
@@ -3043,12 +3045,14 @@ std::unique_ptr<MockAsyncWriterConnection> MakeResumedMock(
 
 bool IsFlushTrigger(CloseFinalizedTrigger trigger) {
   return trigger == CloseFinalizedTrigger::kQueuedBehindFlush ||
-         trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush;
+         trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
+         trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush;
 }
 
 bool IsPostResumeTrigger(CloseFinalizedTrigger trigger) {
   return trigger == CloseFinalizedTrigger::kAfterResumeFinalized ||
          trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
+         trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush ||
          trigger == CloseFinalizedTrigger::kAfterResumeFinalizePayload;
 }
 
@@ -3062,7 +3066,8 @@ char const* ExpectedTriggerOpName(CloseFinalizedTrigger trigger) {
 void ExpectFinalizedSizeMetadata(Status const& status,
                                  std::int64_t initial_offset,
                                  std::uint64_t expected_size,
-                                 std::int64_t finalized_size) {
+                                 std::int64_t finalized_size,
+                                 std::optional<std::int64_t> submitted_size) {
   if (status.code() == StatusCode::kInternal) {
     EXPECT_THAT(status.error_info().metadata(),
                 IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
@@ -3072,17 +3077,28 @@ void ExpectFinalizedSizeMetadata(Status const& status,
     return;
   }
   if (status.code() != StatusCode::kDataLoss) return;
-  EXPECT_THAT(
-      status.message(),
-      HasSubstr(static_cast<std::uint64_t>(finalized_size) < expected_size
-                    ? "before all buffered bytes were persisted"
-                    : "more bytes than buffered"));
+  std::uint64_t const finalized_u64 =
+      static_cast<std::uint64_t>(finalized_size);
+  char const* expected_msg =
+      finalized_u64 < expected_size
+          ? "before all buffered bytes were persisted"
+          : (submitted_size ? "more bytes than submitted"
+                            : "more bytes than buffered");
+  EXPECT_THAT(status.message(), HasSubstr(expected_msg));
   EXPECT_THAT(status.error_info().metadata(),
               AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.expected_size",
                                        std::to_string(expected_size)),
                                   Pair("gcloud-cpp.storage.finalized_size",
                                        std::to_string(finalized_size))}),
                     Not(Contains(Key("gcloud-cpp.storage.upload_id")))));
+  if (submitted_size) {
+    EXPECT_THAT(status.error_info().metadata(),
+                Contains(Pair("gcloud-cpp.storage.submitted_size",
+                              std::to_string(*submitted_size))));
+  } else {
+    EXPECT_THAT(status.error_info().metadata(),
+                Not(Contains(Key("gcloud-cpp.storage.submitted_size"))));
+  }
 }
 
 void ConfigureResumedInitialMock(MockAsyncWriterConnection& mock,
@@ -3127,7 +3143,10 @@ void ConfigureResumedInitialMock(MockAsyncWriterConnection& mock,
 void VerifyFlushCallbackClose(storage::AsyncWriterConnection& connection,
                               ResumedCloseFinalizedCase const& param,
                               Status const& st) {
-  if (param.expected_code == StatusCode::kCancelled) {
+  bool const check_finalize =
+      param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush;
+  if (param.expected_code == StatusCode::kCancelled ||
+      (check_finalize && param.expected_code == StatusCode::kOk)) {
     EXPECT_STATUS_OK(st);
     google::storage::v2::Object expected = TestObject();
     expected.set_size(param.finalized_size);
@@ -3142,6 +3161,25 @@ void VerifyFlushCallbackClose(storage::AsyncWriterConnection& connection,
   } else {
     EXPECT_THAT(st, StatusIs(param.expected_code));
   }
+  if (check_finalize) {
+    future<StatusOr<google::storage::v2::Object>> cb_fin =
+        connection.Finalize({});
+    EXPECT_TRUE(cb_fin.is_ready());
+    if (!cb_fin.is_ready()) return;
+    StatusOr<google::storage::v2::Object> fin_res = cb_fin.get();
+    if (param.expected_code == StatusCode::kOk) {
+      google::storage::v2::Object expected = TestObject();
+      expected.set_size(param.finalized_size);
+      EXPECT_THAT(fin_res, IsOkAndHolds(IsProtoEqual(expected)));
+    } else {
+      EXPECT_THAT(fin_res, StatusIs(param.expected_code));
+      ExpectFinalizedSizeMetadata(
+          fin_res.status(), param.initial_offset,
+          static_cast<std::uint64_t>(param.initial_offset) + 1024,
+          param.finalized_size, std::nullopt);
+    }
+    return;
+  }
   future<Status> cb_close = connection.Close({});
   EXPECT_TRUE(cb_close.is_ready());
   if (!cb_close.is_ready()) return;
@@ -3150,7 +3188,7 @@ void VerifyFlushCallbackClose(storage::AsyncWriterConnection& connection,
   ExpectFinalizedSizeMetadata(
       close_st, param.initial_offset,
       static_cast<std::uint64_t>(param.initial_offset) + 1024,
-      param.finalized_size);
+      param.finalized_size, std::nullopt);
 }
 
 class WriterConnectionResumedCloseFinalizedOnResumeTest
@@ -3202,8 +3240,14 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   } else {
     op = IsFlushTrigger(param.trigger) ? connection->Flush(TestPayload(1024))
                                        : connection->Write(TestPayload(1024));
+    if (param.trigger == CloseFinalizedTrigger::kQueuedUnsentWriteBehindWrite) {
+      future<Status> queued = connection->Write(TestPayload(1024));
+      ASSERT_TRUE(queued.is_ready());
+      EXPECT_STATUS_OK(queued.get());
+    }
     if (param.trigger ==
-        CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush) {
+            CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
+        param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush) {
       op = op.then([&](future<Status> f) {
         Status st = f.get();
         VerifyFlushCallbackClose(*connection, param, st);
@@ -3229,17 +3273,25 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   }
   next.first.set_value(true);
 
+  bool const unsent_write =
+      param.trigger == CloseFinalizedTrigger::kQueuedUnsentWriteBehindWrite;
   std::uint64_t const expected_size =
-      static_cast<std::uint64_t>(param.initial_offset) + 1024;
+      static_cast<std::uint64_t>(param.initial_offset) +
+      (unsent_write ? 2048 : 1024);
+  std::optional<std::int64_t> const submitted_size =
+      unsent_write ? std::make_optional(param.initial_offset + 1024)
+                   : std::nullopt;
   if (param.trigger == CloseFinalizedTrigger::kAfterFinalizeFailed) {
     ASSERT_TRUE(finalize.is_ready());
     StatusOr<google::storage::v2::Object> res = finalize.get();
     EXPECT_THAT(res, StatusIs(param.expected_code));
     ExpectFinalizedSizeMetadata(res.status(), param.initial_offset,
-                                expected_size, param.finalized_size);
+                                expected_size, param.finalized_size,
+                                std::nullopt);
     return;
   }
-  if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush) {
+  if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
+      param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush) {
     ASSERT_TRUE(op.is_ready());
     StatusCode const expected_op = param.expected_code == StatusCode::kCancelled
                                        ? StatusCode::kOk
@@ -3271,7 +3323,17 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   Status close_status = close.get();
   EXPECT_THAT(close_status, StatusIs(param.expected_code));
   ExpectFinalizedSizeMetadata(close_status, param.initial_offset, expected_size,
-                              param.finalized_size);
+                              param.finalized_size, submitted_size);
+  if (param.expected_code == StatusCode::kOk) {
+    google::storage::v2::Object expected = TestObject();
+    expected.set_size(param.finalized_size);
+    EXPECT_THAT(
+        connection->PersistedState(),
+        VariantWith<google::storage::v2::Object>(IsProtoEqual(expected)));
+    future<StatusOr<std::int64_t>> q = connection->Query();
+    ASSERT_TRUE(q.is_ready());
+    EXPECT_THAT(q.get(), IsOkAndHolds(param.finalized_size));
+  }
   if (param.expected_code == StatusCode::kInternal) {
     EXPECT_THAT(connection->PersistedState(),
                 VariantWith<std::int64_t>(param.initial_offset));
@@ -3306,10 +3368,15 @@ INSTANTIATE_TEST_SUITE_P(
                                   CloseFinalizedTrigger::kQueuedBehindWrite, 0,
                                   -1, StatusCode::kInternal},
         ResumedCloseFinalizedCase{
+            "WriteUnsentQueuedBytes",
+            CloseFinalizedTrigger::kQueuedUnsentWriteBehindWrite, 0, 2048,
+            StatusCode::kDataLoss},
+        ResumedCloseFinalizedCase{
             "WriteNearInt64MaxMissingBytes",
             CloseFinalizedTrigger::kQueuedBehindWrite,
-            std::numeric_limits<std::int64_t>::max() - 512,
-            std::numeric_limits<std::int64_t>::max(), StatusCode::kDataLoss},
+            std::numeric_limits<std::int64_t>::max() - 1024,
+            std::numeric_limits<std::int64_t>::max() - 1,
+            StatusCode::kDataLoss},
         ResumedCloseFinalizedCase{"FlushCompleteSize",
                                   CloseFinalizedTrigger::kQueuedBehindFlush, 0,
                                   1024, StatusCode::kOk},
@@ -3347,6 +3414,14 @@ INSTANTIATE_TEST_SUITE_P(
         ResumedCloseFinalizedCase{
             "AfterResumeFromFlushCallbackMissingBytes",
             CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush, 0, 512,
+            StatusCode::kDataLoss},
+        ResumedCloseFinalizedCase{
+            "AfterResumeFinalizeFromFlush",
+            CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush, 0, 1024,
+            StatusCode::kOk},
+        ResumedCloseFinalizedCase{
+            "AfterResumeFinalizeFromFlushMissingBytes",
+            CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush, 0, 512,
             StatusCode::kDataLoss},
         ResumedCloseFinalizedCase{
             "AfterResumeFinalizePayloadRejected",
@@ -3884,8 +3959,19 @@ TEST(WriterConnectionResumed, DestroyDuringResumeDrainsOpenStream) {
   EXPECT_TRUE(stream_lifetime.expired());
 }
 
-TEST(WriterConnectionResumed,
-     ChainedInlineFlushFinalizedReconnectDoesNotOvertakeEarlierFlush) {
+struct ChainedReconnectOrderCase {
+  std::string name;
+  bool close_op;
+  std::int64_t finalized_size;
+  StatusCode expected_code;
+};
+
+class WriterConnectionResumedChainedReconnectOrderTest
+    : public ::testing::TestWithParam<ChainedReconnectOrderCase> {};
+
+TEST_P(WriterConnectionResumedChainedReconnectOrderTest,
+       DoesNotOvertakeEarlierFlush) {
+  ChainedReconnectOrderCase const& param = GetParam();
   AsyncSequencer<bool> sequencer;
   auto persisted = std::make_shared<std::int64_t>(0);
   auto mock = std::make_unique<MockAsyncWriterConnection>();
@@ -3908,7 +3994,8 @@ TEST(WriterConnectionResumed,
       });
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call)
-      .WillOnce([](google::storage::v2::BidiWriteObjectRequest const&) {
+      .WillOnce([size = param.finalized_size](
+                    google::storage::v2::BidiWriteObjectRequest const&) {
         auto stream = std::make_unique<MockStream>();
         EXPECT_CALL(*stream, Cancel).Times(1);
         EXPECT_CALL(*stream, Finish).WillOnce([] {
@@ -3916,7 +4003,7 @@ TEST(WriterConnectionResumed,
         });
         google::storage::v2::BidiWriteObjectResponse response;
         google::storage::v2::Object obj = TestObject();
-        obj.set_size(2048);
+        obj.set_size(size);
         *response.mutable_resource() = std::move(obj);
         return make_ready_future(StatusOr<WriteObject::WriteResult>(
             WriteObject::WriteResult{std::move(stream), std::move(response)}));
@@ -3935,8 +4022,10 @@ TEST(WriterConnectionResumed,
   future<void> d1 = f1.then([&](future<Status> f) {
     EXPECT_STATUS_OK(f.get());
     order.push_back(1);
-    d3 = connection->Flush(TestPayload(1024)).then([&](future<Status> g) {
-      EXPECT_STATUS_OK(g.get());
+    future<Status> op3 = param.close_op ? connection->Close(TestPayload(1024))
+                                        : connection->Flush(TestPayload(1024));
+    d3 = op3.then([&](future<Status> g) {
+      EXPECT_THAT(g.get(), StatusIs(param.expected_code));
       order.push_back(3);
     });
   });
@@ -3953,6 +4042,95 @@ TEST(WriterConnectionResumed,
   ASSERT_TRUE(d3.is_ready());
   EXPECT_THAT(order, ElementsAre(1, 2, 3));
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    Outcome, WriterConnectionResumedChainedReconnectOrderTest,
+    ::testing::Values(
+        ChainedReconnectOrderCase{"Finalized", false, 2048, StatusCode::kOk},
+        ChainedReconnectOrderCase{"SizeMismatch", false, 2047,
+                                  StatusCode::kDataLoss},
+        ChainedReconnectOrderCase{"Closed", true, 2048, StatusCode::kOk}),
+    [](::testing::TestParamInfo<ChainedReconnectOrderCase> const& info) {
+      return info.param.name;
+    });
+
+class WriterConnectionResumedFailedTerminalResumeTest
+    : public ::testing::TestWithParam<bool> {};
+
+TEST_P(WriterConnectionResumedFailedTerminalResumeTest,
+       ActiveResumeDrainsStreamAndKeepsHandle) {
+  bool const is_finalize = GetParam();
+  AsyncSequencer<bool> sequencer;
+  promise<Status> finish_promise;
+  Status const op_error = TransientError();
+  google::storage::v2::BidiWriteObjectResponse first_response;
+  first_response.mutable_write_handle()->set_handle("initial-handle");
+
+  auto mock = MakeResumedMock(0);
+  if (is_finalize) {
+    EXPECT_CALL(*mock, Finalize).WillOnce([&](storage::WritePayload const&) {
+      return sequencer.PushBack("Op").then([op_error](future<bool>) {
+        return StatusOr<google::storage::v2::Object>(op_error);
+      });
+    });
+  } else {
+    EXPECT_CALL(*mock, Close).WillOnce([&](storage::WritePayload const&) {
+      return sequencer.PushBack("Op").then(
+          [op_error](future<bool>) { return op_error; });
+    });
+  }
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call)
+      .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&) {
+        return sequencer.PushBack("Resume").then([&](future<bool>) {
+          auto stream = std::make_unique<MockStream>();
+          EXPECT_CALL(*stream, Cancel).Times(1);
+          EXPECT_CALL(*stream, Finish).WillOnce([&finish_promise] {
+            return finish_promise.get_future();
+          });
+          google::storage::v2::BidiWriteObjectResponse response;
+          response.set_persisted_size(0);
+          response.mutable_write_handle()->set_handle("new-handle");
+          return StatusOr<WriteObject::WriteResult>(
+              WriteObject::WriteResult{std::move(stream), std::move(response)});
+        });
+      });
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionResumed(mock_factory.AsStdFunction(), std::move(mock),
+                                  google::storage::v2::BidiWriteObjectRequest{},
+                                  MakeMockHash(), first_response,
+                                  WatermarkOptions());
+
+  future<Status> op =
+      is_finalize ? connection->Finalize({}).then(
+                        [](future<StatusOr<google::storage::v2::Object>> f) {
+                          return f.get().status();
+                        })
+                  : connection->Close({});
+  ASSERT_FALSE(op.is_ready());
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Op");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Resume");
+  next.first.set_value(true);
+
+  ASSERT_FALSE(op.is_ready());
+  finish_promise.set_value(Status{});
+  ASSERT_TRUE(op.is_ready());
+  EXPECT_THAT(op.get(), StatusIs(op_error.code()));
+  ASSERT_TRUE(connection->WriteHandle().has_value());
+  EXPECT_EQ(connection->WriteHandle()->handle(), "initial-handle");
+}
+
+INSTANTIATE_TEST_SUITE_P(Op, WriterConnectionResumedFailedTerminalResumeTest,
+                         ::testing::Bool(),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "Finalize" : "Close";
+                         });
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
