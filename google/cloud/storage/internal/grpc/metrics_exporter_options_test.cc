@@ -32,11 +32,13 @@
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/universe_domain_options.h"
 #include "google/api/monitored_resource.pb.h"
+#include <google/protobuf/map.h>
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 #include <nlohmann/json.hpp>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -166,7 +168,7 @@ TEST(MetricsExporterOptions, MonitoredResource) {
   auto constexpr kExpected = R"pb(
     type: "storage.googleapis.com/Client"
     labels { key: "project_id" value: "test-project" }
-    labels { key: "location" value: "us-central1-c" }
+    labels { key: "location" value: "us-central1" }
     labels { key: "cloud_platform" value: "gcp" }
     labels { key: "host_id" value: "test-host-id" }
     labels { key: "api" value: "GRPC" }
@@ -199,6 +201,82 @@ TEST(MetricsExporterOptions, DefaultMonitoredResource) {
   auto expected = google::api::MonitoredResource{};
   ASSERT_TRUE(TextFormat::ParseFromString(kExpected, &expected));
   EXPECT_THAT(mr, IsProtoEqual(expected));
+}
+
+TEST(MetricsExporterOptions, LocationAndHostIdPrecedenceAndInvalidAttributes) {
+  auto labels_for = [](opentelemetry::sdk::resource::Resource const& resource) {
+    Options const opts =
+        MetricsExporterOptions(Project("test-project"), resource);
+    return opts.get<otel::MonitoredResourceOption>().labels();
+  };
+
+  // `cloud.region` takes precedence over `cloud.availability_zone`.
+  google::protobuf::Map<std::string, std::string> const both =
+      labels_for(opentelemetry::sdk::resource::Resource::Create({
+          {"cloud.region", "europe-west1"},
+          {"cloud.availability_zone", "us-central1-c"},
+      }));
+  EXPECT_THAT(both, Contains(Pair("location", "europe-west1")));
+
+  // Empty `cloud.region` falls back to `cloud.availability_zone` (with trailing
+  // zone segment stripped for zonal GKE-style `region-zone` values).
+  google::protobuf::Map<std::string, std::string> const zonal =
+      labels_for(opentelemetry::sdk::resource::Resource::Create({
+          {"cloud.region", ""},
+          {"cloud.availability_zone", "us-west1-a"},
+      }));
+  EXPECT_THAT(zonal, Contains(Pair("location", "us-west1")));
+
+  // Single-hyphen, 3-hyphen, and trailing-hyphen availability zones are kept
+  // verbatim.
+  google::protobuf::Map<std::string, std::string> const regional_az =
+      labels_for(opentelemetry::sdk::resource::Resource::Create({
+          {"cloud.availability_zone", "us-west1"},
+      }));
+  EXPECT_THAT(regional_az, Contains(Pair("location", "us-west1")));
+  google::protobuf::Map<std::string, std::string> const three_hyphens =
+      labels_for(opentelemetry::sdk::resource::Resource::Create({
+          {"cloud.availability_zone", "us-west1-a-b"},
+      }));
+  EXPECT_THAT(three_hyphens, Contains(Pair("location", "us-west1-a-b")));
+  google::protobuf::Map<std::string, std::string> const trailing_hyphen =
+      labels_for(opentelemetry::sdk::resource::Resource::Create({
+          {"cloud.availability_zone", "us-west1-"},
+      }));
+  EXPECT_THAT(trailing_hyphen, Contains(Pair("location", "us-west1-")));
+
+  // `host_id` prefers `faas.id` > `faas.instance` > `host.id` > `unknown`.
+  EXPECT_THAT(labels_for(opentelemetry::sdk::resource::Resource::Create({
+                  {"faas.id", "id-1"},
+                  {"faas.instance", "inst-1"},
+                  {"host.id", "host-1"},
+              })),
+              Contains(Pair("host_id", "id-1")));
+  EXPECT_THAT(labels_for(opentelemetry::sdk::resource::Resource::Create({
+                  {"faas.instance", "inst-1"},
+                  {"host.id", "host-1"},
+              })),
+              Contains(Pair("host_id", "inst-1")));
+  EXPECT_THAT(labels_for(opentelemetry::sdk::resource::Resource::Create({
+                  {"faas.instance", ""},
+                  {"host.id", "host-1"},
+              })),
+              Contains(Pair("host_id", "host-1")));
+
+  // Empty and non-string attribute values fall back to defaults without
+  // throwing.
+  google::protobuf::Map<std::string, std::string> const invalid =
+      labels_for(opentelemetry::sdk::resource::Resource::Create({
+          {"cloud.region", std::int64_t{42}},
+          {"cloud.availability_zone", std::int64_t{99}},
+          {"cloud.platform", ""},
+          {"faas.id", true},
+          {"faas.instance", std::int64_t{7}},
+          {"host.id", ""},
+      }));
+  EXPECT_THAT(invalid, Contains(Pair("location", "global")));
+  EXPECT_THAT(invalid, Contains(Pair("cloud_platform", "unknown")));
+  EXPECT_THAT(invalid, Contains(Pair("host_id", "unknown")));
 }
 
 /// @test Verify the formatter routes instruments to the right namespace.

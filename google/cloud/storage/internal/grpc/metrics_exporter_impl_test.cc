@@ -1013,7 +1013,7 @@ struct HostResourceTestCase {
   std::optional<std::string> project_option;
   // The monitoring project. When unset, no exporter is expected.
   std::optional<std::string> expected_project;
-  // Whether the monitored resource names the host's zone, platform and id.
+  // Whether the monitored resource names the host's region, platform and id.
   bool expected_host_labels;
 };
 
@@ -1021,7 +1021,7 @@ class GrpcMetricsExporterHostResourceTest
     : public GrpcMetricsExporterConfigTest,
       public ::testing::WithParamInterface<HostResourceTestCase> {};
 
-/// @test Verify host resource attributes (project, zone, platform, and host
+/// @test Verify host resource attributes (project, region, platform, and host
 /// id) are used only when the client authenticates via the host's metadata
 /// server; otherwise the project comes from `storage::ProjectIdOption` or the
 /// credentials with default resource labels.
@@ -1045,7 +1045,7 @@ TEST_P(GrpcMetricsExporterHostResourceTest,
   EXPECT_THAT(
       MonitoredResourceLabels(*config),
       AllOf(Contains(Pair("project_id", *test_case.expected_project)),
-            Contains(Pair("location", host ? "us-central1-c" : "global")),
+            Contains(Pair("location", host ? "us-central1" : "global")),
             Contains(Pair("cloud_platform",
                           host ? "gcp_compute_engine" : "unknown")),
             Contains(Pair("host_id", host ? "test-host-id" : "unknown"))));
@@ -1717,7 +1717,7 @@ TEST_F(GrpcMetricsExporterConfigTest,
   EXPECT_EQ(with_host->project, Project("project-id-resource"));
   EXPECT_THAT(MonitoredResourceLabels(*with_host),
               AllOf(Contains(Pair("project_id", "project-id-resource")),
-                    Contains(Pair("location", "us-central1-c")),
+                    Contains(Pair("location", "us-central1")),
                     Contains(Pair("cloud_platform", "gcp_compute_engine")),
                     Contains(Pair("host_id", "test-host-id"))));
 
