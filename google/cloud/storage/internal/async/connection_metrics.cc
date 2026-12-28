@@ -52,6 +52,24 @@ Status const& ExtractStatus(StatusOr<T> const& result) {
   return result.status();
 }
 
+template <typename Result, typename Fn>
+future<Result> WrapUnary(std::shared_ptr<OperationMetrics> const& metrics,
+                         std::string operation, std::string client_method,
+                         std::string rpc_method, Fn&& start_fn) {
+  if (!metrics) return std::forward<Fn>(start_fn)();
+  std::shared_ptr<AsyncOperationState> state =
+      std::make_shared<AsyncOperationState>(metrics, std::move(operation),
+                                            std::move(client_method),
+                                            std::move(rpc_method));
+  return std::forward<Fn>(start_fn)().then(
+      [state = std::move(state)](future<Result> f) mutable -> Result {
+        std::shared_ptr<AsyncOperationState> local_state = std::move(state);
+        Result result = f.get();
+        local_state->RecordOnce(ExtractStatus(result));
+        return result;
+      });
+}
+
 /// Shared, thread-safe metrics state for an `AsyncWriterConnection` upload
 /// lifecycle. Tracks delta bytes written across successful `Write()`,
 /// `Flush()`, `Close()`, and `Finalize()` calls, and emits operation metrics
@@ -428,6 +446,27 @@ class AsyncMetricsWriterConnection : public storage::AsyncWriterConnection {
   std::unique_ptr<storage::AsyncWriterConnection> impl_;
 };
 
+class MetricsRewriterConnection : public storage::AsyncRewriterConnection {
+ public:
+  MetricsRewriterConnection(
+      std::shared_ptr<storage::AsyncRewriterConnection> impl,
+      std::shared_ptr<OperationMetrics> metrics)
+      : impl_(std::move(impl)), metrics_(std::move(metrics)) {}
+
+  ~MetricsRewriterConnection() override = default;
+
+  future<StatusOr<google::storage::v2::RewriteResponse>> Iterate() override {
+    return WrapUnary<StatusOr<google::storage::v2::RewriteResponse>>(
+        metrics_, "RewriteObject", "AsyncRewriter::Iterate",
+        "google.storage.v2.Storage/RewriteObject",
+        [&] { return impl_->Iterate(); });
+  }
+
+ private:
+  std::shared_ptr<storage::AsyncRewriterConnection> impl_;
+  std::shared_ptr<OperationMetrics> metrics_;
+};
+
 class AsyncMetricsConnection : public storage::AsyncConnection {
  public:
   AsyncMetricsConnection(std::shared_ptr<storage::AsyncConnection> impl,
@@ -447,7 +486,7 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
       return impl_->GetBucket(std::move(p));
     }
     return WrapUnary<StatusOr<google::storage::v2::Bucket>>(
-        "GetBucket", "AsyncClient::GetBucket",
+        metrics_, "GetBucket", "AsyncClient::GetBucket",
         "google.storage.v2.Storage/GetBucket",
         [&] { return impl_->GetBucket(std::move(p)); });
   }
@@ -574,17 +613,24 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
         });
   }
 
-  // Remaining streaming handle wrappers (appendable uploads and
-  // `RewriteObject`) are forwarded unchanged here.
-
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   StartAppendableObjectUpload(AppendableUploadParams p) override {
-    return impl_->StartAppendableObjectUpload(std::move(p));
+    return WrapWriter("WriteObject", "AsyncClient::StartAppendableObjectUpload",
+                      "google.storage.v2.Storage/BidiWriteObject",
+                      /*check_already_finalized=*/false, [&] {
+                        return impl_->StartAppendableObjectUpload(std::move(p));
+                      });
   }
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   ResumeAppendableObjectUpload(AppendableUploadParams p) override {
-    return impl_->ResumeAppendableObjectUpload(std::move(p));
+    // Open appendable objects may populate `PersistedState()` with an `Object`
+    // on the first response, so do not short-circuit wrapping on variant type.
+    return WrapWriter(
+        "WriteObject", "AsyncClient::ResumeAppendableObjectUpload",
+        "google.storage.v2.Storage/BidiWriteObject",
+        /*check_already_finalized=*/false,
+        [&] { return impl_->ResumeAppendableObjectUpload(std::move(p)); });
   }
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
@@ -625,40 +671,30 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
   future<StatusOr<google::storage::v2::Object>> ComposeObject(
       ComposeObjectParams p) override {
     return WrapUnary<StatusOr<google::storage::v2::Object>>(
-        "ComposeObject", "AsyncClient::ComposeObject",
+        metrics_, "ComposeObject", "AsyncClient::ComposeObject",
         "google.storage.v2.Storage/ComposeObject",
         [&] { return impl_->ComposeObject(std::move(p)); });
   }
 
   future<Status> DeleteObject(DeleteObjectParams p) override {
-    return WrapUnary<Status>("DeleteObject", "AsyncClient::DeleteObject",
+    return WrapUnary<Status>(metrics_, "DeleteObject",
+                             "AsyncClient::DeleteObject",
                              "google.storage.v2.Storage/DeleteObject",
                              [&] { return impl_->DeleteObject(std::move(p)); });
   }
 
   std::shared_ptr<storage::AsyncRewriterConnection> RewriteObject(
       RewriteObjectParams p) override {
-    return impl_->RewriteObject(std::move(p));
+    if (!metrics_) return impl_->RewriteObject(std::move(p));
+    std::shared_ptr<OperationMetrics> metrics = metrics_;
+    std::shared_ptr<storage::AsyncRewriterConnection> rewriter =
+        impl_->RewriteObject(std::move(p));
+    if (!rewriter) return rewriter;
+    return std::make_shared<MetricsRewriterConnection>(std::move(rewriter),
+                                                       std::move(metrics));
   }
 
  private:
-  template <typename Result, typename Fn>
-  future<Result> WrapUnary(std::string operation, std::string client_method,
-                           std::string rpc_method, Fn&& start_fn) const {
-    if (!metrics_) return std::forward<Fn>(start_fn)();
-    std::shared_ptr<AsyncOperationState> state =
-        std::make_shared<AsyncOperationState>(metrics_, std::move(operation),
-                                              std::move(client_method),
-                                              std::move(rpc_method));
-    return std::forward<Fn>(start_fn)().then(
-        [state = std::move(state)](future<Result> f) mutable -> Result {
-          std::shared_ptr<AsyncOperationState> local_state = std::move(state);
-          Result result = f.get();
-          local_state->RecordOnce(ExtractStatus(result));
-          return result;
-        });
-  }
-
   template <typename Fn>
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> WrapWriter(
       std::string operation, std::string client_method, std::string rpc_method,

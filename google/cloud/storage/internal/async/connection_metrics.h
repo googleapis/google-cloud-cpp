@@ -34,17 +34,24 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// `ComposeObject`, and `DeleteObject`) record when the underlying `future`
 /// resolves (using the `opentelemetry::context::Context` active at invocation
 /// time); `CANCELLED` is only recorded if the operation state is destroyed
-/// without resolving (for example on a broken promise). Resumable upload
-/// writers (`StartUnbufferedUpload`, `StartBufferedUpload`,
-/// `ResumeUnbufferedUpload`, and `ResumeBufferedUpload`) wrap the returned
-/// `AsyncWriterConnection` so operation metrics span from upload initiation
-/// until `Finalize()`, `Close()`, a fatal error, or writer destruction
-/// (destroying an open writer records `CANCELLED`).
-/// Already-finalized resumed writers (whose `PersistedState()` holds an
-/// `Object`) record `OK` immediately and are returned unwrapped.
+/// without resolving (for example on a broken promise). Resumable and
+/// appendable upload writers (`StartUnbufferedUpload`, `StartBufferedUpload`,
+/// `ResumeUnbufferedUpload`, `ResumeBufferedUpload`,
+/// `StartAppendableObjectUpload`, and `ResumeAppendableObjectUpload`) wrap the
+/// returned `AsyncWriterConnection` so operation metrics span from upload
+/// initiation until `Finalize()`, `Close()`, a fatal error, or writer
+/// destruction (destroying an open writer records `CANCELLED`).
+/// Already-finalized resumed non-appendable writers (whose `PersistedState()`
+/// holds an `Object`) record `OK` immediately and are returned unwrapped; open
+/// appendable writers may return an `Object` in `PersistedState()` on the first
+/// response and are always wrapped.
 ///
-/// Streaming handle wrappers (appendable uploads and `RewriteObject`) are
-/// forwarded unchanged here and will be instrumented in follow-up changes.
+/// `RewriteObject` wraps the returned `AsyncRewriterConnection` so each
+/// `Iterate()` call records operation metrics (`gcp.storage.operation =
+/// "RewriteObject"`, `gcp.client.method = "AsyncRewriter::Iterate"`) using the
+/// `opentelemetry::context::Context` active when `Iterate()` is invoked.
+/// Creating and destroying a rewriter without calling `Iterate()` records
+/// nothing.
 ///
 /// `ReadObject` wraps the returned `AsyncReaderConnection` and records
 /// operation metrics on EOF, error, or early close. Matching sync
@@ -66,8 +73,8 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
     std::shared_ptr<OperationMetrics> metrics);
 
 /// Wraps an `AsyncConnection` to record operation-level metrics via @p metrics,
-/// `gcp.storage.client.request.body.size` for `InsertObject` and resumable
-/// upload writers, and `gcp.storage.client.response.body.size` for
+/// `gcp.storage.client.request.body.size` for `InsertObject` and resumable or
+/// appendable upload writers, and `gcp.storage.client.response.body.size` for
 /// `ReadObjectRange`, `ReadObject`, and `Open` via @p payload_metrics, using
 /// the `opentelemetry::context::Context` active at invocation time.
 ///
@@ -83,15 +90,16 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
 /// on partial transfers. Chunks drained by `Read()` calls started after
 /// `Cancel()` are excluded from `response.body.size`.
 ///
-/// For resumable upload writers, records the cumulative bytes passed to
-/// successful `Write()`, `Flush()`, `Close()`, and `Finalize()` calls on
-/// `Finalize()`, `Close()`, fatal error, or destruction (whichever comes
-/// first). Records `0` for valid empty completions and already-finalized
-/// resumes; omits the metric when an error or abandonment occurs with `0`
-/// bytes recorded, while still recording prior bytes on partial transfers.
-/// Because buffered writers return `OK` from `Write()` as soon as bytes are
-/// accepted into the client buffer, failed or abandoned buffered uploads may
-/// include accepted bytes that were not yet flushed to the server.
+/// For resumable and appendable upload writers, records the cumulative delta
+/// bytes passed to successful `Write()`, `Flush()`, `Close()`, and `Finalize()`
+/// calls on that writer handle on `Finalize()`, `Close()`, fatal error, or
+/// destruction (whichever comes first). Records `0` for valid empty completions
+/// and already-finalized non-appendable resumes; omits the metric when an error
+/// or abandonment occurs with `0` bytes recorded, while still recording prior
+/// bytes on partial transfers. Because buffered and appendable writers return
+/// `OK` from `Write()` as soon as bytes are accepted into the client buffer,
+/// failed or abandoned buffered or appendable uploads may include accepted
+/// bytes that were not yet flushed to the server.
 ///
 /// Returns `nullptr` if @p impl is null (even when @p metrics or
 /// @p payload_metrics is non-null); otherwise returns @p impl unchanged if both
