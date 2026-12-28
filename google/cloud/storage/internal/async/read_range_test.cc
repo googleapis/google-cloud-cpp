@@ -25,6 +25,7 @@
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/cord.h"
+#include "absl/strings/match.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -1354,7 +1355,7 @@ TEST(ReadRange, OverrunLogBackendCanCancelReader) {
   int overrun_logs = 0;
   auto backend = std::make_shared<CallbackBackend>();
   backend->fn = [&](LogRecord const& lr) {
-    if (lr.message.find("more bytes than requested") != std::string::npos) {
+    if (absl::StrContains(lr.message, "more bytes than requested")) {
       ++overrun_logs;
       reader->Cancel();
       reader.reset();
