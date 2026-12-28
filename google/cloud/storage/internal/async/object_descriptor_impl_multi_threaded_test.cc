@@ -357,7 +357,9 @@ class FakeBidiReadService
       std::scoped_lock<std::mutex> lk(mu_);
       cq = cq_;
     }
-    if (cq.has_value()) cq->RunAsync(std::forward<Functor>(fn));
+    // These callbacks satisfy promises even when teardown races with dispatch.
+    if (!cq) return std::forward<Functor>(fn)();
+    internal::RunAsyncOrInline(*cq, std::forward<Functor>(fn));
   }
 
   void WakeReadAsync(std::shared_ptr<StreamState> state,
@@ -699,7 +701,6 @@ class FakeBidiReadService
         continue;
       }
       if (read_range.read_length() < 0 ||
-          read_range.read_offset() < -kObjectSize ||
           read_range.read_offset() >= kObjectSize) {
         RecordViolation("out-of-bounds ReadRange for read_id " +
                         std::to_string(read_range.read_id()));
@@ -928,6 +929,8 @@ struct ChainedDrainState {
   bool payload_ran_off_caller_thread = false;
   bool status_ran_off_caller_thread = false;
   std::string reentry_error;
+  std::optional<ObjectDescriptorConnection::ReadParams> nested_range;
+  std::unique_ptr<AsyncReaderConnection> nested_reader;
 };
 
 future<Status> DrainChainedStep(
@@ -961,6 +964,11 @@ future<Status> DrainChainedStep(
             ++state->payload_reentry_count;
             state->payload_ran_off_caller_thread =
                 state->payload_ran_off_caller_thread || off_caller_thread;
+            // Register a new range while OnRead() is dispatching the original
+            // batch. Waiting here would block delivery of the next response.
+            if (state->nested_range && state->payload_reentry_count == 1) {
+              state->nested_reader = descriptor->Read(*state->nested_range);
+            }
           }
           if (state->reentry_error.empty()) {
             state->reentry_error = CheckDescriptorReentry(*descriptor);
@@ -1013,7 +1021,10 @@ ObjectDescriptorConnection::ReadParams MakeReadParams(int thread_id,
       return ObjectDescriptorConnection::ReadParams{offset, 0};
     }
     default: {
-      // Tail read from EOF (negative offset), alternating unbounded and capped.
+      // ReadLast() returns the whole object at and beyond its size.
+      if (iteration == 2) return {-kObjectSize, 0};
+      if (iteration == 4) return {-kObjectSize - 1, 0};
+      // Shorter tails alternate between unbounded and capped reads.
       std::int64_t const tail_bytes =
           300 + (((thread_id * 97) + (iteration * 61)) % 600);
       std::int64_t const length_limit =
@@ -1133,7 +1144,11 @@ std::string RunSingleRead(
       (result.payload_reentry_count == 0 || result.status_reentry_count != 1)) {
     return "chained callbacks did not re-enter on both payload and status";
   }
-  std::string const expected = ExpectedSlice(expected_contents, params);
+  // Check the tail boundary independently of the fake's ResolveRange().
+  std::string const expected =
+      params.start <= -kObjectSize && params.length == 0
+          ? expected_contents
+          : ExpectedSlice(expected_contents, params);
   if (result.contents != expected) {
     return "data mismatch at thread " + std::to_string(thread_id) + " iter " +
            std::to_string(iteration) + ": got " +
@@ -1181,8 +1196,7 @@ std::string DrainSeedRead(AsyncReaderConnection& reader,
   return {};
 }
 
-// RAII guard so early `ASSERT_*` returns in `VerifySeedDeliveryPhase()` never
-// leave stream 1 held when `RunSteadyStateTest()` continues into workers.
+// Release the hold even when a fatal seed assertion skips the worker phase.
 class InitialStreamReadHoldGuard {
  public:
   explicit InitialStreamReadHoldGuard(FakeBidiReadService& service)
@@ -1227,6 +1241,9 @@ void VerifySeedDeliveryPhase(
 
   auto chained_state =
       std::make_shared<ChainedDrainState>(std::this_thread::get_id());
+  std::int64_t constexpr kNestedOffset = 2 * kSeedSingleChunkBytes;
+  chained_state->nested_range = ObjectDescriptorConnection::ReadParams{
+      kNestedOffset, kSeedSingleChunkBytes};
   future<Status> chained_done =
       DrainChainedStep(chained_reader, descriptor, chained_state);
   // Stream 1 is still held, so `ReadRange::Read()` must have parked `wait_`
@@ -1248,16 +1265,20 @@ void VerifySeedDeliveryPhase(
   EXPECT_THAT(chained_state->reentry_error, IsEmpty());
   EXPECT_EQ(chained_state->payload_reentry_count, 1);
   EXPECT_EQ(chained_state->status_reentry_count, 1);
-  if (mode == CompletionMode::kCompletionQueue) {
-    EXPECT_TRUE(chained_state->payload_ran_off_caller_thread);
-    EXPECT_TRUE(chained_state->status_ran_off_caller_thread);
-  }
+  bool const expect_background = mode == CompletionMode::kCompletionQueue;
+  EXPECT_EQ(chained_state->payload_ran_off_caller_thread, expect_background);
+  EXPECT_EQ(chained_state->status_ran_off_caller_thread, expect_background);
 
-  EXPECT_THAT(DrainSeedRead(*second_reader,
+  ASSERT_THAT(DrainSeedRead(*second_reader,
                             service.contents().substr(kSeedSingleChunkBytes,
                                                       kSeedSingleChunkBytes)),
               IsEmpty());
   EXPECT_GE(service.MaxRangesPerResponse(), 2);
+  ASSERT_THAT(chained_state->nested_reader, NotNull());
+  std::string const nested_contents =
+      service.contents().substr(kNestedOffset, kSeedSingleChunkBytes);
+  ASSERT_THAT(DrainSeedRead(*chained_state->nested_reader, nested_contents),
+              IsEmpty());
 
   std::optional<google::storage::v2::Object> const updated_metadata =
       descriptor->metadata();
@@ -1266,30 +1287,9 @@ void VerifySeedDeliveryPhase(
             kFirstUpdateMetadataSeconds);
 }
 
-void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
-  auto service = std::make_shared<FakeBidiReadService>(bg.cq(), mode);
-
-  Options options;
-  options.set<storage::EnableMultiStreamOptimizationOption>(multi_stream);
-  options.set<storage::DownloadChecksumValidationOption>(
-      storage::ChecksumAlgorithm::kCrc32c);
-
-  google::storage::v2::BidiReadObjectSpec spec;
-  spec.set_bucket(std::string(kBucketName));
-  spec.set_object(std::string(kObjectName));
-  spec.set_generation(kObjectGeneration);
-
-  OpenStreamResult initial = service->OpenInitial();
-  std::shared_ptr<OpenStream> initial_stream = std::move(initial.stream);
-  Response initial_response = std::move(initial.first_response);
-  auto descriptor = std::make_shared<ObjectDescriptorImpl>(
-      bg.cq(), storage::LimitedErrorCountResumePolicy(0)(),
-      [service](Request request) { return service->Open(std::move(request)); },
-      std::move(spec), std::move(initial_stream), std::move(options),
-      [] { return true; });
-  descriptor->Start(std::move(initial_response));
-
+void RunConcurrentReadsAndCancel(
+    bool multi_stream, std::shared_ptr<FakeBidiReadService> const& service,
+    std::shared_ptr<ObjectDescriptorImpl> const& descriptor) {
   std::atomic<bool> metadata_observer_ready{false};
   std::atomic<bool> is_open_observer_ready{false};
   std::atomic<bool> go{false};
@@ -1307,24 +1307,8 @@ void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
         ObserveIsOpen(*descriptor, is_open_observer_ready, go, cancel_started);
   });
 
-  int const worker_count = WorkerThreadCount();
-  int const reads_per_thread = ReadsPerThread();
-  std::vector<std::string> worker_errors(
-      static_cast<std::size_t>(worker_count));
-  std::vector<std::thread> workers;
-  workers.reserve(static_cast<std::size_t>(worker_count));
-
-  for (int worker_id = 0; worker_id != worker_count; ++worker_id) {
-    workers.emplace_back([&, worker_id] {
-      worker_errors[static_cast<std::size_t>(worker_id)] = RunReadWorker(
-          descriptor, service->contents(), worker_id, reads_per_thread, go);
-    });
-  }
-
   WaitUntilSet(metadata_observer_ready);
   WaitUntilSet(is_open_observer_ready);
-
-  VerifySeedDeliveryPhase(mode, *service, descriptor);
 
   // Deterministically seed a second stream while stream 1 is held busy so
   // multi-stream coverage never depends on scheduling luck across workers, and
@@ -1341,6 +1325,18 @@ void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
     service->SetHoldInitialStreamReads(false);
   }
 
+  int const worker_count = WorkerThreadCount();
+  int const reads_per_thread = ReadsPerThread();
+  std::vector<std::string> worker_errors(
+      static_cast<std::size_t>(worker_count));
+  std::vector<std::thread> workers;
+  workers.reserve(static_cast<std::size_t>(worker_count));
+  for (int worker_id = 0; worker_id != worker_count; ++worker_id) {
+    workers.emplace_back([&, worker_id] {
+      worker_errors[static_cast<std::size_t>(worker_id)] = RunReadWorker(
+          descriptor, service->contents(), worker_id, reads_per_thread, go);
+    });
+  }
   go.store(true, std::memory_order_release);
   if (seed_reader_1) {
     EXPECT_THAT(DrainSeedRead(*seed_reader_1, service->contents()), IsEmpty());
@@ -1380,14 +1376,47 @@ void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
   descriptor->Cancel();
   is_open_observer.join();
   EXPECT_THAT(is_open_observer_violation, IsEmpty());
+}
+
+void RunSteadyStateTest(CompletionMode mode, bool multi_stream) {
+  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  auto service = std::make_shared<FakeBidiReadService>(bg.cq(), mode);
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(multi_stream);
+  options.set<storage::DownloadChecksumValidationOption>(
+      storage::ChecksumAlgorithm::kCrc32c);
+
+  google::storage::v2::BidiReadObjectSpec spec;
+  spec.set_bucket(std::string(kBucketName));
+  spec.set_object(std::string(kObjectName));
+  spec.set_generation(kObjectGeneration);
+
+  OpenStreamResult initial = service->OpenInitial();
+  std::shared_ptr<OpenStream> initial_stream = std::move(initial.stream);
+  Response initial_response = std::move(initial.first_response);
+  auto descriptor = std::make_shared<ObjectDescriptorImpl>(
+      bg.cq(), storage::LimitedErrorCountResumePolicy(0)(),
+      [service](Request request) { return service->Open(std::move(request)); },
+      std::move(spec), std::move(initial_stream), std::move(options),
+      [] { return true; });
+  descriptor->Start(std::move(initial_response));
+
+  VerifySeedDeliveryPhase(mode, *service, descriptor);
+  if (::testing::Test::HasFatalFailure()) {
+    descriptor->Cancel();
+  } else {
+    RunConcurrentReadsAndCancel(multi_stream, service, descriptor);
+  }
   EXPECT_FALSE(descriptor->IsOpen());
   descriptor.reset();
 
   EXPECT_TRUE(service->WaitForAllStreamsFinished(kWatchdog))
       << "not all streams completed Finish() after Cancel()";
-  EXPECT_THAT(service->ContractViolations(), IsEmpty());
+  // An inline Finish() can signal completion before its callback returns.
   bg.Shutdown();
   service->ReleaseCompletionQueue();
+  EXPECT_THAT(service->ContractViolations(), IsEmpty());
 }
 
 class ObjectDescriptorImplMultiThreadedTest
