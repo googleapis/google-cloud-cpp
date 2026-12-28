@@ -1409,7 +1409,9 @@ TEST(ReadRange, OverrunLogBackendCanCancelReader) {
         std::move(data), /*is_transcoded=*/false, /*object_size=*/std::nullopt);
     EXPECT_TRUE(result.buffered);
     EXPECT_EQ(overrun_logs, 0);
-    if (read_before_data) EXPECT_FALSE(pending.is_ready());
+    if (read_before_data) {
+      EXPECT_FALSE(pending.is_ready());
+    }
 
     result.Notify();
     EXPECT_EQ(overrun_logs, 1);
