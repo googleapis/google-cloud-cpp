@@ -149,42 +149,52 @@ TEST(BidiStreamBudgetTest, AcquirePrimaryCountsOvershootWithoutUnderflow) {
 }
 
 TEST(BidiStreamBudgetTest, LeaseMoveAndIdempotentRelease) {
-  std::shared_ptr<BidiStreamBudget> budget = BidiStreamBudget::Create(2);
-  BidiStreamBudgetLease l1 = budget->TryAcquire();
+  std::shared_ptr<BidiStreamBudget> budget_a = BidiStreamBudget::Create(2);
+  std::shared_ptr<BidiStreamBudget> budget_b = BidiStreamBudget::Create(2);
+
+  BidiStreamBudgetLease l1 = budget_a->TryAcquire();
   ASSERT_TRUE(l1.active());
-  EXPECT_EQ(budget->in_use(), 1);
+  EXPECT_EQ(budget_a->in_use(), 1);
 
   BidiStreamBudgetLease l2(std::move(l1));
   EXPECT_FALSE(l1.active());  // NOLINT(bugprone-use-after-move)
   EXPECT_TRUE(l2.active());
-  EXPECT_EQ(budget->in_use(), 1);
+  EXPECT_EQ(budget_a->in_use(), 1);
 
-  BidiStreamBudgetLease l3 = budget->TryAcquire();
+  BidiStreamBudgetLease l3 = budget_b->TryAcquire();
   ASSERT_TRUE(l3.active());
-  EXPECT_EQ(budget->in_use(), 2);
+  EXPECT_EQ(budget_b->in_use(), 1);
 
-  // Move-assigning over an active lease releases the overwritten slot.
+  // Move-assigning over an active lease releases l3's original budget slot
+  // while keeping l2's budget slot held by l3.
   l3 = std::move(l2);
   EXPECT_FALSE(l2.active());  // NOLINT(bugprone-use-after-move)
   EXPECT_TRUE(l3.active());
-  EXPECT_EQ(budget->in_use(), 1);
+  EXPECT_EQ(budget_b->in_use(), 0);
+  EXPECT_EQ(budget_a->in_use(), 1);
 
   // Self-move-assignment through an alias leaves the lease active.
   BidiStreamBudgetLease& alias = l3;
   l3 = std::move(alias);
   EXPECT_TRUE(l3.active());
-  EXPECT_EQ(budget->in_use(), 1);
+  EXPECT_EQ(budget_a->in_use(), 1);
 
   // Move-assigning an empty lease over an active lease releases its slot.
   l3 = BidiStreamBudgetLease{};
   EXPECT_FALSE(l3.active());
-  EXPECT_EQ(budget->in_use(), 0);
+  EXPECT_EQ(budget_a->in_use(), 0);
 
-  // Releasing an already-inactive lease is a no-op.
-  l3.Release();
-  l3.Release();
-  EXPECT_FALSE(l3.active());
-  EXPECT_EQ(budget->in_use(), 0);
+  // Releasing a fresh active lease clears active() and drops in_use() to 0;
+  // a second Release() call is an idempotent no-op.
+  BidiStreamBudgetLease fresh = budget_a->TryAcquire();
+  ASSERT_TRUE(fresh.active());
+  EXPECT_EQ(budget_a->in_use(), 1);
+  fresh.Release();
+  EXPECT_FALSE(fresh.active());
+  EXPECT_EQ(budget_a->in_use(), 0);
+  fresh.Release();
+  EXPECT_FALSE(fresh.active());
+  EXPECT_EQ(budget_a->in_use(), 0);
 }
 
 TEST(BidiStreamBudgetTest, LeaseKeepsBudgetAliveAndDropsLastReference) {
