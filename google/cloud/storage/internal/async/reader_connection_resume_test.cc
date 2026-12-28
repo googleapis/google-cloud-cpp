@@ -33,7 +33,6 @@
 #include "absl/strings/match.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
-#include <atomic>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -1462,20 +1461,17 @@ TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
       })
       .WillOnce([&sequencer] {
         return sequencer.PushBack("Open").then([&sequencer](future<bool>) {
-          auto cancelled = std::make_shared<std::atomic<bool>>(false);
           auto mock = std::make_unique<MockReader>();
-          EXPECT_CALL(*mock, Cancel).WillOnce([cancelled] {
-            cancelled->store(true);
+          EXPECT_CALL(*mock, Cancel).WillOnce([&sequencer] {
+            sequencer.PopFront().set_value(false);
           });
           EXPECT_CALL(*mock, GetRequestMetadata)
               .WillOnce(Return(RpcMetadata{{{"hk", "v2"}}, {}}));
-          EXPECT_CALL(*mock, Read).WillOnce([&sequencer, cancelled] {
-            return sequencer.PushBack("Read2").then([cancelled](future<bool>) {
-              if (cancelled->load()) {
-                return ReadResponse(
-                    Status(StatusCode::kCancelled, "cancelled"));
-              }
-              return ReadResponse(Status{});
+          EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+            return sequencer.PushBack("Read2").then([](future<bool> f) {
+              return ReadResponse(
+                  f.get() ? Status{}
+                          : Status(StatusCode::kCancelled, "cancelled"));
             });
           });
           return make_status_or(
@@ -1514,9 +1510,8 @@ TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
   EXPECT_THAT(paused_meta.headers, UnorderedElementsAre(Pair("hk", "v1")));
   EXPECT_THAT(fresh_meta.headers, UnorderedElementsAre(Pair("hk", "v2")));
 
-  tested.Cancel();
   EXPECT_FALSE(pending.is_ready());
-  sequencer.PopFront().set_value(true);
+  tested.Cancel();
   ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(StatusCode::kCancelled)));

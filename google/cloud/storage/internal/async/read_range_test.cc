@@ -1383,11 +1383,11 @@ TEST(ReadRange, OverrunLogBackendCanCancelReader) {
     future<ReadRange::ReadResponse> payload =
         read_before_data ? std::move(pending) : range->Read();
     ASSERT_TRUE(payload.is_ready());
-    EXPECT_THAT(payload.get(),
-                VariantWith<ReadPayload>(ResultOf(
-                    "contents",
-                    [](ReadPayload const& p) { return p.contents(); },
-                    ElementsAre("012345678901234"))));
+    EXPECT_THAT(
+        payload.get(),
+        VariantWith<ReadPayload>(ResultOf(
+            "contents", [](ReadPayload const& p) { return p.contents(); },
+            ElementsAre("012345678901234"))));
     future<ReadRange::ReadResponse> done = range->Read();
     ASSERT_TRUE(done.is_ready());
     EXPECT_THAT(done.get(), VariantWith<Status>(IsOk()));
