@@ -3535,7 +3535,7 @@ TEST_P(WriterConnectionResumedDelayedFinishTest,
     EXPECT_THAT(close_status, StatusIs(StatusCode::kCancelled));
   } else {
     EXPECT_THAT(close_status, StatusIs(StatusCode::kDataLoss));
-    ExpectFinalizedSizeMetadata(close_status, 0, 1088, 1024);
+    ExpectFinalizedSizeMetadata(close_status, 0, 1088, 1024, std::nullopt);
   }
 }
 
