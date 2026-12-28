@@ -40,16 +40,17 @@ class ServerUnreachedMetrics;
 /// Populated via `AttemptIdempotencyToken()` in `GrpcStub` and
 /// `SetAttemptIdempotencyToken()` / `WithAttemptIdempotencyToken()` in
 /// `AsyncConnectionImpl` and `RewriterConnectionImpl` when OpenTelemetry
-/// metrics are enabled. Async RPCs that do not otherwise send
+/// metrics are enabled on the client. Async RPCs that do not otherwise send
 /// `x-goog-gcs-idempotency-token` carry this option solely for in-process retry
 /// tracking without adding the wire header. Among streaming async RPCs,
-/// appendable uploads and `ReadObject` reuse one token across mid-stream
-/// resumes; `Open` (including each hedged branch) and resumable uploads
-/// generate a fresh token per stream open.
-/// On the sync path, `ReadObject` omits this option because
-/// `RetryObjectReadSource` mints a fresh `RestContext` per retry, `UploadChunk`
-/// omits the header, and ACL mutations via `Modify*AccessControl` start from a
-/// fresh `RestContext`, so those calls are not correlated by retry tracking.
+/// appendable uploads, buffered resumable uploads, failed-stream `Open`
+/// resumes, and `ReadObject` reuse the token across mid-stream resumes; `Open`
+/// hedges, independent subsequent streams, clean reopens, and unbuffered
+/// resumable uploads generate a fresh token per stream open.
+/// On the sync path, `ReadObject` does not correlate retries because
+/// `RetryObjectReadSource::MakeChild()` calls the read factory again, so each
+/// resume gets a new token; `UploadChunk` omits the header, and ACL mutations
+/// via `Modify*AccessControl` start from a fresh `RestContext`.
 struct GrpcAttemptIdempotencyTokenOption {
   using Type = std::string;
 };

@@ -36,6 +36,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -98,12 +99,17 @@ struct ReadStream : public storage_internal::StreamBase {
   // replacement `ReadStream` in `OnResume()`). Guarded by the descriptor's
   // `mu_`.
   std::unordered_set<std::int64_t> cancelled_read_ids;
+  // In-process retry tracking token for this stream, preserved on transient
+  // stream-failure resumes so `StorageMetricsStub` correlates the reconnect
+  // with the failed attempt. Guarded by the descriptor's `mu_`.
+  std::string retry_token;
 };
 
 struct OpenStreamFactories {
   OpenStreamFactory make_stream;
   OpenStreamFactory make_clean_resume_stream;
   OpenStreamFactory make_subsequent_stream;
+  ResumeStreamFactory make_resume_stream;
 };
 
 class ObjectDescriptorImpl
@@ -151,6 +157,14 @@ class ObjectDescriptorImpl
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
                        std::shared_ptr<OpenStream> stream, Options options,
                        std::function<bool()> transport_ok);
+
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
+                       OpenStreamFactories factories,
+                       google::storage::v2::BidiReadObjectSpec read_object_spec,
+                       std::shared_ptr<OpenStream> stream, Options options,
+                       std::function<bool()> transport_ok,
+                       std::string initial_retry_token);
 
   ~ObjectDescriptorImpl() override;
 
@@ -312,6 +326,10 @@ class ObjectDescriptorImpl
   // Used only by `MakeSubsequentStream()`. May be empty, in which case
   // `make_stream_` is used.
   OpenStreamFactory make_subsequent_stream_;
+  // Used only when resuming a failed stream after a transient stream-level
+  // failure, preserving that stream's retry tracking token. May be empty, in
+  // which case `make_stream_` is used.
+  ResumeStreamFactory make_resume_stream_;
 
   mutable std::mutex mu_;
   std::condition_variable delivery_cv_;

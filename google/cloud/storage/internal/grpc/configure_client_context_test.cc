@@ -646,18 +646,14 @@ TEST_F(GrpcConfigureClientContext, AttemptIdempotencyTokenFromRestContext) {
       rest_internal::RestContext{}.AddHeader("x-goog-gcs-idempotency-token",
                                              "");
 
-  Options const disabled =
-      Options{}.set<storage_experimental::EnableOTelMetricsOption>(false);
-  EXPECT_FALSE(AttemptIdempotencyToken(disabled, with_token).has_value());
+  EXPECT_FALSE(AttemptIdempotencyToken(false, with_token).has_value());
 
-  Options const enabled =
-      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true);
-  EXPECT_FALSE(AttemptIdempotencyToken(enabled, empty_header).has_value());
-  EXPECT_FALSE(AttemptIdempotencyToken(enabled, valueless_header).has_value());
-  EXPECT_FALSE(AttemptIdempotencyToken(enabled, empty_value).has_value());
+  EXPECT_FALSE(AttemptIdempotencyToken(true, empty_header).has_value());
+  EXPECT_FALSE(AttemptIdempotencyToken(true, valueless_header).has_value());
+  EXPECT_FALSE(AttemptIdempotencyToken(true, empty_value).has_value());
 
   std::optional<std::string_view> const populated =
-      AttemptIdempotencyToken(enabled, with_token);
+      AttemptIdempotencyToken(true, with_token);
   ASSERT_TRUE(populated.has_value());
   EXPECT_EQ(*populated, "tok-abc");
 
@@ -666,49 +662,46 @@ TEST_F(GrpcConfigureClientContext, AttemptIdempotencyTokenFromRestContext) {
           .AddHeader("x-goog-gcs-idempotency-token", "tok-first")
           .AddHeader("x-goog-gcs-idempotency-token", "tok-second");
   std::optional<std::string_view> const multi =
-      AttemptIdempotencyToken(enabled, multi_value);
+      AttemptIdempotencyToken(true, multi_value);
   ASSERT_TRUE(multi.has_value());
   EXPECT_EQ(*multi, "tok-first");
 }
 
 TEST_F(GrpcConfigureClientContext, WithAttemptIdempotencyTokenImmutable) {
   google::cloud::internal::ImmutableOptions const null_opts;
-  EXPECT_EQ(WithAttemptIdempotencyToken(null_opts, "tok-1"), nullptr);
+  EXPECT_EQ(WithAttemptIdempotencyToken(null_opts, true, "tok-1"), nullptr);
 
-  google::cloud::internal::ImmutableOptions const disabled =
+  google::cloud::internal::ImmutableOptions const base =
       google::cloud::internal::MakeImmutableOptions(
           Options{}.set<storage_experimental::EnableOTelMetricsOption>(false));
-  EXPECT_EQ(WithAttemptIdempotencyToken(disabled, "tok-1"), disabled);
+  EXPECT_EQ(WithAttemptIdempotencyToken(base, false, "tok-1"), base);
+  EXPECT_EQ(WithAttemptIdempotencyToken(base, true, ""), base);
 
-  google::cloud::internal::ImmutableOptions const enabled =
-      google::cloud::internal::MakeImmutableOptions(
-          Options{}.set<storage_experimental::EnableOTelMetricsOption>(true));
-  EXPECT_EQ(WithAttemptIdempotencyToken(enabled, ""), enabled);
-
+  // Client-level enablement populates the token even when per-call options set
+  // `EnableOTelMetricsOption(false)`.
   google::cloud::internal::ImmutableOptions const updated =
-      WithAttemptIdempotencyToken(enabled, "tok-1");
+      WithAttemptIdempotencyToken(base, true, "tok-1");
   ASSERT_NE(updated, nullptr);
-  ASSERT_NE(updated, enabled);
-  EXPECT_TRUE(updated->get<storage_experimental::EnableOTelMetricsOption>());
+  ASSERT_NE(updated, base);
+  EXPECT_FALSE(updated->get<storage_experimental::EnableOTelMetricsOption>());
   EXPECT_TRUE(updated->has<GrpcAttemptIdempotencyTokenOption>());
   EXPECT_EQ(updated->get<GrpcAttemptIdempotencyTokenOption>(), "tok-1");
-  EXPECT_FALSE(enabled->has<GrpcAttemptIdempotencyTokenOption>());
+  EXPECT_FALSE(base->has<GrpcAttemptIdempotencyTokenOption>());
 }
 
 TEST_F(GrpcConfigureClientContext, SetAttemptIdempotencyTokenInPlace) {
-  Options disabled =
-      Options{}.set<storage_experimental::EnableOTelMetricsOption>(false);
-  SetAttemptIdempotencyToken(disabled, "tok-1");
-  EXPECT_FALSE(disabled.has<GrpcAttemptIdempotencyTokenOption>());
-
-  Options enabled =
+  Options opts =
       Options{}.set<storage_experimental::EnableOTelMetricsOption>(true);
-  SetAttemptIdempotencyToken(enabled, "");
-  EXPECT_FALSE(enabled.has<GrpcAttemptIdempotencyTokenOption>());
+  SetAttemptIdempotencyToken(opts, false, "tok-1");
+  EXPECT_FALSE(opts.has<GrpcAttemptIdempotencyTokenOption>());
 
-  SetAttemptIdempotencyToken(enabled, "tok-1");
-  EXPECT_TRUE(enabled.has<GrpcAttemptIdempotencyTokenOption>());
-  EXPECT_EQ(enabled.get<GrpcAttemptIdempotencyTokenOption>(), "tok-1");
+  SetAttemptIdempotencyToken(opts, true, "");
+  EXPECT_FALSE(opts.has<GrpcAttemptIdempotencyTokenOption>());
+
+  opts.set<storage_experimental::EnableOTelMetricsOption>(false);
+  SetAttemptIdempotencyToken(opts, true, "tok-1");
+  EXPECT_TRUE(opts.has<GrpcAttemptIdempotencyTokenOption>());
+  EXPECT_EQ(opts.get<GrpcAttemptIdempotencyTokenOption>(), "tok-1");
 }
 
 }  // namespace

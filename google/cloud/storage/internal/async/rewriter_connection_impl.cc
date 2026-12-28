@@ -40,17 +40,27 @@ RewriterConnectionImpl::RewriterConnectionImpl(
     CompletionQueue cq, std::shared_ptr<StorageStub> stub,
     google::cloud::internal::ImmutableOptions current,
     google::storage::v2::RewriteObjectRequest request)
+    : RewriterConnectionImpl(
+          std::move(cq), std::move(stub), current, std::move(request),
+          current->get<storage_experimental::EnableOTelMetricsOption>()) {}
+
+RewriterConnectionImpl::RewriterConnectionImpl(
+    CompletionQueue cq, std::shared_ptr<StorageStub> stub,
+    google::cloud::internal::ImmutableOptions current,
+    google::storage::v2::RewriteObjectRequest request,
+    bool otel_metrics_enabled)
     : cq_(std::move(cq)),
       stub_(std::move(stub)),
       current_(std::move(current)),
-      request_(std::move(request)) {}
+      request_(std::move(request)),
+      otel_metrics_enabled_(otel_metrics_enabled) {}
 
 future<StatusOr<google::storage::v2::RewriteResponse>>
 RewriterConnectionImpl::Iterate() {
   auto policy = current_->get<storage::AsyncIdempotencyPolicyOption>()();
   std::string id = invocation_id_generator_.MakeInvocationId();
   google::cloud::internal::ImmutableOptions loop_options =
-      WithAttemptIdempotencyToken(current_, id);
+      WithAttemptIdempotencyToken(current_, otel_metrics_enabled_, id);
   return google::cloud::internal::AsyncRetryLoop(
              current_->get<storage::AsyncRetryPolicyOption>()->clone(),
              current_->get<storage::BackoffPolicyOption>()->clone(),

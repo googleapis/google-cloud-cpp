@@ -421,14 +421,28 @@ TEST(RewriterConnectionImplTest, IterateOmitsAttemptTokenWhenMetricsDisabled) {
                    google::storage::v2::RewriteObjectRequest const&) {
         EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
         return make_ready_future(make_status_or(RewriteResponse{}));
+      })
+      .WillOnce([](auto&, auto const&,
+                   google::cloud::internal::ImmutableOptions const& options,
+                   google::storage::v2::RewriteObjectRequest const&) {
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        return make_ready_future(make_status_or(RewriteResponse{}));
       });
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock),
+  // Client disabled overrides per-call `true`.
+  auto disabled_conn = std::make_shared<RewriterConnectionImpl>(
+      pool.cq(), mock,
+      TestOptions(
+          Options{}.set<storage_experimental::EnableOTelMetricsOption>(true)),
+      MakeRequest(), /*otel_metrics_enabled=*/false);
+  EXPECT_STATUS_OK(disabled_conn->Iterate().get());
+  // Client enabled overrides per-call `false`.
+  auto enabled_conn = std::make_shared<RewriterConnectionImpl>(
+      pool.cq(), mock,
       TestOptions(
           Options{}.set<storage_experimental::EnableOTelMetricsOption>(false)),
-      MakeRequest());
-  EXPECT_STATUS_OK(connection->Iterate().get());
+      MakeRequest(), /*otel_metrics_enabled=*/true);
+  EXPECT_STATUS_OK(enabled_conn->Iterate().get());
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

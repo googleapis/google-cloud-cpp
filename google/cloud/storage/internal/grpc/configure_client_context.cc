@@ -70,8 +70,8 @@ void AddIdempotencyToken(grpc::ClientContext& ctx, std::string const& token) {
 }
 
 std::optional<std::string_view> AttemptIdempotencyToken(
-    Options const& options, rest_internal::RestContext const& context) {
-  if (!options.get<storage_experimental::EnableOTelMetricsOption>()) {
+    bool otel_metrics_enabled, rest_internal::RestContext const& context) {
+  if (!otel_metrics_enabled) {
     return std::nullopt;
   }
   rest_internal::HttpHeaders const& headers = context.headers();
@@ -83,19 +83,18 @@ std::optional<std::string_view> AttemptIdempotencyToken(
   return std::string_view(it->second.values().front());
 }
 
-void SetAttemptIdempotencyToken(Options& options, std::string_view token) {
-  if (!options.get<storage_experimental::EnableOTelMetricsOption>() ||
-      token.empty()) {
+void SetAttemptIdempotencyToken(Options& options, bool otel_metrics_enabled,
+                                std::string_view token) {
+  if (!otel_metrics_enabled || token.empty()) {
     return;
   }
   options.set<GrpcAttemptIdempotencyTokenOption>(std::string(token));
 }
 
 google::cloud::internal::ImmutableOptions WithAttemptIdempotencyToken(
-    google::cloud::internal::ImmutableOptions options, std::string_view token) {
-  if (!options ||
-      !options->get<storage_experimental::EnableOTelMetricsOption>() ||
-      token.empty()) {
+    google::cloud::internal::ImmutableOptions options,
+    bool otel_metrics_enabled, std::string_view token) {
+  if (!options || !otel_metrics_enabled || token.empty()) {
     return options;
   }
   Options updated = *options;

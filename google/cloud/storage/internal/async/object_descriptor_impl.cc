@@ -203,17 +203,30 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
+    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
+                           std::move(factories), std::move(read_object_spec),
+                           std::move(stream), std::move(options),
+                           std::move(transport_ok), std::string{}) {}
+
+ObjectDescriptorImpl::ObjectDescriptorImpl(
+    CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
+    OpenStreamFactories factories,
+    google::storage::v2::BidiReadObjectSpec read_object_spec,
+    std::shared_ptr<OpenStream> stream, Options options,
+    std::function<bool()> transport_ok, std::string initial_retry_token)
     : cq_(std::move(cq)),
       resume_policy_prototype_(std::move(resume_policy)),
       make_stream_(std::move(factories.make_stream)),
       make_clean_resume_stream_(std::move(factories.make_clean_resume_stream)),
       make_subsequent_stream_(std::move(factories.make_subsequent_stream)),
+      make_resume_stream_(std::move(factories.make_resume_stream)),
       read_object_spec_(std::move(read_object_spec)),
       options_(std::move(options)),
       has_initial_read_ranges_(options_.has<ReadRangesOption>()),
       transport_ok_(std::move(transport_ok)) {
   auto initial_read_stream = std::make_shared<ReadStream>(
       std::move(stream), resume_policy_prototype_->clone());
+  initial_read_stream->retry_token = std::move(initial_retry_token);
   // Notify the resume policy that the initial stream was established
   // successfully.
   initial_read_stream->resume_policy->OnStartSuccess();
@@ -545,6 +558,7 @@ void ObjectDescriptorImpl::OnSubsequentStream(
   }
 
   placeholder->stream = std::move(stream_result->stream);
+  placeholder->retry_token = std::move(stream_result->retry_token);
   placeholder->opening = false;
   placeholder->resume_policy->OnStartSuccess();
   std::shared_ptr<OpenStream> new_stream = placeholder->stream;
@@ -1291,11 +1305,16 @@ void ObjectDescriptorImpl::Resume(
       request.read_ranges().empty() && make_clean_resume_stream_) {
     factory = &make_clean_resume_stream_;
   }
+  std::string resume_token = report ? it->stream->retry_token : std::string{};
   lk.unlock();
   done_ranges.clear();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
+  future<StatusOr<OpenStreamResult>> pending_open =
+      (report && make_resume_stream_ && !resume_token.empty())
+          ? make_resume_stream_(std::move(request), std::move(resume_token))
+          : (*factory)(std::move(request));
   TrackPendingOpen(
-      (*factory)(std::move(request)),
+      std::move(pending_open),
       [read_stream, current_stream](ObjectDescriptorImpl& self,
                                     StatusOr<OpenStreamResult> result) {
         self.OnResume(read_stream, current_stream, std::move(result));
@@ -1331,6 +1350,7 @@ void ObjectDescriptorImpl::OnResume(
   // reconnects.
   std::shared_ptr<ReadStream> new_read_stream = std::make_shared<ReadStream>(
       std::move(result->stream), std::move(it->stream->resume_policy));
+  new_read_stream->retry_token = std::move(result->retry_token);
   new_read_stream->resume_policy->OnStartSuccess();
   new_read_stream->write_pending = false;
   new_read_stream->read_pending = false;

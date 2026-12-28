@@ -47,6 +47,7 @@
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/grpc/enable_metrics.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
 #include "google/cloud/storage/internal/grpc/scale_stall_timeout.h"
@@ -201,20 +202,93 @@ class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
 };
 
 void SetRetryTrackingToken(
-    Options& options,
+    Options& options, bool otel_metrics_enabled,
     google::cloud::internal::InvocationIdGenerator& generator) {
-  if (!options.get<storage_experimental::EnableOTelMetricsOption>()) return;
-  SetAttemptIdempotencyToken(options, generator.MakeInvocationId());
+  if (!otel_metrics_enabled) return;
+  SetAttemptIdempotencyToken(options, otel_metrics_enabled,
+                             generator.MakeInvocationId());
 }
 
 google::cloud::internal::ImmutableOptions WithRetryTrackingToken(
     google::cloud::internal::ImmutableOptions options,
+    bool otel_metrics_enabled,
     google::cloud::internal::InvocationIdGenerator& generator) {
-  if (!options->get<storage_experimental::EnableOTelMetricsOption>()) {
-    return options;
-  }
-  return WithAttemptIdempotencyToken(std::move(options),
+  if (!otel_metrics_enabled || !options) return options;
+  return WithAttemptIdempotencyToken(std::move(options), otel_metrics_enabled,
                                      generator.MakeInvocationId());
+}
+
+future<StatusOr<OpenStreamResult>> RunOpenStreamAttempt(
+    std::shared_ptr<StorageStub> const& stub, CompletionQueue const& cq,
+    std::shared_ptr<storage::AsyncRetryPolicy> const& retry,
+    std::shared_ptr<storage::BackoffPolicy> const& backoff,
+    google::cloud::internal::ImmutableOptions const& current,
+    bool otel_metrics_enabled,
+    std::shared_ptr<google::cloud::internal::InvocationIdGenerator> const&
+        id_generator,
+    char const* function_name, OpenLogging logging, std::uint32_t features,
+    google::storage::v2::BidiReadObjectRequest request,
+    std::string resume_token) {
+  struct DummyRequest {};
+
+  std::string resource =
+      logging == OpenLogging::kEnabled
+          ? RetryLogResource(request.read_object_spec().bucket(),
+                             request.read_object_spec().object())
+          : std::string{};
+  auto call = [stub, request = std::move(request), features](
+                  CompletionQueue& cq,
+                  std::shared_ptr<grpc::ClientContext> context,
+                  google::cloud::internal::ImmutableOptions options,
+                  DummyRequest const&) mutable {
+    // Every stream the descriptor opens (the first one, resumes, and
+    // the extra streams of the multi-stream optimization) goes through
+    // this factory, so this is where the service learns which client
+    // features are in play for the read. `features` is precomputed from
+    // the `Open()` call's options, with `kReadHedging` set only on the
+    // initial hedged `Open()` attempts.
+    AddFeaturesHeader(*context, features);
+    auto open = std::make_shared<OpenObject>(*stub, cq, std::move(context),
+                                             std::move(options), request);
+    // Extend the lifetime of the coroutine until it finishes.
+    return open->Call().then([open, &request](auto f) mutable {
+      open.reset();
+      auto response = f.get();
+      if (response) return response;
+      ApplyRedirectErrors(*request.mutable_read_object_spec(),
+                          ExtractGrpcStatus(response.status()));
+      return response;
+    });
+  };
+
+  // Wrapping the policy, rather than counting attempts here, means the
+  // record is emitted by whichever thread the loop consults the policy
+  // on, exactly once per granted retry. There is no counter shared
+  // between the caller and the CompletionQueue threads to race on, and
+  // the final give-up attempt stays silent.
+  std::unique_ptr<google::cloud::RetryPolicy> policy = retry->clone();
+  if (logging == OpenLogging::kEnabled) {
+    policy = std::make_unique<LoggingRetryPolicy>(std::move(policy), "Open",
+                                                  std::move(resource));
+  }
+  std::string token;
+  if (otel_metrics_enabled) {
+    token = resume_token.empty() ? id_generator->MakeInvocationId()
+                                 : std::move(resume_token);
+  }
+  google::cloud::internal::ImmutableOptions loop_options =
+      WithAttemptIdempotencyToken(current, otel_metrics_enabled, token);
+  return google::cloud::internal::AsyncRetryLoop(
+             std::move(policy), backoff->clone(), Idempotency::kIdempotent, cq,
+             std::move(call), std::move(loop_options), DummyRequest{},
+             function_name)
+      .then([token =
+                 std::move(token)](future<StatusOr<OpenStreamResult>> f) mutable
+                -> StatusOr<OpenStreamResult> {
+        StatusOr<OpenStreamResult> result = f.get();
+        if (result) result->retry_token = std::move(token);
+        return result;
+      });
 }
 
 /**
@@ -244,60 +318,43 @@ OpenStreamFactory MakeOpenStreamFactory(
     std::shared_ptr<storage::AsyncRetryPolicy> retry,
     std::shared_ptr<storage::BackoffPolicy> backoff,
     google::cloud::internal::ImmutableOptions current,
+    bool otel_metrics_enabled,
     std::shared_ptr<google::cloud::internal::InvocationIdGenerator>
         id_generator,
     char const* function_name, OpenLogging logging, std::uint32_t features) {
   return OpenStreamFactory(
       [stub = std::move(stub), cq = std::move(cq), retry = std::move(retry),
        backoff = std::move(backoff), current = std::move(current),
-       id_generator = std::move(id_generator), function_name, logging,
+       otel_metrics_enabled, id_generator = std::move(id_generator),
+       function_name, logging,
        features](google::storage::v2::BidiReadObjectRequest request) {
-        struct DummyRequest {};
+        return RunOpenStreamAttempt(stub, cq, retry, backoff, current,
+                                    otel_metrics_enabled, id_generator,
+                                    function_name, logging, features,
+                                    std::move(request), std::string{});
+      });
+}
 
-        std::string resource =
-            logging == OpenLogging::kEnabled
-                ? RetryLogResource(request.read_object_spec().bucket(),
-                                   request.read_object_spec().object())
-                : std::string{};
-        auto call = [stub, request = std::move(request), features](
-                        CompletionQueue& cq,
-                        std::shared_ptr<grpc::ClientContext> context,
-                        google::cloud::internal::ImmutableOptions options,
-                        DummyRequest const&) mutable {
-          // Every stream the descriptor opens (the first one, resumes, and
-          // the extra streams of the multi-stream optimization) goes through
-          // this factory, so this is where the service learns which client
-          // features are in play for the read. `features` is precomputed from
-          // the `Open()` call's options, with `kReadHedging` set only on the
-          // initial hedged `Open()` attempts.
-          AddFeaturesHeader(*context, features);
-          auto open = std::make_shared<OpenObject>(
-              *stub, cq, std::move(context), std::move(options), request);
-          // Extend the lifetime of the coroutine until it finishes.
-          return open->Call().then([open, &request](auto f) mutable {
-            open.reset();
-            auto response = f.get();
-            if (response) return response;
-            ApplyRedirectErrors(*request.mutable_read_object_spec(),
-                                ExtractGrpcStatus(response.status()));
-            return response;
-          });
-        };
-
-        // Wrapping the policy, rather than counting attempts here, means the
-        // record is emitted by whichever thread the loop consults the policy
-        // on, exactly once per granted retry. There is no counter shared
-        // between the caller and the CompletionQueue threads to race on, and
-        // the final give-up attempt stays silent.
-        std::unique_ptr<google::cloud::RetryPolicy> policy = retry->clone();
-        if (logging == OpenLogging::kEnabled) {
-          policy = std::make_unique<LoggingRetryPolicy>(
-              std::move(policy), "Open", std::move(resource));
-        }
-        return google::cloud::internal::AsyncRetryLoop(
-            std::move(policy), backoff->clone(), Idempotency::kIdempotent, cq,
-            std::move(call), WithRetryTrackingToken(current, *id_generator),
-            DummyRequest{}, function_name);
+ResumeStreamFactory MakeResumeStreamFactory(
+    std::shared_ptr<StorageStub> stub, CompletionQueue cq,
+    std::shared_ptr<storage::AsyncRetryPolicy> retry,
+    std::shared_ptr<storage::BackoffPolicy> backoff,
+    google::cloud::internal::ImmutableOptions current,
+    bool otel_metrics_enabled,
+    std::shared_ptr<google::cloud::internal::InvocationIdGenerator>
+        id_generator,
+    char const* function_name, OpenLogging logging, std::uint32_t features) {
+  return ResumeStreamFactory(
+      [stub = std::move(stub), cq = std::move(cq), retry = std::move(retry),
+       backoff = std::move(backoff), current = std::move(current),
+       otel_metrics_enabled, id_generator = std::move(id_generator),
+       function_name, logging,
+       features](google::storage::v2::BidiReadObjectRequest request,
+                 std::string resume_token) {
+        return RunOpenStreamAttempt(
+            stub, cq, retry, backoff, current, otel_metrics_enabled,
+            id_generator, function_name, logging, features, std::move(request),
+            std::move(resume_token));
       });
 }
 
@@ -352,6 +409,8 @@ AsyncConnectionImpl::AsyncConnectionImpl(
       refresh_(std::move(refresh)),
       stub_(std::move(stub)),
       options_(std::move(options)),
+      otel_metrics_enabled_(
+          options_.get<storage_experimental::EnableOTelMetricsOption>()),
       invocation_id_generator_(
           std::make_shared<google::cloud::internal::InvocationIdGenerator>()) {
   if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
@@ -370,9 +429,16 @@ AsyncConnectionImpl::AsyncConnectionImpl(
   }
 }
 
+std::string AsyncConnectionImpl::MakeWireIdempotencyToken(Options& options) {
+  std::string id = invocation_id_generator_->MakeInvocationId();
+  SetAttemptIdempotencyToken(options, otel_metrics_enabled_, id);
+  return id;
+}
+
 future<StatusOr<google::storage::v2::Bucket>> AsyncConnectionImpl::GetBucket(
     GetBucketParams p) {
-  SetRetryTrackingToken(p.options, *invocation_id_generator_);
+  SetRetryTrackingToken(p.options, otel_metrics_enabled_,
+                        *invocation_id_generator_);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto request = std::move(p.request);
   auto const idempotency = idempotency_policy(*current)->GetBucket(request);
@@ -395,8 +461,7 @@ future<StatusOr<google::storage::v2::Bucket>> AsyncConnectionImpl::GetBucket(
 
 future<StatusOr<google::storage::v2::Object>> AsyncConnectionImpl::InsertObject(
     InsertObjectParams p) {
-  std::string id = invocation_id_generator_->MakeInvocationId();
-  SetAttemptIdempotencyToken(p.options, id);
+  std::string id = MakeWireIdempotencyToken(p.options);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto request = std::move(p.request);
   auto payload = std::move(p.payload);
@@ -466,24 +531,28 @@ AsyncConnectionImpl::Open(OpenParams p) {
           ? FeatureBit(TrackedFeature::kMultistreamInMrd)
           : 0;
   auto make_factory = [&](OpenLogging logging, std::uint32_t features) {
-    return MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
-                                 invocation_id_generator_, function_name,
-                                 logging, features);
+    return MakeOpenStreamFactory(
+        stub_, cq_, retry, backoff, current, otel_metrics_enabled_,
+        invocation_id_generator_, function_name, logging, features);
   };
   // The application is waiting on this open, so its retries are reported. This
   // unhedged factory is also passed to `ObjectDescriptorImpl` for error
   // resumes.
   OpenStreamFactory factory =
       make_factory(OpenLogging::kEnabled, base_features);
+  ResumeStreamFactory resume_factory = MakeResumeStreamFactory(
+      stub_, cq_, retry, backoff, current, otel_metrics_enabled_,
+      invocation_id_generator_, function_name, OpenLogging::kEnabled,
+      base_features);
   // Subsequent multi-stream opens intersect the user's retry policy with a
   // small error-count cap so a range parked on an opening placeholder fails
   // over to an established stream promptly on transient open errors.
   auto subsequent_retry = std::make_shared<BoundedAsyncRetryPolicy>(
       retry->clone(), kMaxSubsequentOpenRetries);
-  OpenStreamFactory subsequent_factory =
-      MakeOpenStreamFactory(stub_, cq_, std::move(subsequent_retry), backoff,
-                            current, invocation_id_generator_, function_name,
-                            OpenLogging::kEnabled, base_features);
+  OpenStreamFactory subsequent_factory = MakeOpenStreamFactory(
+      stub_, cq_, std::move(subsequent_retry), backoff, current,
+      otel_metrics_enabled_, invocation_id_generator_, function_name,
+      OpenLogging::kEnabled, base_features);
 
   int const max_hedges = MaxOpenHedges(*current, hedge_limiter_.get());
   future<StatusOr<OpenStreamResult>> pending;
@@ -510,6 +579,7 @@ AsyncConnectionImpl::Open(OpenParams p) {
   factories.make_stream = std::move(factory);
   factories.make_clean_resume_stream = std::move(clean_resume_factory);
   factories.make_subsequent_stream = std::move(subsequent_factory);
+  factories.make_resume_stream = std::move(resume_factory);
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
   return pending.then([cq = cq_, rp = std::move(resume_policy),
                        factories = std::move(factories),
@@ -535,7 +605,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
     };
     auto impl = std::make_shared<ObjectDescriptorImpl>(
         std::move(cq), std::move(rp), std::move(factories), std::move(rs),
-        std::move(result->stream), std::move(options), std::move(transport_ok));
+        std::move(result->stream), std::move(options), std::move(transport_ok),
+        std::move(result->retry_token));
     impl->Start(std::move(result->first_response));
     return ReturnType(impl);
   });
@@ -544,6 +615,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
 future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>
 AsyncConnectionImpl::ReadObject(ReadObjectParams p) {
   using ReturnType = StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>;
+  SetRetryTrackingToken(p.options, otel_metrics_enabled_,
+                        *invocation_id_generator_);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
 
   // Get the policy factory and immediately create a policy.
@@ -601,8 +674,7 @@ AsyncConnectionImpl::ResumeAppendableObjectUpload(AppendableUploadParams p) {
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
-  std::string id = invocation_id_generator_->MakeInvocationId();
-  SetAttemptIdempotencyToken(p.options, id);
+  std::string id = MakeWireIdempotencyToken(p.options);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto request = p.request;
   std::shared_ptr<storage::internal::HashFunction> hash_function =
@@ -714,15 +786,22 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::StartUnbufferedUpload(UploadParams p) {
+  return StartUnbufferedUploadWithToken(std::move(p), std::string{});
+}
+
+future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+AsyncConnectionImpl::StartUnbufferedUploadWithToken(UploadParams p,
+                                                    std::string write_token) {
   auto current = internal::MakeImmutableOptions(std::move(p.options));
 
   auto response = StartResumableWrite(current, p.request);
   return response.then([w = WeakFromThis(), current = std::move(current),
-                        request = std::move(p.request)](auto f) mutable {
-    auto self = w.lock();
+                        request = std::move(p.request),
+                        write_token = std::move(write_token)](auto f) mutable {
     if (auto self = w.lock()) {
       return self->StartUnbufferedUploadImpl(std::move(current),
-                                             std::move(request), f.get());
+                                             std::move(request), f.get(),
+                                             std::move(write_token));
     }
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
@@ -733,22 +812,27 @@ AsyncConnectionImpl::StartUnbufferedUpload(UploadParams p) {
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::StartBufferedUpload(UploadParams p) {
   auto current = internal::MakeImmutableOptions(p.options);
-  auto async_write_object = [c = current, start = p.request,
+  std::string write_token = otel_metrics_enabled_
+                                ? invocation_id_generator_->MakeInvocationId()
+                                : std::string{};
+  auto async_write_object = [c = current, start = p.request, write_token,
                              w = WeakFromThis()](
                                 std::string const& upload_id) mutable {
     auto query = google::storage::v2::QueryWriteStatusRequest{};
     query.set_upload_id(upload_id);
     *query.mutable_common_object_request_params() =
         start.common_object_request_params();
-    if (auto self = w.lock()) return self->ResumeUpload(c, std::move(query));
+    if (auto self = w.lock()) {
+      return self->ResumeUpload(c, std::move(query), write_token);
+    }
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>{
             internal::CancelledError("Cannot lock self", GCP_ERROR_INFO())});
   };
-  return StartUnbufferedUpload(std::move(p))
+  return StartUnbufferedUploadWithToken(std::move(p), std::move(write_token))
       .then([current = std::move(current),
              async_write_object = std::move(async_write_object)](auto f) mutable
-            -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+                -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
         auto w = f.get();
         if (!w) return std::move(w).status();
         auto factory = [upload_id = (*w)->UploadId(),
@@ -763,20 +847,25 @@ AsyncConnectionImpl::StartBufferedUpload(UploadParams p) {
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::ResumeUnbufferedUpload(ResumeUploadParams p) {
   auto current = internal::MakeImmutableOptions(std::move(p.options));
-  return ResumeUpload(current, std::move(p.request));
+  return ResumeUpload(current, std::move(p.request), std::string{});
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::ResumeBufferedUpload(ResumeUploadParams p) {
   auto current = internal::MakeImmutableOptions(std::move(p.options));
+  std::string write_token = otel_metrics_enabled_
+                                ? invocation_id_generator_->MakeInvocationId()
+                                : std::string{};
   // This is a factory to create unbuffered writer connections. We will call
   // it and wrap its result with a BufferedWriterConnection. Cleverly (too
   // cleverly?) this wrapper calls the factory again if it needs to resume an
   // upload.
   auto make_unbuffered = [c = current, query = std::move(p.request),
+                          write_token = std::move(write_token),
                           w = WeakFromThis()]() {
-    // Do not move `query` here; this factory is called again on resumes.
-    if (auto self = w.lock()) return self->ResumeUpload(c, query);
+    // Do not move `query` or `write_token` here; this factory is called again
+    // on resumes.
+    if (auto self = w.lock()) return self->ResumeUpload(c, query, write_token);
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>{
             internal::CancelledError("Cannot lock self", GCP_ERROR_INFO())});
@@ -795,8 +884,7 @@ AsyncConnectionImpl::ResumeBufferedUpload(ResumeUploadParams p) {
 
 future<StatusOr<google::storage::v2::Object>>
 AsyncConnectionImpl::ComposeObject(ComposeObjectParams p) {
-  std::string id = invocation_id_generator_->MakeInvocationId();
-  SetAttemptIdempotencyToken(p.options, id);
+  std::string id = MakeWireIdempotencyToken(p.options);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto const idempotency =
       idempotency_policy(*current)->ComposeObject(p.request);
@@ -818,8 +906,7 @@ AsyncConnectionImpl::ComposeObject(ComposeObjectParams p) {
 }
 
 future<Status> AsyncConnectionImpl::DeleteObject(DeleteObjectParams p) {
-  std::string id = invocation_id_generator_->MakeInvocationId();
-  SetAttemptIdempotencyToken(p.options, id);
+  std::string id = MakeWireIdempotencyToken(p.options);
   auto current = internal::MakeImmutableOptions(std::move(p.options));
   auto const idempotency =
       idempotency_policy(*current)->DeleteObject(p.request);
@@ -844,7 +931,8 @@ AsyncConnectionImpl::RewriteObject(RewriteObjectParams p) {
   auto current = internal::MakeImmutableOptions(std::move(p.options));
 
   return std::make_shared<RewriterConnectionImpl>(
-      cq_, stub_, std::move(current), std::move(p.request));
+      cq_, stub_, std::move(current), std::move(p.request),
+      otel_metrics_enabled_);
 }
 
 AsyncReaderConnectionFactory AsyncConnectionImpl::MakeReaderConnectionFactory(
@@ -890,7 +978,10 @@ AsyncReaderConnectionFactory AsyncConnectionImpl::MakeReaderConnectionFactory(
   };
 
   google::cloud::internal::ImmutableOptions loop_options =
-      WithRetryTrackingToken(current, *invocation_id_generator_);
+      current->has<GrpcAttemptIdempotencyTokenOption>()
+          ? current
+          : WithRetryTrackingToken(current, otel_metrics_enabled_,
+                                   *invocation_id_generator_);
   auto const* caller = __func__;
   return [caller, cq = cq_, current = std::move(current),
           loop_options = std::move(loop_options), resource,
@@ -950,7 +1041,8 @@ AsyncConnectionImpl::StartResumableWrite(
         return stub->AsyncStartResumableWrite(cq, std::move(context),
                                               std::move(options), proto);
       },
-      WithRetryTrackingToken(std::move(current), *invocation_id_generator_),
+      WithRetryTrackingToken(std::move(current), otel_metrics_enabled_,
+                             *invocation_id_generator_),
       std::move(request), __func__);
 }
 
@@ -974,7 +1066,8 @@ AsyncConnectionImpl::QueryWriteStatus(
         return stub->AsyncQueryWriteStatus(cq, std::move(context),
                                            std::move(options), proto);
       },
-      WithRetryTrackingToken(std::move(current), *invocation_id_generator_),
+      WithRetryTrackingToken(std::move(current), otel_metrics_enabled_,
+                             *invocation_id_generator_),
       std::move(request), __func__);
 }
 
@@ -982,14 +1075,15 @@ AsyncConnectionImpl::QueryWriteStatus(
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::ResumeUpload(
     internal::ImmutableOptions current,
-    google::storage::v2::QueryWriteStatusRequest query) {
+    google::storage::v2::QueryWriteStatusRequest query,
+    std::string write_token) {
   auto response = QueryWriteStatus(current, query);
   return response.then([w = WeakFromThis(), c = std::move(current),
-                        q = std::move(query)](auto f) mutable {
-    auto self = w.lock();
+                        q = std::move(query),
+                        write_token = std::move(write_token)](auto f) mutable {
     if (auto self = w.lock()) {
       return self->ResumeUnbufferedUploadImpl(std::move(c), std::move(q),
-                                              f.get());
+                                              f.get(), std::move(write_token));
     }
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
@@ -1001,7 +1095,8 @@ future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::StartUnbufferedUploadImpl(
     internal::ImmutableOptions current,
     google::storage::v2::StartResumableWriteRequest request,
-    StatusOr<google::storage::v2::StartResumableWriteResponse> response) {
+    StatusOr<google::storage::v2::StartResumableWriteResponse> response,
+    std::string write_token) {
   if (!response) {
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
@@ -1020,14 +1115,16 @@ AsyncConnectionImpl::StartUnbufferedUploadImpl(
       std::move(*request.mutable_common_object_request_params());
 
   return UnbufferedUploadImpl(std::move(current), std::move(configure),
-                              std::move(proto), std::move(hash_function), 0);
+                              std::move(proto), std::move(hash_function), 0,
+                              std::move(write_token));
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
 AsyncConnectionImpl::ResumeUnbufferedUploadImpl(
     internal::ImmutableOptions current,
     google::storage::v2::QueryWriteStatusRequest query,
-    StatusOr<google::storage::v2::QueryWriteStatusResponse> response) {
+    StatusOr<google::storage::v2::QueryWriteStatusResponse> response,
+    std::string write_token) {
   if (!response) {
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
@@ -1060,7 +1157,8 @@ AsyncConnectionImpl::ResumeUnbufferedUploadImpl(
       std::move(*query.mutable_common_object_request_params());
   return UnbufferedUploadImpl(std::move(current), std::move(configure),
                               std::move(proto), std::move(hash_function),
-                              response->persisted_size());
+                              response->persisted_size(),
+                              std::move(write_token));
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
@@ -1069,7 +1167,7 @@ AsyncConnectionImpl::UnbufferedUploadImpl(
     std::function<void(grpc::ClientContext&)> configure_context,
     google::storage::v2::BidiWriteObjectRequest request,
     std::shared_ptr<storage::internal::HashFunction> hash_function,
-    std::int64_t persisted_size) {
+    std::int64_t persisted_size, std::string write_token) {
   using StreamingRpc = AsyncWriterConnectionImpl::StreamingRpc;
   using StreamingRpcTimeout =
       google::cloud::internal::AsyncStreamingReadWriteRpcTimeout<
@@ -1118,11 +1216,15 @@ AsyncConnectionImpl::UnbufferedUploadImpl(
 
   auto retry = retry_policy(*current);
   auto backoff = backoff_policy(*current);
+  google::cloud::internal::ImmutableOptions loop_options =
+      write_token.empty()
+          ? WithRetryTrackingToken(std::move(current), otel_metrics_enabled_,
+                                   *invocation_id_generator_)
+          : WithAttemptIdempotencyToken(std::move(current),
+                                        otel_metrics_enabled_, write_token);
   return google::cloud::internal::AsyncRetryLoop(
              std::move(retry), std::move(backoff), Idempotency::kIdempotent,
-             cq_, std::move(call),
-             WithRetryTrackingToken(std::move(current),
-                                    *invocation_id_generator_),
+             cq_, std::move(call), std::move(loop_options),
              RequestPlaceholder{}, __func__)
       .then(std::move(transform));
 }

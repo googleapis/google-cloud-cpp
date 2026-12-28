@@ -121,6 +121,8 @@ class AsyncConnectionImpl
     return shared_from_this();
   }
 
+  std::string MakeWireIdempotencyToken(Options& options);
+
   future<StatusOr<google::storage::v2::StartResumableWriteResponse>>
   StartResumableWrite(internal::ImmutableOptions current,
                       google::storage::v2::StartResumableWriteRequest request);
@@ -130,20 +132,26 @@ class AsyncConnectionImpl
                    google::storage::v2::QueryWriteStatusRequest request);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+  StartUnbufferedUploadWithToken(UploadParams p, std::string write_token);
+
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   ResumeUpload(internal::ImmutableOptions current,
-               google::storage::v2::QueryWriteStatusRequest query);
+               google::storage::v2::QueryWriteStatusRequest query,
+               std::string write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   StartUnbufferedUploadImpl(
       internal::ImmutableOptions current,
       google::storage::v2::StartResumableWriteRequest request,
-      StatusOr<google::storage::v2::StartResumableWriteResponse> response);
+      StatusOr<google::storage::v2::StartResumableWriteResponse> response,
+      std::string write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   ResumeUnbufferedUploadImpl(
       internal::ImmutableOptions current,
       google::storage::v2::QueryWriteStatusRequest query,
-      StatusOr<google::storage::v2::QueryWriteStatusResponse> response);
+      StatusOr<google::storage::v2::QueryWriteStatusResponse> response,
+      std::string write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   UnbufferedUploadImpl(
@@ -151,7 +159,7 @@ class AsyncConnectionImpl
       std::function<void(grpc::ClientContext&)> configure_context,
       google::storage::v2::BidiWriteObjectRequest request,
       std::shared_ptr<storage::internal::HashFunction> hash_function,
-      std::int64_t persisted_size);
+      std::int64_t persisted_size, std::string write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   AppendableObjectUploadImpl(AppendableUploadParams p);
@@ -160,6 +168,7 @@ class AsyncConnectionImpl
   std::shared_ptr<GrpcChannelRefresh> refresh_;
   std::shared_ptr<StorageStub> stub_;
   Options options_;
+  bool otel_metrics_enabled_;
   std::shared_ptr<storage::internal::HedgeLimiter> hedge_limiter_;
   std::shared_ptr<storage::internal::HedgedReadMetrics> hedged_read_metrics_;
   std::shared_ptr<google::cloud::internal::InvocationIdGenerator>

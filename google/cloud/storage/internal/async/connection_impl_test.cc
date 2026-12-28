@@ -91,6 +91,19 @@ class AsyncConnectionImplTest : public ::testing::Test {
     return validate_metadata_fixture_.GetMetadata(context);
   }
 
+  std::string CheckInProcessToken(
+      grpc::ClientContext& context,
+      google::cloud::internal::ImmutableOptions const& options) {
+    EXPECT_THAT(GetMetadata(context),
+                testing::Not(testing::Contains(
+                    testing::Key("x-goog-gcs-idempotency-token"))));
+    EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+    if (!options->has<GrpcAttemptIdempotencyTokenOption>()) return {};
+    std::string token = options->get<GrpcAttemptIdempotencyTokenOption>();
+    EXPECT_FALSE(token.empty());
+    return token;
+  }
+
  private:
   ValidateMetadataFixture validate_metadata_fixture_;
 };
@@ -794,12 +807,7 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options,
                     google::storage::v2::GetBucketRequest const&) {
-        EXPECT_THAT(GetMetadata(*context),
-                    testing::Not(testing::Contains(
-                        testing::Key("x-goog-gcs-idempotency-token"))));
-        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
-        get_bucket_token = options->get<GrpcAttemptIdempotencyTokenOption>();
-        EXPECT_FALSE(get_bucket_token.empty());
+        get_bucket_token = CheckInProcessToken(*context, options);
         return sequencer.PushBack("GetBucket(1)").then([](auto) {
           return StatusOr<google::storage::v2::Bucket>(TransientError());
         });
@@ -815,6 +823,15 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
           return make_status_or(google::storage::v2::Bucket{});
         });
       })
+      // Client enabled + per-call disabled still propagates a token.
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::GetBucketRequest const&) {
+        (void)CheckInProcessToken(*context, options);
+        return make_ready_future(make_status_or(google::storage::v2::Bucket{}));
+      })
+      // Client disabled + per-call enabled omits the token.
       .WillOnce([&](CompletionQueue&,
                     std::shared_ptr<grpc::ClientContext> const&,
                     google::cloud::internal::ImmutableOptions const& options,
@@ -857,16 +874,13 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
 
   std::vector<std::string> read_tokens;
   EXPECT_CALL(*mock, AsyncReadObject)
-      .Times(4)
+      .Times(5)
       .WillRepeatedly([&](CompletionQueue const&,
-                          std::shared_ptr<grpc::ClientContext> const&,
+                          std::shared_ptr<grpc::ClientContext> const& context,
                           google::cloud::internal::ImmutableOptions const&
                               options,
                           google::storage::v2::ReadObjectRequest const&) {
-        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
-        std::string const token =
-            options->get<GrpcAttemptIdempotencyTokenOption>();
-        EXPECT_FALSE(token.empty());
+        std::string const token = CheckInProcessToken(*context, options);
         bool const is_first_attempt = read_tokens.empty();
         read_tokens.push_back(token);
         auto stream =
@@ -887,8 +901,12 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   Options const enabled =
       Options{}.set<storage_experimental::EnableOTelMetricsOption>(true);
+  Options const disabled =
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(false);
   std::shared_ptr<storage::AsyncConnection> connection =
       MakeTestConnection(pool.cq(), mock, enabled);
+  std::shared_ptr<storage::AsyncConnection> disabled_connection =
+      MakeTestConnection(pool.cq(), mock, disabled);
 
   google::storage::v2::GetBucketRequest get_req;
   get_req.set_name("projects/_/buckets/test-bucket");
@@ -902,15 +920,11 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
   next.first.set_value(true);
   EXPECT_STATUS_OK(get_future.get());
 
-  // Disabled option omits the tracking token.
+  // Conflicting per-call options follow the client-level setting.
   EXPECT_STATUS_OK(
-      connection
-          ->GetBucket(
-              {get_req,
-               TestOptions(
-                   Options{}.set<storage_experimental::EnableOTelMetricsOption>(
-                       false))})
-          .get());
+      connection->GetBucket({get_req, TestOptions(disabled)}).get());
+  EXPECT_STATUS_OK(
+      disabled_connection->GetBucket({get_req, TestOptions(enabled)}).get());
 
   google::storage::v2::DeleteObjectRequest del_req;
   del_req.set_bucket("projects/_/buckets/test-bucket");
@@ -926,13 +940,20 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
   next.first.set_value(true);
   EXPECT_STATUS_OK(del_future.get());
 
-  // A single reader factory reuses one token across retries and mid-stream
-  // resumes; a second factory gets a fresh token.
-  auto impl = std::make_shared<AsyncConnectionImpl>(pool.cq(), nullptr, mock,
-                                                    TestOptions(enabled));
+  // `ReadObject()` sets the token before `MakeImmutableOptions()`, and a
+  // single reader factory reuses one token across retries and mid-stream
+  // resumes while a second factory gets a fresh token.
   google::storage::v2::ReadObjectRequest read_req;
   read_req.set_bucket("projects/_/buckets/test-bucket");
   read_req.set_object("test-object");
+  StatusOr<std::unique_ptr<storage::AsyncReaderConnection>> reader =
+      connection->ReadObject({read_req, TestOptions(disabled)}).get();
+  ASSERT_STATUS_OK(reader);
+  EXPECT_THAT(
+      (*reader)->Read().get(),
+      ::testing::VariantWith<Status>(StatusIs(StatusCode::kPermissionDenied)));
+  auto impl = std::make_shared<AsyncConnectionImpl>(pool.cq(), nullptr, mock,
+                                                    TestOptions(enabled));
   AsyncReaderConnectionFactory factory1 = impl->MakeReaderConnectionFactory(
       internal::MakeImmutableOptions(TestOptions(enabled)), read_req,
       storage::internal::CreateNullHashFunction());
@@ -946,10 +967,11 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
               StatusIs(StatusCode::kPermissionDenied));
   EXPECT_THAT(factory2(storage::Generation{}, 0).get(),
               StatusIs(StatusCode::kPermissionDenied));
-  ASSERT_EQ(read_tokens.size(), 4U);
+  ASSERT_EQ(read_tokens.size(), 5U);
   EXPECT_EQ(read_tokens[0], read_tokens[1]);
-  EXPECT_EQ(read_tokens[1], read_tokens[2]);
-  EXPECT_NE(read_tokens[2], read_tokens[3]);
+  EXPECT_NE(read_tokens[1], read_tokens[2]);
+  EXPECT_EQ(read_tokens[2], read_tokens[3]);
+  EXPECT_NE(read_tokens[3], read_tokens[4]);
 }
 
 TEST_F(AsyncConnectionImplTest,
@@ -971,18 +993,6 @@ TEST_F(AsyncConnectionImplTest,
           EXPECT_FALSE(it->second.empty());
           EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
                     it->second);
-        }
-      };
-  auto check_in_process_token =
-      [&](grpc::ClientContext& context,
-          google::cloud::internal::ImmutableOptions const& options) {
-        EXPECT_THAT(GetMetadata(context),
-                    testing::Not(testing::Contains(
-                        testing::Key("x-goog-gcs-idempotency-token"))));
-        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
-        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
-          EXPECT_FALSE(
-              options->get<GrpcAttemptIdempotencyTokenOption>().empty());
         }
       };
 
@@ -1018,11 +1028,7 @@ TEST_F(AsyncConnectionImplTest,
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options,
                     google::storage::v2::StartResumableWriteRequest const&) {
-        check_in_process_token(*context, options);
-        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
-          start_resumable_token =
-              options->get<GrpcAttemptIdempotencyTokenOption>();
-        }
+        start_resumable_token = CheckInProcessToken(*context, options);
         google::storage::v2::StartResumableWriteResponse resp;
         resp.set_upload_id("upload-id-1");
         return make_ready_future(make_status_or(std::move(resp)));
@@ -1032,7 +1038,7 @@ TEST_F(AsyncConnectionImplTest,
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options,
                     google::storage::v2::QueryWriteStatusRequest const&) {
-        check_in_process_token(*context, options);
+        (void)CheckInProcessToken(*context, options);
         return make_ready_future(
             StatusOr<google::storage::v2::QueryWriteStatusResponse>(
                 PermanentError()));
@@ -1042,10 +1048,7 @@ TEST_F(AsyncConnectionImplTest,
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options) {
-        check_in_process_token(*context, options);
-        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
-          bidi_write_token = options->get<GrpcAttemptIdempotencyTokenOption>();
-        }
+        bidi_write_token = CheckInProcessToken(*context, options);
         auto stream = std::make_unique<
             storage::testing::MockAsyncBidiWriteObjectStream>();
         EXPECT_CALL(*stream, Start).WillOnce([] {
@@ -1064,12 +1067,8 @@ TEST_F(AsyncConnectionImplTest,
                           std::shared_ptr<grpc::ClientContext> const& context,
                           google::cloud::internal::ImmutableOptions const&
                               options) {
-        check_in_process_token(*context, options);
         bool const is_first = open_tokens.empty();
-        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
-          open_tokens.push_back(
-              options->get<GrpcAttemptIdempotencyTokenOption>());
-        }
+        open_tokens.push_back(CheckInProcessToken(*context, options));
         auto stream =
             std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
         EXPECT_CALL(*stream, Start).WillOnce([] {
@@ -1141,11 +1140,7 @@ TEST_F(AsyncConnectionImplTest,
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options) {
-        check_in_process_token(*context, options);
-        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
-          hedge_tokens.push_back(
-              options->get<GrpcAttemptIdempotencyTokenOption>());
-        }
+        hedge_tokens.push_back(CheckInProcessToken(*context, options));
         auto stream =
             std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
         EXPECT_CALL(*stream, Start).WillOnce([&] {
@@ -1159,11 +1154,7 @@ TEST_F(AsyncConnectionImplTest,
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options) {
-        check_in_process_token(*context, options);
-        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
-          hedge_tokens.push_back(
-              options->get<GrpcAttemptIdempotencyTokenOption>());
-        }
+        hedge_tokens.push_back(CheckInProcessToken(*context, options));
         primary_start.set_value(false);
         auto stream =
             std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
@@ -1203,11 +1194,7 @@ TEST_F(AsyncConnectionImplTest,
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options) {
-        check_in_process_token(*context, options);
-        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
-          subsequent_tokens.push_back(
-              options->get<GrpcAttemptIdempotencyTokenOption>());
-        }
+        subsequent_tokens.push_back(CheckInProcessToken(*context, options));
         auto stream =
             std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
         EXPECT_CALL(*stream, Start).WillOnce([] {
@@ -1236,11 +1223,7 @@ TEST_F(AsyncConnectionImplTest,
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options) {
-        check_in_process_token(*context, options);
-        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
-          subsequent_tokens.push_back(
-              options->get<GrpcAttemptIdempotencyTokenOption>());
-        }
+        subsequent_tokens.push_back(CheckInProcessToken(*context, options));
         auto stream =
             std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
         EXPECT_CALL(*stream, Start).WillOnce([] {
@@ -1288,6 +1271,115 @@ TEST_F(AsyncConnectionImplTest,
   descriptor.reset();
   parked_read.first.set_value(false);
   active_range.reset();
+
+  // Transient stream failure on an open descriptor preserves the failed
+  // stream's tracking token on resume, while a clean close reopens with a
+  // fresh token.
+  AsyncSequencer<bool> resume_seq;
+  auto resume_mock = std::make_shared<storage::testing::MockStorageStub>();
+  std::vector<std::string> resume_tokens;
+  EXPECT_CALL(*resume_mock, AsyncBidiReadObject)
+      // Stream 1: opens, then fails transiently.
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        resume_tokens.push_back(CheckInProcessToken(*context, options));
+        auto stream =
+            std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(true);
+        });
+        EXPECT_CALL(*stream, Write).WillRepeatedly([] {
+          return make_ready_future(true);
+        });
+        EXPECT_CALL(*stream, Read)
+            .WillOnce([] {
+              return make_ready_future(std::make_optional(
+                  google::storage::v2::BidiReadObjectResponse{}));
+            })
+            .WillOnce([&resume_seq] {
+              return resume_seq.PushBack("Read(1)").then([](auto) {
+                return std::optional<
+                    google::storage::v2::BidiReadObjectResponse>();
+              });
+            });
+        EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(TransientError());
+        });
+        return stream;
+      })
+      // Stream 2 (transient failure resume): keeps Stream 1's token, then ends
+      // cleanly with OK.
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        resume_tokens.push_back(CheckInProcessToken(*context, options));
+        auto stream =
+            std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(true);
+        });
+        EXPECT_CALL(*stream, Write).WillRepeatedly([] {
+          return make_ready_future(true);
+        });
+        EXPECT_CALL(*stream, Read)
+            .WillOnce([] {
+              return make_ready_future(std::make_optional(
+                  google::storage::v2::BidiReadObjectResponse{}));
+            })
+            .WillOnce([&resume_seq] {
+              return resume_seq.PushBack("Read(2)").then([](auto) {
+                return std::optional<
+                    google::storage::v2::BidiReadObjectResponse>();
+              });
+            });
+        EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(Status{});
+        });
+        return stream;
+      })
+      // Stream 3 (clean idle reopen): gets a fresh token distinct from Stream
+      // 1/2.
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        resume_tokens.push_back(CheckInProcessToken(*context, options));
+        auto stream =
+            std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(false);
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(PermanentError());
+        });
+        return stream;
+      });
+  Options const resume_opts = TestOptions(
+      Options{}
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<storage_experimental::EnableReadHedgingOption>(false)
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(0)));
+  std::shared_ptr<storage::AsyncConnection> resume_conn = MakeAsyncConnection(
+      CompletionQueue(subsequent_cq), resume_mock, resume_opts);
+  StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> resume_opened =
+      resume_conn
+          ->Open({google::storage::v2::BidiReadObjectSpec{}, resume_opts})
+          .get();
+  ASSERT_STATUS_OK(resume_opened);
+  std::shared_ptr<storage::ObjectDescriptorConnection> resume_descriptor =
+      *std::move(resume_opened);
+  std::pair<promise<bool>, std::string> r1 = resume_seq.PopFrontWithName();
+  EXPECT_EQ(r1.second, "Read(1)");
+  r1.first.set_value(false);
+  std::pair<promise<bool>, std::string> r2 = resume_seq.PopFrontWithName();
+  EXPECT_EQ(r2.second, "Read(2)");
+  r2.first.set_value(false);
+  resume_descriptor.reset();
+  ASSERT_EQ(resume_tokens.size(), 3U);
+  EXPECT_EQ(resume_tokens[0], resume_tokens[1]);
+  EXPECT_NE(resume_tokens[1], resume_tokens[2]);
 }
 
 }  // namespace

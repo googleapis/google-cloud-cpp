@@ -1699,13 +1699,20 @@ TEST_F(GrpcClientTest, ConstructorUnsetsInternalMetricsOptions) {
 }
 
 TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
-  auto mock = std::make_shared<MockStorageStub>();
-  EXPECT_CALL(*mock, ListBuckets)
+  auto disabled_mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*disabled_mock, ListBuckets)
       .WillOnce([](grpc::ClientContext&, Options const& options,
                    v2::ListBucketsRequest const&) {
         EXPECT_FALSE(options.has<GrpcAttemptIdempotencyTokenOption>());
         return v2::ListBucketsResponse{};
-      })
+      });
+  std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> unused;
+  auto disabled_client = std::make_unique<GrpcStub>(
+      disabled_mock, unused,
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(false));
+
+  auto enabled_mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*enabled_mock, ListBuckets)
       .WillOnce([](grpc::ClientContext&, Options const& options,
                    v2::ListBucketsRequest const&) {
         EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
@@ -1721,7 +1728,7 @@ TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
                   "test-token-1234");
         return v2::ListBucketsResponse{};
       });
-  EXPECT_CALL(*mock, MoveObject)
+  EXPECT_CALL(*enabled_mock, MoveObject)
       .WillOnce([](grpc::ClientContext&, Options const& options,
                    v2::MoveObjectRequest const&) {
         EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
@@ -1729,35 +1736,41 @@ TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
                   "test-token-1234");
         return v2::Object{};
       });
-  EXPECT_CALL(*mock, ReadObject)
+  EXPECT_CALL(*enabled_mock, ReadObject)
       .WillOnce([](std::shared_ptr<grpc::ClientContext> const&,
                    Options const& options, v2::ReadObjectRequest const&) {
         EXPECT_FALSE(options.has<GrpcAttemptIdempotencyTokenOption>());
         return std::make_unique<
             google::cloud::storage::testing::MockObjectMediaStream>();
       });
+  auto enabled_client = std::make_unique<GrpcStub>(
+      enabled_mock, unused,
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(true));
 
-  std::unique_ptr<GrpcStub> client = CreateTestClient(mock);
   rest_internal::RestContext context = TestContext();
   storage::internal::ListBucketsRequest const request("test-project");
-  Options const enabled =
+  Options const call_enabled =
       TestOptions().set<storage_experimental::EnableOTelMetricsOption>(true);
+  Options const call_disabled =
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(false);
 
-  EXPECT_STATUS_OK(client->ListBuckets(
-      context,
-      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(false),
-      request));
-  EXPECT_STATUS_OK(client->ListBuckets(context, enabled, request));
+  // Per-call enablement does not override a metrics-disabled client.
+  EXPECT_STATUS_OK(
+      disabled_client->ListBuckets(context, call_enabled, request));
+  // Per-call opt-out does not drop retry correlation on a metrics-enabled
+  // client.
+  EXPECT_STATUS_OK(
+      enabled_client->ListBuckets(context, call_disabled, request));
   storage::internal::ListBucketsRequest override_request("test-project");
   override_request.set_option(storage::UserProject("req-proj"));
-  EXPECT_STATUS_OK(client->ListBuckets(
-      context, Options(enabled).set<UserProjectOption>("opt-proj"),
+  EXPECT_STATUS_OK(enabled_client->ListBuckets(
+      context, Options(call_disabled).set<UserProjectOption>("opt-proj"),
       override_request));
-  EXPECT_STATUS_OK(client->MoveObject(
-      context, enabled,
+  EXPECT_STATUS_OK(enabled_client->MoveObject(
+      context, call_disabled,
       storage::internal::MoveObjectRequest("test-bucket", "src", "dst")));
-  EXPECT_STATUS_OK(client->ReadObject(
-      context, enabled,
+  EXPECT_STATUS_OK(enabled_client->ReadObject(
+      context, call_enabled,
       storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")));
 }
 

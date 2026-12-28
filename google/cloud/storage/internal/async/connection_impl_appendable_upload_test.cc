@@ -734,6 +734,14 @@ TEST_F(AsyncConnectionImplAppendableTest,
         check_same_token(*context, options);
         return make_failing_stream(PermanentError());
       })
+      // Client enabled + per-call disabled still propagates a token.
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        return make_failing_stream(PermanentError());
+      })
+      // Client disabled + per-call enabled omits the token.
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const&,
                     google::cloud::internal::ImmutableOptions const& options) {
@@ -744,6 +752,8 @@ TEST_F(AsyncConnectionImplAppendableTest,
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   Options const enabled =
       Options{}.set<storage_experimental::EnableOTelMetricsOption>(true);
+  Options const disabled =
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(false);
   std::shared_ptr<storage::AsyncConnection> connection =
       MakeTestConnection(pool.cq(), mock, enabled);
   StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
@@ -756,15 +766,21 @@ TEST_F(AsyncConnectionImplAppendableTest,
   EXPECT_THAT((*writer)->Flush(storage::WritePayload("data")).get(),
               StatusIs(PermanentError().code()));
 
-  EXPECT_THAT(
-      connection
-          ->StartAppendableObjectUpload(
-              {google::storage::v2::BidiWriteObjectRequest{},
-               TestOptions(
-                   Options{}.set<storage_experimental::EnableOTelMetricsOption>(
-                       false))})
-          .get(),
-      StatusIs(PermanentError().code()));
+  EXPECT_THAT(connection
+                  ->StartAppendableObjectUpload(
+                      {google::storage::v2::BidiWriteObjectRequest{},
+                       TestOptions(disabled)})
+                  .get(),
+              StatusIs(PermanentError().code()));
+
+  std::shared_ptr<storage::AsyncConnection> disabled_connection =
+      MakeTestConnection(pool.cq(), mock, disabled);
+  EXPECT_THAT(disabled_connection
+                  ->StartAppendableObjectUpload(
+                      {google::storage::v2::BidiWriteObjectRequest{},
+                       TestOptions(enabled)})
+                  .get(),
+              StatusIs(PermanentError().code()));
 }
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

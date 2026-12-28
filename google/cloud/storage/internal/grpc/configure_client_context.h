@@ -58,31 +58,32 @@ void AddIdempotencyToken(grpc::ClientContext& ctx, std::string const& token);
 
 /**
  * Returns the first value of the `x-goog-gcs-idempotency-token` header on
- * @p context when OpenTelemetry metrics are enabled and that value is
- * non-empty, or `std::nullopt` otherwise.
+ * @p context when @p otel_metrics_enabled is true and that value is non-empty,
+ * or `std::nullopt` otherwise.
  *
  * The returned view references @p context, which must outlive it.
  */
 std::optional<std::string_view> AttemptIdempotencyToken(
-    Options const& options, rest_internal::RestContext const& context);
+    bool otel_metrics_enabled, rest_internal::RestContext const& context);
 
-void AttemptIdempotencyToken(Options const&,
-                             rest_internal::RestContext const&&) = delete;
+void AttemptIdempotencyToken(bool, rest_internal::RestContext const&&) = delete;
 
 /**
  * Sets `GrpcAttemptIdempotencyTokenOption` on @p options to @p token when
- * OpenTelemetry metrics are enabled and @p token is non-empty.
+ * @p otel_metrics_enabled is true and @p token is non-empty.
  */
-void SetAttemptIdempotencyToken(Options& options, std::string_view token);
+void SetAttemptIdempotencyToken(Options& options, bool otel_metrics_enabled,
+                                std::string_view token);
 
 /**
  * Returns a copy of @p options with `GrpcAttemptIdempotencyTokenOption` set to
- * @p token when @p options is non-null, OpenTelemetry metrics are enabled, and
+ * @p token when @p options is non-null, @p otel_metrics_enabled is true, and
  * @p token is non-empty; otherwise returns @p options unchanged without
  * copying.
  */
 google::cloud::internal::ImmutableOptions WithAttemptIdempotencyToken(
-    google::cloud::internal::ImmutableOptions options, std::string_view token);
+    google::cloud::internal::ImmutableOptions options,
+    bool otel_metrics_enabled, std::string_view token);
 
 /**
  * Sets `storage_internal::kFeaturesHeader` on @p ctx to the encoding of

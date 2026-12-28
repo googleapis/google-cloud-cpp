@@ -38,6 +38,10 @@ class RewriterConnectionImpl
   RewriterConnectionImpl(CompletionQueue cq, std::shared_ptr<StorageStub> stub,
                          google::cloud::internal::ImmutableOptions current,
                          google::storage::v2::RewriteObjectRequest request);
+  RewriterConnectionImpl(CompletionQueue cq, std::shared_ptr<StorageStub> stub,
+                         google::cloud::internal::ImmutableOptions current,
+                         google::storage::v2::RewriteObjectRequest request,
+                         bool otel_metrics_enabled);
   ~RewriterConnectionImpl() override = default;
 
   future<StatusOr<google::storage::v2::RewriteResponse>> Iterate() override;
@@ -54,6 +58,7 @@ class RewriterConnectionImpl
   std::shared_ptr<StorageStub> stub_;
   google::cloud::internal::ImmutableOptions current_;
   google::storage::v2::RewriteObjectRequest request_;
+  bool otel_metrics_enabled_;
   google::cloud::internal::InvocationIdGenerator invocation_id_generator_;
 };
 
