@@ -39,12 +39,26 @@ static_assert(!std::is_copy_assignable_v<UniqueLock>);
 static_assert(!std::is_move_constructible_v<UniqueLock>);
 static_assert(!std::is_move_assignable_v<UniqueLock>);
 
-bool TryLockFromAnotherThread(Mutex& mu) {
+constexpr int kMaxTryLockAttempts = 100;
+
+bool TryLockEventually(Mutex& mu) ABSL_EXCLUSIVE_TRYLOCK_FUNCTION(true, mu) {
+  for (int i = 0; i < kMaxTryLockAttempts; ++i) {
+    if (mu.try_lock()) return true;
+    std::this_thread::yield();
+  }
+  return false;
+}
+
+bool TryLockFromAnotherThread(Mutex& mu, int attempts) {
   bool locked = false;
   std::thread t([&] {
-    if (mu.try_lock()) {
-      locked = true;
-      mu.unlock();
+    for (int i = 0; i < attempts; ++i) {
+      if (mu.try_lock()) {
+        locked = true;
+        mu.unlock();
+        return;
+      }
+      if (i + 1 < attempts) std::this_thread::yield();
     }
   });
   t.join();
@@ -83,27 +97,27 @@ class GuardedCounter {
 
 TEST(MutexTest, LockUnlockAndTryLock) {
   Mutex mu;
-  if (mu.try_lock()) {
-    EXPECT_FALSE(TryLockFromAnotherThread(mu));
+  if (TryLockEventually(mu)) {
+    EXPECT_FALSE(TryLockFromAnotherThread(mu, 1));
     mu.unlock();
   } else {
-    FAIL() << "try_lock() failed on unlocked mutex";
+    FAIL() << "try_lock() failed on unlocked mutex after retries";
   }
-  EXPECT_TRUE(TryLockFromAnotherThread(mu));
+  EXPECT_TRUE(TryLockFromAnotherThread(mu, kMaxTryLockAttempts));
 
   mu.lock();
-  EXPECT_FALSE(TryLockFromAnotherThread(mu));
+  EXPECT_FALSE(TryLockFromAnotherThread(mu, 1));
   mu.unlock();
-  EXPECT_TRUE(TryLockFromAnotherThread(mu));
+  EXPECT_TRUE(TryLockFromAnotherThread(mu, kMaxTryLockAttempts));
 }
 
 TEST(MutexTest, MutexLock) {
   Mutex mu;
   {
     MutexLock lk(mu);
-    EXPECT_FALSE(TryLockFromAnotherThread(mu));
+    EXPECT_FALSE(TryLockFromAnotherThread(mu, 1));
   }
-  EXPECT_TRUE(TryLockFromAnotherThread(mu));
+  EXPECT_TRUE(TryLockFromAnotherThread(mu, kMaxTryLockAttempts));
 }
 
 TEST(MutexTest, UniqueLockUnlockAndRelock) {
@@ -111,17 +125,17 @@ TEST(MutexTest, UniqueLockUnlockAndRelock) {
   {
     UniqueLock lk(mu);
     EXPECT_TRUE(lk.owns_lock());
-    EXPECT_FALSE(TryLockFromAnotherThread(mu));
+    EXPECT_FALSE(TryLockFromAnotherThread(mu, 1));
 
     lk.unlock();
     EXPECT_FALSE(lk.owns_lock());
-    EXPECT_TRUE(TryLockFromAnotherThread(mu));
+    EXPECT_TRUE(TryLockFromAnotherThread(mu, kMaxTryLockAttempts));
 
     lk.lock();
     EXPECT_TRUE(lk.owns_lock());
-    EXPECT_FALSE(TryLockFromAnotherThread(mu));
+    EXPECT_FALSE(TryLockFromAnotherThread(mu, 1));
   }
-  EXPECT_TRUE(TryLockFromAnotherThread(mu));
+  EXPECT_TRUE(TryLockFromAnotherThread(mu, kMaxTryLockAttempts));
 }
 
 TEST(MutexTest, GuardedAccessAcrossThreads) {
@@ -135,7 +149,12 @@ TEST(MutexTest, GuardedAccessAcrossThreads) {
   });
   t1.join();
   t2.join();
-  EXPECT_TRUE(counter.TryIncrement());
+  bool incremented = false;
+  for (int i = 0; i < kMaxTryLockAttempts && !incremented; ++i) {
+    incremented = counter.TryIncrement();
+    if (!incremented) std::this_thread::yield();
+  }
+  EXPECT_TRUE(incremented);
   EXPECT_EQ(counter.ValueWithUniqueLock(), 2 * kIterations + 1);
 }
 

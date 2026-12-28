@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/read_range.h"
+#include "google/cloud/storage/internal/async/object_descriptor_reader.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/internal/hash_function_impl.h"
@@ -1335,6 +1336,55 @@ TEST(ReadRange,
   ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
+TEST(ReadRange, OverrunLogBackendCanCancelReader) {
+  struct CallbackBackend : public LogBackend {
+    std::function<void(LogRecord const&)> fn;
+    void Process(LogRecord const& lr) override { fn(lr); }
+    void ProcessWithOwnership(LogRecord lr) override { fn(lr); }
+  };
+
+  auto range = std::make_shared<ReadRange>(
+      0, 10, storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+  auto reader = std::make_unique<ObjectDescriptorReader>(range);
+  future<ReadRange::ReadResponse> pending = reader->Read();
+
+  int overrun_logs = 0;
+  auto backend = std::make_shared<CallbackBackend>();
+  backend->fn = [&](LogRecord const& lr) {
+    if (lr.message.find("more bytes than requested") != std::string::npos) {
+      ++overrun_logs;
+      reader->Cancel();
+      reader.reset();
+    }
+  };
+  LogSink::BackendId const id = LogSink::Instance().AddBackend(backend);
+  struct RemoveGuard {
+    LogSink::BackendId id;
+    ~RemoveGuard() { LogSink::Instance().RemoveBackend(id); }
+  } const guard{id};
+
+  google::storage::v2::ObjectRangeData data;
+  constexpr char const* kData = R"pb(
+    checksummed_data { content: "012345678901234" }
+    read_range { read_offset: 0 read_length: 10 read_id: 7 }
+    range_end: true
+  )pb";
+  ASSERT_TRUE(TextFormat::ParseFromString(kData, &data));
+  EXPECT_TRUE(range->OnRead(std::move(data)));
+
+  EXPECT_EQ(overrun_logs, 1);
+  EXPECT_EQ(reader, nullptr);
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<ReadPayload>(ResultOf(
+                  "contents", [](ReadPayload const& p) { return p.contents(); },
+                  ElementsAre("012345678901234"))));
+  future<ReadRange::ReadResponse> done = range->Read();
+  ASSERT_TRUE(done.is_ready());
+  EXPECT_THAT(done.get(), VariantWith<Status>(IsOk()));
 }
 
 }  // namespace

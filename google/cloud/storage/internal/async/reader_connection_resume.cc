@@ -67,7 +67,9 @@ class AsyncReaderConnectionResume::State
   void TrackPendingOpen(std::int64_t id, future<void> open);
   void CancelPendingOpen();
   std::shared_ptr<AsyncReaderConnection> CurrentImpl();
-  void CheckOverrun() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  std::optional<std::int64_t> ClaimOverrunLocked()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  void LogOverrun(std::optional<std::int64_t> overrun) const;
 
   // Accessed only on the serialized `Read()`/`OnRead()` chain (never from
   // `Cancel()` or `GetRequestMetadata()`), with `mu_` released so a custom
@@ -183,21 +185,27 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
   }
   auto const& status = std::get<Status>(r);
   if (status.ok()) {
-    MutexLock lk(mu_);
-    CheckOverrun();
-    // The download finished. Validate the hash results, if any.
-    auto result = std::move(*hash_validator_).Finish(hash_function_->Finish());
-    // GCS decompresses gzipped files on-the-fly (server-side transcoding)
-    // if decompression is not explicitly disabled by the user. In this case,
-    // the received bytes do not match the server-provided checksums (which
-    // are for the compressed object). We only bypass checksum validation if
-    // transcoding actually occurred (i.e. the received bytes do not match the
-    // compressed object size, or if the size is unknown). If they match, the
-    // file was downloaded as compressed, and we must validate the checksums
-    // to detect transit corruption.
-    bool transcoded_download =
-        is_transcoded_ &&
-        (!object_size_.has_value() || (total_received_bytes_ != *object_size_));
+    std::optional<std::int64_t> overrun;
+    storage::internal::HashValidator::Result result;
+    bool transcoded_download = false;
+    {
+      MutexLock lk(mu_);
+      overrun = ClaimOverrunLocked();
+      // The download finished. Validate the hash results, if any.
+      result = std::move(*hash_validator_).Finish(hash_function_->Finish());
+      // GCS decompresses gzipped files on-the-fly (server-side transcoding)
+      // if decompression is not explicitly disabled by the user. In this case,
+      // the received bytes do not match the server-provided checksums (which
+      // are for the compressed object). We only bypass checksum validation if
+      // transcoding actually occurred (i.e. the received bytes do not match the
+      // compressed object size, or if the size is unknown). If they match, the
+      // file was downloaded as compressed, and we must validate the checksums
+      // to detect transit corruption.
+      transcoded_download = is_transcoded_ &&
+                            (!object_size_.has_value() ||
+                             (total_received_bytes_ != *object_size_));
+    }
+    LogOverrun(overrun);
     if (!result.is_mismatch || transcoded_download)
       return make_ready_future(std::move(r));
     return make_ready_future(ReadResponse(internal::InvalidArgumentError(
@@ -210,15 +218,21 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
   UniqueLock lk(mu_);
   if (requested_length_.has_value() && *requested_length_ >= 0 &&
       total_received_bytes_ >= *requested_length_) {
-    CheckOverrun();
+    std::optional<std::int64_t> const overrun = ClaimOverrunLocked();
+    lk.unlock();
+    LogOverrun(overrun);
     return make_ready_future(ReadResponse(Status()));
   }
   // After `Cancel()` an error is expected, and the download is over.
   if (cancelled_) return make_ready_future(std::move(r));
   lk.unlock();
   if (resume_policy_->OnFinish(status) == ResumePolicy::kStop) {
-    MutexLock overrun_lk(mu_);
-    CheckOverrun();
+    std::optional<std::int64_t> overrun;
+    {
+      MutexLock overrun_lk(mu_);
+      overrun = ClaimOverrunLocked();
+    }
+    LogOverrun(overrun);
     return make_ready_future(std::move(r));
   }
   // The resume policy has decided to continue, so this download is being
@@ -327,16 +341,23 @@ AsyncReaderConnectionResume::State::CurrentImpl() {
   return impl_;
 }
 
-void AsyncReaderConnectionResume::State::CheckOverrun() {
+std::optional<std::int64_t>
+AsyncReaderConnectionResume::State::ClaimOverrunLocked() {
   if (requested_length_.has_value() && *requested_length_ >= 0 &&
       total_received_bytes_ > *requested_length_ && !is_transcoded_ &&
       !logged_warning_) {
     logged_warning_ = true;
-    GCP_LOG(WARNING) << "storage: received "
-                     << (total_received_bytes_ - *requested_length_)
-                     << " more bytes than requested from GCS for bucket \""
-                     << bucket_name_ << "\", object \"" << object_name_ << "\"";
+    return total_received_bytes_ - *requested_length_;
   }
+  return std::nullopt;
+}
+
+void AsyncReaderConnectionResume::State::LogOverrun(
+    std::optional<std::int64_t> overrun) const {
+  if (!overrun.has_value()) return;
+  GCP_LOG(WARNING) << "storage: received " << *overrun
+                   << " more bytes than requested from GCS for bucket \""
+                   << bucket_name_ << "\", object \"" << object_name_ << "\"";
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

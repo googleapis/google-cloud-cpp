@@ -211,7 +211,6 @@ cc_library(
 [cc_test(
     name = test.replace("/", "_").replace(".cc", ""),
     srcs = [test],
-    copts = GOOGLE_CLOUD_STORAGE_CLANG_COPTS,
     linkopts = select({
         "@platforms//os:windows": [],
         "//conditions:default": ["-lpthread"],

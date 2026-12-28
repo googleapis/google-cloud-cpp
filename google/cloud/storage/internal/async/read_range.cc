@@ -97,7 +97,7 @@ void ReadRange::OnFinish(Status status,
   UniqueLock lk(mu_);
   if (status_) return;
   status_ = std::move(status);
-  CheckOverrun();
+  std::optional<std::int64_t> const overrun = ClaimOverrunLocked();
   Status const final_status = *status_;
   std::optional<promise<ReadResponse>> p;
   if (wait_) {
@@ -105,6 +105,7 @@ void ReadRange::OnFinish(Status status,
     wait_.reset();
   }
   lk.unlock();
+  LogOverrun(overrun);
   if (before_notify) before_notify();
   if (p) p->set_value(final_status);
 }
@@ -153,9 +154,10 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
   bool satisfied = requested_length_.has_value() && *requested_length_ >= 0 &&
                    received_bytes_ >= *requested_length_;
 
+  std::optional<std::int64_t> overrun;
   if (data.range_end() || satisfied) {
     status_ = Status{};
-    CheckOverrun();
+    overrun = ClaimOverrunLocked();
     auto result = std::move(*hash_validator_).Finish(hash_function_->Finish());
     // GCS decompresses gzipped files on-the-fly (server-side transcoding)
     // if decompression is not explicitly disabled by the user. In this case,
@@ -182,6 +184,7 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
       promise<ReadResponse> wait = std::move(*wait_);
       wait_.reset();
       lk.unlock();
+      LogOverrun(overrun);
       wait.set_value(std::move(p));
       return true;
     }
@@ -190,9 +193,11 @@ bool ReadRange::OnRead(google::storage::v2::ObjectRangeData data,
   }
   if (payload_) {
     ReadPayloadImpl::Append(*payload_, std::move(p));
-    return true;
+  } else {
+    payload_ = std::move(p);
   }
-  payload_ = std::move(p);
+  lk.unlock();
+  LogOverrun(overrun);
   return true;
 }
 
@@ -210,16 +215,21 @@ void ReadRange::EnableFullObjectValidation(
   hash_validator_ = std::move(hash_validator);
 }
 
-void ReadRange::CheckOverrun() {
+std::optional<std::int64_t> ReadRange::ClaimOverrunLocked() {
   if (requested_length_.has_value() && *requested_length_ >= 0 &&
       received_bytes_ > *requested_length_ && !is_transcoded_ &&
       !logged_warning_) {
     logged_warning_ = true;
-    GCP_LOG(WARNING) << "storage: received "
-                     << (received_bytes_ - *requested_length_)
-                     << " more bytes than requested from GCS for bucket \""
-                     << bucket_name_ << "\", object \"" << object_name_ << "\"";
+    return received_bytes_ - *requested_length_;
   }
+  return std::nullopt;
+}
+
+void ReadRange::LogOverrun(std::optional<std::int64_t> overrun) const {
+  if (!overrun.has_value()) return;
+  GCP_LOG(WARNING) << "storage: received " << *overrun
+                   << " more bytes than requested from GCS for bucket \""
+                   << bucket_name_ << "\", object \"" << object_name_ << "\"";
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

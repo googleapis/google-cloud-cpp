@@ -297,14 +297,10 @@ class AsyncWriterConnectionImpl::State
       return FinishAndCompleteOp().then(HandleFinishAfterError(
           "Expected Finish() error after non-ok Write()"));
     }
-    UniqueLock lk(mu_);
-    offset_ += upload_size;
-    if (shutdown_) {
-      bool const call_finish = CompleteOpLocked();
-      lk.unlock();
-      return FinishOnShutdown(call_finish);
+    if (std::optional<future<Status>> f =
+            AdvanceOffsetOrFinishOnShutdown(upload_size)) {
+      return std::move(*f);
     }
-    lk.unlock();
 
     // The service answers a `state_lookup` with one response carrying the
     // persisted size (or the object resource), possibly preceded by responses
@@ -366,14 +362,10 @@ class AsyncWriterConnectionImpl::State
       return FinishAndCompleteOp().then(HandleFinishAfterError(
           "Expected Finish() error after non-ok Write()"));
     }
-    UniqueLock lk(mu_);
-    offset_ += upload_size;
-    if (shutdown_) {
-      bool const call_finish = CompleteOpLocked();
-      lk.unlock();
-      return FinishOnShutdown(call_finish);
+    if (std::optional<future<Status>> f =
+            AdvanceOffsetOrFinishOnShutdown(upload_size)) {
+      return std::move(*f);
     }
-    lk.unlock();
 
     struct ConsumeLoop {
       std::shared_ptr<StreamingRpc> impl;
@@ -412,14 +404,10 @@ class AsyncWriterConnectionImpl::State
               "Expected error in Finish() after non-ok Write()"))
           .then(transform);
     }
-    UniqueLock lk(mu_);
-    offset_ += upload_size;
-    if (shutdown_) {
-      bool const call_finish = CompleteOpLocked();
-      lk.unlock();
-      return FinishOnShutdown(call_finish).then(transform);
+    if (std::optional<future<Status>> f =
+            AdvanceOffsetOrFinishOnShutdown(upload_size)) {
+      return std::move(*f).then(transform);
     }
-    lk.unlock();
 
     struct ConsumeLoop {
       std::shared_ptr<State> self;
@@ -467,6 +455,16 @@ class AsyncWriterConnectionImpl::State
                     self->persisted_state_);
               });
         });
+  }
+
+  std::optional<future<Status>> AdvanceOffsetOrFinishOnShutdown(
+      std::size_t upload_size) {
+    UniqueLock lk(mu_);
+    offset_ += upload_size;
+    if (!shutdown_) return std::nullopt;
+    bool const call_finish = CompleteOpLocked();
+    lk.unlock();
+    return FinishOnShutdown(call_finish);
   }
 
   bool ClaimFinishLocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {

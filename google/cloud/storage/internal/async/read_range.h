@@ -118,7 +118,9 @@ class ReadRange {
       bool is_transcoded, std::optional<std::int64_t> object_size);
 
  private:
-  void CheckOverrun() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  std::optional<std::int64_t> ClaimOverrunLocked()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  void LogOverrun(std::optional<std::int64_t> overrun) const;
 
   mutable Mutex mu_;
   std::int64_t offset_ ABSL_GUARDED_BY(mu_);

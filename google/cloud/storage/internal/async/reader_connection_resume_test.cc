@@ -1554,6 +1554,78 @@ TEST(AsyncReaderConnectionResume, ResumePolicyCanCallMetadataAndCancel) {
   EXPECT_THAT(RetryRecords(log), IsEmpty());
 }
 
+TEST(AsyncReaderConnectionResume, OverrunLogBackendCanDestroyReader) {
+  struct CallbackBackend : public LogBackend {
+    std::function<void(LogRecord const&)> fn;
+    void Process(LogRecord const& lr) override { fn(lr); }
+    void ProcessWithOwnership(LogRecord lr) override { fn(lr); }
+  };
+
+  for (Status const& final_status : {Status{}, TransientError()}) {
+    AsyncSequencer<ReadResponse> sequencer;
+    MockAsyncReaderConnectionFactory mock_factory;
+    EXPECT_CALL(mock_factory, Call(WithGeneration(0), 0))
+        .WillOnce([&sequencer] {
+          auto mock = std::make_unique<MockReader>();
+          EXPECT_CALL(*mock, Cancel).Times(1);
+          EXPECT_CALL(*mock, Read)
+              .WillOnce([] {
+                return make_ready_future(
+                    ReadResponse(ReadPayload(std::string(15, '1'))));
+              })
+              .WillOnce([&sequencer] { return sequencer.PushBack("Read"); });
+          return make_ready_future(make_status_or(
+              std::unique_ptr<storage::AsyncReaderConnection>(
+                  std::move(mock))));
+        });
+
+    auto resume_policy = std::make_unique<MockResumePolicy>();
+    EXPECT_CALL(*resume_policy, OnStartSuccess).Times(1);
+    EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+    auto connection = std::make_unique<AsyncReaderConnectionResume>(
+        std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+        storage::internal::CreateNullHashValidator(),
+        mock_factory.AsStdFunction(), /*requested_length=*/10, "my-bucket",
+        "my-object");
+    storage::AsyncToken token = MakeAsyncToken(connection.get());
+    auto reader = std::make_unique<storage::AsyncReader>(std::move(connection));
+
+    int overrun_logs = 0;
+    auto backend = std::make_shared<CallbackBackend>();
+    backend->fn = [&](LogRecord const& lr) {
+      if (absl::StrContains(lr.message, "more bytes than requested")) {
+        ++overrun_logs;
+        reader.reset();
+      }
+    };
+    LogSink::BackendId const id = LogSink::Instance().AddBackend(backend);
+    struct RemoveGuard {
+      LogSink::BackendId id;
+      ~RemoveGuard() { LogSink::Instance().RemoveBackend(id); }
+    } const guard{id};
+
+    future<StatusOr<std::pair<ReadPayload, storage::AsyncToken>>> first =
+        reader->Read(std::move(token));
+    ASSERT_TRUE(first.is_ready());
+    StatusOr<std::pair<ReadPayload, storage::AsyncToken>> chunk = first.get();
+    ASSERT_STATUS_OK(chunk);
+    EXPECT_THAT(chunk->first, ContentsMatch(15, '1'));
+
+    future<StatusOr<std::pair<ReadPayload, storage::AsyncToken>>> second =
+        reader->Read(std::move(chunk->second));
+    ASSERT_FALSE(second.is_ready());
+    sequencer.PopFront().set_value(ReadResponse(final_status));
+
+    ASSERT_TRUE(second.is_ready());
+    StatusOr<std::pair<ReadPayload, storage::AsyncToken>> done = second.get();
+    ASSERT_STATUS_OK(done);
+    EXPECT_FALSE(done->second.valid());
+    EXPECT_EQ(overrun_logs, 1);
+    EXPECT_EQ(reader, nullptr);
+  }
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
