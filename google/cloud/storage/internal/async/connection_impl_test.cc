@@ -18,6 +18,7 @@
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/async/reader_connection.h"
 #include "google/cloud/storage/async/retry_policy.h"
+#include "google/cloud/storage/async/rewriter_connection.h"
 #include "google/cloud/storage/async/writer_connection.h"
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/async/default_options.h"
@@ -872,6 +873,36 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
         });
       });
 
+  EXPECT_CALL(*mock, AsyncRewriteObject)
+      // Client enabled + per-call disabled still propagates a token.
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::RewriteObjectRequest const&) {
+        std::multimap<std::string, std::string> const metadata =
+            GetMetadata(*context);
+        auto const it = metadata.find("x-goog-gcs-idempotency-token");
+        EXPECT_NE(it, metadata.end());
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        if (it != metadata.end() &&
+            options->has<GrpcAttemptIdempotencyTokenOption>()) {
+          EXPECT_FALSE(it->second.empty());
+          EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                    it->second);
+        }
+        return make_ready_future(
+            make_status_or(google::storage::v2::RewriteResponse{}));
+      })
+      // Client disabled + per-call enabled omits the token.
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::RewriteObjectRequest const&) {
+        EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        return make_ready_future(
+            make_status_or(google::storage::v2::RewriteResponse{}));
+      });
+
   std::vector<std::string> read_tokens;
   EXPECT_CALL(*mock, AsyncReadObject)
       .Times(5)
@@ -925,6 +956,18 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
       connection->GetBucket({get_req, TestOptions(disabled)}).get());
   EXPECT_STATUS_OK(
       disabled_connection->GetBucket({get_req, TestOptions(enabled)}).get());
+  EXPECT_STATUS_OK(
+      connection
+          ->RewriteObject({google::storage::v2::RewriteObjectRequest{},
+                           TestOptions(disabled)})
+          ->Iterate()
+          .get());
+  EXPECT_STATUS_OK(
+      disabled_connection
+          ->RewriteObject({google::storage::v2::RewriteObjectRequest{},
+                           TestOptions(enabled)})
+          ->Iterate()
+          .get());
 
   google::storage::v2::DeleteObjectRequest del_req;
   del_req.set_bucket("projects/_/buckets/test-bucket");

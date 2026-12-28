@@ -1120,23 +1120,53 @@ TEST_F(AsyncConnectionImplTest, BufferedUploadNewUpload) {
 }
 
 TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
+  testing_util::ScopedEnvironment const env(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
 
-  EXPECT_CALL(*mock, AsyncStartResumableWrite).WillOnce([&] {
-    return sequencer.PushBack("StartResumableWrite").then([](auto) {
-      auto response = google::storage::v2::StartResumableWriteResponse{};
-      response.set_upload_id("test-upload-id");
-      return make_status_or(response);
-    });
-  });
+  std::string start_token;
+  EXPECT_CALL(*mock, AsyncStartResumableWrite)
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::StartResumableWriteRequest const&) {
+        EXPECT_THAT(GetMetadata(*context),
+                    testing::Not(testing::Contains(
+                        testing::Key("x-goog-gcs-idempotency-token"))));
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
+          start_token = options->get<GrpcAttemptIdempotencyTokenOption>();
+        }
+        return sequencer.PushBack("StartResumableWrite").then([](auto) {
+          auto response = google::storage::v2::StartResumableWriteResponse{};
+          response.set_upload_id("test-upload-id");
+          return make_status_or(response);
+        });
+      });
 
   // We expect two calls to AsyncBidiWriteObject.
   // 1. The first is for the initial upload, which will fail.
   // 2. The second is for the resume attempt, which will be created and then
   //    cancelled as the finalize operation fails.
+  std::vector<std::string> write_tokens;
+  auto record_write_token =
+      [&](std::shared_ptr<grpc::ClientContext> const& context,
+          google::cloud::internal::ImmutableOptions const& options) {
+        EXPECT_THAT(GetMetadata(*context),
+                    testing::Not(testing::Contains(
+                        testing::Key("x-goog-gcs-idempotency-token"))));
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
+          write_tokens.push_back(
+              options->get<GrpcAttemptIdempotencyTokenOption>());
+        }
+      };
   EXPECT_CALL(*mock, AsyncBidiWriteObject)
-      .WillOnce([&]() {
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        record_write_token(context, options);
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
         EXPECT_CALL(*stream, Start).WillOnce([&] {
           return sequencer.PushBack("Start(1)");
@@ -1158,7 +1188,10 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
         });
         return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
       })
-      .WillOnce([&]() {
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        record_write_token(context, options);
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
         // This stream is created but then immediately cancelled.
         EXPECT_CALL(*stream, Start).WillOnce([&] {
@@ -1174,11 +1207,20 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
       });
 
   // After the first stream fails, the connection queries the status to resume.
+  std::string query_token;
   EXPECT_CALL(*mock, AsyncQueryWriteStatus)
       .WillOnce(
-          [&](auto&, auto, auto,
+          [&](auto&, std::shared_ptr<grpc::ClientContext> const& context,
+              google::cloud::internal::ImmutableOptions const& options,
               google::storage::v2::QueryWriteStatusRequest const& request) {
             EXPECT_EQ(request.upload_id(), "test-upload-id");
+            EXPECT_THAT(GetMetadata(*context),
+                        testing::Not(testing::Contains(
+                            testing::Key("x-goog-gcs-idempotency-token"))));
+            EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+            if (options->has<GrpcAttemptIdempotencyTokenOption>()) {
+              query_token = options->get<GrpcAttemptIdempotencyTokenOption>();
+            }
             return sequencer.PushBack("QueryWriteStatus").then([](auto) {
               auto response = google::storage::v2::QueryWriteStatusResponse{};
               response.set_persisted_size(0);
@@ -1187,7 +1229,9 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
           });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  auto connection = MakeTestConnection(pool.cq(), mock);
+  auto connection = MakeTestConnection(
+      pool.cq(), mock,
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true));
 
   // Start the upload and get the writer.
   auto pending = connection->StartBufferedUpload(
@@ -1226,6 +1270,15 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
 
   // Now the code fails with the original error.
   EXPECT_THAT(final_status.get(), StatusIs(TransientError().code()));
+
+  ASSERT_EQ(write_tokens.size(), 2U);
+  EXPECT_FALSE(write_tokens[0].empty());
+  EXPECT_EQ(write_tokens[0], write_tokens[1]);
+  EXPECT_FALSE(start_token.empty());
+  EXPECT_FALSE(query_token.empty());
+  EXPECT_NE(write_tokens[0], start_token);
+  EXPECT_NE(write_tokens[0], query_token);
+  EXPECT_NE(start_token, query_token);
 
   // Clean up the writer, which will cancel and finish the second stream.
   writer.reset();

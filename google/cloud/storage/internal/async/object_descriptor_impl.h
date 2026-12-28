@@ -106,10 +106,10 @@ struct ReadStream : public storage_internal::StreamBase {
 };
 
 struct OpenStreamFactories {
-  OpenStreamFactory make_stream = {};
-  OpenStreamFactory make_clean_resume_stream = {};
-  OpenStreamFactory make_subsequent_stream = {};
-  ResumeStreamFactory make_resume_stream = {};
+  OpenStreamFactory make_stream;
+  OpenStreamFactory make_clean_resume_stream;
+  OpenStreamFactory make_subsequent_stream;
+  ResumeStreamFactory make_resume_stream;
 };
 
 class ObjectDescriptorImpl

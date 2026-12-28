@@ -278,12 +278,14 @@ future<StatusOr<OpenStreamResult>> RunOpenStreamAttempt(
   }
   google::cloud::internal::ImmutableOptions loop_options =
       WithAttemptIdempotencyToken(current, otel_metrics_enabled, token);
-  return google::cloud::internal::AsyncRetryLoop(
-             std::move(policy), backoff->clone(), Idempotency::kIdempotent, cq,
-             std::move(call), std::move(loop_options), DummyRequest{},
-             function_name)
-      .then([token = std::move(token)](
-                future<StatusOr<OpenStreamResult>> f) mutable {
+  future<StatusOr<OpenStreamResult>> pending =
+      google::cloud::internal::AsyncRetryLoop(
+          std::move(policy), backoff->clone(), Idempotency::kIdempotent, cq,
+          std::move(call), std::move(loop_options), DummyRequest{},
+          function_name);
+  if (token.empty()) return pending;
+  return pending.then(
+      [token = std::move(token)](future<StatusOr<OpenStreamResult>> f) mutable {
         StatusOr<OpenStreamResult> result = f.get();
         if (result) result->retry_token = std::move(token);
         return result;
