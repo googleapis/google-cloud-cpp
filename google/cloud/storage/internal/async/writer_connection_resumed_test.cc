@@ -3270,8 +3270,7 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
   } else {
     op = IsFlushTrigger(param.trigger) ? connection->Flush(TestPayload(1024))
                                        : connection->Write(TestPayload(1024));
-    if (param.trigger ==
-            CloseFinalizedTrigger::kQueuedUnsentWriteBehindWrite ||
+    if (param.trigger == CloseFinalizedTrigger::kQueuedUnsentWriteBehindWrite ||
         param.trigger ==
             CloseFinalizedTrigger::kSecondWriteAfterUnpersistedWrite) {
       future<Status> queued = connection->Write(TestPayload(1024));
@@ -4106,14 +4105,14 @@ TEST_P(WriterConnectionResumedChainedReconnectOrderTest,
 
 INSTANTIATE_TEST_SUITE_P(
     Outcome, WriterConnectionResumedChainedReconnectOrderTest,
-    ::testing::Values(
-        ChainedReconnectOrderCase{"Finalized", false, false, 2048,
-                                  StatusCode::kOk},
-        ChainedReconnectOrderCase{"SizeMismatch", false, false, 2047,
-                                  StatusCode::kDataLoss},
-        ChainedReconnectOrderCase{"Closed", true, false, 2048, StatusCode::kOk},
-        ChainedReconnectOrderCase{"CrossThreadFinalized", false, true, 2048,
-                                  StatusCode::kOk}),
+    ::testing::Values(ChainedReconnectOrderCase{"Finalized", false, false, 2048,
+                                                StatusCode::kOk},
+                      ChainedReconnectOrderCase{"SizeMismatch", false, false,
+                                                2047, StatusCode::kDataLoss},
+                      ChainedReconnectOrderCase{"Closed", true, false, 2048,
+                                                StatusCode::kOk},
+                      ChainedReconnectOrderCase{"CrossThreadFinalized", false,
+                                                true, 2048, StatusCode::kOk}),
     [](::testing::TestParamInfo<ChainedReconnectOrderCase> const& info) {
       return info.param.name;
     });
