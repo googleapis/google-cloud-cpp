@@ -564,6 +564,44 @@ TEST(AsyncMetricsConnectionTest,
   ASSERT_STATUS_OK(f2.get());
   ASSERT_EQ(harness->req_payloads.size(), 1U);
   EXPECT_EQ(harness->req_payloads[0].bytes, 8U);
+  harness->ops.clear();
+  harness->req_payloads.clear();
+
+  // Write() and Flush() started while Close() is already in flight do not
+  // acquire an in-flight write token and do not add post-terminal bytes.
+  {
+    auto post_term_writer = std::make_unique<MockAsyncWriterConnection>();
+    EXPECT_CALL(*post_term_writer, PersistedState)
+        .WillRepeatedly(Return(open_obj));
+    promise<Status> close_promise;
+    EXPECT_CALL(*post_term_writer, Close)
+        .WillOnce(Return(ByMove(close_promise.get_future())));
+    EXPECT_CALL(*post_term_writer, Write)
+        .WillOnce(Return(ByMove(make_ready_future(Status{}))));
+    EXPECT_CALL(*post_term_writer, Flush)
+        .WillOnce(Return(ByMove(make_ready_future(Status{}))));
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(ReturnWriter(std::move(post_term_writer)));
+
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> term_writer =
+        conn->StartAppendableObjectUpload({}).get();
+    ASSERT_STATUS_OK(term_writer);
+
+    future<Status> close_future =
+        (*term_writer)->Close(storage::WritePayload("ab"));
+    ASSERT_STATUS_OK((*term_writer)->Write(storage::WritePayload("ccc")).get());
+    ASSERT_STATUS_OK(
+        (*term_writer)->Flush(storage::WritePayload("dddd")).get());
+    EXPECT_TRUE(harness->ops.empty());
+    EXPECT_TRUE(harness->req_payloads.empty());
+
+    close_promise.set_value(Status{});
+    ASSERT_STATUS_OK(close_future.get());
+    ASSERT_EQ(harness->ops.size(), 1U);
+    EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+    ASSERT_EQ(harness->req_payloads.size(), 1U);
+    EXPECT_EQ(harness->req_payloads[0].bytes, 2U);
+  }
 }
 
 TEST(AsyncMetricsConnectionTest,

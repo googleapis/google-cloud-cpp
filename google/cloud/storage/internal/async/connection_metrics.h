@@ -41,10 +41,11 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// returned `AsyncWriterConnection` so operation metrics span from upload
 /// initiation until `Finalize()`, `Close()`, a fatal error, or writer
 /// destruction (destroying an open writer records `CANCELLED`).
-/// Already-finalized resumed non-appendable writers (whose `PersistedState()`
-/// holds an `Object`) record `OK` immediately and are returned unwrapped; open
-/// appendable writers may return an `Object` in `PersistedState()` on the first
-/// response and are always wrapped.
+/// Already-finalized opens (resumed non-appendable writers whose
+/// `PersistedState()` holds an `Object`, appendable opens with
+/// `finish_write()`, or resumed appendable writers whose `PersistedState()`
+/// `Object` has `finalize_time`) record `OK` immediately and are returned
+/// unwrapped; open appendable writers without `finalize_time` are wrapped.
 ///
 /// `RewriteObject` wraps the returned `AsyncRewriterConnection` so each
 /// `Iterate()` call records operation metrics (`gcp.storage.operation =
@@ -94,8 +95,9 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
 /// bytes passed on open (when an appendable open request carries initial
 /// `checksummed_data`) and to successful `Write()`, `Flush()`, `Close()`, and
 /// `Finalize()` calls on that writer handle on `Finalize()`, `Close()`, fatal
-/// error, or destruction (whichever comes first, waiting for any in-flight
-/// `Write()` or `Flush()` calls to settle before emitting payload bytes).
+/// error, or destruction (whichever comes first, waiting on successful
+/// completion for any in-flight `Write()` or `Flush()` calls to settle before
+/// emitting payload bytes).
 /// Records `0` for valid empty completions and already-finalized opens; omits
 /// the metric when an error or abandonment occurs with `0` bytes recorded,
 /// while still recording prior bytes on partial transfers. Because buffered

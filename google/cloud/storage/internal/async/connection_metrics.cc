@@ -112,7 +112,7 @@ class AsyncWriterMetricsState {
 
   bool BeginInFlightWrite() {
     std::lock_guard<std::mutex> const lk(mu_);
-    if (finished_) return false;
+    if (finished_ || terminal_in_flight_) return false;
     ++pending_writes_;
     return true;
   }
@@ -155,7 +155,8 @@ class AsyncWriterMetricsState {
     {
       std::lock_guard<std::mutex> const lk(mu_);
       if (pending_writes_ > 0) --pending_writes_;
-      if (finished_ && !payload_recorded_ && pending_writes_ == 0) {
+      if (finished_ && !payload_recorded_ &&
+          (!finished_ok_ || pending_writes_ == 0)) {
         payload_recorded_ = true;
         record_payload = true;
         total_bytes = bytes_written_;
@@ -457,8 +458,9 @@ class AsyncMetricsWriterConnection : public storage::AsyncWriterConnection {
     std::uint64_t const size = payload.size();
     return impl_->Write(std::move(payload))
         .then([token = std::move(token), size](future<Status> f) mutable {
+          InFlightWriteToken local_token = std::move(token);
           Status status = f.get();
-          token.Complete(status, size);
+          local_token.Complete(status, size);
           return status;
         });
   }
@@ -487,8 +489,9 @@ class AsyncMetricsWriterConnection : public storage::AsyncWriterConnection {
     std::uint64_t const size = payload.size();
     return impl_->Flush(std::move(payload))
         .then([token = std::move(token), size](future<Status> f) mutable {
+          InFlightWriteToken local_token = std::move(token);
           Status status = f.get();
-          token.Complete(status, size);
+          local_token.Complete(status, size);
           return status;
         });
   }
