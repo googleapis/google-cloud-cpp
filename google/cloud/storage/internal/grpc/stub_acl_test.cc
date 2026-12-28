@@ -439,10 +439,10 @@ class GrpcClientAclTest : public ::testing::Test {
             return resp;
           });
     }
-    PatchAclResponse<Request> response = RunPatchAcl(
-        std::move(mock), TestOptions(),
-        MakePatchAclRequest<Request>(entity,
-                                     PatchBuilderFor<Request>().set_role("")));
+    PatchAclResponse<Request> response =
+        RunPatchAcl(std::move(mock), TestOptions(),
+                    MakePatchAclRequest<Request>(
+                        entity, PatchBuilderFor<Request>().set_role("")));
     ASSERT_STATUS_OK(response);
     EXPECT_EQ(response->entity(), entity);
     EXPECT_EQ(response->role(), "");
