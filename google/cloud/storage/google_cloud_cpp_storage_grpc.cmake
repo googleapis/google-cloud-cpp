@@ -438,6 +438,7 @@ set(storage_client_grpc_unit_tests
     internal/async/insert_object_test.cc
     internal/async/multi_stream_manager_test.cc
     internal/async/object_descriptor_connection_tracing_test.cc
+    internal/async/object_descriptor_impl_multi_threaded_test.cc
     internal/async/object_descriptor_impl_test.cc
     internal/async/object_descriptor_reader_test.cc
     internal/async/object_descriptor_reader_tracing_test.cc
