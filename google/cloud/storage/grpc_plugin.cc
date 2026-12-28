@@ -14,6 +14,7 @@
 
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/generic_stub_factory.h"
 #include "google/cloud/storage/internal/grpc/default_options.h"
 #include "google/cloud/storage/internal/grpc/enable_metrics.h"
@@ -36,9 +37,15 @@ google::cloud::storage::Client MakeGrpcClient(Options opts) {
   opts = google::cloud::storage_internal::DefaultOptionsGrpc(std::move(opts));
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
       provider = storage_internal::EnableGrpcMetrics(opts);
+  // Resolve debug metrics before `AttachGrpcStandardOperationMetrics()` so an
+  // injected `OTelMeterProviderOption` is still visible when standard metrics
+  // are disabled.
+  std::shared_ptr<storage_internal::DebugRequestMetrics> debug_metrics =
+      storage_internal::MakeGrpcDebugRequestMetrics(opts, provider);
   (void)storage_internal::AttachGrpcStandardOperationMetrics(
       opts, std::move(provider));
-  auto stub = std::make_unique<storage_internal::GrpcStub>(opts);
+  auto stub = std::make_unique<storage_internal::GrpcStub>(
+      opts, std::move(debug_metrics));
   opts.unset<storage_internal::OTelMeterProviderOption>();
   storage_internal::TracingConnection::AsyncRunner runner;
   if (google::cloud::internal::TracingEnabled(opts)) {

@@ -1879,30 +1879,53 @@ TEST_F(GrpcMetricsExporterConfigTest,
   EXPECT_EQ(detect_calls, 0);
   EXPECT_THAT(FindMeterProvider(authority), IsNull());
 
-  // Without an injected provider, Standard OTel metrics alone still run setup.
-  Options without_provider = base;
-  without_provider.unset<OTelMeterProviderOption>();
+  // Debug-only with an injected null or non-null provider also skips setup.
+  Options const debug_base =
+      Options(base)
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<storage_experimental::EnableOTelDebugMetricsOption>(true);
+  EXPECT_THAT(EnableGrpcMetrics(debug_base, detect).get(), IsNull());
+  EXPECT_EQ(detect_calls, 0);
+  EXPECT_THAT(FindMeterProvider(authority), IsNull());
+
+  Options const debug_with_non_null =
+      Options(debug_base)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(mock_provider));
+  EXPECT_THAT(EnableGrpcMetrics(debug_with_non_null, detect).get(), IsNull());
+  EXPECT_EQ(detect_calls, 0);
+  EXPECT_THAT(FindMeterProvider(authority), IsNull());
+
+  // Without an injected provider, Debug OTel metrics alone still run setup.
+  Options debug_without_provider = debug_base;
+  debug_without_provider.unset<OTelMeterProviderOption>();
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> const
-      returned = EnableGrpcMetrics(without_provider, detect);
+      debug_returned = EnableGrpcMetrics(debug_without_provider, detect);
   std::shared_ptr<opentelemetry::metrics::MeterProvider> const created =
       FindMeterProvider(authority);
   ASSERT_THAT(created, NotNull());
-  EXPECT_EQ(returned.get(), created.get());
+  EXPECT_EQ(debug_returned.get(), created.get());
   storage::testing::ScopedMeterProviderShutdown<
       opentelemetry::sdk::metrics::MeterProvider> const shutdown(created);
   EXPECT_EQ(detect_calls, 1);
 
-  // When `EnableGrpcMetricsOption` is also enabled, exporter setup still runs.
-  EnableGrpcMetrics(
-      Options(base).set<storage_experimental::EnableGrpcMetricsOption>(true),
-      detect);
+  // Without an injected provider, Standard OTel metrics alone also return the
+  // registered provider.
+  Options without_provider = base;
+  without_provider.unset<OTelMeterProviderOption>();
+  EXPECT_EQ(EnableGrpcMetrics(without_provider, detect).get(), created.get());
   EXPECT_EQ(detect_calls, 2);
 
-  // Same when `EnableOTelDebugMetricsOption` is also enabled.
-  EnableGrpcMetrics(
-      Options(base).set<storage_experimental::EnableOTelDebugMetricsOption>(
-          true),
-      detect);
+  // When `EnableGrpcMetricsOption` is also enabled, exporter setup still runs
+  // even with an injected provider and returns the registered provider.
+  EXPECT_EQ(
+      EnableGrpcMetrics(
+          Options(base).set<storage_experimental::EnableGrpcMetricsOption>(
+              true),
+          detect)
+          .get(),
+      created.get());
   EXPECT_EQ(detect_calls, 3);
 }
 

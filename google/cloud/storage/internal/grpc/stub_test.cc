@@ -1695,6 +1695,13 @@ TEST_F(GrpcClientTest, ConstructorUnsetsInternalMetricsOptions) {
   GrpcStub const stub(opts);
   EXPECT_FALSE(stub.options().has<OTelMeterProviderOption>());
   EXPECT_FALSE(stub.options().has<StandardOperationMetricsOption>());
+
+  auto debug_metrics = std::make_shared<DebugRequestMetrics>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>{},
+      "storage.googleapis.com");
+  GrpcStub const stub_with_debug(opts, std::move(debug_metrics));
+  EXPECT_FALSE(stub_with_debug.options().has<OTelMeterProviderOption>());
+  EXPECT_FALSE(stub_with_debug.options().has<StandardOperationMetricsOption>());
 }
 
 }  // namespace

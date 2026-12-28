@@ -14,10 +14,14 @@
 
 #include "google/cloud/storage/internal/grpc/enable_metrics.h"
 #include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/common_options.h"
 #include <opentelemetry/metrics/meter_provider.h>
 #include <opentelemetry/nostd/shared_ptr.h>
+#include <memory>
+#include <string>
 #include <utility>
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
@@ -27,7 +31,6 @@
 #include "google/cloud/storage/internal/grpc/metrics_exporter_impl.h"
 #include "google/cloud/storage/internal/grpc/metrics_exporter_options.h"
 #include <optional>
-#include <string>
 
 namespace google {
 namespace cloud {
@@ -46,9 +49,11 @@ EnableGrpcMetrics(Options const& storage_options,
                       detect_resource) {
   Options options = DefaultOptionsGrpc(storage_options);
   if (options.has<OTelMeterProviderOption>()) {
-    // An injected provider handles Standard OTel metrics; avoid creating an
-    // exporter for them while still honoring gRPC and debug metrics options.
+    // An injected provider handles storage OTel standard and debug metrics;
+    // avoid creating a built-in exporter for those metrics while still honoring
+    // `EnableGrpcMetricsOption`.
     options.set<storage_experimental::EnableOTelMetricsOption>(false);
+    options.set<storage_experimental::EnableOTelDebugMetricsOption>(false);
   }
   // Avoid querying the metadata server for GCP resource attributes when metrics
   // export is disabled or does not use host resource attributes.
@@ -96,6 +101,22 @@ namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+
+std::shared_ptr<DebugRequestMetrics> MakeGrpcDebugRequestMetrics(
+    Options const& options,
+    opentelemetry::nostd::shared_ptr<
+        opentelemetry::metrics::MeterProvider> const& registered_provider) {
+  if (!options.get<storage_experimental::EnableOTelDebugMetricsOption>()) {
+    return nullptr;
+  }
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> const&
+      provider = options.has<OTelMeterProviderOption>()
+                     ? options.get<OTelMeterProviderOption>()
+                     : registered_provider;
+  if (!provider) return nullptr;
+  return std::make_shared<DebugRequestMetrics>(
+      provider, NormalizeServerAddress(options.get<EndpointOption>()));
+}
 
 StandardOperationMetrics AttachGrpcStandardOperationMetrics(
     Options& options,

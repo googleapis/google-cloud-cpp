@@ -299,10 +299,14 @@ decltype(auto) CallWithEffectiveOptions(Options const& options,
 
 using ::google::cloud::internal::MakeBackgroundThreadsFactory;
 
-GrpcStub::GrpcStub(Options opts)
+GrpcStub::GrpcStub(Options opts) : GrpcStub(std::move(opts), nullptr) {}
+
+GrpcStub::GrpcStub(Options opts,
+                   std::shared_ptr<DebugRequestMetrics> debug_metrics)
     : options_(std::move(opts)),
       background_(MakeBackgroundThreadsFactory(options_)()),
-      iam_stub_(CreateStorageIamStub(background_->cq(), options_)) {
+      iam_stub_(CreateStorageIamStub(background_->cq(), options_)),
+      debug_metrics_(std::move(debug_metrics)) {
   std::tie(refresh_, stub_) = CreateStorageStub(background_->cq(), options_);
   options_.unset<OTelMeterProviderOption>();
   options_.unset<StandardOperationMetricsOption>();
