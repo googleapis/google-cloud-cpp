@@ -91,15 +91,17 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
 /// `Cancel()` are excluded from `response.body.size`.
 ///
 /// For resumable and appendable upload writers, records the cumulative delta
-/// bytes passed to successful `Write()`, `Flush()`, `Close()`, and `Finalize()`
-/// calls on that writer handle on `Finalize()`, `Close()`, fatal error, or
-/// destruction (whichever comes first). Records `0` for valid empty completions
-/// and already-finalized non-appendable resumes; omits the metric when an error
-/// or abandonment occurs with `0` bytes recorded, while still recording prior
-/// bytes on partial transfers. Because buffered and appendable writers return
-/// `OK` from `Write()` as soon as bytes are accepted into the client buffer,
-/// failed or abandoned buffered or appendable uploads may include accepted
-/// bytes that were not yet flushed to the server.
+/// bytes passed on open (when an appendable open request carries initial
+/// `checksummed_data`) and to successful `Write()`, `Flush()`, `Close()`, and
+/// `Finalize()` calls on that writer handle on `Finalize()`, `Close()`, fatal
+/// error, or destruction (whichever comes first, waiting for any in-flight
+/// `Write()` or `Flush()` calls to settle before emitting payload bytes).
+/// Records `0` for valid empty completions and already-finalized opens; omits
+/// the metric when an error or abandonment occurs with `0` bytes recorded,
+/// while still recording prior bytes on partial transfers. Because buffered
+/// and appendable writers can succeed from `Write()` before the data is
+/// flushed, failed or abandoned buffered or appendable uploads may include
+/// accepted bytes that were not yet flushed to the server.
 ///
 /// Returns `nullptr` if @p impl is null (even when @p metrics or
 /// @p payload_metrics is non-null); otherwise returns @p impl unchanged if both
