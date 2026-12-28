@@ -416,7 +416,8 @@ TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
   EXPECT_EQ(payload_attrs["rpc.system.name"], "http");
 
   // Unset OTelMeterProviderOption falls back to the global MeterProvider
-  // (2 operation/payload + 4 attempt recorders = 6 GetMeter calls).
+  // (2 operation/payload + 4 attempt recorders = 6 GetMeter calls) and keeps
+  // using the initial snapshot even if the global provider changes mid-build.
   auto prev_provider = opentelemetry::metrics::Provider::GetMeterProvider();
   struct RestoreGlobalProvider {
     opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
@@ -426,12 +427,22 @@ TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
     }
   } restore_global{std::move(prev_provider)};
   auto global_meter = std::make_shared<NiceMock<MockMeter>>();
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>
+      global_meter_ptr(global_meter);
   auto global_mock_provider = std::make_shared<MockMeterProvider>();
-  EXPECT_CALL(*global_mock_provider, GetMeter)
-      .Times(6)
-      .WillRepeatedly(Return(
-          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
-              global_meter)));
+  auto swapped_global =
+      std::make_shared<::testing::StrictMock<MockMeterProvider>>();
+  EXPECT_CALL(*swapped_global, GetMeter).Times(0);
+  bool swapped_global_provider = false;
+  EXPECT_CALL(*global_mock_provider, GetMeter).Times(6).WillRepeatedly([&] {
+    if (!swapped_global_provider) {
+      swapped_global_provider = true;
+      opentelemetry::metrics::Provider::SetMeterProvider(
+          opentelemetry::nostd::shared_ptr<
+              opentelemetry::metrics::MeterProvider>(swapped_global));
+    }
+    return global_meter_ptr;
+  });
   opentelemetry::metrics::Provider::SetMeterProvider(
       opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
           global_mock_provider));
@@ -530,8 +541,13 @@ TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
       null_preset_impl->options().has<StandardOperationMetricsOption>());
 
   // 3-arg MakeStorageConnection (via DecorateConnection) strips preset metrics
-  // when disabled or when an explicitly null OTelMeterProviderOption is passed.
+  // when disabled or when an explicitly null OTelMeterProviderOption is passed,
+  // even if the injected stub returns those options from `options()`.
   auto raw_mock = std::make_shared<storage::testing::MockClient>();
+  EXPECT_CALL(*raw_mock, options)
+      .WillRepeatedly(Return(Options{}
+                                 .set<StandardOperationMetricsOption>(preset)
+                                 .set<OTelMeterProviderOption>(mp)));
   std::shared_ptr<internal::StorageConnection> direct_disabled =
       storage_internal::DecorateConnection(
           internal::DefaultOptions()
@@ -719,6 +735,82 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
   EXPECT_EQ(error_count, 1);
   EXPECT_EQ(duration_count, 1);
   EXPECT_EQ(unreached_count, 1);
+
+  // 1b. Allowing one retry on a factory-built client records one operation,
+  // two attempts, and one retry with the prior failure reason.
+  {
+    std::int64_t retry_op_count = 0;
+    std::int64_t retry_attempt_count = 0;
+    std::int64_t retry_count = 0;
+    auto retry_meter = std::make_shared<NiceMock<MockMeter>>();
+    EXPECT_CALL(*retry_meter, CreateUInt64Counter)
+        .WillRepeatedly([](opentelemetry::nostd::string_view,
+                           opentelemetry::nostd::string_view,
+                           opentelemetry::nostd::string_view) {
+          return std::make_unique<NiceMock<MockCounter<std::uint64_t>>>();
+        });
+    ON_CALL(*retry_meter, CreateDoubleHistogram)
+        .WillByDefault([](opentelemetry::nostd::string_view,
+                          opentelemetry::nostd::string_view,
+                          opentelemetry::nostd::string_view) {
+          return std::make_unique<NiceMock<MockHistogram<double>>>();
+        });
+    ON_CALL(*retry_meter, CreateUInt64Histogram)
+        .WillByDefault([](opentelemetry::nostd::string_view,
+                          opentelemetry::nostd::string_view,
+                          opentelemetry::nostd::string_view) {
+          return std::make_unique<NiceMock<MockHistogram<std::uint64_t>>>();
+        });
+    auto ops_counter = std::make_unique<MockCounter<std::uint64_t>>();
+    EXPECT_CALL(*ops_counter, Add(std::uint64_t{1}, _, _)).WillRepeatedly([&] {
+      ++retry_op_count;
+    });
+    auto attempts_counter = std::make_unique<MockCounter<std::uint64_t>>();
+    EXPECT_CALL(*attempts_counter, Add(std::uint64_t{1}, _, _))
+        .WillRepeatedly([&] { ++retry_attempt_count; });
+    auto retries_counter = std::make_unique<MockCounter<std::uint64_t>>();
+    EXPECT_CALL(*retries_counter, Add(std::uint64_t{1}, _, _))
+        .WillRepeatedly([&] { ++retry_count; });
+    EXPECT_CALL(*retry_meter,
+                CreateUInt64Counter(Eq("gcp.storage.client.operations"), _, _))
+        .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                                opentelemetry::metrics::Counter<std::uint64_t>>(
+            ops_counter.release()))));
+    EXPECT_CALL(*retry_meter,
+                CreateUInt64Counter(Eq("gcp.storage.client.attempts"), _, _))
+        .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                                opentelemetry::metrics::Counter<std::uint64_t>>(
+            attempts_counter.release()))));
+    EXPECT_CALL(*retry_meter,
+                CreateUInt64Counter(Eq("gcp.storage.client.retries"), _, _))
+        .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                                opentelemetry::metrics::Counter<std::uint64_t>>(
+            retries_counter.release()))));
+    auto retry_provider = std::make_shared<MockMeterProvider>();
+    EXPECT_CALL(*retry_provider, GetMeter)
+        .WillRepeatedly(Return(
+            opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+                retry_meter)));
+    Client retry_client(
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+            .set<RestEndpointOption>("http://127.0.0.1:1")
+            .set<RetryPolicyOption>(LimitedErrorCountRetryPolicy(1).clone())
+            .set<BackoffPolicyOption>(
+                ExponentialBackoffPolicy(std::chrono::milliseconds(0),
+                                         std::chrono::milliseconds(0), 2.0)
+                    .clone())
+            .set<LoggingComponentsOption>({})
+            .set<storage_experimental::EnableOTelMetricsOption>(true)
+            .set<OTelMeterProviderOption>(
+                opentelemetry::nostd::shared_ptr<
+                    opentelemetry::metrics::MeterProvider>(retry_provider)));
+    EXPECT_THAT(retry_client.GetBucketMetadata("test-bucket"),
+                testing_util::StatusIs(StatusCode::kUnavailable));
+    EXPECT_EQ(retry_op_count, 1);
+    EXPECT_EQ(retry_attempt_count, 2);
+    EXPECT_EQ(retry_count, 1);
+  }
 
   // 2. Opening `Client::ReadObject()` triggers `stream.peek()`, so closing
   // immediately still records the peeked bytes pulled from `ObjectReadSource`.

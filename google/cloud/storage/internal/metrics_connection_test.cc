@@ -1113,97 +1113,152 @@ TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
   std::vector<std::map<std::string, std::string>> req_attrs;
   std::vector<std::uint64_t> resp_bytes;
   std::vector<std::map<std::string, std::string>> resp_attrs;
-  auto req_hist = std::make_unique<MockHistogram<std::uint64_t>>();
-  EXPECT_CALL(*req_hist, Record(_, _, _))
-      .WillRepeatedly([&](std::uint64_t v,
-                          opentelemetry::common::KeyValueIterable const& kv,
-                          opentelemetry::context::Context const&) {
-        req_bytes.push_back(v);
-        req_attrs.push_back(ExtractStringMetricAttrs(kv));
-      });
-  auto resp_hist = std::make_unique<MockHistogram<std::uint64_t>>();
-  EXPECT_CALL(*resp_hist, Record(_, _, _))
-      .WillRepeatedly([&](std::uint64_t v,
-                          opentelemetry::common::KeyValueIterable const& kv,
-                          opentelemetry::context::Context const&) {
-        resp_bytes.push_back(v);
-        resp_attrs.push_back(ExtractStringMetricAttrs(kv));
-      });
-  opentelemetry::nostd::shared_ptr<MockMeter> meter =
-      std::make_shared<MockMeter>();
-  EXPECT_CALL(*meter,
-              CreateUInt64Histogram(Eq("gcp.storage.client.request.body.size"),
-                                    _, Eq("By")))
-      .WillOnce(Return(ByMove(UInt64HistPtr(req_hist.release()))));
-  EXPECT_CALL(*meter,
-              CreateUInt64Histogram(Eq("gcp.storage.client.response.body.size"),
-                                    _, Eq("By")))
-      .WillOnce(Return(ByMove(UInt64HistPtr(resp_hist.release()))));
-  auto provider = std::make_shared<MockMeterProvider>();
-  EXPECT_CALL(*provider, GetMeter)
-      .WillOnce(Return(
-          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
-              meter)));
-  auto payload_metrics = std::make_shared<PayloadMetrics>(
-      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
-          provider),
-      "storage.googleapis.com", "http");
+  auto make_payload_metrics = [&]() {
+    auto p_req = std::make_unique<MockHistogram<std::uint64_t>>();
+    EXPECT_CALL(*p_req, Record(_, _, _))
+        .WillRepeatedly([&](std::uint64_t v,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const&) {
+          req_bytes.push_back(v);
+          req_attrs.push_back(ExtractStringMetricAttrs(kv));
+        });
+    auto p_resp = std::make_unique<MockHistogram<std::uint64_t>>();
+    EXPECT_CALL(*p_resp, Record(_, _, _))
+        .WillRepeatedly([&](std::uint64_t v,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const&) {
+          resp_bytes.push_back(v);
+          resp_attrs.push_back(ExtractStringMetricAttrs(kv));
+        });
+    opentelemetry::nostd::shared_ptr<MockMeter> p_meter =
+        std::make_shared<MockMeter>();
+    EXPECT_CALL(*p_meter,
+                CreateUInt64Histogram(
+                    Eq("gcp.storage.client.request.body.size"), _, Eq("By")))
+        .WillOnce(Return(ByMove(UInt64HistPtr(p_req.release()))));
+    EXPECT_CALL(*p_meter,
+                CreateUInt64Histogram(
+                    Eq("gcp.storage.client.response.body.size"), _, Eq("By")))
+        .WillOnce(Return(ByMove(UInt64HistPtr(p_resp.release()))));
+    auto p_provider = std::make_shared<MockMeterProvider>();
+    EXPECT_CALL(*p_provider, GetMeter)
+        .WillOnce(Return(
+            opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+                p_meter)));
+    return std::make_shared<PayloadMetrics>(
+        opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+            p_provider),
+        "storage.googleapis.com", "http");
+  };
 
-  std::shared_ptr<storage::internal::StorageConnection> ephemeral_insert =
-      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
-  EXPECT_CALL(*mock, InsertObjectMedia).WillOnce([&] {
-    ephemeral_insert.reset();
-    return storage::ObjectMetadata{};
-  });
-  ASSERT_STATUS_OK(ephemeral_insert->InsertObjectMedia(
-      storage::internal::InsertObjectMediaRequest("b", "o", "z")));
-  EXPECT_EQ(harness->ops.size(), 1U);
-  EXPECT_THAT(req_bytes, ElementsAre(1U));
-
-  std::shared_ptr<storage::internal::StorageConnection> ephemeral_read_null =
-      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
-  EXPECT_CALL(*mock, ReadObject).WillOnce([&] {
-    ephemeral_read_null.reset();
-    return std::unique_ptr<storage::internal::ObjectReadSource>(nullptr);
-  });
-  ASSERT_STATUS_OK(ephemeral_read_null->ReadObject(
-      storage::internal::ReadObjectRangeRequest("b", "o")));
-  EXPECT_EQ(harness->ops.size(), 2U);
-  EXPECT_THAT(resp_bytes, ElementsAre(0U));
-
-  std::shared_ptr<storage::internal::StorageConnection> ephemeral_read_src =
-      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
-  auto src = std::make_unique<MockObjectReadSource>();
-  EXPECT_CALL(*src, IsOpen).WillRepeatedly(Return(false));
-  EXPECT_CALL(*src, Read)
-      .WillOnce(Return(storage::internal::ReadSourceResult{4, {}}));
-  EXPECT_CALL(*mock, ReadObject).WillOnce([&] {
-    ephemeral_read_src.reset();
-    return std::unique_ptr<storage::internal::ObjectReadSource>(std::move(src));
-  });
   {
-    StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
-        ephemeral_read_src->ReadObject(
-            storage::internal::ReadObjectRangeRequest("b", "o"));
-    ASSERT_STATUS_OK(r);
-    char buf[8];
-    ASSERT_STATUS_OK((*r)->Read(buf, sizeof(buf)));
+    std::unique_ptr<MetricsHarness> insert_harness =
+        MakeHarness("storage.googleapis.com", "http");
+    std::shared_ptr<PayloadMetrics> insert_payload = make_payload_metrics();
+    std::weak_ptr<OperationMetrics> const weak_op = insert_harness->metrics;
+    std::weak_ptr<PayloadMetrics> const weak_payload = insert_payload;
+    std::shared_ptr<storage::internal::StorageConnection> ephemeral_insert =
+        MakeMetricsConnection(mock, std::move(insert_harness->metrics),
+                              std::move(insert_payload));
+    EXPECT_CALL(*mock, InsertObjectMedia).WillOnce([&] {
+      ephemeral_insert.reset();
+      EXPECT_FALSE(weak_op.expired());
+      EXPECT_FALSE(weak_payload.expired());
+      return storage::ObjectMetadata{};
+    });
+    ASSERT_STATUS_OK(ephemeral_insert->InsertObjectMedia(
+        storage::internal::InsertObjectMediaRequest("b", "o", "z")));
+    EXPECT_TRUE(weak_op.expired());
+    EXPECT_TRUE(weak_payload.expired());
+    EXPECT_EQ(insert_harness->ops.size(), 1U);
+    EXPECT_THAT(req_bytes, ElementsAre(1U));
   }
-  EXPECT_EQ(harness->ops.size(), 3U);
-  EXPECT_THAT(resp_bytes, ElementsAre(0U, 4U));
 
-  std::shared_ptr<storage::internal::StorageConnection> ephemeral_read_err =
-      MakeMetricsConnection(mock, harness->metrics, payload_metrics);
-  EXPECT_CALL(*mock, ReadObject).WillOnce([&] {
-    ephemeral_read_err.reset();
-    return StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>>(
-        Status(StatusCode::kNotFound, "missing"));
-  });
-  EXPECT_THAT(ephemeral_read_err->ReadObject(
-                  storage::internal::ReadObjectRangeRequest("b", "o")),
-              StatusIs(StatusCode::kNotFound));
-  EXPECT_EQ(harness->ops.size(), 4U);
-  EXPECT_THAT(resp_bytes, ElementsAre(0U, 4U));
+  {
+    std::unique_ptr<MetricsHarness> read_null_harness =
+        MakeHarness("storage.googleapis.com", "http");
+    std::shared_ptr<PayloadMetrics> read_null_payload = make_payload_metrics();
+    std::weak_ptr<OperationMetrics> const weak_op = read_null_harness->metrics;
+    std::weak_ptr<PayloadMetrics> const weak_payload = read_null_payload;
+    std::shared_ptr<storage::internal::StorageConnection> ephemeral_read_null =
+        MakeMetricsConnection(mock, std::move(read_null_harness->metrics),
+                              std::move(read_null_payload));
+    EXPECT_CALL(*mock, ReadObject).WillOnce([&] {
+      ephemeral_read_null.reset();
+      EXPECT_FALSE(weak_op.expired());
+      EXPECT_FALSE(weak_payload.expired());
+      return std::unique_ptr<storage::internal::ObjectReadSource>(nullptr);
+    });
+    ASSERT_STATUS_OK(ephemeral_read_null->ReadObject(
+        storage::internal::ReadObjectRangeRequest("b", "o")));
+    EXPECT_TRUE(weak_op.expired());
+    EXPECT_TRUE(weak_payload.expired());
+    EXPECT_EQ(read_null_harness->ops.size(), 1U);
+    EXPECT_THAT(resp_bytes, ElementsAre(0U));
+  }
+
+  {
+    std::unique_ptr<MetricsHarness> read_src_harness =
+        MakeHarness("storage.googleapis.com", "http");
+    std::shared_ptr<PayloadMetrics> read_src_payload = make_payload_metrics();
+    std::weak_ptr<OperationMetrics> const weak_op = read_src_harness->metrics;
+    std::weak_ptr<PayloadMetrics> const weak_payload = read_src_payload;
+    std::shared_ptr<storage::internal::StorageConnection> ephemeral_read_src =
+        MakeMetricsConnection(mock, std::move(read_src_harness->metrics),
+                              std::move(read_src_payload));
+    auto src = std::make_unique<MockObjectReadSource>();
+    EXPECT_CALL(*src, IsOpen).WillRepeatedly(Return(false));
+    EXPECT_CALL(*src, Read)
+        .WillOnce(Return(storage::internal::ReadSourceResult{4, {}}));
+    EXPECT_CALL(*mock, ReadObject).WillOnce([&] {
+      ephemeral_read_src.reset();
+      EXPECT_FALSE(weak_op.expired());
+      EXPECT_FALSE(weak_payload.expired());
+      return std::unique_ptr<storage::internal::ObjectReadSource>(
+          std::move(src));
+    });
+    {
+      StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>> r =
+          ephemeral_read_src->ReadObject(
+              storage::internal::ReadObjectRangeRequest("b", "o"));
+      ASSERT_STATUS_OK(r);
+      EXPECT_FALSE(weak_op.expired());
+      EXPECT_FALSE(weak_payload.expired());
+      char buf[8];
+      ASSERT_STATUS_OK((*r)->Read(buf, sizeof(buf)));
+    }
+    EXPECT_TRUE(weak_op.expired());
+    EXPECT_TRUE(weak_payload.expired());
+    EXPECT_EQ(read_src_harness->ops.size(), 1U);
+    EXPECT_THAT(resp_bytes, ElementsAre(0U, 4U));
+  }
+
+  {
+    std::unique_ptr<MetricsHarness> read_err_harness =
+        MakeHarness("storage.googleapis.com", "http");
+    std::shared_ptr<PayloadMetrics> read_err_payload = make_payload_metrics();
+    std::weak_ptr<OperationMetrics> const weak_op = read_err_harness->metrics;
+    std::weak_ptr<PayloadMetrics> const weak_payload = read_err_payload;
+    std::shared_ptr<storage::internal::StorageConnection> ephemeral_read_err =
+        MakeMetricsConnection(mock, std::move(read_err_harness->metrics),
+                              std::move(read_err_payload));
+    EXPECT_CALL(*mock, ReadObject).WillOnce([&] {
+      ephemeral_read_err.reset();
+      EXPECT_FALSE(weak_op.expired());
+      EXPECT_FALSE(weak_payload.expired());
+      return StatusOr<std::unique_ptr<storage::internal::ObjectReadSource>>(
+          Status(StatusCode::kNotFound, "missing"));
+    });
+    EXPECT_THAT(ephemeral_read_err->ReadObject(
+                    storage::internal::ReadObjectRangeRequest("b", "o")),
+                StatusIs(StatusCode::kNotFound));
+    EXPECT_TRUE(weak_op.expired());
+    EXPECT_TRUE(weak_payload.expired());
+    EXPECT_EQ(read_err_harness->ops.size(), 1U);
+    EXPECT_THAT(resp_bytes, ElementsAre(0U, 4U));
+  }
+
+  std::shared_ptr<PayloadMetrics> payload_metrics = make_payload_metrics();
 
   // `OK` result carrying an HTTP error status records the mapped error.
   std::shared_ptr<storage::internal::StorageConnection> http_err_conn =
@@ -1223,8 +1278,8 @@ TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
   ASSERT_STATUS_OK(http_err_r);
   char err_buf[8];
   ASSERT_STATUS_OK((*http_err_r)->Read(err_buf, sizeof(err_buf)));
-  ASSERT_EQ(harness->ops.size(), 5U);
-  EXPECT_EQ(harness->ops[4].op_attrs["error.type"], "RESOURCE_EXHAUSTED");
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "RESOURCE_EXHAUSTED");
   EXPECT_THAT(resp_bytes, ElementsAre(0U, 4U));
 
   // `Close()` before EOF carrying an empty-body 429 HTTP error status records
@@ -1247,8 +1302,8 @@ TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
           storage::internal::ReadObjectRangeRequest("b", "o"));
   ASSERT_STATUS_OK(close_err_r);
   ASSERT_STATUS_OK((*close_err_r)->Close());
-  ASSERT_EQ(harness->ops.size(), 6U);
-  EXPECT_EQ(harness->ops[5].op_attrs["error.type"], "RESOURCE_EXHAUSTED");
+  ASSERT_EQ(harness->ops.size(), 2U);
+  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "RESOURCE_EXHAUSTED");
   EXPECT_THAT(resp_bytes, ElementsAre(0U, 4U));
 
   // `ClientMethodOverrideOption` tags `InsertObjectMedia` and `ReadObject`.
@@ -1259,8 +1314,8 @@ TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
         .WillOnce(Return(storage::ObjectMetadata{}));
     ASSERT_STATUS_OK(http_err_conn->InsertObjectMedia(
         storage::internal::InsertObjectMediaRequest("b", "o", "abc")));
-    ASSERT_EQ(harness->ops.size(), 7U);
-    EXPECT_EQ(harness->ops[6].op_attrs["gcp.client.method"],
+    ASSERT_EQ(harness->ops.size(), 3U);
+    EXPECT_EQ(harness->ops[2].op_attrs["gcp.client.method"],
               "Client::UploadFile");
     ASSERT_THAT(req_bytes, ElementsAre(1U, 3U));
     EXPECT_EQ(req_attrs[1]["gcp.client.method"], "Client::UploadFile");
@@ -1272,8 +1327,8 @@ TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
         .WillOnce(Return(storage::ObjectMetadata{}));
     ASSERT_STATUS_OK(http_err_conn->InsertObjectMedia(
         storage::internal::InsertObjectMediaRequest("b", "o", "d")));
-    ASSERT_EQ(harness->ops.size(), 8U);
-    EXPECT_EQ(harness->ops[7].op_attrs["gcp.client.method"],
+    ASSERT_EQ(harness->ops.size(), 4U);
+    EXPECT_EQ(harness->ops[3].op_attrs["gcp.client.method"],
               "Client::InsertObject");
     ASSERT_THAT(req_bytes, ElementsAre(1U, 3U, 1U));
     EXPECT_EQ(req_attrs[2]["gcp.client.method"], "Client::InsertObject");
@@ -1303,8 +1358,8 @@ TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
     ASSERT_STATUS_OK(dl_r);
     char dl_buf[4];
     ASSERT_STATUS_OK((*dl_r)->Read(dl_buf, sizeof(dl_buf)));
-    ASSERT_EQ(harness->ops.size(), 9U);
-    EXPECT_EQ(harness->ops[8].op_attrs["gcp.client.method"],
+    ASSERT_EQ(harness->ops.size(), 5U);
+    EXPECT_EQ(harness->ops[4].op_attrs["gcp.client.method"],
               "Client::DownloadToFile");
     ASSERT_THAT(resp_bytes, ElementsAre(0U, 4U, 2U));
     EXPECT_EQ(resp_attrs[2]["gcp.client.method"], "Client::DownloadToFile");
@@ -1323,13 +1378,13 @@ TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
       ASSERT_STATUS_OK(null_r);
       EXPECT_EQ(*null_r, nullptr);
     }
-    ASSERT_EQ(harness->ops.size(), 11U);
-    EXPECT_EQ(harness->ops[9].op_attrs["gcp.client.method"],
+    ASSERT_EQ(harness->ops.size(), 7U);
+    EXPECT_EQ(harness->ops[5].op_attrs["gcp.client.method"],
               "Client::DownloadToFile");
-    EXPECT_EQ(harness->ops[9].op_attrs["error.type"], "NOT_FOUND");
-    EXPECT_EQ(harness->ops[10].op_attrs["gcp.client.method"],
+    EXPECT_EQ(harness->ops[5].op_attrs["error.type"], "NOT_FOUND");
+    EXPECT_EQ(harness->ops[6].op_attrs["gcp.client.method"],
               "Client::DownloadToFile");
-    EXPECT_EQ(harness->ops[10].op_attrs["error.type"], "OK");
+    EXPECT_EQ(harness->ops[6].op_attrs["error.type"], "OK");
     ASSERT_THAT(resp_bytes, ElementsAre(0U, 4U, 2U, 0U));
     EXPECT_EQ(resp_attrs[3]["gcp.client.method"], "Client::DownloadToFile");
   }
