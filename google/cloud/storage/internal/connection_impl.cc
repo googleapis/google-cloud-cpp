@@ -141,30 +141,10 @@ struct UploadRoundProgress {
   bool after_missing_size;
   std::uint64_t previous_size;
   std::uint64_t reported_size;
-  std::uint64_t expected_size;
-  bool last_chunk;
+  int error_count;
+  int upload_count;
+  int reset_count;
 };
-
-// After an upload reply with no committed size, checks whether the status query
-// showed forward progress. When no new bytes are committed and more work
-// remains, reports one failure to the retry policy and backs off.
-Status CheckUploadProgressAfterQuery(
-    UploadRoundProgress const& progress, RetryPolicy& retry_policy,
-    BackoffPolicy& backoff_policy,
-    std::function<void(std::chrono::milliseconds)> const& sleeper,
-    Status const& last_status, char const* function_name) {
-  if (!progress.after_missing_size) return {};
-  if (progress.reported_size > progress.previous_size) return {};
-  if (progress.reported_size == progress.expected_size &&
-      !progress.last_chunk) {
-    return {};
-  }
-  if (!UploadChunkOnFailure(retry_policy, last_status)) {
-    return RetryError(last_status, retry_policy, function_name);
-  }
-  sleeper(backoff_policy.OnCompletion());
-  return {};
-}
 
 Status MissingCommittedSize(int error_count, int upload_count, int reset_count,
                             Status last_status) {
@@ -175,6 +155,44 @@ Status MissingCommittedSize(int error_count, int upload_count, int reset_count,
      << " The client library performed " << reset_count << " such queries.";
   return google::cloud::internal::DeadlineExceededError(std::move(os).str(),
                                                         GCP_ERROR_INFO());
+}
+
+// After an upload reply with no committed size, checks whether the status query
+// showed forward progress. When no new bytes are committed, refreshes the
+// status with the current query count, reports one failure to the retry policy,
+// and backs off.
+Status CheckUploadProgressAfterQuery(
+    UploadRoundProgress const& progress, RetryPolicy& retry_policy,
+    BackoffPolicy& backoff_policy,
+    std::function<void(std::chrono::milliseconds)> const& sleeper,
+    Status const& last_status, char const* function_name) {
+  if (!progress.after_missing_size) return {};
+  if (progress.reported_size > progress.previous_size) return {};
+  Status const status =
+      MissingCommittedSize(progress.error_count, progress.upload_count,
+                           progress.reset_count, last_status);
+  if (!UploadChunkOnFailure(retry_policy, status)) {
+    return RetryError(status, retry_policy, function_name);
+  }
+  sleeper(backoff_policy.OnCompletion());
+  return {};
+}
+
+QueryResumableUploadRequest MakeUploadStatusQuery(
+    UploadChunkRequest const& request) {
+  QueryResumableUploadRequest query(request.upload_session_url());
+  query.set_multiple_options(request.GetOption<QuotaUser>(),
+                             request.GetOption<UserIp>(),
+                             request.GetOption<UserProject>());
+  return query;
+}
+
+// Keep a failed single-attempt status query on `query_once` so retries stay in
+// the outer upload loop.
+template <typename Action>
+Action* NextRecoveryOperation(Action* current, Action* query_once,
+                              Action* reset) {
+  return current == query_once ? query_once : reset;
 }
 
 Status PartialWriteStatus(int error_count, int upload_count,
@@ -824,13 +842,19 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
                                   request.RemainingChunk(committed_size));
       });
   int reset_count = 0;
+  auto query_once =
+      Action([&reset_count, &current, &request, this](std::uint64_t) {
+        // After a size-less upload reply, send a single status query so the
+        // outer upload loop owns retry and backoff accounting.
+        rest_internal::RestContext context(current);
+        context.AddHeader(kIdempotencyTokenHeader, MakeIdempotencyToken());
+        ++reset_count;
+        return stub_->QueryResumableUpload(context, current,
+                                           MakeUploadStatusQuery(request));
+      });
   auto reset = Action([&reset_count, &request, this](std::uint64_t) {
-    QueryResumableUploadRequest query(request.upload_session_url());
-    query.set_multiple_options(request.GetOption<QuotaUser>(),
-                               request.GetOption<UserIp>(),
-                               request.GetOption<UserProject>());
     ++reset_count;
-    return this->QueryResumableUpload(query);
+    return this->QueryResumableUpload(MakeUploadStatusQuery(request));
   });
 
   auto* operation = &upload;
@@ -867,7 +891,7 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
       auto delay = backoff_policy->OnCompletion();
       sleeper(delay);
       committed_size_unknown = false;
-      operation = &reset;
+      operation = NextRecoveryOperation(operation, &query_once, &reset);
       continue;
     }
 
@@ -885,13 +909,13 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
     if (!result->committed_size.has_value()) {
       last_status = MissingCommittedSize(error_count, upload_count, reset_count,
                                          std::move(last_status));
-      if (operation != &reset) {
+      if (operation == &upload) {
         committed_size_unknown = true;
-        operation = &reset;
+        operation = &query_once;
         continue;
       }
-      // When a reset returns a response without a committed size we can safely
-      // treat that as 0.
+      // When a status query returns a response without a committed size we can
+      // safely treat that as 0.
       result->committed_size = 0;
     }
 
@@ -906,8 +930,9 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
         /*.after_missing_size=*/std::exchange(committed_size_unknown, false),
         /*.previous_size=*/committed_size,
         /*.reported_size=*/*result->committed_size,
-        /*.expected_size=*/expected_committed_size,
-        /*.last_chunk=*/request.last_chunk()};
+        /*.error_count=*/error_count,
+        /*.upload_count=*/upload_count,
+        /*.reset_count=*/reset_count};
     Status stall_status =
         CheckUploadProgressAfterQuery(progress, *retry_policy, *backoff_policy,
                                       sleeper, last_status, __func__);

@@ -123,6 +123,45 @@ class LoopbackHttpServer {
   }
 
  private:
+  static std::string ReadRequestHeaders(int client_fd) {
+    std::string req;
+    char buf[4096];
+    while (!absl::StrContains(req, "\r\n\r\n")) {
+      ssize_t const n = read(client_fd, buf, sizeof(buf));
+      if (n < 0) {
+        if (errno == EINTR) continue;
+        break;
+      }
+      if (n == 0) break;
+      req.append(buf, static_cast<std::size_t>(n));
+    }
+    return req;
+  }
+
+  void WriteResponse(int client_fd) const {
+#ifdef SO_NOSIGPIPE
+    int const no_sigpipe = 1;
+    setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
+               sizeof(no_sigpipe));
+#endif
+#ifdef MSG_NOSIGNAL
+    int const send_flags = MSG_NOSIGNAL;
+#else
+    int const send_flags = 0;
+#endif
+    std::size_t written = 0;
+    while (written < response_.size()) {
+      ssize_t const n = send(client_fd, response_.data() + written,
+                             response_.size() - written, send_flags);
+      if (n < 0) {
+        if (errno == EINTR) continue;
+        break;
+      }
+      if (n == 0) break;
+      written += static_cast<std::size_t>(n);
+    }
+  }
+
   void Serve() {
     for (;;) {
       int const client_fd = accept(listen_fd_, nullptr, nullptr);
@@ -135,42 +174,12 @@ class LoopbackHttpServer {
         break;
       }
       connection_count_.fetch_add(1);
-      std::string req;
-      char buf[4096];
-      while (!absl::StrContains(req, "\r\n\r\n")) {
-        ssize_t const n = read(client_fd, buf, sizeof(buf));
-        if (n < 0) {
-          if (errno == EINTR) continue;
-          break;
-        }
-        if (n == 0) break;
-        req.append(buf, static_cast<std::size_t>(n));
-      }
+      std::string req = ReadRequestHeaders(client_fd);
       {
         std::scoped_lock<std::mutex> lk(mu_);
         last_request_ = std::move(req);
       }
-#ifdef SO_NOSIGPIPE
-      int const no_sigpipe = 1;
-      setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
-                 sizeof(no_sigpipe));
-#endif
-#ifdef MSG_NOSIGNAL
-      int const send_flags = MSG_NOSIGNAL;
-#else
-      int const send_flags = 0;
-#endif
-      std::size_t written = 0;
-      while (written < response_.size()) {
-        ssize_t const n = send(client_fd, response_.data() + written,
-                               response_.size() - written, send_flags);
-        if (n < 0) {
-          if (errno == EINTR) continue;
-          break;
-        }
-        if (n == 0) break;
-        written += static_cast<std::size_t>(n);
-      }
+      WriteResponse(client_fd);
       close(client_fd);
     }
   }

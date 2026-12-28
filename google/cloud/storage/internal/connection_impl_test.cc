@@ -998,7 +998,8 @@ TEST(RetryClientTest, UploadStatusBehindLastRequestUsesRetryBudget) {
   StatusOr<QueryResumableUploadResponse> response =
       client->UploadChunk(UploadChunkRequest(
           "test-only-upload-id", 0, {{payload}}, CreateNullHashFunction()));
-  EXPECT_THAT(response, StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_THAT(response, StatusIs(StatusCode::kDeadlineExceeded,
+                                 HasSubstr("performed 1 such queries")));
   EXPECT_EQ(*backoff_count, 0);
 }
 
@@ -1202,8 +1203,8 @@ TEST(RetryClientTest, UploadWithoutProgressConsultsRetryPolicy) {
   EXPECT_EQ(*backoff_count, 1);
 }
 
-/// @test A failed recovery status query charges the upload retry policy once;
-/// a following zero-progress status response does not charge a second time for
+/// @test A failed recovery status query uses the upload retry policy once; a
+/// following zero-progress status response does not charge a second time for
 /// the same upload attempt.
 TEST(RetryClientTest, UploadStatusTransientErrorDoesNotDoubleCharge) {
   std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
@@ -1213,11 +1214,9 @@ TEST(RetryClientTest, UploadStatusTransientErrorDoesNotDoubleCharge) {
   ::testing::InSequence sequence;
   EXPECT_CALL(*mock, options);  // Required in RetryClient::Create()
   EXPECT_CALL(*mock, UploadChunk).WillOnce(Return(NoCommittedSize()));
-  // Two transient errors exhaust the status query's own 1-retry policy so the
-  // failure reaches UploadChunk's error branch. The next status query succeeds
-  // with zero bytes committed.
+  // One transient error consumes the upload loop's single retry slot. The
+  // retried status query succeeds with zero bytes committed.
   EXPECT_CALL(*mock, QueryResumableUpload)
-      .WillOnce(Return(TransientError()))
       .WillOnce(Return(TransientError()))
       .WillOnce(Return(QueryResumableUploadResponse{0, std::nullopt}));
   EXPECT_CALL(*mock, UploadChunk)
@@ -1226,9 +1225,6 @@ TEST(RetryClientTest, UploadStatusTransientErrorDoesNotDoubleCharge) {
   std::shared_ptr<StorageConnectionImpl> client =
       StorageConnectionImpl::Create(std::move(mock));
   auto backoff_count = std::make_shared<int>(0);
-  // Only one failure is allowed for UploadChunk. Because the failed status
-  // query uses that slot, the retry succeeds only if the following
-  // zero-progress query does not consume a second slot.
   google::cloud::internal::OptionsSpan const span(
       CountingBackoffPolicies(1, backoff_count));
 
@@ -1237,9 +1233,36 @@ TEST(RetryClientTest, UploadStatusTransientErrorDoesNotDoubleCharge) {
           "test-only-upload-id", 0, {{payload}}, CreateNullHashFunction()));
   ASSERT_STATUS_OK(response);
   EXPECT_EQ(response->committed_size.value_or(0), quantum);
-  // One backoff inside the failing QueryResumableUpload loop, and one in
-  // UploadChunk after that query fails.
-  EXPECT_EQ(*backoff_count, 2);
+  EXPECT_EQ(*backoff_count, 1);
+}
+
+/// @test Repeated transient failures on the status query after a size-less
+/// upload reply are bounded by the upload retry policy without nested retries.
+TEST(RetryClientTest, UploadStatusRepeatedTransientErrorsRespectRetryBudget) {
+  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  std::string const payload(quantum, '0');
+
+  auto mock = std::make_unique<MockGenericStub>();
+  ::testing::InSequence sequence;
+  EXPECT_CALL(*mock, options);  // Required in RetryClient::Create()
+  EXPECT_CALL(*mock, UploadChunk).WillOnce(Return(NoCommittedSize()));
+  // With 1 retry allowed, the status query runs once initially and once after
+  // backoff, then exhausts the upload retry policy.
+  EXPECT_CALL(*mock, QueryResumableUpload)
+      .WillOnce(Return(TransientError()))
+      .WillOnce(Return(TransientError()));
+
+  std::shared_ptr<StorageConnectionImpl> client =
+      StorageConnectionImpl::Create(std::move(mock));
+  auto backoff_count = std::make_shared<int>(0);
+  google::cloud::internal::OptionsSpan const span(
+      CountingBackoffPolicies(1, backoff_count));
+
+  StatusOr<QueryResumableUploadResponse> response =
+      client->UploadChunk(UploadChunkRequest(
+          "test-only-upload-id", 0, {{payload}}, CreateNullHashFunction()));
+  EXPECT_THAT(response, StatusIs(TransientError().code()));
+  EXPECT_EQ(*backoff_count, 1);
 }
 
 /// Records the per-clone step number on each backoff call so tests can verify
@@ -1316,7 +1339,10 @@ TEST(RetryClientTest, UploadProgressAfterStallResetsBackoffAndForwardsOptions) {
   std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
   std::string const payload(2 * quantum, '0');
 
-  auto expect_query_options = [](QueryResumableUploadRequest const& r) {
+  auto expect_query_options = [](rest_internal::RestContext const& context,
+                                 QueryResumableUploadRequest const& r) {
+    EXPECT_THAT(context.GetHeader("x-goog-gcs-idempotency-token").values(),
+                ElementsAre(Not(IsEmpty())));
     EXPECT_TRUE(r.HasOption<QuotaUser>());
     EXPECT_EQ(r.GetOption<QuotaUser>().value_or(""), "test-quota-user");
     EXPECT_TRUE(r.HasOption<UserIp>());
@@ -1331,16 +1357,18 @@ TEST(RetryClientTest, UploadProgressAfterStallResetsBackoffAndForwardsOptions) {
   // Round 1: stalled at 0 (failure 1, backoff step 1).
   EXPECT_CALL(*mock, UploadChunk).WillOnce(Return(NoCommittedSize()));
   EXPECT_CALL(*mock, QueryResumableUpload)
-      .WillOnce([&](auto&, auto const&, QueryResumableUploadRequest const& r) {
-        expect_query_options(r);
+      .WillOnce([&](rest_internal::RestContext& context, auto const&,
+                    QueryResumableUploadRequest const& r) {
+        expect_query_options(context, r);
         return QueryResumableUploadResponse{0, std::nullopt};
       });
   // Round 2: status query confirms partial progress (resets backoff, no
   // charge).
   EXPECT_CALL(*mock, UploadChunk).WillOnce(Return(NoCommittedSize()));
   EXPECT_CALL(*mock, QueryResumableUpload)
-      .WillOnce([&](auto&, auto const&, QueryResumableUploadRequest const& r) {
-        expect_query_options(r);
+      .WillOnce([&](rest_internal::RestContext& context, auto const&,
+                    QueryResumableUploadRequest const& r) {
+        expect_query_options(context, r);
         return QueryResumableUploadResponse{quantum, std::nullopt};
       });
   // Round 3: stalled at `quantum` (failure 2, backoff step resets to 1).
@@ -1488,31 +1516,40 @@ TEST(RetryClientTest,
   EXPECT_EQ(*backoff_count, 1);
 }
 
-/// @test A non-final empty upload whose follow-up status query confirms the
-/// request offset completes without charging the retry policy.
-TEST(RetryClientTest,
-     UploadEmptyNonFinalChunkWithMissingCommittedSizeSucceeds) {
+/// @test An empty finalization upload whose reply omits committed size and
+/// metadata, followed by a status query confirming the offset without metadata,
+/// consumes the retry and backoff policies until exhausted.
+TEST_P(RetryClientUploadRetryBudgetTest,
+       UploadEmptyFinalChunkWithMissingCommittedSizeUsesRetryBudget) {
   std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
+  int const attempts = GetParam().maximum_failures + 1;
 
   auto mock = std::make_unique<MockGenericStub>();
-  ::testing::InSequence sequence;
-  EXPECT_CALL(*mock, options);  // Required in RetryClient::Create()
-  EXPECT_CALL(*mock, UploadChunk).WillOnce(Return(NoCommittedSize()));
-  EXPECT_CALL(*mock, QueryResumableUpload)
-      .WillOnce(Return(QueryResumableUploadResponse{quantum, std::nullopt}));
+  {
+    ::testing::InSequence sequence;
+    EXPECT_CALL(*mock, options);  // Required in RetryClient::Create()
+    for (int i = 0; i < attempts; ++i) {
+      EXPECT_CALL(*mock, UploadChunk).WillOnce(Return(NoCommittedSize()));
+      EXPECT_CALL(*mock, QueryResumableUpload)
+          .WillOnce(
+              Return(QueryResumableUploadResponse{quantum, std::nullopt}));
+    }
+  }
 
   std::shared_ptr<StorageConnectionImpl> client =
       StorageConnectionImpl::Create(std::move(mock));
   auto backoff_count = std::make_shared<int>(0);
   google::cloud::internal::OptionsSpan const span(
-      CountingBackoffPolicies(0, backoff_count));
+      CountingBackoffPolicies(GetParam().maximum_failures, backoff_count));
 
-  StatusOr<QueryResumableUploadResponse> response =
-      client->UploadChunk(UploadChunkRequest("test-only-upload-id", quantum, {},
-                                             CreateNullHashFunction()));
-  ASSERT_STATUS_OK(response);
-  EXPECT_EQ(response->committed_size.value_or(0), quantum);
-  EXPECT_EQ(*backoff_count, 0);
+  StatusOr<QueryResumableUploadResponse> response = client->UploadChunk(
+      UploadChunkRequest("test-only-upload-id", quantum, {},
+                         CreateNullHashFunction(), HashValues{}));
+  EXPECT_THAT(response,
+              StatusIs(StatusCode::kDeadlineExceeded,
+                       HasSubstr("performed " + std::to_string(attempts) +
+                                 " such queries")));
+  EXPECT_EQ(*backoff_count, GetParam().maximum_failures);
 }
 
 using ::google::cloud::testing_util::EnableTracing;

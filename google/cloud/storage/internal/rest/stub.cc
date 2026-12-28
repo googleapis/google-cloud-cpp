@@ -461,28 +461,32 @@ StatusOr<QueryResumableUploadResponse> RestStub::ParseUploadResponse(
     return UnexpectedResumeIncomplete();
   }
 
-  StatusOr<std::string> payload =
-      rest::ReadAll(std::move(**response).ExtractPayload());
-  if (!payload.ok()) return std::move(payload).status();
+  // HTTP 308 replies carry progress in headers only. Validate them before
+  // reading the payload so a body read error does not turn a rejected 308 into
+  // a retryable error.
   StatusOr<QueryResumableUploadResponse> result =
       QueryResumableUploadResponse::FromHttpResponse(
-          HttpResponse{rest::HttpStatusCode::kResumeIncomplete,
-                       std::move(*payload), std::move(headers)});
-  if (!result.ok() || chunk == nullptr) return result;
+          HttpResponse{rest::HttpStatusCode::kResumeIncomplete, std::string{},
+                       std::move(headers)});
+  if (!result.ok()) return result;
 
-  if (!result->committed_size.has_value()) {
-    // Without a `Range` nothing is known to be committed. The caller can ask
-    // the service only when more data may follow on this session.
-    if (chunk->last_chunk() || has_location) {
-      return UnexpectedResumeIncomplete();
-    }
-    return result;
+  // Without a `Range` nothing is known to be committed. The caller can ask the
+  // service only when more data may follow on this session.
+  if (chunk != nullptr && !result->committed_size.has_value() &&
+      (chunk->last_chunk() || has_location)) {
+    return UnexpectedResumeIncomplete();
   }
   // A request that sent data must move the committed size past its offset.
-  if (chunk->payload_size() != 0 &&
+  if (chunk != nullptr && result->committed_size.has_value() &&
+      chunk->payload_size() != 0 &&
       *result->committed_size <= chunk->offset()) {
     return UnexpectedResumeIncomplete();
   }
+
+  // Drain the body on accepted 308 replies so pooled connections can be reused.
+  StatusOr<std::string> payload =
+      rest::ReadAll(std::move(**response).ExtractPayload());
+  if (!payload.ok()) return std::move(payload).status();
   return result;
 }
 
