@@ -1000,8 +1000,7 @@ class AsyncWriterConnectionResumedState
     for (auto& pf : pending_flushes) {
       notifications.push_back({MakeLwmWaiter(std::move(pf.p)), status});
     }
-    notifications.push_back(
-        {MakeLwmWaiter(std::move(p)), std::move(status)});
+    notifications.push_back({MakeLwmWaiter(std::move(p)), std::move(status)});
     DeliverNotifications(std::move(lk), std::move(notifications));
   }
 
