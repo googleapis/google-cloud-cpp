@@ -19,6 +19,7 @@
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/async/writer_connection.h"
+#include "google/cloud/storage/internal/async/dynamic_delay.h"
 #include "google/cloud/storage/internal/grpc/default_options.h"
 #include "google/cloud/storage/options.h"
 #include <limits>
@@ -79,6 +80,10 @@ Options DefaultOptionsAsync(Options opts) {
           .set<storage::EnableCrc32cValidationOption>(true)
           .set<storage::MaximumRangeSizeOption>(128 * 1024 * 1024L)
           .set<storage::EnableMultiStreamOptimizationOption>(true)
+          .set<storage_experimental::ActiveReadStallTimeoutOption>(
+              std::chrono::milliseconds(0))
+          .set<storage_experimental::ActiveReadStallTargetPercentileOption>(
+              DynamicDelay::kDefaultTargetPercentile)
           .set<storage_experimental::OTelSpanEnrichmentOption>(true));
   return Adjust(DefaultOptionsGrpc(std::move(opts)));
 }

@@ -704,6 +704,286 @@ TEST(OpenStream, SetReadActivePinsSelfWhenInlineTimeoutDropsLastRef) {
   EXPECT_TRUE(weak.expired());
 }
 
+TEST(OpenStream, SetReadActiveUpdatesTimeoutAndRecordsTimedOutDelay) {
+  using ::testing::Eq;
+  using ::testing::Optional;
+  promise<ReadType> pending_read;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise;
+  std::chrono::nanoseconds armed_duration{0};
+
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&pending_read] {
+    return pending_read.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&pending_read] {
+    pending_read.set_value(ReadType(std::nullopt));
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillOnce([&](std::chrono::nanoseconds d) {
+        armed_duration = d;
+        return timer_promise.get_future();
+      });
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(120));
+  actual->SetReadActive(false, 1);
+  future<ReadType> read = actual->Read();
+  EXPECT_FALSE(read.is_ready());
+  EXPECT_FALSE(actual->ReadTimedOutDelay().has_value());
+
+  // Activate with a dynamic 250ms timeout.
+  actual->SetReadActive(true, 2, std::chrono::milliseconds(250));
+  EXPECT_EQ(armed_duration, std::chrono::milliseconds(250));
+  // Out-of-order lower sequence number must be ignored.
+  actual->SetReadActive(false, 1, std::chrono::milliseconds(10));
+  EXPECT_FALSE(read.is_ready());
+
+  // Expire the timer and verify `ReadTimedOutDelay()` captures the armed delay.
+  timer_promise.set_value(std::chrono::system_clock::now());
+  EXPECT_FALSE(read.get().has_value());
+  EXPECT_THAT(actual->ReadTimedOutDelay(),
+              Optional(Eq(std::chrono::milliseconds(250))));
+}
+
+TEST(OpenStream, ManualCancelDoesNotSetReadTimedOutDelay) {
+  promise<ReadType> pending_read;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise;
+
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&pending_read] {
+    return pending_read.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&pending_read] {
+    pending_read.set_value(ReadType(std::nullopt));
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillOnce(
+          [&](std::chrono::nanoseconds) { return timer_promise.get_future(); });
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::seconds(1));
+  future<ReadType> read = actual->Read();
+  actual->Cancel();
+  EXPECT_FALSE(read.get().has_value());
+  // Even if the timer resolves afterwards, `ReadTimedOutDelay()` remains empty.
+  timer_promise.set_value(std::chrono::system_clock::now());
+  EXPECT_FALSE(actual->ReadTimedOutDelay().has_value());
+}
+
+TEST(OpenStream, SetReadActiveTransitionsTimeoutBetweenZeroAndPositive) {
+  promise<ReadType> pending_read;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise;
+  bool timer_cancelled = false;
+  std::chrono::nanoseconds armed_duration{0};
+
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&pending_read] {
+    return pending_read.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&pending_read] {
+    pending_read.set_value(ReadType(std::nullopt));
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillOnce([&](std::chrono::nanoseconds d) {
+        armed_duration = d;
+        timer_promise =
+            promise<StatusOr<std::chrono::system_clock::time_point>>(
+                [&timer_cancelled] { timer_cancelled = true; });
+        return timer_promise.get_future();
+      });
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::milliseconds(0));
+  future<ReadType> read = actual->Read();
+  EXPECT_EQ(armed_duration, std::chrono::nanoseconds(0));
+
+  // Transition 0 -> 300ms while already active arms the timer.
+  actual->SetReadActive(true, 1, std::chrono::milliseconds(300));
+  EXPECT_EQ(armed_duration, std::chrono::milliseconds(300));
+  EXPECT_FALSE(timer_cancelled);
+
+  // Transition 300ms -> 0 while already active disarms the timer.
+  actual->SetReadActive(true, 2, std::chrono::milliseconds(0));
+  EXPECT_TRUE(timer_cancelled);
+
+  actual->Cancel();
+  EXPECT_FALSE(read.get().has_value());
+}
+
+TEST(OpenStream, PositiveTimeoutUpdatePreservesArmedTimerAndAppliesNextRead) {
+  promise<ReadType> read1_promise;
+  promise<ReadType> read2_promise;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer1_promise;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer2_promise;
+  std::vector<std::chrono::nanoseconds> armed_durations;
+
+  auto mock = std::make_unique<MockStream>();
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock, Read).WillOnce([&read1_promise] {
+      return read1_promise.get_future();
+    });
+    EXPECT_CALL(*mock, Read).WillOnce([&read2_promise] {
+      return read2_promise.get_future();
+    });
+  }
+  EXPECT_CALL(*mock, Cancel).WillOnce([&read2_promise] {
+    read2_promise.set_value(ReadType(std::nullopt));
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+        .WillOnce([&](std::chrono::nanoseconds d) {
+          armed_durations.push_back(d);
+          return timer1_promise.get_future();
+        });
+    EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+        .WillOnce([&](std::chrono::nanoseconds d) {
+          armed_durations.push_back(d);
+          return timer2_promise.get_future();
+        });
+  }
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::milliseconds(250));
+  future<ReadType> read1 = actual->Read();
+  ASSERT_EQ(armed_durations.size(), 1);
+  EXPECT_EQ(armed_durations[0], std::chrono::milliseconds(250));
+
+  // Updating 250ms -> 500ms while already active keeps timer1 armed (does not
+  // call MakeRelativeTimer a second time yet).
+  actual->SetReadActive(true, 1, std::chrono::milliseconds(500));
+  EXPECT_EQ(armed_durations.size(), 1);
+
+  // Complete read1 cleanly; the next Read() must arm with 500ms.
+  read1_promise.set_value(google::storage::v2::BidiReadObjectResponse{});
+  EXPECT_TRUE(read1.get().has_value());
+
+  future<ReadType> read2 = actual->Read();
+  ASSERT_EQ(armed_durations.size(), 2);
+  EXPECT_EQ(armed_durations[1], std::chrono::milliseconds(500));
+
+  // Update 500ms -> 900ms while read2 is active, then expire timer2:
+  // ReadTimedOutDelay() must report the armed 500ms, not the updated 900ms.
+  actual->SetReadActive(true, 2, std::chrono::milliseconds(900));
+  EXPECT_EQ(armed_durations.size(), 2);
+  timer2_promise.set_value(std::chrono::system_clock::now());
+  EXPECT_FALSE(read2.get().has_value());
+  EXPECT_THAT(
+      actual->ReadTimedOutDelay(),
+      ::testing::Optional(::testing::Eq(std::chrono::milliseconds(500))));
+}
+
+TEST(OpenStream, NegativeAndOverflowReadTimeoutDisablesTimerAndRecovers) {
+  promise<ReadType> pending_read;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise;
+  std::chrono::nanoseconds armed_duration{0};
+
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&pending_read] {
+    return pending_read.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).WillOnce([&pending_read] {
+    pending_read.set_value(ReadType(std::nullopt));
+  });
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::CancelledError("test-only", GCP_ERROR_INFO()));
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillOnce([&](std::chrono::nanoseconds d) {
+        armed_duration = d;
+        return timer_promise.get_future();
+      });
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::milliseconds(-100));
+  future<ReadType> read = actual->Read();
+  actual->SetReadActive(true, 1, std::chrono::milliseconds(-50));
+  actual->SetReadActive(true, 2, std::chrono::milliseconds::max());
+  // Transitioning from an overflowing timeout (`max()`) to a valid positive
+  // timeout while active must arm the timer.
+  actual->SetReadActive(true, 3, std::chrono::milliseconds(250));
+  EXPECT_EQ(armed_duration, std::chrono::milliseconds(250));
+
+  actual->Cancel();
+  EXPECT_FALSE(read.get().has_value());
+  EXPECT_FALSE(actual->ReadTimedOutDelay().has_value());
+}
+
+TEST(OpenStream, FinishDisarmsReadTimerAndIgnoresLateTimeout) {
+  promise<ReadType> pending_read;
+  promise<StatusOr<std::chrono::system_clock::time_point>> timer_promise;
+  bool timer_cancelled = false;
+
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Read).WillOnce([&pending_read] {
+    return pending_read.get_future();
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+  EXPECT_CALL(*mock, Finish).WillOnce([] {
+    return make_ready_future(
+        internal::UnavailableError("write failed", GCP_ERROR_INFO()));
+  });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillOnce([&](std::chrono::nanoseconds) {
+        timer_promise =
+            promise<StatusOr<std::chrono::system_clock::time_point>>(
+                [&timer_cancelled] { timer_cancelled = true; });
+        return timer_promise.get_future();
+      });
+
+  auto actual = std::make_shared<OpenStream>(
+      std::move(mock), CompletionQueue(std::move(mock_cq)),
+      std::chrono::milliseconds(250));
+  future<ReadType> read = actual->Read();
+
+  // Simulates a Write() failure invoking Finish() while Read() is still
+  // draining. Finish() must disarm the timer and never record a bogus timeout.
+  future<Status> finished = actual->Finish();
+  EXPECT_TRUE(timer_cancelled);
+  timer_promise.set_value(std::chrono::system_clock::now());
+  EXPECT_FALSE(actual->ReadTimedOutDelay().has_value());
+
+  pending_read.set_value(ReadType(std::nullopt));
+  EXPECT_FALSE(read.get().has_value());
+  EXPECT_THAT(finished.get(), StatusIs(StatusCode::kUnavailable));
+  EXPECT_FALSE(actual->ReadTimedOutDelay().has_value());
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

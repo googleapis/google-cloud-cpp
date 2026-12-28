@@ -13,6 +13,9 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/grpc/scale_stall_timeout.h"
+#include "google/cloud/storage/options.h"
+#include "google/storage/v2/storage.pb.h"
+#include <algorithm>
 #include <chrono>
 
 namespace google {
@@ -36,6 +39,14 @@ std::chrono::milliseconds ScaleStallTimeout(std::chrono::seconds stall_duration,
   // everybody. In practice, with 64-bit `Rep`, this supports values of
   // `stall_duration` longer than 1,000 years.
   return ms(stall_duration) * maximum_message_size / stall_size;
+}
+
+std::chrono::milliseconds ScaleDownloadStallTimeout(Options const& options) {
+  std::chrono::milliseconds const scaled = ScaleStallTimeout(
+      options.get<storage::DownloadStallTimeoutOption>(),
+      options.get<storage::DownloadStallMinimumRateOption>(),
+      google::storage::v2::ServiceConstants::MAX_READ_CHUNK_BYTES);
+  return (std::max)(std::chrono::milliseconds(0), scaled);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

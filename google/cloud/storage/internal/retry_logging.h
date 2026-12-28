@@ -18,6 +18,8 @@
 #include "google/cloud/retry_policy.h"
 #include "google/cloud/status.h"
 #include "google/cloud/version.h"
+#include <chrono>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -62,6 +64,14 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  */
 void LogTransientRetry(char const* where, std::string_view resource,
                        Status const& status, int attempt);
+
+/**
+ * Emits a single `DEBUG` record when adaptive active-only stall recovery
+ * re-opens a stalled BiDi read stream.
+ */
+void LogStallRecovery(std::string_view resource, std::size_t active_ranges,
+                      std::chrono::milliseconds timeout, int backoff_level,
+                      std::chrono::milliseconds next_bucket_delay);
 
 /**
  * A `RetryPolicy` decorator that logs every attempt the policy decides to

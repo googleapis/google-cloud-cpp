@@ -22,6 +22,7 @@
 #include "google/cloud/storage/internal/async/options.h"
 #include "google/cloud/storage/internal/async/read_range.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
+#include "google/cloud/storage/internal/grpc/scale_stall_timeout.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/internal/hash_function_impl.h"
 #include "google/cloud/storage/internal/hash_validator.h"
@@ -34,6 +35,8 @@
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/rpc/status.pb.h"
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <limits>
 #include <memory>
 #include <string_view>
@@ -62,6 +65,30 @@ void CancelUnusedOpen(future<StatusOr<OpenStreamResult>> pending) {
   pending.cancel();
   pending.then(
       [](future<StatusOr<OpenStreamResult>> f) { CloseUnusedStream(f.get()); });
+}
+
+std::chrono::milliseconds SanitizeMinStallTimeout(
+    StallRecoveryConfig const& config) {
+  if (config.min_stall_timeout <= std::chrono::milliseconds(0) ||
+      config.bucket_delay == nullptr) {
+    return std::chrono::milliseconds(0);
+  }
+  return (std::min)(DynamicDelay::kHardMaxDelay, config.min_stall_timeout);
+}
+
+std::shared_ptr<DynamicDelay> SelectBucketDelay(
+    std::chrono::milliseconds min_stall_timeout,
+    std::shared_ptr<DynamicDelay> bucket_delay) {
+  if (min_stall_timeout <= std::chrono::milliseconds(0)) return nullptr;
+  return bucket_delay;
+}
+
+std::shared_ptr<google::cloud::internal::SteadyClock> MakeStallRecoveryClock(
+    std::shared_ptr<DynamicDelay> const& bucket_delay,
+    std::shared_ptr<google::cloud::internal::SteadyClock> clock) {
+  if (bucket_delay == nullptr) return nullptr;
+  if (clock != nullptr) return clock;
+  return std::make_shared<google::cloud::internal::SteadyClock>();
 }
 
 enum class InitialReadRangesCacheStatus {
@@ -164,6 +191,8 @@ bool IsIdleEstablishedStream(
          !rs->resuming && !rs->finish_pending && !rs->opening;
 }
 
+constexpr std::array<int, 3> kStallBackoffMultipliers = {1, 2, 4};
+
 }  // namespace
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
@@ -172,6 +201,17 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
+    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
+                           std::move(make_stream), std::move(read_object_spec),
+                           std::move(stream), std::move(options),
+                           std::move(transport_ok), StallRecoveryConfig{}) {}
+
+ObjectDescriptorImpl::ObjectDescriptorImpl(
+    CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
+    OpenStreamFactory make_stream,
+    google::storage::v2::BidiReadObjectSpec read_object_spec,
+    std::shared_ptr<OpenStream> stream, Options options,
+    std::function<bool()> transport_ok, StallRecoveryConfig stall_recovery)
     // Empty clean-resume and subsequent-stream factories fall back to
     // `make_stream` so every open behaves the same way.
     : ObjectDescriptorImpl(
@@ -182,7 +222,7 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
             return factories;
           }(),
           std::move(read_object_spec), std::move(stream), std::move(options),
-          std::move(transport_ok)) {}
+          std::move(transport_ok), std::move(stall_recovery)) {}
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
     CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
@@ -190,6 +230,17 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
+    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
+                           std::move(factories), std::move(read_object_spec),
+                           std::move(stream), std::move(options),
+                           std::move(transport_ok), StallRecoveryConfig{}) {}
+
+ObjectDescriptorImpl::ObjectDescriptorImpl(
+    CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
+    OpenStreamFactories factories,
+    google::storage::v2::BidiReadObjectSpec read_object_spec,
+    std::shared_ptr<OpenStream> stream, Options options,
+    std::function<bool()> transport_ok, StallRecoveryConfig stall_recovery)
     : cq_(std::move(cq)),
       resume_policy_prototype_(std::move(resume_policy)),
       make_stream_(std::move(factories.make_stream)),
@@ -198,7 +249,13 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
       read_object_spec_(std::move(read_object_spec)),
       options_(std::move(options)),
       has_initial_read_ranges_(options_.has<ReadRangesOption>()),
-      transport_ok_(std::move(transport_ok)) {
+      transport_ok_(std::move(transport_ok)),
+      download_stall_timeout_(ScaleDownloadStallTimeout(options_)),
+      min_stall_timeout_(SanitizeMinStallTimeout(stall_recovery)),
+      bucket_delay_(SelectBucketDelay(min_stall_timeout_,
+                                      std::move(stall_recovery.bucket_delay))),
+      clock_(MakeStallRecoveryClock(bucket_delay_,
+                                    std::move(stall_recovery.clock))) {
   auto initial_read_stream = std::make_shared<ReadStream>(
       std::move(stream), resume_policy_prototype_->clone());
   // Notify the resume policy that the initial stream was established
@@ -233,6 +290,14 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
         // Registering on the stream allows `OnRead` to route incoming data to
         // these ranges.
         it->active_ranges.emplace(dr.read_id, range);
+        if (StallRecoveryEnabled()) {
+          // Do not populate `sent_at`: `OpenObject` already received
+          // `first_response` before this constructor ran, so stamping `Now()`
+          // here would feed ~0ns TTFB samples during `Start(first_response)`.
+          it->stream->range_timings.emplace(
+              dr.read_id,
+              ReadStream::RangeTiming{it->stream->slow_epoch, std::nullopt});
+        }
         // Cache them so subsequent `Read()` calls can claim them.
         auto [cache_it, inserted] = prewarmed_ranges_.emplace(
             range_key, PrewarmedRange{range, dr.read_id});
@@ -498,21 +563,20 @@ void ObjectDescriptorImpl::OnSubsequentStreamFailure(
 
   auto target = SelectStreamForFailover(lk);
   std::shared_ptr<ReadStream> target_stream = target->stream;
+  bool const was_empty = target->active_ranges.empty();
   for (auto& [id, range] : pending) {
     target->active_ranges.emplace(id, std::move(range));
+    if (StallRecoveryEnabled()) {
+      target_stream->range_timings[id] =
+          ReadStream::RangeTiming{target_stream->slow_epoch, std::nullopt};
+    }
   }
   for (auto& rr : *failed_stream->next_request.mutable_read_ranges()) {
     if (target->active_ranges.count(rr.read_id()) != 0) {
       *target_stream->next_request.add_read_ranges() = std::move(rr);
     }
   }
-  std::shared_ptr<OpenStream> current_stream = target_stream->stream;
-  std::uint64_t const sequence =
-      current_stream ? ++target_stream->read_active_sequence : 0;
-  Flush(std::move(lk), target_stream);
-  // If `target_stream` is an established stream, its pending `Read()` now
-  // waits for data; if it is still opening, `DoRead()` arms it on open.
-  if (current_stream) current_stream->SetReadActive(true, sequence);
+  FlushAndActivateRead(std::move(lk), target_stream, was_empty);
 }
 
 void ObjectDescriptorImpl::OnSubsequentStream(
@@ -608,20 +672,18 @@ std::unique_ptr<storage::AsyncReaderConnection> ObjectDescriptorImpl::Read(
 
   auto it = SelectStreamForRead(lk);
   std::shared_ptr<ReadStream> read_stream = it->stream;
+  bool const was_empty = it->active_ranges.empty();
   std::int64_t const id = ++read_id_generator_;
   it->active_ranges.emplace(id, range);
+  if (StallRecoveryEnabled()) {
+    read_stream->range_timings[id] =
+        ReadStream::RangeTiming{read_stream->slow_epoch, std::nullopt};
+  }
   auto& read_range = *read_stream->next_request.add_read_ranges();
   read_range.set_read_id(id);
   read_range.set_read_offset(p.start);
   read_range.set_read_length(p.length);
-  std::shared_ptr<OpenStream> current_stream = read_stream->stream;
-  std::uint64_t const sequence =
-      current_stream ? ++read_stream->read_active_sequence : 0;
-  Flush(std::move(lk), read_stream);
-  // Any pending `Read()` on this stream now waits for data. When `read_stream`
-  // is still an opening placeholder (`current_stream == nullptr`), `DoRead()`
-  // will arm it once `OnSubsequentStream()` installs the stream.
-  if (current_stream) current_stream->SetReadActive(true, sequence);
+  FlushAndActivateRead(std::move(lk), read_stream, was_empty);
 
   return MakeReader(std::move(range), CacheStatusToString(cache_status), id);
 }
@@ -722,6 +784,29 @@ ObjectDescriptorImpl::CreateHashValidator(
   return hash_validator;
 }
 
+void ObjectDescriptorImpl::FlushAndActivateRead(
+    std::unique_lock<std::mutex> lk,
+    std::shared_ptr<ReadStream> const& read_stream, bool was_empty) {
+  std::shared_ptr<OpenStream> current_stream = read_stream->stream;
+  // Only arm the active read timer (and refresh `stall_timer_snapshot` /
+  // `read_armed_at`) when transitioning an established, live stream from idle
+  // (`was_empty`) to active. When `!was_empty`, a timer is already running and
+  // overwriting `stall_timer_snapshot` would break generation coalescing; when
+  // `resuming` or `finish_pending`, `DoRead()` on the replacement stream will
+  // arm it once established.
+  bool const activate = current_stream && was_empty && !read_stream->resuming &&
+                        !read_stream->finish_pending;
+  std::uint64_t const sequence =
+      activate ? ++read_stream->read_active_sequence : 0;
+  std::optional<std::chrono::milliseconds> const read_timeout =
+      activate ? EffectiveReadTimeoutLocked(*read_stream, lk) : std::nullopt;
+  if (activate && StallRecoveryEnabled()) {
+    read_stream->read_armed_at = clock_->Now();
+  }
+  Flush(std::move(lk), read_stream);
+  if (activate) current_stream->SetReadActive(true, sequence, read_timeout);
+}
+
 void ObjectDescriptorImpl::Flush(
     std::unique_lock<std::mutex> lk,
     std::shared_ptr<ReadStream> const& read_stream) {
@@ -739,6 +824,9 @@ void ObjectDescriptorImpl::Flush(
   google::storage::v2::BidiReadObjectRequest pending;
   pending.Swap(&read_stream->next_request);
   google::storage::v2::BidiReadObjectRequest request;
+  std::chrono::steady_clock::time_point const send_time =
+      StallRecoveryEnabled() ? clock_->Now()
+                             : std::chrono::steady_clock::time_point{};
   for (auto& range : *pending.mutable_read_ranges()) {
     std::int64_t const id = range.read_id();
     auto range_it = it->active_ranges.find(id);
@@ -746,7 +834,14 @@ void ObjectDescriptorImpl::Flush(
       if (range_it != it->active_ranges.end())
         it->active_ranges.erase(range_it);
       read_stream->cancelled_read_ids.erase(id);
+      read_stream->range_timings.erase(id);
       continue;
+    }
+    // Stamp every flushed range (even on multiplexed streams) so perpetually
+    // multiplexed workloads still receive decay samples; queuing behind an
+    // earlier range on the same stream intentionally includes stream headway.
+    if (StallRecoveryEnabled()) {
+      read_stream->range_timings[id].sent_at = send_time;
     }
     *request.add_read_ranges() = std::move(range);
   }
@@ -756,6 +851,7 @@ void ObjectDescriptorImpl::Flush(
     // Every queued range was cancelled before it was sent, and no other range
     // is in flight. No write or `Read()` completion follows, so mark the
     // pending `Read()` idle here.
+    read_stream->read_armed_at.reset();
     std::uint64_t const sequence = ++read_stream->read_active_sequence;
     std::shared_ptr<OpenStream> current_stream = read_stream->stream;
     lk.unlock();
@@ -794,6 +890,32 @@ void ObjectDescriptorImpl::OnWrite(
   Flush(std::move(lk), read_stream);
 }
 
+std::optional<std::chrono::milliseconds>
+ObjectDescriptorImpl::EffectiveReadTimeoutLocked(
+    ReadStream& rs, std::unique_lock<std::mutex> const&) {
+  static_assert(kStallBackoffMultipliers.size() ==
+                    static_cast<std::size_t>(kMaxStallBackoffLevel),
+                "kStallBackoffMultipliers size must match "
+                "kMaxStallBackoffLevel");
+  if (!StallRecoveryEnabled()) return std::nullopt;
+  // Always refresh the raw bucket delay + generation snapshot (even at
+  // `kMaxStallBackoffLevel`) so `OnRead()`'s near-miss check compares against
+  // a fresh bucket delay and generation rather than a stale `{0ms, 0}` entry.
+  rs.stall_timer_snapshot = bucket_delay_->GetSnapshot();
+  if (rs.stall_backoff_level >= kMaxStallBackoffLevel) {
+    return download_stall_timeout_;
+  }
+  std::chrono::milliseconds const effective_floor =
+      (std::max)(min_stall_timeout_, rs.stall_timer_snapshot.delay);
+  int const multiplier = kStallBackoffMultipliers[static_cast<std::size_t>(
+      rs.stall_backoff_level)];
+  std::chrono::milliseconds const scaled = effective_floor * multiplier;
+  if (download_stall_timeout_ > std::chrono::milliseconds(0)) {
+    return (std::min)(download_stall_timeout_, scaled);
+  }
+  return (std::min)(DynamicDelay::kHardMaxDelay, scaled);
+}
+
 void ObjectDescriptorImpl::DoRead(
     std::unique_lock<std::mutex> lk,
     std::shared_ptr<ReadStream> const& read_stream) {
@@ -806,19 +928,149 @@ void ObjectDescriptorImpl::DoRead(
   bool const active =
       it != stream_manager_->End() && !it->active_ranges.empty();
   std::uint64_t const sequence = ++read_stream->read_active_sequence;
+  std::optional<std::chrono::milliseconds> const read_timeout =
+      active ? EffectiveReadTimeoutLocked(*read_stream, lk) : std::nullopt;
+  if (StallRecoveryEnabled()) {
+    if (active) {
+      read_stream->read_armed_at = clock_->Now();
+    } else {
+      read_stream->read_armed_at.reset();
+    }
+  }
 
   // Assign CurrentStream to a temporary variable to prevent
   // lifetime extension which can cause the lock to be held until the
   // end of the block.
   std::shared_ptr<OpenStream> current_stream = read_stream->stream;
   lk.unlock();
-  current_stream->SetReadActive(active, sequence);
+  current_stream->SetReadActive(active, sequence, read_timeout);
   current_stream->Read().then(
       [w = WeakFromThis(), read_stream, current_stream](auto f) {
         if (auto self = w.lock()) {
           self->OnRead(read_stream, current_stream, f.get());
         }
       });
+}
+
+ObjectDescriptorImpl::ResponseMetadata
+ObjectDescriptorImpl::ApplyResponseMetadataLocked(
+    google::storage::v2::BidiReadObjectResponse& response,
+    std::unique_lock<std::mutex> const& lk) {
+  bool const first_metadata = !metadata_.has_value() && response.has_metadata();
+  if (response.has_metadata()) {
+    metadata_ = std::move(*response.mutable_metadata());
+  }
+  ResponseMetadata meta;
+  if (metadata_.has_value()) {
+    meta.is_transcoded = metadata_->content_encoding() == "gzip";
+    meta.object_size = metadata_->size();
+  }
+  if (first_metadata) {
+    EnablePendingFullObjectValidation(lk, meta.is_transcoded, meta.object_size);
+  }
+  if (response.has_read_handle()) {
+    *read_object_spec_.mutable_read_handle() =
+        std::move(*response.mutable_read_handle());
+  }
+  return meta;
+}
+
+ObjectDescriptorImpl::StallRecoveryFeedback
+ObjectDescriptorImpl::CollectStallRecoveryFeedbackLocked(
+    ReadStream& rs, google::storage::v2::BidiReadObjectResponse const& response,
+    std::unique_lock<std::mutex> const&) const {
+  StallRecoveryFeedback feedback;
+  if (!StallRecoveryEnabled() || response.object_data_ranges().empty()) {
+    return feedback;
+  }
+  std::chrono::steady_clock::time_point const now = clock_->Now();
+  if (rs.read_armed_at.has_value()) {
+    std::chrono::steady_clock::time_point const armed_at = *rs.read_armed_at;
+    rs.read_armed_at.reset();
+    // Compare against this descriptor's level-0 effective floor so a higher
+    // per-call floor never ratchets the shared bucket delay on healthy chunks
+    // below the caller's configured floor.
+    std::chrono::milliseconds const threshold =
+        (std::max)(min_stall_timeout_, rs.stall_timer_snapshot.delay);
+    if (now >= armed_at && (now - armed_at) > threshold) {
+      feedback.near_miss_generation =
+          rs.stall_timer_snapshot.increase_generation;
+    }
+  }
+  if (rs.range_timings.empty()) return feedback;
+  for (auto const& range_data : response.object_data_ranges()) {
+    std::int64_t const id = range_data.read_range().read_id();
+    auto timing_it = rs.range_timings.find(id);
+    if (timing_it == rs.range_timings.end() ||
+        !timing_it->second.sent_at.has_value()) {
+      continue;
+    }
+    std::chrono::steady_clock::time_point const sent_at =
+        *timing_it->second.sent_at;
+    timing_it->second.sent_at.reset();
+    if (now < sent_at) continue;
+    std::chrono::nanoseconds const sample =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(now - sent_at);
+    if (!feedback.first_ttfb_sample.has_value()) {
+      feedback.first_ttfb_sample = sample;
+    } else {
+      feedback.extra_ttfb_samples.push_back(sample);
+    }
+  }
+  return feedback;
+}
+
+void ObjectDescriptorImpl::ApplyStallRecoveryFeedback(
+    StallRecoveryFeedback const& feedback) const {
+  if (!StallRecoveryEnabled()) return;
+  if (feedback.first_ttfb_sample.has_value()) {
+    bucket_delay_->Update(*feedback.first_ttfb_sample);
+    for (std::chrono::nanoseconds const sample : feedback.extra_ttfb_samples) {
+      bucket_delay_->Update(sample);
+    }
+  }
+  if (feedback.near_miss_generation.has_value()) {
+    bucket_delay_->IncreaseIfAtGeneration(*feedback.near_miss_generation);
+  }
+}
+
+ObjectDescriptorImpl::DeliveredBatch
+ObjectDescriptorImpl::DeliverResponseRanges(
+    std::shared_ptr<ReadStream> const& read_stream,
+    std::shared_ptr<OpenStream> const& stream,
+    google::storage::v2::BidiReadObjectResponse& response,
+    std::unordered_map<std::int64_t, std::shared_ptr<ReadRange>> const&
+        active_ranges,
+    ResponseMetadata const& meta, bool track_clean_bytes) {
+  DeliveredBatch batch;
+  for (auto& range_data : *response.mutable_object_data_ranges()) {
+    std::int64_t const id = range_data.read_range().read_id();
+    std::size_t const chunk_size =
+        range_data.checksummed_data().content().size();
+    if (range_data.range_end()) batch.ended_ids.push_back(id);
+    auto const l = active_ranges.find(id);
+    if (l == active_ranges.end()) continue;
+    bool delivered_clean = false;
+    bool* delivered_clean_ptr = track_clean_bytes ? &delivered_clean : nullptr;
+    if (!DeliverRangeData(read_stream, stream, id, l->second,
+                          std::move(range_data), meta.is_transcoded,
+                          meta.object_size, delivered_clean_ptr)) {
+      break;
+    }
+    if (delivered_clean) batch.batch_bytes += chunk_size;
+  }
+  return batch;
+}
+
+void ObjectDescriptorImpl::RecordCleanBackoffProgressLocked(
+    ReadStream& rs, bool clean_range_done, std::size_t batch_bytes,
+    std::unique_lock<std::mutex> const&) const {
+  if (!StallRecoveryEnabled() || rs.stall_backoff_level <= 0) return;
+  rs.clean_bytes += batch_bytes;
+  if (clean_range_done || rs.clean_bytes >= clean_bytes_for_backoff_decay_) {
+    --rs.stall_backoff_level;
+    rs.clean_bytes = 0;
+  }
 }
 
 void ObjectDescriptorImpl::OnRead(
@@ -837,47 +1089,33 @@ void ObjectDescriptorImpl::OnRead(
   if (it->stream->finish_pending) return;
 
   if (!response) return DoFinish(std::move(lk), read_stream, stream);
-  bool const first_metadata =
-      !metadata_.has_value() && response->has_metadata();
-  if (response->has_metadata()) {
-    metadata_ = std::move(*response->mutable_metadata());
-  }
-  bool is_transcoded = false;
-  std::optional<std::int64_t> object_size;
-  if (metadata_.has_value()) {
-    is_transcoded = metadata_->content_encoding() == "gzip";
-    object_size = metadata_->size();
-  }
-  if (first_metadata) {
-    EnablePendingFullObjectValidation(lk, is_transcoded, object_size);
-  }
-  if (response->has_read_handle()) {
-    *read_object_spec_.mutable_read_handle() =
-        std::move(*response->mutable_read_handle());
-  }
+  ResponseMetadata const meta = ApplyResponseMetadataLocked(*response, lk);
+  // Sample per-range time-to-first-byte and slow-chunk near-misses before
+  // unlocking to deliver chunks so slow-consumer processing time never
+  // inflates the adaptive threshold.
+  bool const track_clean_bytes =
+      StallRecoveryEnabled() && it->stream->stall_backoff_level > 0;
+  StallRecoveryFeedback const feedback =
+      CollectStallRecoveryFeedbackLocked(*it->stream, *response, lk);
   auto copy = it->active_ranges;
   // Release the lock while notifying the ranges. The notifications may trigger
   // application code, and that code may callback on this class.
   lk.unlock();
 
-  std::vector<std::int64_t> ended_ids;
-  for (auto& range_data : *response->mutable_object_data_ranges()) {
-    std::int64_t id = range_data.read_range().read_id();
-    if (range_data.range_end()) ended_ids.push_back(id);
-    auto const l = copy.find(id);
-    if (l == copy.end()) continue;
-    if (!DeliverRangeData(read_stream, stream, id, l->second,
-                          std::move(range_data), is_transcoded, object_size)) {
-      break;
-    }
-  }
+  ApplyStallRecoveryFeedback(feedback);
+  DeliveredBatch const batch = DeliverResponseRanges(
+      read_stream, stream, *response, copy, meta, track_clean_bytes);
+
   lk.lock();
   auto it_final = stream_manager_->Find(read_stream);
   if (it_final == stream_manager_->End() || !it_final->stream ||
       it_final->stream->stream != stream || it_final->stream->finish_pending) {
     return;
   }
-  RecordAndCleanupDoneRanges(it_final, ended_ids);
+  bool const clean_range_done =
+      RecordAndCleanupDoneRanges(it_final, batch.ended_ids);
+  RecordCleanBackoffProgressLocked(*it_final->stream, clean_range_done,
+                                   batch.batch_bytes, lk);
   if (it_final->stream->self_cancelled) {
     // `self_cancelled` already cancelled `stream`, so finish instead of issuing
     // a redundant `DoRead()`.
@@ -915,7 +1153,8 @@ bool ObjectDescriptorImpl::DeliverRangeData(
     std::shared_ptr<OpenStream> const& stream, std::int64_t id,
     std::shared_ptr<ReadRange> const& range,
     google::storage::v2::ObjectRangeData range_data, bool is_transcoded,
-    std::optional<std::int64_t> object_size) {
+    std::optional<std::int64_t> object_size, bool* delivered_clean) {
+  if (delivered_clean != nullptr) *delivered_clean = false;
   std::size_t const chunk_size = range_data.checksummed_data().content().size();
 
   bool evict = false;
@@ -968,12 +1207,16 @@ bool ObjectDescriptorImpl::DeliverRangeData(
         return;
       }
       it_err->active_ranges.erase(range_it);
+      it_err->stream->range_timings.erase(id);
       it_err->stream->cancelled_read_ids.insert(id);
       MaybeCancelDrainingStream(error_lk, it_err);
     };
   }
   bool const buffered = range->OnRead(std::move(range_data), is_transcoded,
                                       object_size, before_error_notify);
+  if (delivered_clean != nullptr && buffered && !range->HasError()) {
+    *delivered_clean = true;
+  }
   if (buffered || !charged_pacing) return true;
 
   // The chunk failed validation or the range finished concurrently
@@ -991,23 +1234,36 @@ bool ObjectDescriptorImpl::DeliverRangeData(
   return true;
 }
 
-void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
+bool ObjectDescriptorImpl::RecordAndCleanupDoneRanges(
     StreamIterator it, std::vector<std::int64_t> const& ended_ids) {
+  bool clean_range_done = false;
   auto& active_ranges = it->active_ranges;
   for (auto i = active_ranges.begin(); i != active_ranges.end();) {
     if (!i->second->IsDone() || IsQueuedRange(*it->stream, i->first)) {
       ++i;
       continue;
     }
-    if (i->second->HasError() && std::find(ended_ids.begin(), ended_ids.end(),
-                                           i->first) == ended_ids.end()) {
-      it->stream->cancelled_read_ids.insert(i->first);
+    std::int64_t const id = i->first;
+    bool const has_error = i->second->HasError();
+    if (has_error &&
+        std::find(ended_ids.begin(), ended_ids.end(), id) == ended_ids.end()) {
+      it->stream->cancelled_read_ids.insert(id);
     }
+    if (!has_error) {
+      auto timing_it = it->stream->range_timings.find(id);
+      if (timing_it != it->stream->range_timings.end() &&
+          timing_it->second.epoch_at_add == it->stream->slow_epoch) {
+        clean_range_done = true;
+      }
+    }
+    it->stream->range_timings.erase(id);
     i = active_ranges.erase(i);
   }
   for (std::int64_t id : ended_ids) {
     it->stream->cancelled_read_ids.erase(id);
+    it->stream->range_timings.erase(id);
   }
+  return clean_range_done;
 }
 
 void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
@@ -1034,6 +1290,7 @@ void ObjectDescriptorImpl::OnRangeCancelled(std::int64_t id) {
     return;
   }
   it->active_ranges.erase(range_it);
+  rs.range_timings.erase(id);
   rs.cancelled_read_ids.insert(id);
   MaybeCancelDrainingStream(lk, it);
 }
@@ -1087,6 +1344,7 @@ bool ObjectDescriptorImpl::ApplyPacingAndCheckEviction(std::int64_t id,
     // handle them uniformly with cancelled ranges without marking a clean
     // `range_end=true` stream as draining.
     it->active_ranges.erase(id);
+    it->stream->range_timings.erase(id);
     if (!range_end) it->stream->cancelled_read_ids.insert(id);
     return true;
   }
@@ -1123,9 +1381,82 @@ void ObjectDescriptorImpl::DoFinish(
   });
 }
 
+bool ObjectDescriptorImpl::HasOtherLiveStreamLocked(
+    std::shared_ptr<ReadStream> const& read_stream,
+    std::unique_lock<std::mutex> const&) const {
+  return stream_manager_->GetLeastBusyStream(
+             [&read_stream](StreamManager::Stream const& s) {
+               auto const* rs = s.stream.get();
+               if (rs == nullptr || s.stream == read_stream) return false;
+               if (rs->self_cancelled) return true;
+               return !rs->opening && !rs->finish_pending && !rs->resuming;
+             }) != stream_manager_->End();
+}
+
+bool ObjectDescriptorImpl::TryHandleStallTimeout(
+    std::unique_lock<std::mutex>& lk, StreamIterator it,
+    std::shared_ptr<ReadStream> const& read_stream, Status const& status,
+    std::optional<std::chrono::milliseconds> timed_out_delay) {
+  if (!StallRecoveryEnabled() || it->stream->resuming ||
+      !timed_out_delay.has_value() ||
+      it->stream->stall_backoff_level >= kMaxStallBackoffLevel) {
+    return false;
+  }
+  if (status.code() != StatusCode::kCancelled &&
+      status.code() != StatusCode::kDeadlineExceeded) {
+    return false;
+  }
+  bool const has_unfinished_range =
+      std::any_of(it->active_ranges.begin(), it->active_ranges.end(),
+                  [](auto const& kv) { return !kv.second->IsDone(); });
+  if (!has_unfinished_range) {
+    // Every active range finished or was cancelled concurrently before the
+    // timeout cancellation completed; replace cleanly (or drop excess stream)
+    // without charging `ResumePolicy` or bumping backoff.
+    stream_manager_->CleanupDoneRanges(it);
+    if (HasOtherLiveStreamLocked(read_stream, lk) &&
+        it->active_ranges.empty()) {
+      it->stream->next_request.Clear();
+      stream_manager_->RemoveStreamAndExtractRanges(it);
+      return true;
+    }
+    it->stream->resuming = true;
+    lk.unlock();
+    Resume(read_stream, Status{}, google::rpc::Status{},
+           ResumeKind::kSelfCancelled);
+    return true;
+  }
+  std::uint64_t const armed_generation =
+      it->stream->stall_timer_snapshot.increase_generation;
+  ++it->stream->stall_backoff_level;
+  ++it->stream->slow_epoch;
+  it->stream->clean_bytes = 0;
+  it->stream->resuming = true;
+  int const new_level = it->stream->stall_backoff_level;
+  std::size_t const active_count = it->active_ranges.size();
+  std::string const resource =
+      RetryLogResource(read_object_spec_.bucket(), read_object_spec_.object());
+  lk.unlock();
+  bucket_delay_->IncreaseIfAtGeneration(armed_generation);
+  std::chrono::milliseconds next_delay =
+      bucket_delay_->Value(min_stall_timeout_);
+  if (download_stall_timeout_ > std::chrono::milliseconds(0)) {
+    next_delay = (std::min)(download_stall_timeout_, next_delay);
+  }
+  LogStallRecovery(resource, active_count, *timed_out_delay, new_level,
+                   next_delay);
+  Resume(read_stream, status, google::rpc::Status{},
+         ResumeKind::kStallRecovery);
+  return true;
+}
+
 void ObjectDescriptorImpl::OnFinish(
     std::shared_ptr<ReadStream> const& read_stream,
     std::shared_ptr<OpenStream> const& stream, Status const& status) {
+  // Query `OpenStream` before acquiring `mu_` so `ObjectDescriptorImpl::mu_`
+  // is never held while locking `OpenStream::mu_`.
+  std::optional<std::chrono::milliseconds> const timed_out_delay =
+      stream ? stream->ReadTimedOutDelay() : std::nullopt;
   {
     std::unique_lock<std::mutex> lk(mu_);
     // Discard callbacks if cancelled or from stale/removed streams.
@@ -1142,16 +1473,8 @@ void ObjectDescriptorImpl::OnFinish(
       // or self-cancelling (so it will re-open if it becomes the last stream).
       // A sibling in `DoFinish()` or reconnecting after a failure may fail and
       // leave the descriptor closed.
-      bool const has_other_live_stream =
-          stream_manager_->GetLeastBusyStream(
-              [&read_stream](StreamManager::Stream const& s) {
-                auto const* rs = s.stream.get();
-                return rs != nullptr && s.stream != read_stream &&
-                       ((!rs->opening && !rs->finish_pending &&
-                         !rs->resuming) ||
-                        rs->self_cancelled);
-              }) != stream_manager_->End();
-      if (has_other_live_stream && it->active_ranges.empty()) {
+      if (HasOtherLiveStreamLocked(read_stream, lk) &&
+          it->active_ranges.empty()) {
         it->stream->next_request.Clear();
         stream_manager_->RemoveStreamAndExtractRanges(it);
         return;
@@ -1159,6 +1482,17 @@ void ObjectDescriptorImpl::OnFinish(
       lk.unlock();
       return Resume(read_stream, Status{}, google::rpc::Status{},
                     ResumeKind::kSelfCancelled);
+    }
+    // Adaptive active-only stall recovery: when `OpenStream`'s read timer
+    // cancelled this stream while unfinished ranges were waiting for bytes,
+    // re-open cleanly on the 3-level backoff ladder without charging
+    // `ResumePolicy`. Guard with `!resuming` so a failed `OnResume()` (which
+    // delegates back here) never re-enters stall recovery, and accept
+    // `kCancelled` or `kDeadlineExceeded` (matching watchdog status rewrites
+    // when a late read races with cancellation) so a racing server error or
+    // clean EOF is handled normally.
+    if (TryHandleStallTimeout(lk, it, read_stream, status, timed_out_delay)) {
+      return;
     }
   }
   auto proto_status = ExtractGrpcStatus(status);
@@ -1193,8 +1527,9 @@ void ObjectDescriptorImpl::Resume(
   if (cancelled_) return;
   auto it = stream_manager_->Find(read_stream);
   if (it == stream_manager_->End() || !it->stream) return;
-  // Set resuming flag to true to prevent any concurrent Flush() from writing
-  // to the dying stream while we establish a new one.
+  // Set resuming flag to true (it may already be true if set by `OnFinish()`
+  // before unlocking) to prevent any concurrent Flush() from writing to the
+  // dying stream while we establish a new one.
   it->stream->resuming = true;
   it->stream->next_request.Clear();
   auto current_stream = it->stream->stream;
@@ -1299,6 +1634,21 @@ void ObjectDescriptorImpl::OnResume(
   new_read_stream->finish_pending = false;
   new_read_stream->resuming = false;
   new_read_stream->next_request = std::move(queued_request);
+  new_read_stream->stall_backoff_level = it->stream->stall_backoff_level;
+  new_read_stream->slow_epoch = it->stream->slow_epoch;
+  new_read_stream->clean_bytes = it->stream->clean_bytes;
+  // Copy only epochs for still-active ranges so entries pruned by
+  // `CleanupDoneRanges()` never leak across reconnects. Do not populate
+  // `sent_at` here: `result->first_response` already arrived, so
+  // stamping `Now()` would inject ~0ns TTFB samples in `OnRead()`.
+  for (auto const& [id, range] : it->active_ranges) {
+    auto timing_it = it->stream->range_timings.find(id);
+    if (timing_it != it->stream->range_timings.end()) {
+      new_read_stream->range_timings.emplace(
+          id, ReadStream::RangeTiming{timing_it->second.epoch_at_add,
+                                      std::nullopt});
+    }
+  }
 
   it->stream = new_read_stream;
   std::shared_ptr<OpenStream> new_stream = new_read_stream->stream;
