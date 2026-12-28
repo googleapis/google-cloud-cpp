@@ -94,11 +94,12 @@ Status ValidateFinalizedSize(std::int64_t buffer_offset,
                         static_cast<std::uint64_t>(
                             finalized_size - buffer_offset) == buffered_u64;
   if (is_equal && finalized_size <= max_submitted_offset) return Status{};
-  char const* msg =
-      is_too_small
-          ? "upload finalized before all buffered bytes were persisted"
-          : (is_equal ? "upload finalized with more bytes than submitted"
-                      : "upload finalized with more bytes than buffered");
+  char const* msg = "upload finalized with more bytes than buffered";
+  if (is_too_small) {
+    msg = "upload finalized before all buffered bytes were persisted";
+  } else if (is_equal) {
+    msg = "upload finalized with more bytes than submitted";
+  }
   std::uint64_t const max_u64 = std::numeric_limits<std::uint64_t>::max();
   std::string expected_str = buffered_u64 <= max_u64 - offset_u64
                                  ? std::to_string(offset_u64 + buffered_u64)
@@ -387,9 +388,9 @@ class AsyncWriterConnectionResumedState
   void RecordSubmittedOffset(std::unique_lock<std::mutex> const& /* lk */,
                              std::size_t payload_size) {
     if (buffer_offset_ < 0) return;
-    std::uint64_t const max_offset =
+    auto const max_offset =
         static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)());
-    std::uint64_t const offset_u64 = static_cast<std::uint64_t>(buffer_offset_);
+    auto const offset_u64 = static_cast<std::uint64_t>(buffer_offset_);
     std::uint64_t const sent_u64 = static_cast<std::uint64_t>(write_offset_) +
                                    static_cast<std::uint64_t>(payload_size);
     std::int64_t const submitted_end =

@@ -3683,10 +3683,14 @@ std::unique_ptr<MockAsyncWriterConnection> MakeBufferedMock(
   return mock;
 }
 
+bool IsFlushCallbackTrigger(CloseFinalizedTrigger trigger) {
+  return trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
+         trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush;
+}
+
 bool IsFlushTrigger(CloseFinalizedTrigger trigger) {
   return trigger == CloseFinalizedTrigger::kQueuedBehindFlush ||
-         trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
-         trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush;
+         IsFlushCallbackTrigger(trigger);
 }
 
 bool IsPostResumeTrigger(CloseFinalizedTrigger trigger) {
@@ -3717,13 +3721,13 @@ void ExpectFinalizedSizeMetadata(Status const& status,
     return;
   }
   if (status.code() != StatusCode::kDataLoss) return;
-  std::uint64_t const finalized_u64 =
-      static_cast<std::uint64_t>(finalized_size);
-  char const* expected_msg =
-      finalized_u64 < expected_size
-          ? "before all buffered bytes were persisted"
-          : (submitted_size ? "more bytes than submitted"
-                            : "more bytes than buffered");
+  auto const finalized_u64 = static_cast<std::uint64_t>(finalized_size);
+  char const* expected_msg = "more bytes than buffered";
+  if (finalized_u64 < expected_size) {
+    expected_msg = "before all buffered bytes were persisted";
+  } else if (submitted_size) {
+    expected_msg = "more bytes than submitted";
+  }
   EXPECT_THAT(status.message(), HasSubstr(expected_msg));
   EXPECT_THAT(status.error_info().metadata(),
               AllOf(IsSupersetOf({Pair("gcloud-cpp.storage.expected_size",
@@ -3868,9 +3872,7 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
       ASSERT_TRUE(queued.is_ready());
       EXPECT_STATUS_OK(queued.get());
     }
-    if (param.trigger ==
-            CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
-        param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush) {
+    if (IsFlushCallbackTrigger(param.trigger)) {
       op = op.then([&](future<Status> f) {
         Status st = f.get();
         VerifyFlushCallbackClose(*connection, param, st);
@@ -3913,8 +3915,7 @@ TEST_P(WriterConnectionBufferedCloseFinalizedOnResumeTest,
                                 std::nullopt);
     return;
   }
-  if (param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizedFromFlush ||
-      param.trigger == CloseFinalizedTrigger::kAfterResumeFinalizeFromFlush) {
+  if (IsFlushCallbackTrigger(param.trigger)) {
     ASSERT_TRUE(op.is_ready());
     StatusCode const expected_op = param.expected_code == StatusCode::kCancelled
                                        ? StatusCode::kOk
