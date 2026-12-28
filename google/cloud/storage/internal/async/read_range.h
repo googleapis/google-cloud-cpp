@@ -120,7 +120,8 @@ class ReadRange {
  private:
   std::optional<std::int64_t> ClaimOverrunLocked()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
-  void LogOverrun(std::optional<std::int64_t> overrun) const;
+  void LogOverrun(std::optional<std::int64_t> overrun) const
+      ABSL_LOCKS_EXCLUDED(mu_);
 
   mutable Mutex mu_;
   std::int64_t offset_ ABSL_GUARDED_BY(mu_);

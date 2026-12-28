@@ -69,7 +69,8 @@ class AsyncReaderConnectionResume::State
   std::shared_ptr<AsyncReaderConnection> CurrentImpl();
   std::optional<std::int64_t> ClaimOverrunLocked()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
-  void LogOverrun(std::optional<std::int64_t> overrun) const;
+  void LogOverrun(std::optional<std::int64_t> overrun) const
+      ABSL_LOCKS_EXCLUDED(mu_);
 
   // Accessed only on the serialized `Read()`/`OnRead()` chain (never from
   // `Cancel()` or `GetRequestMetadata()`), with `mu_` released so a custom
@@ -227,12 +228,6 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
   if (cancelled_) return make_ready_future(std::move(r));
   lk.unlock();
   if (resume_policy_->OnFinish(status) == ResumePolicy::kStop) {
-    std::optional<std::int64_t> overrun;
-    {
-      MutexLock overrun_lk(mu_);
-      overrun = ClaimOverrunLocked();
-    }
-    LogOverrun(overrun);
     return make_ready_future(std::move(r));
   }
   // The resume policy has decided to continue, so this download is being

@@ -326,15 +326,12 @@ class AsyncWriterConnectionImpl::State
         if (response->has_write_handle()) {
           self->latest_write_handle_ = response->write_handle();
         }
-        if (response->has_persisted_size()) {
-          self->persisted_state_ = response->persisted_size();
-          bool const call_finish = self->CompleteOpLocked();
-          lk.unlock();
-          if (call_finish) (void)self->Finish();
-          return make_ready_future(Status{});
-        }
-        if (response->has_resource()) {
-          self->persisted_state_ = response->resource();
+        if (response->has_persisted_size() || response->has_resource()) {
+          if (response->has_persisted_size()) {
+            self->persisted_state_ = response->persisted_size();
+          } else {
+            self->persisted_state_ = response->resource();
+          }
           bool const call_finish = self->CompleteOpLocked();
           lk.unlock();
           if (call_finish) (void)self->Finish();

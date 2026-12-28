@@ -97,7 +97,6 @@ void ReadRange::OnFinish(Status status,
   UniqueLock lk(mu_);
   if (status_) return;
   status_ = std::move(status);
-  std::optional<std::int64_t> const overrun = ClaimOverrunLocked();
   Status const final_status = *status_;
   std::optional<promise<ReadResponse>> p;
   if (wait_) {
@@ -105,7 +104,6 @@ void ReadRange::OnFinish(Status status,
     wait_.reset();
   }
   lk.unlock();
-  LogOverrun(overrun);
   if (before_notify) before_notify();
   if (p) p->set_value(final_status);
 }

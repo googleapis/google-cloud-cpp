@@ -1434,13 +1434,20 @@ TEST(AsyncReaderConnectionResume, TranscodingFailsOnRealChecksumMismatch) {
 
 TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
   AsyncSequencer<bool> sequencer;
+  promise<void> metadata_entered;
+  future<void> metadata_entered_fut = metadata_entered.get_future();
+  promise<void> release_metadata;
+  future<void> release_metadata_fut = release_metadata.get_future();
   MockAsyncReaderConnectionFactory mock_factory;
   EXPECT_CALL(mock_factory, Call)
-      .WillOnce([] {
+      .WillOnce([&] {
         auto mock = std::make_unique<MockReader>();
-        EXPECT_CALL(*mock, Cancel).Times(AtMost(1));
-        EXPECT_CALL(*mock, GetRequestMetadata)
-            .WillRepeatedly(Return(RpcMetadata{{{"hk", "v1"}}, {}}));
+        EXPECT_CALL(*mock, Cancel).Times(0);
+        EXPECT_CALL(*mock, GetRequestMetadata).WillOnce([&] {
+          metadata_entered.set_value();
+          release_metadata_fut.get();
+          return RpcMetadata{{{"hk", "v1"}}, {}};
+        });
         EXPECT_CALL(*mock, Read)
             .WillOnce([] {
               return make_ready_future(
@@ -1454,20 +1461,22 @@ TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
             std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
       })
       .WillOnce([&sequencer] {
-        return sequencer.PushBack("Open").then([](future<bool>) {
+        return sequencer.PushBack("Open").then([&sequencer](future<bool>) {
           auto cancelled = std::make_shared<std::atomic<bool>>(false);
           auto mock = std::make_unique<MockReader>();
           EXPECT_CALL(*mock, Cancel).WillOnce([cancelled] {
             cancelled->store(true);
           });
           EXPECT_CALL(*mock, GetRequestMetadata)
-              .WillRepeatedly(Return(RpcMetadata{{{"hk", "v2"}}, {}}));
-          EXPECT_CALL(*mock, Read).WillOnce([cancelled] {
-            if (cancelled->load()) {
-              return make_ready_future(
-                  ReadResponse(Status(StatusCode::kCancelled, "cancelled")));
-            }
-            return make_ready_future(ReadResponse(Status{}));
+              .WillOnce(Return(RpcMetadata{{{"hk", "v2"}}, {}}));
+          EXPECT_CALL(*mock, Read).WillOnce([&sequencer, cancelled] {
+            return sequencer.PushBack("Read2").then([cancelled](future<bool>) {
+              if (cancelled->load()) {
+                return ReadResponse(
+                    Status(StatusCode::kCancelled, "cancelled"));
+              }
+              return ReadResponse(Status{});
+            });
           });
           return make_status_or(
               std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock)));
@@ -1490,22 +1499,27 @@ TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
   ASSERT_FALSE(pending.is_ready());
   promise<bool> open = sequencer.PopFront();
 
-  std::atomic<bool> start{false};
-  RpcMetadata meta;
-  std::thread canceller([&] {
-    while (!start.load()) std::this_thread::yield();
-    meta = tested.GetRequestMetadata();
-    tested.Cancel();
-  });
-  start.store(true);
-  open.set_value(true);
-  canceller.join();
+  RpcMetadata paused_meta;
+  std::thread metadata_thread(
+      [&] { paused_meta = tested.GetRequestMetadata(); });
+  metadata_entered_fut.get();
 
-  EXPECT_THAT(meta.headers, AnyOf(UnorderedElementsAre(Pair("hk", "v1")),
-                                  UnorderedElementsAre(Pair("hk", "v2"))));
+  // Install the replacement reader while `v1`'s `GetRequestMetadata()` is still
+  // running on `metadata_thread`.
+  open.set_value(true);
+  RpcMetadata fresh_meta = tested.GetRequestMetadata();
+  release_metadata.set_value();
+  metadata_thread.join();
+
+  EXPECT_THAT(paused_meta.headers, UnorderedElementsAre(Pair("hk", "v1")));
+  EXPECT_THAT(fresh_meta.headers, UnorderedElementsAre(Pair("hk", "v2")));
+
+  tested.Cancel();
+  EXPECT_FALSE(pending.is_ready());
+  sequencer.PopFront().set_value(true);
   ASSERT_TRUE(pending.is_ready());
-  EXPECT_THAT(pending.get(), VariantWith<Status>(AnyOf(
-                                 IsOk(), StatusIs(StatusCode::kCancelled))));
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
 }
 
 TEST(AsyncReaderConnectionResume, ResumePolicyCanCallMetadataAndCancel) {
