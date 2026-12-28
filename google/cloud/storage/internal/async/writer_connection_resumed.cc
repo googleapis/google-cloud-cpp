@@ -21,6 +21,7 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/cord.h"
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <limits>
@@ -433,9 +434,13 @@ class AsyncWriterConnectionResumedState
    * the write loop.
    *
    * Callbacks may re-enter this class and complete another flush inline,
-   * which calls this function recursively. Notifications are delivered in
-   * FIFO order from the outermost call, so a flush future never completes
-   * before an earlier one and the recursion depth stays bounded.
+   * which calls this function recursively. Same-thread notifications are
+   * delivered in FIFO order from the outermost call, so an inline flush future
+   * never completes before an earlier one and the recursion depth stays
+   * bounded. Terminal notifications (`DeliverNotifications()`) arriving from a
+   * different thread while a callback is running are delivered directly to
+   * avoid deadlock if that callback waits on the other thread, so a later
+   * operation completing cross-thread can overtake a queued earlier flush.
    */
   void NotifyAndStartWriting(
       std::unique_lock<std::mutex> lk,
@@ -497,10 +502,16 @@ class AsyncWriterConnectionResumedState
     // If we are writing data, continue doing so.
     if (has_data) {
       state_ = State::kWriting;
-      // Still data to write, determine the next chunk.
-      auto const n = resend_buffer_.size() - write_offset_;
-      auto payload = resend_buffer_.Subcord(write_offset_, n);
-      if (flush_) return FlushStep(std::move(lk), std::move(payload));
+      // Bound each call to one `BidiWriteObjectRequest` chunk so
+      // `RecordSubmittedOffset()` only advances for chunks actually submitted.
+      std::size_t constexpr kMax = static_cast<std::size_t>(
+          google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+      std::size_t const remaining = resend_buffer_.size() - write_offset_;
+      std::size_t const n = (std::min)(remaining, kMax);
+      absl::Cord payload = resend_buffer_.Subcord(write_offset_, n);
+      if (flush_ && n == remaining) {
+        return FlushStep(std::move(lk), std::move(payload));
+      }
       return WriteStep(std::move(lk), std::move(payload));
     }
 
