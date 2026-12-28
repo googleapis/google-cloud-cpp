@@ -658,7 +658,9 @@ void VerifySuccessRun(AsyncWriterConnection& w, FakeStreamServer& server,
                       std::int64_t sz, bool res, std::atomic<int> const* hits) {
   EXPECT_EQ(sz, kTotal);
   VerifyPerWorkerChunks(server.PersistedData(), kThreads, kWrites);
-  if (res) EXPECT_THAT(w.WriteHandle(), HasHandle(server.LatestHandle()));
+  if (res) {
+    EXPECT_THAT(w.WriteHandle(), HasHandle(server.LatestHandle()));
+  }
   EXPECT_THAT(w.GetRequestMetadata().headers, Not(IsEmpty()));
   if (hits != nullptr) {
     EXPECT_GE(server.non_flush_writes.load(), 1);
