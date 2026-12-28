@@ -57,7 +57,6 @@ using ::google::cloud::testing_util::ScopedLog;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::AllOf;
-using ::testing::AnyOf;
 using ::testing::AtMost;
 using ::testing::Contains;
 using ::testing::ElementsAre;
