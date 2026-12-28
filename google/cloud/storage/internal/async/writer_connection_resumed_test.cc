@@ -3809,7 +3809,7 @@ TEST(WriterConnectionResumedTest,
 
 TEST(WriterConnectionResumedTest,
      RejectsResumeIntoUnsentChunkAfterFirstChunkFailure) {
-  auto constexpr kMaxChunk = static_cast<std::size_t>(
+  static auto constexpr kMaxChunk = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
   AsyncSequencer<bool> sequencer;
   std::unique_ptr<MockAsyncWriterConnection> mock = MakeOffsetMock(0);
