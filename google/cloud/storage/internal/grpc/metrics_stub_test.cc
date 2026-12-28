@@ -2230,7 +2230,7 @@ TEST_F(GrpcMetricsStubTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
     w1.reset();
     w2.reset();
     EXPECT_EQ(current_active(), 0);
-    EXPECT_EQ(events.size(), before + 4U);
+    ASSERT_EQ(events.size(), before + 4U);
     EXPECT_EQ(events[before].delta, 1);
     EXPECT_EQ(events[before + 1U].delta, 1);
     EXPECT_EQ(events[before + 2U].delta, -1);

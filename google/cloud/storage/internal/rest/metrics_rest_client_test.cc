@@ -1478,6 +1478,8 @@ TEST(MetricsRestClientTest, RecordsActiveRequestsAcrossLifecycleAndErrors) {
     ASSERT_STATUS_OK(resp);
     EXPECT_EQ(current_active(), 1);
     std::unique_ptr<HttpPayload> payload = std::move(**resp).ExtractPayload();
+    EXPECT_TRUE(payload->HasUnreadData());
+    EXPECT_EQ(current_active(), 1);
     std::array<char, 8> buf{};
     EXPECT_THAT(payload->Read(absl::MakeSpan(buf)),
                 StatusIs(StatusCode::kUnavailable));
