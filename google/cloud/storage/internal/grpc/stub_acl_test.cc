@@ -181,16 +181,25 @@ auto constexpr kObjectProtoText = R"pb(
 
 auto constexpr kIdempotencyTokenHeader = "x-goog-gcs-idempotency-token";
 
+Status PermanentError();
 google::cloud::Options TestOptions();
 rest_internal::RestContext TestContext();
 std::shared_ptr<GrpcStub> CreateTestClient(
     std::shared_ptr<storage_internal::StorageStub> stub);
 
 template <typename Request>
-using PatchAclResponse =
+using PatchBuilderFor =
     std::conditional_t<std::is_same_v<Request, PatchBucketAclRequest>,
-                       StatusOr<BucketAccessControl>,
-                       StatusOr<ObjectAccessControl>>;
+                       BucketAccessControlPatchBuilder,
+                       ObjectAccessControlPatchBuilder>;
+
+template <typename Request>
+using AclFor =
+    std::conditional_t<std::is_same_v<Request, PatchBucketAclRequest>,
+                       BucketAccessControl, ObjectAccessControl>;
+
+template <typename Request>
+using PatchAclResponse = StatusOr<AclFor<Request>>;
 
 template <typename Request>
 PatchAclResponse<Request> RunPatchAcl(std::shared_ptr<MockStorageStub> mock,
@@ -215,6 +224,13 @@ Request MakePatchAclRequest(char const* entity, Args&&... args) {
   } else {
     return Request("test-bucket-id", entity, std::forward<Args>(args)...);
   }
+}
+
+template <typename Proto>
+Proto ParseProto(char const* text) {
+  Proto proto;
+  EXPECT_TRUE(TextFormat::ParseFromString(text, &proto));
+  return proto;
 }
 
 template <typename AccessControl>
@@ -256,38 +272,40 @@ class GrpcClientAclTest : public ::testing::Test {
                              Pair("x-goog-quota-user", "test-quota-user")));
   }
 
-  void ExpectGetBucket(MockStorageStub& mock, bool check_stripped_fields) {
-    EXPECT_CALL(mock, GetBucket)
-        .WillOnce([this, check_stripped_fields](
-                      grpc::ClientContext& ctx, Options const& opts,
-                      v2::GetBucketRequest const& request) {
-          if (check_stripped_fields) ExpectStrippedFieldMasks(ctx, opts);
-          EXPECT_TRUE(request.has_read_mask());
-          EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
-          v2::Bucket response;
-          EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &response));
-          return response;
-        });
-  }
-
-  void ExpectGetObject(MockStorageStub& mock, bool check_stripped_fields,
-                       std::int64_t expected_generation) {
-    EXPECT_CALL(mock, GetObject)
-        .WillOnce([this, check_stripped_fields, expected_generation](
-                      grpc::ClientContext& ctx, Options const& opts,
-                      v2::GetObjectRequest const& request) {
-          if (check_stripped_fields) ExpectStrippedFieldMasks(ctx, opts);
-          EXPECT_EQ(request.generation(), expected_generation);
-          EXPECT_TRUE(request.has_read_mask());
-          EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
-          v2::Object response;
-          EXPECT_TRUE(TextFormat::ParseFromString(kObjectProtoText, &response));
-          return response;
-        });
+  template <typename Request>
+  void ExpectGetMetadata(MockStorageStub& mock, bool check_stripped_fields,
+                         std::int64_t expected_generation, bool fail_get) {
+    if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
+      EXPECT_CALL(mock, GetObject)
+          .WillOnce([this, check_stripped_fields, expected_generation,
+                     fail_get](grpc::ClientContext& ctx, Options const& opts,
+                               v2::GetObjectRequest const& req) {
+            if (check_stripped_fields) ExpectStrippedFieldMasks(ctx, opts);
+            EXPECT_EQ(req.generation(), expected_generation);
+            EXPECT_TRUE(req.has_read_mask());
+            EXPECT_THAT(req.read_mask().paths(), ElementsAre("*"));
+            if (fail_get) return StatusOr<v2::Object>(PermanentError());
+            return StatusOr<v2::Object>(
+                ParseProto<v2::Object>(kObjectProtoText));
+          });
+    } else {
+      EXPECT_CALL(mock, GetBucket)
+          .WillOnce([this, check_stripped_fields, fail_get](
+                        grpc::ClientContext& ctx, Options const& opts,
+                        v2::GetBucketRequest const& req) {
+            if (check_stripped_fields) ExpectStrippedFieldMasks(ctx, opts);
+            EXPECT_TRUE(req.has_read_mask());
+            EXPECT_THAT(req.read_mask().paths(), ElementsAre("*"));
+            if (fail_get) return StatusOr<v2::Bucket>(PermanentError());
+            return StatusOr<v2::Bucket>(
+                ParseProto<v2::Bucket>(kBucketProtoText));
+          });
+    }
   }
 
   template <typename Request>
-  void ExpectDeleteRoleFails(Request const& req) {
+  void ExpectPatchAclInvalidArgument(Request const& req,
+                                     char const* expected_substr) {
     auto mock = std::make_shared<MockStorageStub>();
     if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
       EXPECT_CALL(*mock, GetObject).Times(0);
@@ -296,9 +314,22 @@ class GrpcClientAclTest : public ::testing::Test {
       EXPECT_CALL(*mock, GetBucket).Times(0);
       EXPECT_CALL(*mock, UpdateBucket).Times(0);
     }
-    EXPECT_THAT(RunPatchAcl(std::move(mock), TestOptions(), req),
-                StatusIs(StatusCode::kInvalidArgument,
-                         HasSubstr("cannot remove 'role'")));
+    EXPECT_THAT(
+        RunPatchAcl(std::move(mock), TestOptions(), req),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(expected_substr)));
+  }
+
+  template <typename Request>
+  void ExpectInvalidRequestFails(char const* entity) {
+    using Patch = PatchBuilderFor<Request>;
+    ExpectPatchAclInvalidArgument(
+        MakePatchAclRequest<Request>(entity, Patch().delete_role()),
+        "cannot remove 'role'");
+    ExpectPatchAclInvalidArgument(MakePatchAclRequest<Request>("", Patch{}),
+                                  "entity must not be empty");
+    ExpectPatchAclInvalidArgument(
+        MakePatchAclRequest<Request>("", Patch().set_role("updated-role")),
+        "entity must not be empty");
   }
 
   template <typename Request>
@@ -309,16 +340,21 @@ class GrpcClientAclTest : public ::testing::Test {
                               std::initializer_list<Request> requests) {
     for (Request const& req : requests) {
       auto mock = std::make_shared<MockStorageStub>();
+      std::int64_t generation = 0;
       if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
-        ExpectGetObject(*mock, check_stripped_fields,
-                        req.template GetOption<Generation>().value_or(0));
+        generation = req.template GetOption<Generation>().value_or(0);
         EXPECT_CALL(*mock, UpdateObject).Times(0);
       } else {
-        ExpectGetBucket(*mock, check_stripped_fields);
         EXPECT_CALL(*mock, UpdateBucket).Times(0);
       }
+      ExpectGetMetadata<Request>(*mock, check_stripped_fields, generation,
+                                 expected_entity == nullptr);
       PatchAclResponse<Request> response =
           RunPatchAcl(std::move(mock), options, req);
+      if (expected_entity == nullptr) {
+        EXPECT_EQ(response.status(), PermanentError());
+        continue;
+      }
       if (expected_role == nullptr) {
         EXPECT_THAT(response, StatusIs(StatusCode::kNotFound,
                                        HasSubstr(expected_entity)));
@@ -330,9 +366,11 @@ class GrpcClientAclTest : public ::testing::Test {
     }
   }
 
-  template <typename Request, typename Patch, typename Acl>
+  template <typename Request>
   void ExpectWithoutRoleCases(char const* entity, char const* alt,
                               char const* role) {
+    using Patch = PatchBuilderFor<Request>;
+    using Acl = AclFor<Request>;
     ExpectPatchAclReadOnly<Request>(
         TestOptions(), false, entity, role,
         {MakePatchAclRequest<Request>(entity, Patch{}),
@@ -343,25 +381,28 @@ class GrpcClientAclTest : public ::testing::Test {
              MakeAclEntry<Acl>("other-entity", role))});
   }
 
-  template <typename Request, typename Patch>
-  void ExpectMissingEntityWithoutRoleFails() {
+  template <typename Request>
+  void ExpectWithoutRoleFailureCases(char const* entity) {
+    using Patch = PatchBuilderFor<Request>;
     ExpectPatchAclReadOnly<Request>(
         TestOptions(), false, "missing-entity", nullptr,
         {MakePatchAclRequest<Request>("missing-entity",
                                       Patch().set_entity("missing-entity")),
          MakePatchAclRequest<Request>("missing-entity", Patch{})});
+    ExpectPatchAclReadOnly<Request>(
+        TestOptions(), false, nullptr, nullptr,
+        {MakePatchAclRequest<Request>(entity, Patch{})});
   }
 
   template <typename Request>
-  void ExpectEmptyRoleUpdate(char const* entity, Request const& req) {
+  void ExpectEmptyRoleUpdate(char const* entity) {
     auto mock = std::make_shared<MockStorageStub>();
+    ExpectGetMetadata<Request>(*mock, false, 0, false);
     if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
-      ExpectGetObject(*mock, false, 0);
       EXPECT_CALL(*mock, UpdateObject)
           .WillOnce([](grpc::ClientContext&, Options const&,
                        v2::UpdateObjectRequest const& ureq) {
-            v2::Object resp;
-            EXPECT_TRUE(TextFormat::ParseFromString(kObjectProtoText, &resp));
+            v2::Object resp = ParseProto<v2::Object>(kObjectProtoText);
             EXPECT_EQ(ureq.object().bucket(),
                       "projects/_/buckets/test-bucket-id");
             EXPECT_EQ(ureq.object().name(), "test-object-id");
@@ -372,14 +413,12 @@ class GrpcClientAclTest : public ::testing::Test {
             return resp;
           });
     } else {
-      ExpectGetBucket(*mock, false);
       EXPECT_CALL(*mock, UpdateBucket)
           .WillOnce([](grpc::ClientContext&, Options const&,
                        v2::UpdateBucketRequest const& ureq) {
             bool constexpr kIsDefault =
                 std::is_same_v<Request, PatchDefaultObjectAclRequest>;
-            v2::Bucket resp;
-            EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &resp));
+            v2::Bucket resp = ParseProto<v2::Bucket>(kBucketProtoText);
             EXPECT_EQ(ureq.bucket().name(),
                       "projects/_/buckets/test-bucket-id");
             EXPECT_EQ(ureq.if_metageneration_match(), resp.metageneration());
@@ -400,8 +439,10 @@ class GrpcClientAclTest : public ::testing::Test {
             return resp;
           });
     }
-    PatchAclResponse<Request> response =
-        RunPatchAcl(std::move(mock), TestOptions(), req);
+    PatchAclResponse<Request> response = RunPatchAcl(
+        std::move(mock), TestOptions(),
+        MakePatchAclRequest<Request>(entity,
+                                     PatchBuilderFor<Request>().set_role("")));
     ASSERT_STATUS_OK(response);
     EXPECT_EQ(response->entity(), entity);
     EXPECT_EQ(response->role(), "");
@@ -1091,30 +1132,6 @@ TEST_F(GrpcClientAclTest, PatchBucketAclIgnoresFieldsOnUpdate) {
   EXPECT_EQ(response->bucket(), "test-bucket-id");
   EXPECT_EQ(response->entity(), "test-entity1");
   EXPECT_EQ(response->role(), "updated-role");
-}
-
-TEST_F(GrpcClientAclTest, PatchBucketAclWithoutRolePreservesExistingRole) {
-  ExpectWithoutRoleCases<PatchBucketAclRequest, BucketAccessControlPatchBuilder,
-                         BucketAccessControl>("test-entity1", "test-alt1",
-                                              "test-role1");
-}
-
-TEST_F(GrpcClientAclTest, PatchBucketAclEmptyRoleUpdatesAcl) {
-  ExpectEmptyRoleUpdate(
-      "test-entity1",
-      PatchBucketAclRequest("test-bucket-id", "test-entity1",
-                            BucketAccessControlPatchBuilder().set_role("")));
-}
-
-TEST_F(GrpcClientAclTest, PatchBucketAclMissingEntityWithoutRoleFails) {
-  ExpectMissingEntityWithoutRoleFails<PatchBucketAclRequest,
-                                      BucketAccessControlPatchBuilder>();
-}
-
-TEST_F(GrpcClientAclTest, PatchBucketAclDeleteRoleFails) {
-  ExpectDeleteRoleFails(
-      PatchBucketAclRequest("test-bucket-id", "test-entity1",
-                            BucketAccessControlPatchBuilder().delete_role()));
 }
 
 TEST_F(GrpcClientAclTest, ListObjectAclFailure) {
@@ -1821,30 +1838,6 @@ TEST_F(GrpcClientAclTest, PatchObjectAclPatchFails) {
   EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
 }
 
-TEST_F(GrpcClientAclTest, PatchObjectAclWithoutRolePreservesExistingRole) {
-  ExpectWithoutRoleCases<PatchObjectAclRequest, ObjectAccessControlPatchBuilder,
-                         ObjectAccessControl>("test-entity1", "test-alt1",
-                                              "test-role1");
-}
-
-TEST_F(GrpcClientAclTest, PatchObjectAclEmptyRoleUpdatesAcl) {
-  ExpectEmptyRoleUpdate(
-      "test-entity1",
-      PatchObjectAclRequest("test-bucket-id", "test-object-id", "test-entity1",
-                            ObjectAccessControlPatchBuilder().set_role("")));
-}
-
-TEST_F(GrpcClientAclTest, PatchObjectAclMissingEntityWithoutRoleFails) {
-  ExpectMissingEntityWithoutRoleFails<PatchObjectAclRequest,
-                                      ObjectAccessControlPatchBuilder>();
-}
-
-TEST_F(GrpcClientAclTest, PatchObjectAclDeleteRoleFails) {
-  ExpectDeleteRoleFails(
-      PatchObjectAclRequest("test-bucket-id", "test-object-id", "test-entity1",
-                            ObjectAccessControlPatchBuilder().delete_role()));
-}
-
 TEST_F(GrpcClientAclTest, ListDefaultObjectAclFailure) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, GetBucket)
@@ -2522,29 +2515,31 @@ TEST_F(GrpcClientAclTest, PatchDefaultObjectAclPatchFails) {
   EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
 }
 
-TEST_F(GrpcClientAclTest,
-       PatchDefaultObjectAclWithoutRolePreservesExistingRole) {
-  ExpectWithoutRoleCases<PatchDefaultObjectAclRequest,
-                         ObjectAccessControlPatchBuilder, ObjectAccessControl>(
+TEST_F(GrpcClientAclTest, PatchAclWithoutRolePreservesExistingRole) {
+  ExpectWithoutRoleCases<PatchBucketAclRequest>("test-entity1", "test-alt1",
+                                                "test-role1");
+  ExpectWithoutRoleCases<PatchObjectAclRequest>("test-entity1", "test-alt1",
+                                                "test-role1");
+  ExpectWithoutRoleCases<PatchDefaultObjectAclRequest>(
       "test-entity3", "test-alt3", "test-role3");
 }
 
-TEST_F(GrpcClientAclTest, PatchDefaultObjectAclEmptyRoleUpdatesAcl) {
-  ExpectEmptyRoleUpdate("test-entity3",
-                        PatchDefaultObjectAclRequest(
-                            "test-bucket-id", "test-entity3",
-                            ObjectAccessControlPatchBuilder().set_role("")));
+TEST_F(GrpcClientAclTest, PatchAclEmptyRoleUpdatesAcl) {
+  ExpectEmptyRoleUpdate<PatchBucketAclRequest>("test-entity1");
+  ExpectEmptyRoleUpdate<PatchObjectAclRequest>("test-entity1");
+  ExpectEmptyRoleUpdate<PatchDefaultObjectAclRequest>("test-entity3");
 }
 
-TEST_F(GrpcClientAclTest, PatchDefaultObjectAclMissingEntityWithoutRoleFails) {
-  ExpectMissingEntityWithoutRoleFails<PatchDefaultObjectAclRequest,
-                                      ObjectAccessControlPatchBuilder>();
+TEST_F(GrpcClientAclTest, PatchAclWithoutRoleFailures) {
+  ExpectWithoutRoleFailureCases<PatchBucketAclRequest>("test-entity1");
+  ExpectWithoutRoleFailureCases<PatchObjectAclRequest>("test-entity1");
+  ExpectWithoutRoleFailureCases<PatchDefaultObjectAclRequest>("test-entity3");
 }
 
-TEST_F(GrpcClientAclTest, PatchDefaultObjectAclDeleteRoleFails) {
-  ExpectDeleteRoleFails(PatchDefaultObjectAclRequest(
-      "test-bucket-id", "test-entity3",
-      ObjectAccessControlPatchBuilder().delete_role()));
+TEST_F(GrpcClientAclTest, PatchAclInvalidRequestFails) {
+  ExpectInvalidRequestFails<PatchBucketAclRequest>("test-entity1");
+  ExpectInvalidRequestFails<PatchObjectAclRequest>("test-entity1");
+  ExpectInvalidRequestFails<PatchDefaultObjectAclRequest>("test-entity3");
 }
 
 TEST_F(GrpcClientAclTest, PatchAclWithoutRoleIgnoresFieldMasks) {
@@ -2555,21 +2550,21 @@ TEST_F(GrpcClientAclTest, PatchAclWithoutRoleIgnoresFieldMasks) {
        {options, TestOptions().set<UserProjectOption>("test-user-project")}) {
     ExpectPatchAclReadOnly<PatchBucketAclRequest>(
         o, true, "test-entity1", "test-role1",
-        {PatchBucketAclRequest("test-bucket-id", "test-entity1",
-                               BucketAccessControlPatchBuilder{})
+        {MakePatchAclRequest<PatchBucketAclRequest>(
+             "test-entity1", BucketAccessControlPatchBuilder{})
              .set_multiple_options(Fields("role"),
                                    QuotaUser("test-quota-user"))});
   }
   ExpectPatchAclReadOnly<PatchObjectAclRequest>(
       options, true, "test-entity1", "test-role1",
-      {PatchObjectAclRequest("test-bucket-id", "test-object-id", "test-entity1",
-                             ObjectAccessControlPatchBuilder{})
+      {MakePatchAclRequest<PatchObjectAclRequest>(
+           "test-entity1", ObjectAccessControlPatchBuilder{})
            .set_multiple_options(Fields("role"), Generation(2345),
                                  QuotaUser("test-quota-user"))});
   ExpectPatchAclReadOnly<PatchDefaultObjectAclRequest>(
       options, true, "test-entity3", "test-role3",
-      {PatchDefaultObjectAclRequest("test-bucket-id", "test-entity3",
-                                    ObjectAccessControlPatchBuilder{})
+      {MakePatchAclRequest<PatchDefaultObjectAclRequest>(
+           "test-entity3", ObjectAccessControlPatchBuilder{})
            .set_multiple_options(Fields("metageneration"),
                                  QuotaUser("test-quota-user"))});
 }
