@@ -37,7 +37,7 @@ class BidiStreamBudget;
  * across threads). A lease shares ownership of its budget, so it may safely
  * outlive the connection that created it.
  */
-class BidiStreamBudgetLease {
+class [[nodiscard]] BidiStreamBudgetLease {
  public:
   BidiStreamBudgetLease() = default;
   ~BidiStreamBudgetLease();
@@ -63,19 +63,38 @@ class BidiStreamBudgetLease {
 };
 
 /**
- * Lock-free connection-level stream budget controller.
+ * Connection-level stream budget controller.
  *
- * Bounds total concurrent `BidiReadObject` streams across all descriptors
- * owned by an `AsyncConnectionImpl`. Primary streams acquire via
- * `AcquirePrimary()`, which always succeeds (counting overshoot so opening a
- * new descriptor never fails). Secondary streams acquire via `TryAcquire()`,
- * which succeeds only while `in_use() < max_streams()`.
+ * Uses an atomic counter to limit secondary `BidiReadObject` streams across
+ * all descriptors opened on an `AsyncConnectionImpl`. Each stream holds a
+ * `BidiStreamBudgetLease` while open:
  *
- * Thread-safe: all methods may be called concurrently from any thread.
+ * - `AcquirePrimary()` always succeeds, so opening a new descriptor never
+ *   fails because of the budget. The primary stream is still counted.
+ * - `TryAcquire()` succeeds only while `in_use() < max_streams()`.
+ *
+ * This limits opening new secondary streams rather than imposing a hard cap on
+ * total concurrent streams: primary streams may push `in_use()` above
+ * `max_streams()`, and already-active secondary streams remain open until idle
+ * or finished. For example, with `max_streams() == 2`, one descriptor holding
+ * a primary and a secondary fills the budget; opening a second descriptor
+ * brings `in_use()` to 3. No new secondary stream is admitted until `in_use()`
+ * drops below `max_streams()`.
+ *
+ * @par Thread Safety
+ * All member functions may be called concurrently from any thread.
  */
 class BidiStreamBudget : public std::enable_shared_from_this<BidiStreamBudget> {
  public:
-  /// Creates a budget targeting at most @p max_streams simultaneous streams.
+  /**
+   * Creates a budget that admits new secondary streams while
+   * `in_use() < max_streams`.
+   *
+   * Passing `0` rejects all secondary streams (`TryAcquire()` always returns
+   * an inactive lease) while still allowing primary streams; it does not
+   * disable the limit. Pass `std::numeric_limits<std::size_t>::max()` for an
+   * effectively unlimited budget.
+   */
   static std::shared_ptr<BidiStreamBudget> Create(std::size_t max_streams);
 
   /// Returns the configured maximum number of concurrent streams.
@@ -103,7 +122,9 @@ class BidiStreamBudget : public std::enable_shared_from_this<BidiStreamBudget> {
  private:
   friend class BidiStreamBudgetLease;
 
-  struct PrivateTag {};
+  struct PrivateTag {
+    explicit PrivateTag() = default;
+  };
 
  public:
   BidiStreamBudget(PrivateTag, std::size_t max_streams);

@@ -54,19 +54,18 @@ bool BidiStreamBudget::IsUnderPressure() const noexcept {
 }
 
 BidiStreamBudgetLease BidiStreamBudget::AcquirePrimary() {
+  std::shared_ptr<BidiStreamBudget> self = shared_from_this();
   in_use_.fetch_add(1, std::memory_order_relaxed);
-  return BidiStreamBudgetLease(shared_from_this());
+  return BidiStreamBudgetLease(std::move(self));
 }
 
 BidiStreamBudgetLease BidiStreamBudget::TryAcquire() {
   std::size_t current = in_use_.load(std::memory_order_relaxed);
-  while (current < max_streams_) {
-    if (in_use_.compare_exchange_weak(current, current + 1,
-                                      std::memory_order_relaxed)) {
-      return BidiStreamBudgetLease(shared_from_this());
-    }
-  }
-  return BidiStreamBudgetLease{};
+  do {
+    if (current >= max_streams_) return BidiStreamBudgetLease{};
+  } while (!in_use_.compare_exchange_weak(current, current + 1,
+                                          std::memory_order_relaxed));
+  return BidiStreamBudgetLease(shared_from_this());
 }
 
 void BidiStreamBudget::ReleaseSlot() noexcept {
