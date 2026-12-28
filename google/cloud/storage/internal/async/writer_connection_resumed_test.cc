@@ -3420,8 +3420,8 @@ INSTANTIATE_TEST_SUITE_P(
         ResumedCloseFinalizedCase{
             "WriteNearInt64MaxMissingBytes",
             CloseFinalizedTrigger::kQueuedBehindWrite,
-            std::numeric_limits<std::int64_t>::max() - 1024,
-            std::numeric_limits<std::int64_t>::max() - 1,
+            (std::numeric_limits<std::int64_t>::max)() - 1024,
+            (std::numeric_limits<std::int64_t>::max)() - 1,
             StatusCode::kDataLoss},
         ResumedCloseFinalizedCase{"FlushCompleteSize",
                                   CloseFinalizedTrigger::kQueuedBehindFlush, 0,
@@ -4101,10 +4101,10 @@ TEST_P(WriterConnectionResumedChainedReconnectOrderTest,
   next.first.set_value(true);
   ASSERT_TRUE(d1.is_ready());
   ASSERT_TRUE(d2.is_ready());
-  if (!param.cross_thread) ASSERT_TRUE(d3.is_ready());
   if (param.cross_thread) {
     EXPECT_THAT(order, ElementsAre(1, 3, 2));
   } else {
+    ASSERT_TRUE(d3.is_ready());
     EXPECT_THAT(order, ElementsAre(1, 2, 3));
   }
 }

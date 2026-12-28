@@ -101,7 +101,7 @@ Status ValidateFinalizedSize(std::int64_t buffer_offset,
   } else if (is_equal) {
     msg = "upload finalized with more bytes than submitted";
   }
-  std::uint64_t const max_u64 = std::numeric_limits<std::uint64_t>::max();
+  std::uint64_t const max_u64 = (std::numeric_limits<std::uint64_t>::max)();
   std::string expected_str = buffered_u64 <= max_u64 - offset_u64
                                  ? std::to_string(offset_u64 + buffered_u64)
                                  : "overflow";
