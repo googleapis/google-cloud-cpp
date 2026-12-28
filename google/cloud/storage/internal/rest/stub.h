@@ -248,6 +248,12 @@ class RestStub : public storage_internal::GenericStub {
  private:
   Status ValidateUploadSessionUrl(std::string_view upload_session_url) const;
 
+  // Parses the response to a resumable upload request. `chunk` is the chunk
+  // upload request, or null when the request was a status query.
+  StatusOr<QueryResumableUploadResponse> ParseUploadResponse(
+      StatusOr<std::unique_ptr<rest_internal::RestResponse>> response,
+      UploadChunkRequest const* chunk) const;
+
   StatusOr<ObjectMetadata> InsertObjectMediaMultipart(
       rest_internal::RestContext& context, Options const& options,
       InsertObjectMediaRequest const& request);

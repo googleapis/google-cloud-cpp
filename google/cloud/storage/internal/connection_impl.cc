@@ -137,6 +137,35 @@ Status RetryError(Status const& status, RetryPolicy const& retry_policy,
                                                  retry_policy.IsExhausted());
 }
 
+struct UploadRoundProgress {
+  bool after_missing_size;
+  std::uint64_t previous_size;
+  std::uint64_t reported_size;
+  std::uint64_t expected_size;
+  bool last_chunk;
+};
+
+// After an upload reply with no committed size, checks whether the status query
+// showed forward progress. When no new bytes are committed and more work
+// remains, reports one failure to the retry policy and backs off.
+Status CheckUploadProgressAfterQuery(
+    UploadRoundProgress const& progress, RetryPolicy& retry_policy,
+    BackoffPolicy& backoff_policy,
+    std::function<void(std::chrono::milliseconds)> const& sleeper,
+    Status const& last_status, char const* function_name) {
+  if (!progress.after_missing_size) return {};
+  if (progress.reported_size > progress.previous_size) return {};
+  if (progress.reported_size == progress.expected_size &&
+      !progress.last_chunk) {
+    return {};
+  }
+  if (!UploadChunkOnFailure(retry_policy, last_status)) {
+    return RetryError(last_status, retry_policy, function_name);
+  }
+  sleeper(backoff_policy.OnCompletion());
+  return {};
+}
+
 Status MissingCommittedSize(int error_count, int upload_count, int reset_count,
                             Status last_status) {
   if (error_count > 0) return last_status;
@@ -810,6 +839,9 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
       request.offset() + request.payload_size();
 
   int error_count = 0;
+  // True from an upload response with neither a committed size nor object
+  // metadata until the following status query fails or is evaluated.
+  bool committed_size_unknown = false;
 
   while (!retry_policy->IsExhausted()) {
     auto result = (*operation)(committed_size);
@@ -834,6 +866,7 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
 
       auto delay = backoff_policy->OnCompletion();
       sleeper(delay);
+      committed_size_unknown = false;
       operation = &reset;
       continue;
     }
@@ -853,6 +886,7 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
       last_status = MissingCommittedSize(error_count, upload_count, reset_count,
                                          std::move(last_status));
       if (operation != &reset) {
+        committed_size_unknown = true;
         operation = &reset;
         continue;
       }
@@ -868,12 +902,23 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
         ValidateCommittedSize(request, *result, expected_committed_size);
     if (!validate.ok()) return validate;
 
-    if (committed_size != *result->committed_size) {
-      // A partial write is a sign of progress. We reset the backoff policy.
-      // Otherwise we would unnecessarily delay the next upload.
+    UploadRoundProgress const progress{
+        /*.after_missing_size=*/std::exchange(committed_size_unknown, false),
+        /*.previous_size=*/committed_size,
+        /*.reported_size=*/*result->committed_size,
+        /*.expected_size=*/expected_committed_size,
+        /*.last_chunk=*/request.last_chunk()};
+    Status stall_status =
+        CheckUploadProgressAfterQuery(progress, *retry_policy, *backoff_policy,
+                                      sleeper, last_status, __func__);
+    if (!stall_status.ok()) return stall_status;
+
+    if (*result->committed_size > committed_size) {
+      // Forward progress resets the backoff policy so we do not unnecessarily
+      // delay the next upload.
       backoff_policy = current_backoff_policy();
-      committed_size = *result->committed_size;
     }
+    committed_size = *result->committed_size;
 
     if (committed_size != expected_committed_size || request.last_chunk()) {
       // If we still have to send data, restart the loop. On the last chunk,

@@ -47,6 +47,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -127,6 +128,12 @@ StatusOr<ReturnType> ParseFromRestResponse(
   if (!payload.ok()) return std::move(payload).status();
   http_response.payload = std::move(*payload);
   return ReturnType::FromHttpResponse(http_response);
+}
+
+// The status for an HTTP 308 that is not the progress of an upload. It has the
+// HTTP status code and no text from the response.
+Status UnexpectedResumeIncomplete() {
+  return rest::AsStatus(rest::HttpStatusCode::kResumeIncomplete, std::string{});
 }
 
 template <typename Parser>
@@ -421,6 +428,62 @@ Status RestStub::ValidateUploadSessionUrl(
   return google::cloud::internal::InvalidArgumentError(
       "upload session URL origin does not match configured endpoint",
       GCP_ERROR_INFO());
+}
+
+// An HTTP 308 reply to a resumable upload request reports how many bytes the
+// service has committed. The upload always continues on the session URL, so
+// the reply is progress only when it is consistent with that session and, for
+// a request that sent data, with the bytes in that request.
+StatusOr<QueryResumableUploadResponse> RestStub::ParseUploadResponse(
+    StatusOr<std::unique_ptr<rest::RestResponse>> response,
+    UploadChunkRequest const* chunk) const {
+  if (!response.ok() ||
+      (*response)->StatusCode() != rest::HttpStatusCode::kResumeIncomplete) {
+    return ParseFromRestResponse<QueryResumableUploadResponse>(
+        std::move(response));
+  }
+
+  std::multimap<std::string, std::string> headers = (*response)->Headers();
+  bool has_location = false;
+  for (auto const& [name, value] : headers) {
+    if (name != "location") continue;
+    has_location = true;
+    // Return without reading the payload: a reply that points away from the
+    // session is not a result of this upload.
+    if (!ValidateUploadSessionUrl(value).ok()) {
+      return UnexpectedResumeIncomplete();
+    }
+  }
+
+  // The request that finalizes an upload has no data left to send, so it
+  // either completes the upload or fails, regardless of Range or payload.
+  if (chunk != nullptr && chunk->last_chunk() && chunk->payload_size() == 0) {
+    return UnexpectedResumeIncomplete();
+  }
+
+  StatusOr<std::string> payload =
+      rest::ReadAll(std::move(**response).ExtractPayload());
+  if (!payload.ok()) return std::move(payload).status();
+  StatusOr<QueryResumableUploadResponse> result =
+      QueryResumableUploadResponse::FromHttpResponse(
+          HttpResponse{rest::HttpStatusCode::kResumeIncomplete,
+                       std::move(*payload), std::move(headers)});
+  if (!result.ok() || chunk == nullptr) return result;
+
+  if (!result->committed_size.has_value()) {
+    // Without a `Range` nothing is known to be committed. The caller can ask
+    // the service only when more data may follow on this session.
+    if (chunk->last_chunk() || has_location) {
+      return UnexpectedResumeIncomplete();
+    }
+    return result;
+  }
+  // A request that sent data must move the committed size past its offset.
+  if (chunk->payload_size() != 0 &&
+      *result->committed_size <= chunk->offset()) {
+    return UnexpectedResumeIncomplete();
+  }
+  return result;
 }
 
 RestStub::RestStub(Options options)
@@ -1131,16 +1194,9 @@ StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
   builder.AddHeader("Content-Range", "bytes */*");
   builder.AddHeader("Content-Type", "application/octet-stream");
 
-  auto failure_predicate = [](rest::HttpStatusCode code) {
-    return (code != rest::HttpStatusCode::kResumeIncomplete &&
-            code >= rest::HttpStatusCode::kMinNotSuccess);
-  };
-
-  StatusOr<QueryResumableUploadResponse> result =
-      ParseFromRestResponse<QueryResumableUploadResponse>(
-          storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
-                                    {}),
-          failure_predicate);
+  StatusOr<QueryResumableUploadResponse> result = ParseUploadResponse(
+      storage_rest_client_->Put(context, std::move(builder).BuildRequest(), {}),
+      nullptr);
   if (!result.ok()) {
     MaybeRecordHttpStall(debug_metrics_, result.status(),
                          options.get<rest::TransferStallTimeoutOption>(),
@@ -1203,16 +1259,10 @@ StatusOr<QueryResumableUploadResponse> RestStub::UploadChunk(
     }
   }
 
-  auto failure_predicate = [](rest::HttpStatusCode code) {
-    return (code != rest::HttpStatusCode::kResumeIncomplete &&
-            code >= rest::HttpStatusCode::kMinNotSuccess);
-  };
-
-  StatusOr<QueryResumableUploadResponse> result =
-      ParseFromRestResponse<QueryResumableUploadResponse>(
-          storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
-                                    request.payload()),
-          failure_predicate);
+  StatusOr<QueryResumableUploadResponse> result = ParseUploadResponse(
+      storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
+                                request.payload()),
+      &request);
   if (!result.ok()) {
     MaybeRecordHttpStall(debug_metrics_, result.status(),
                          options.get<rest::TransferStallTimeoutOption>(),
