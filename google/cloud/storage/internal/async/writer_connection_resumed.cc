@@ -354,7 +354,7 @@ class AsyncWriterConnectionResumedState
       // Send at most one `BidiWriteObjectRequest` chunk at a time so
       // `max_submitted_offset_` never advances past a chunk whose `Write()`
       // has not been submitted yet.
-      std::size_t constexpr kMaxChunk = static_cast<std::size_t>(
+      auto constexpr kMaxChunk = static_cast<std::size_t>(
           google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
       std::size_t const remaining = resend_buffer_.size() - write_offset_;
       std::size_t const n = (std::min)(remaining, kMaxChunk);

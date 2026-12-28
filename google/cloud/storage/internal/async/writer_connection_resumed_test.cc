@@ -3641,7 +3641,7 @@ TEST(WriterConnectionResumedTest,
 
 TEST(WriterConnectionResumedTest,
      RejectsResumeIntoUnsentChunkAfterFirstChunkFailure) {
-  std::size_t constexpr kMaxChunk = static_cast<std::size_t>(
+  auto constexpr kMaxChunk = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
   AsyncSequencer<bool> sequencer;
   std::unique_ptr<MockAsyncWriterConnection> mock = MakeOffsetMock(0);
@@ -3654,7 +3654,7 @@ TEST(WriterConnectionResumedTest,
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&] {
-    return sequencer.PushBack("Resume").then([&, kMaxChunk](future<bool>) {
+    return sequencer.PushBack("Resume").then([&](future<bool>) {
       auto stream = std::make_unique<MockStream>();
       EXPECT_CALL(*stream, Cancel).Times(1);
       EXPECT_CALL(*stream, Finish).WillOnce([&] {
