@@ -1388,6 +1388,30 @@ TEST(MetricsConnectionTest, SelfDestructionDuringForwardedCallDoesNotUaf) {
     ASSERT_THAT(resp_bytes, ElementsAre(0U, 4U, 2U, 0U));
     EXPECT_EQ(resp_attrs[3]["gcp.client.method"], "Client::DownloadToFile");
   }
+  {
+    google::cloud::internal::OptionsSpan const span(
+        Options{}.set<ClientMethodOverrideOption>(
+            "Client::ListBucketsExtended"));
+    EXPECT_CALL(*mock, ListBuckets)
+        .WillOnce(Return(storage::internal::ListBucketsResponse{}));
+    ASSERT_STATUS_OK(
+        http_err_conn->ListBuckets(storage::internal::ListBucketsRequest("p")));
+    ASSERT_EQ(harness->ops.size(), 8U);
+    EXPECT_EQ(harness->ops[7].op_attrs["gcp.client.method"],
+              "Client::ListBucketsExtended");
+  }
+  {
+    google::cloud::internal::OptionsSpan const span(
+        Options{}.set<ClientMethodOverrideOption>(
+            "Client::ListObjectsAndPrefixes"));
+    EXPECT_CALL(*mock, ListObjects)
+        .WillOnce(Return(storage::internal::ListObjectsResponse{}));
+    ASSERT_STATUS_OK(
+        http_err_conn->ListObjects(storage::internal::ListObjectsRequest("b")));
+    ASSERT_EQ(harness->ops.size(), 9U);
+    EXPECT_EQ(harness->ops[8].op_attrs["gcp.client.method"],
+              "Client::ListObjectsAndPrefixes");
+  }
 }
 
 TEST(MetricsConnectionTest, RecordCallSurvivesSelfDestruction) {

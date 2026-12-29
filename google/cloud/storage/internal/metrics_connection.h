@@ -45,9 +45,10 @@ struct SuppressOperationMetricsOption {
 };
 
 /// Internal option set in `CurrentOptions()` by higher-level `Client` helpers
-/// (such as `UploadFileSimple` and `DownloadFileImpl`) so `MetricsConnection`
-/// tags `gcp.client.method` with the public method instead of the underlying
-/// RPC helper name (`Client::InsertObject` or `Client::ReadObject`).
+/// (such as `UploadFileSimple`, `DownloadFileImpl`, `ListBucketsExtendedImpl`,
+/// and `ListObjectsAndPrefixesImpl`) so `MetricsConnection` tags
+/// `gcp.client.method` with the public method instead of the underlying RPC
+/// helper name.
 struct ClientMethodOverrideOption {
   using Type = std::string;
 };
@@ -67,9 +68,12 @@ struct ClientMethodOverrideOption {
 /// from `ObjectReadSource` (including peeked/buffered bytes), and post-EOF
 /// checksum validation in `ObjectReadStreambuf` happens after EOF is recorded.
 /// Resumable upload chunk RPCs, local file helpers, and IAM `SignBlob` are
-/// forwarded without recording logical operation metrics here. For
-/// `Client::DownloadToFile`, metrics cover only the RPC read stream; local
-/// file-open, write, and close errors are not recorded as operation errors.
+/// forwarded without recording logical operation metrics here. Multi-step
+/// rewrites invoked through `ObjectRewriter` suppress per-iteration
+/// `RewriteObject` recording here and emit a single end-to-end operation from
+/// `ObjectRewriter`. For `Client::DownloadToFile`, metrics cover only the RPC
+/// read stream; local file-open, write, and close errors are not recorded as
+/// operation errors.
 /// While `MetricsConnection` pins its metric recorders across forwarded calls,
 /// callers that may drop the last reference to `MetricsConnection`
 /// synchronously inside a forwarded call must keep the underlying `impl_` alive

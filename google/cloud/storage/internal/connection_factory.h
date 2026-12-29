@@ -42,8 +42,8 @@ struct OTelMeterProviderOption {
 
 /// Internal bundle of operation- and payload-scoped Standard OpenTelemetry
 /// metrics recorders attached to `StorageConnection::options()` so `Client`
-/// streaming helpers (such as `WriteObject()`) share the connection's
-/// recorders without changing `Client`'s layout.
+/// helpers (such as `WriteObject()` and `ObjectRewriter`) share the
+/// connection's recorders without changing public layouts.
 struct StandardOperationMetrics {
   std::shared_ptr<OperationMetrics> operation_metrics;
   std::shared_ptr<PayloadMetrics> payload_metrics;

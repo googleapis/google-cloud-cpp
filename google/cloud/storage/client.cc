@@ -51,6 +51,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -79,6 +80,18 @@ class WrapRestCredentials {
  private:
   std::shared_ptr<oauth2_internal::Credentials> impl_;
 };
+
+void MaybeEmplaceClientMethodSpan(
+    std::optional<google::cloud::internal::OptionsSpan>& span,
+    std::string_view client_method) {
+  auto const& current = google::cloud::internal::CurrentOptions();
+  if (!current.get<storage_internal::SuppressOperationMetricsOption>() &&
+      current.has<storage_internal::StandardOperationMetricsOption>()) {
+    span.emplace(
+        Options(current).set<storage_internal::ClientMethodOverrideOption>(
+            std::string(client_method)));
+  }
+}
 
 }  // namespace
 
@@ -124,6 +137,8 @@ ListBucketsReader Client::ListBucketsErrorImpl(Status status) {
 
 ListBucketsExtendedReader Client::ListBucketsExtendedImpl(
     internal::ListBucketsRequest const& request) {
+  std::optional<google::cloud::internal::OptionsSpan> span;
+  MaybeEmplaceClientMethodSpan(span, "Client::ListBucketsExtended");
   auto& client = connection_;
   return google::cloud::internal::MakePaginationRange<
       ListBucketsExtendedReader>(
@@ -155,6 +170,8 @@ ListObjectsReader Client::ListObjectsImpl(
 
 ListObjectsAndPrefixesReader Client::ListObjectsAndPrefixesImpl(
     internal::ListObjectsRequest const& request) {
+  std::optional<google::cloud::internal::OptionsSpan> span;
+  MaybeEmplaceClientMethodSpan(span, "Client::ListObjectsAndPrefixes");
   return google::cloud::internal::MakePaginationRange<
       ListObjectsAndPrefixesReader>(
       request,
@@ -302,14 +319,8 @@ StatusOr<ObjectMetadata> Client::UploadFileSimple(
   auto payload = connection_->UploadFileSimple(file_name, file_size, request);
   if (!payload) return payload.status();
   request.set_payload(*payload.value());
-  auto const& current = google::cloud::internal::CurrentOptions();
   std::optional<google::cloud::internal::OptionsSpan> span;
-  if (!current.get<storage_internal::SuppressOperationMetricsOption>() &&
-      current.has<storage_internal::StandardOperationMetricsOption>()) {
-    span.emplace(
-        Options(current).set<storage_internal::ClientMethodOverrideOption>(
-            "Client::UploadFile"));
-  }
+  MaybeEmplaceClientMethodSpan(span, "Client::UploadFile");
   return connection_->InsertObjectMedia(request);
 }
 
@@ -403,14 +414,8 @@ StatusOr<ObjectMetadata> Client::UploadStreamResumable(
 Status Client::DownloadFileImpl(internal::ReadObjectRangeRequest const& request,
                                 std::string const& file_name) {
   auto stream = [&] {
-    auto const& current = google::cloud::internal::CurrentOptions();
     std::optional<google::cloud::internal::OptionsSpan> span;
-    if (!current.get<storage_internal::SuppressOperationMetricsOption>() &&
-        current.has<storage_internal::StandardOperationMetricsOption>()) {
-      span.emplace(
-          Options(current).set<storage_internal::ClientMethodOverrideOption>(
-              "Client::DownloadToFile"));
-    }
+    MaybeEmplaceClientMethodSpan(span, "Client::DownloadToFile");
     return ReadObjectImpl(request);
   }();
   if (stream.bad()) return stream.status();

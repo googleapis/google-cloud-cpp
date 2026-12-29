@@ -740,8 +740,8 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
   // two attempts, and one retry with the prior failure reason.
   {
     std::int64_t retry_op_count = 0;
-    std::int64_t retry_attempt_count = 0;
-    std::int64_t retry_count = 0;
+    std::vector<std::map<std::string, std::string>> retry_attempt_attrs;
+    std::vector<std::map<std::string, std::string>> retry_attrs;
     auto retry_meter = std::make_shared<NiceMock<MockMeter>>();
     EXPECT_CALL(*retry_meter, CreateUInt64Counter)
         .WillRepeatedly([](opentelemetry::nostd::string_view,
@@ -767,10 +767,19 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
     });
     auto attempts_counter = std::make_unique<MockCounter<std::uint64_t>>();
     EXPECT_CALL(*attempts_counter, Add(std::uint64_t{1}, _, _))
-        .WillRepeatedly([&] { ++retry_attempt_count; });
+        .WillRepeatedly([&](std::uint64_t,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const&) {
+          retry_attempt_attrs.push_back(
+              storage::testing::ExtractMetricAttrs(kv).strings);
+        });
     auto retries_counter = std::make_unique<MockCounter<std::uint64_t>>();
     EXPECT_CALL(*retries_counter, Add(std::uint64_t{1}, _, _))
-        .WillRepeatedly([&] { ++retry_count; });
+        .WillRepeatedly([&](std::uint64_t,
+                            opentelemetry::common::KeyValueIterable const& kv,
+                            opentelemetry::context::Context const&) {
+          retry_attrs.push_back(storage::testing::ExtractStringMetricAttrs(kv));
+        });
     EXPECT_CALL(*retry_meter,
                 CreateUInt64Counter(Eq("gcp.storage.client.operations"), _, _))
         .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
@@ -808,8 +817,12 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
     EXPECT_THAT(retry_client.GetBucketMetadata("test-bucket"),
                 testing_util::StatusIs(StatusCode::kUnavailable));
     EXPECT_EQ(retry_op_count, 1);
-    EXPECT_EQ(retry_attempt_count, 2);
-    EXPECT_EQ(retry_count, 1);
+    ASSERT_EQ(retry_attempt_attrs.size(), 2U);
+    ASSERT_EQ(retry_attrs.size(), 1U);
+    EXPECT_FALSE(retry_attempt_attrs[0]["error.type"].empty());
+    EXPECT_NE(retry_attempt_attrs[0]["error.type"], "OK");
+    EXPECT_EQ(retry_attrs[0]["error.type"],
+              retry_attempt_attrs[0]["error.type"]);
   }
 
   // 2. Opening `Client::ReadObject()` triggers `stream.peek()`, so closing
@@ -1121,6 +1134,350 @@ TEST_F(ClientTest, OTelReadPeekAndFactoryTransportWrapping) {
     EXPECT_THAT(unset_client.DownloadToFile("b", "o", tmp.name()),
                 testing_util::StatusIs(StatusCode::kNotFound));
   }
+}
+
+TEST_F(ClientTest, OTelListPaginationClientMethodOverride) {
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MockClient;
+  using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::storage_internal::StandardOperationMetrics;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::google::cloud::testing_util::MockCounter;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::google::cloud::testing_util::MockMeter;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::_;
+  using ::testing::ByMove;
+  using ::testing::Eq;
+  using ::testing::NiceMock;
+
+  std::vector<std::map<std::string, std::string>> ops;
+  std::vector<std::map<std::string, std::string>> durs;
+  auto ops_counter = std::make_unique<MockCounter<std::uint64_t>>();
+  EXPECT_CALL(*ops_counter, Add(std::uint64_t{1}, _, _))
+      .WillRepeatedly([&](std::uint64_t,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
+        ops.push_back(ExtractStringMetricAttrs(kv));
+      });
+  auto dur_hist = std::make_unique<MockHistogram<double>>();
+  EXPECT_CALL(*dur_hist, Record(_, _, _))
+      .WillRepeatedly([&](double,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
+        durs.push_back(ExtractStringMetricAttrs(kv));
+      });
+  auto meter = std::make_shared<NiceMock<MockMeter>>();
+  EXPECT_CALL(*meter, CreateUInt64Counter)
+      .WillRepeatedly([](opentelemetry::nostd::string_view,
+                         opentelemetry::nostd::string_view,
+                         opentelemetry::nostd::string_view) {
+        return std::make_unique<NiceMock<MockCounter<std::uint64_t>>>();
+      });
+  EXPECT_CALL(*meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.operations"), _, _))
+      .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                              opentelemetry::metrics::Counter<std::uint64_t>>(
+          ops_counter.release()))));
+  EXPECT_CALL(*meter, CreateDoubleHistogram)
+      .WillRepeatedly([](opentelemetry::nostd::string_view,
+                         opentelemetry::nostd::string_view,
+                         opentelemetry::nostd::string_view) {
+        return std::make_unique<NiceMock<MockHistogram<double>>>();
+      });
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(Eq("gcp.client.request.duration"), _, _))
+      .WillOnce(Return(ByMove(
+          opentelemetry::nostd::unique_ptr<
+              opentelemetry::metrics::Histogram<double>>(dur_hist.release()))));
+  ON_CALL(*meter, CreateUInt64Histogram)
+      .WillByDefault([](opentelemetry::nostd::string_view,
+                        opentelemetry::nostd::string_view,
+                        opentelemetry::nostd::string_view) {
+        return std::make_unique<NiceMock<MockHistogram<std::uint64_t>>>();
+      });
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  Options opts = internal::DefaultOptions()
+                     .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+                     .set<storage_experimental::EnableOTelMetricsOption>(true)
+                     .set<OTelMeterProviderOption>(
+                         opentelemetry::nostd::shared_ptr<
+                             opentelemetry::metrics::MeterProvider>(provider));
+  StandardOperationMetrics const metrics =
+      storage_internal::MakeStandardOperationMetrics(
+          opts, "http", "https://storage.googleapis.com");
+  opts.set<StandardOperationMetricsOption>(metrics);
+
+  auto mock = std::make_shared<MockClient>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(opts));
+  EXPECT_CALL(*mock, ListObjects)
+      .WillOnce([](internal::ListObjectsRequest const& r) {
+        EXPECT_TRUE(r.page_token().empty());
+        internal::ListObjectsResponse res;
+        res.next_page_token = "page-2";
+        res.items.push_back(ObjectMetadata{});
+        return StatusOr<internal::ListObjectsResponse>(std::move(res));
+      })
+      .WillOnce([](internal::ListObjectsRequest const& r) {
+        EXPECT_EQ(r.page_token(), "page-2");
+        internal::ListObjectsResponse res;
+        res.prefixes.push_back("dir/");
+        return StatusOr<internal::ListObjectsResponse>(std::move(res));
+      })
+      .WillOnce([](internal::ListObjectsRequest const&) {
+        internal::ListObjectsResponse res;
+        res.items.push_back(ObjectMetadata{});
+        return StatusOr<internal::ListObjectsResponse>(std::move(res));
+      });
+  EXPECT_CALL(*mock, ListBuckets)
+      .WillOnce([](internal::ListBucketsRequest const& r) {
+        EXPECT_TRUE(r.page_token().empty());
+        internal::ListBucketsResponse res;
+        res.next_page_token = "b-page-2";
+        res.items.push_back(BucketMetadata{});
+        return StatusOr<internal::ListBucketsResponse>(std::move(res));
+      })
+      .WillOnce([](internal::ListBucketsRequest const& r) {
+        EXPECT_EQ(r.page_token(), "b-page-2");
+        internal::ListBucketsResponse res;
+        res.items.push_back(BucketMetadata{});
+        return StatusOr<internal::ListBucketsResponse>(std::move(res));
+      });
+
+  Client client = ClientImplDetails::CreateWithoutDecorations(
+      storage_internal::MakeMetricsConnection(mock, metrics.operation_metrics,
+                                              metrics.payload_metrics));
+
+  // Subsequent pages of `ListObjectsAndPrefixes()` retain the override label.
+  int object_entries = 0;
+  for (StatusOr<ObjectOrPrefix> const& entry :
+       client.ListObjectsAndPrefixes("b")) {
+    ASSERT_STATUS_OK(entry);
+    ++object_entries;
+  }
+  EXPECT_EQ(object_entries, 2);
+  // Plain `ListObjects()` keeps the default `Client::ListObjects` label.
+  for (StatusOr<ObjectMetadata> const& entry : client.ListObjects("b")) {
+    ASSERT_STATUS_OK(entry);
+  }
+  // Subsequent pages of `ListBucketsExtended()` retain the override label.
+  int bucket_pages = 0;
+  for (StatusOr<BucketsExtended> const& entry :
+       client.ListBucketsExtended(OverrideDefaultProject("p"))) {
+    ASSERT_STATUS_OK(entry);
+    ++bucket_pages;
+  }
+  EXPECT_EQ(bucket_pages, 2);
+
+  ASSERT_EQ(ops.size(), 5U);
+  ASSERT_EQ(durs.size(), 5U);
+  EXPECT_EQ(ops[0]["gcp.client.method"], "Client::ListObjectsAndPrefixes");
+  EXPECT_EQ(ops[1]["gcp.client.method"], "Client::ListObjectsAndPrefixes");
+  EXPECT_EQ(ops[2]["gcp.client.method"], "Client::ListObjects");
+  EXPECT_EQ(ops[3]["gcp.client.method"], "Client::ListBucketsExtended");
+  EXPECT_EQ(ops[4]["gcp.client.method"], "Client::ListBucketsExtended");
+  EXPECT_EQ(durs[0]["gcp.client.method"], "Client::ListObjectsAndPrefixes");
+  EXPECT_EQ(durs[1]["gcp.client.method"], "Client::ListObjectsAndPrefixes");
+  EXPECT_EQ(durs[3]["gcp.client.method"], "Client::ListBucketsExtended");
+  EXPECT_EQ(durs[4]["gcp.client.method"], "Client::ListBucketsExtended");
+}
+
+TEST_F(ClientTest, OTelRewriteObjectRecordsSingleEndToEndOperation) {
+  using ::google::cloud::storage::testing::ExtractContextMarker;
+  using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
+  using ::google::cloud::storage::testing::MockClient;
+  using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::storage_internal::StandardOperationMetrics;
+  using ::google::cloud::storage_internal::StandardOperationMetricsOption;
+  using ::google::cloud::testing_util::MockCounter;
+  using ::google::cloud::testing_util::MockHistogram;
+  using ::google::cloud::testing_util::MockMeter;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::_;
+  using ::testing::ByMove;
+  using ::testing::Eq;
+  using ::testing::Ge;
+  using ::testing::NiceMock;
+
+  struct RecordedOp {
+    std::map<std::string, std::string> attrs;
+    std::int64_t marker;
+  };
+  struct RecordedDur {
+    double seconds;
+    std::map<std::string, std::string> attrs;
+    std::int64_t marker;
+  };
+  std::vector<RecordedOp> ops;
+  std::vector<RecordedDur> durs;
+  auto ops_counter = std::make_unique<MockCounter<std::uint64_t>>();
+  EXPECT_CALL(*ops_counter, Add(std::uint64_t{1}, _, _))
+      .WillRepeatedly([&](std::uint64_t,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        ops.push_back(
+            {ExtractStringMetricAttrs(kv), ExtractContextMarker(ctx)});
+      });
+  auto dur_hist = std::make_unique<MockHistogram<double>>();
+  EXPECT_CALL(*dur_hist, Record(_, _, _))
+      .WillRepeatedly([&](double v,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const& ctx) {
+        durs.push_back(
+            {v, ExtractStringMetricAttrs(kv), ExtractContextMarker(ctx)});
+      });
+  auto meter = std::make_shared<NiceMock<MockMeter>>();
+  EXPECT_CALL(*meter, CreateUInt64Counter)
+      .WillRepeatedly([](opentelemetry::nostd::string_view,
+                         opentelemetry::nostd::string_view,
+                         opentelemetry::nostd::string_view) {
+        return std::make_unique<NiceMock<MockCounter<std::uint64_t>>>();
+      });
+  EXPECT_CALL(*meter,
+              CreateUInt64Counter(Eq("gcp.storage.client.operations"), _, _))
+      .WillOnce(Return(ByMove(opentelemetry::nostd::unique_ptr<
+                              opentelemetry::metrics::Counter<std::uint64_t>>(
+          ops_counter.release()))));
+  EXPECT_CALL(*meter, CreateDoubleHistogram)
+      .WillRepeatedly([](opentelemetry::nostd::string_view,
+                         opentelemetry::nostd::string_view,
+                         opentelemetry::nostd::string_view) {
+        return std::make_unique<NiceMock<MockHistogram<double>>>();
+      });
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(Eq("gcp.client.request.duration"), _, _))
+      .WillOnce(Return(ByMove(
+          opentelemetry::nostd::unique_ptr<
+              opentelemetry::metrics::Histogram<double>>(dur_hist.release()))));
+  ON_CALL(*meter, CreateUInt64Histogram)
+      .WillByDefault([](opentelemetry::nostd::string_view,
+                        opentelemetry::nostd::string_view,
+                        opentelemetry::nostd::string_view) {
+        return std::make_unique<NiceMock<MockHistogram<std::uint64_t>>>();
+      });
+  auto provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  Options opts = internal::DefaultOptions()
+                     .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+                     .set<storage_experimental::EnableOTelMetricsOption>(true)
+                     .set<OTelMeterProviderOption>(
+                         opentelemetry::nostd::shared_ptr<
+                             opentelemetry::metrics::MeterProvider>(provider));
+  StandardOperationMetrics const metrics =
+      storage_internal::MakeStandardOperationMetrics(
+          opts, "http", "https://storage.googleapis.com");
+  opts.set<StandardOperationMetricsOption>(metrics);
+
+  auto mock = std::make_shared<MockClient>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(opts));
+  Client client = ClientImplDetails::CreateWithoutDecorations(
+      storage_internal::MakeMetricsConnection(mock, metrics.operation_metrics,
+                                              metrics.payload_metrics));
+
+  // Two-step rewrite where step 1 returns `done=false` and step 2 fails must
+  // record a single failed operation (not an intermediate `OK` plus failure).
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce([&](internal::RewriteObjectRequest const&) {
+        EXPECT_TRUE(ops.empty());
+        return StatusOr<internal::RewriteObjectResponse>(
+            internal::RewriteObjectResponse{5, 10, false, "tok-1", {}});
+      })
+      .WillOnce([&](internal::RewriteObjectRequest const& r) {
+        EXPECT_EQ(r.rewrite_token(), "tok-1");
+        EXPECT_TRUE(ops.empty());
+        return StatusOr<internal::RewriteObjectResponse>(
+            Status(StatusCode::kPermissionDenied, "denied"));
+      });
+  {
+    opentelemetry::context::Context const ctx("trace_marker",
+                                              static_cast<std::int64_t>(77));
+    opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+        token = opentelemetry::context::RuntimeContext::Attach(ctx);
+    EXPECT_THAT(
+        client.RewriteObjectBlocking("src-b", "src-o", "dst-b", "dst-o"),
+        testing_util::StatusIs(StatusCode::kPermissionDenied));
+  }
+  ASSERT_EQ(ops.size(), 1U);
+  ASSERT_EQ(durs.size(), 1U);
+  EXPECT_EQ(ops[0].attrs["gcp.storage.operation"], "RewriteObject");
+  EXPECT_EQ(ops[0].attrs["gcp.client.method"], "Client::RewriteObject");
+  EXPECT_EQ(ops[0].attrs["error.type"], "PERMISSION_DENIED");
+  EXPECT_EQ(ops[0].marker, 77);
+  EXPECT_EQ(durs[0].attrs["gcp.storage.operation"], "RewriteObject");
+  EXPECT_EQ(durs[0].attrs["gcp.client.method"], "Client::RewriteObject");
+  EXPECT_EQ(durs[0].attrs["rpc.method"],
+            "google.storage.v2.Storage/RewriteObject");
+  EXPECT_EQ(durs[0].attrs["error.type"], "PERMISSION_DENIED");
+  EXPECT_THAT(durs[0].seconds, Ge(0.0));
+  EXPECT_EQ(durs[0].marker, 77);
+
+  // Two-step rewrite that completes on step 2 records one `OK` operation.
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce([&](internal::RewriteObjectRequest const&) {
+        return StatusOr<internal::RewriteObjectResponse>(
+            internal::RewriteObjectResponse{5, 10, false, "tok-2", {}});
+      })
+      .WillOnce([&](internal::RewriteObjectRequest const& r) {
+        EXPECT_EQ(r.rewrite_token(), "tok-2");
+        EXPECT_EQ(ops.size(), 1U);
+        return StatusOr<internal::RewriteObjectResponse>(
+            internal::RewriteObjectResponse{10, 10, true, "",
+                                            ObjectMetadata{}});
+      });
+  ASSERT_STATUS_OK(
+      client.RewriteObjectBlocking("src-b", "src-o", "dst-b", "dst-o"));
+  ASSERT_EQ(ops.size(), 2U);
+  ASSERT_EQ(durs.size(), 2U);
+  EXPECT_EQ(ops[1].attrs["error.type"], "OK");
+  EXPECT_EQ(durs[1].attrs["error.type"], "OK");
+
+  // An unused `ObjectRewriter` records nothing; dropping one after `done=false`
+  // records a single `CANCELLED` operation.
+  {
+    ObjectRewriter unused =
+        client.RewriteObject("src-b", "src-o", "dst-b", "dst-o");
+    (void)unused;
+  }
+  EXPECT_EQ(ops.size(), 2U);
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce([](internal::RewriteObjectRequest const&) {
+        return StatusOr<internal::RewriteObjectResponse>(
+            internal::RewriteObjectResponse{5, 10, false, "tok-3", {}});
+      });
+  {
+    ObjectRewriter abandoned =
+        client.RewriteObject("src-b", "src-o", "dst-b", "dst-o");
+    StatusOr<RewriteProgress> step = abandoned.Iterate();
+    ASSERT_STATUS_OK(step);
+    EXPECT_FALSE(step->done);
+    EXPECT_EQ(ops.size(), 2U);
+  }
+  ASSERT_EQ(ops.size(), 3U);
+  ASSERT_EQ(durs.size(), 3U);
+  EXPECT_EQ(ops[2].attrs["error.type"], "CANCELLED");
+
+  // `SuppressOperationMetricsOption` suppresses `ObjectRewriter` recording.
+  Options const supp_opts =
+      Options(opts).set<storage_internal::SuppressOperationMetricsOption>(true);
+  auto supp_mock = std::make_shared<MockClient>();
+  EXPECT_CALL(*supp_mock, options).WillRepeatedly(Return(supp_opts));
+  EXPECT_CALL(*supp_mock, RewriteObject)
+      .WillOnce(Return(StatusOr<internal::RewriteObjectResponse>(
+          internal::RewriteObjectResponse{10, 10, true, "",
+                                          ObjectMetadata{}})));
+  Client supp_client = ClientImplDetails::CreateWithoutDecorations(
+      storage_internal::MakeMetricsConnection(
+          supp_mock, metrics.operation_metrics, metrics.payload_metrics));
+  ASSERT_STATUS_OK(
+      supp_client.RewriteObjectBlocking("src-b", "src-o", "dst-b", "dst-o"));
+  EXPECT_EQ(ops.size(), 3U);
 }
 
 TEST_F(ClientTest, OTelWriteObjectRecordsSuccessAndCreateFailure) {

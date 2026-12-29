@@ -176,7 +176,8 @@ Options MetricsConnection::options() const { return impl_->options(); }
 
 StatusOr<storage::internal::ListBucketsResponse> MetricsConnection::ListBuckets(
     storage::internal::ListBucketsRequest const& request) {
-  return RecordCall(metrics_, "ListBuckets", "Client::ListBuckets",
+  return RecordCall(metrics_, "ListBuckets",
+                    ResolveClientMethod("Client::ListBuckets"),
                     "google.storage.v2.Storage/ListBuckets",
                     [&] { return impl_->ListBuckets(request); });
 }
@@ -344,7 +345,8 @@ MetricsConnection::ReadObject(
 
 StatusOr<storage::internal::ListObjectsResponse> MetricsConnection::ListObjects(
     storage::internal::ListObjectsRequest const& request) {
-  return RecordCall(metrics_, "ListObjects", "Client::ListObjects",
+  return RecordCall(metrics_, "ListObjects",
+                    ResolveClientMethod("Client::ListObjects"),
                     "google.storage.v2.Storage/ListObjects",
                     [&] { return impl_->ListObjects(request); });
 }
@@ -387,7 +389,8 @@ StatusOr<storage::ObjectMetadata> MetricsConnection::ComposeObject(
 StatusOr<storage::internal::RewriteObjectResponse>
 MetricsConnection::RewriteObject(
     storage::internal::RewriteObjectRequest const& request) {
-  return RecordCall(metrics_, "RewriteObject", "Client::RewriteObject",
+  return RecordCall(metrics_, "RewriteObject",
+                    ResolveClientMethod("Client::RewriteObject"),
                     "google.storage.v2.Storage/RewriteObject",
                     [&] { return impl_->RewriteObject(request); });
 }
