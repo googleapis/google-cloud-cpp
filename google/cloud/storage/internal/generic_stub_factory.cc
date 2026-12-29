@@ -119,11 +119,13 @@ std::unique_ptr<GenericStub> MakeDefaultStorageStub(Options opts) {
   std::shared_ptr<rest_internal::RestClient> storage_client =
       rest_internal::MakePooledRestClient(endpoint, std::move(storage_opts));
   if (provider) {
-    // Wrap the pooled RestClient directly (note: `TracingRestClient` lives
-    // inside `MakePooledRestClient()`, so HTTP attempt exemplars attach to the
-    // enclosing operation span unless `MakePooledRestClient()` exposes an inner
-    // hook or this function builds `CurlRestClient` and `MakeTracingRestClient`
-    // directly).
+    // Wrap the pooled RestClient directly. Note that `TracingRestClient` lives
+    // inside `MakePooledRestClient()` (so HTTP attempt exemplars attach to the
+    // enclosing operation span), and `CurlRestClient::CreateCurlImpl()` fetches
+    // auth tokens before sending (so failed credential refreshes are recorded
+    // as Storage attempts and can increment `server.unreached` on pre-response
+    // transport errors until `RestClient` distinguishes auth failures from
+    // Storage transport errors).
     storage_client =
         MakeMetricsRestClient(std::move(storage_client), std::move(config));
   }

@@ -2267,8 +2267,8 @@ TEST_F(OpenHedgingWiringTest, HedgedOpenRecordsMetricsOnGlobalMeterProvider) {
       .WillOnce([this] { return MakeSequencedStream("HedgeStart", 404); });
   ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(100));
 
-  // Scope `ScopedMeterProvider` strictly around connection creation so `Open()`
-  // runs after the global provider is restored, verifying
+  // Scope `ScopedGlobalMeterProvider` strictly around connection creation so
+  // `Open()` runs after the global provider is restored, verifying
   // `hedged_read_metrics_` is initialized in `AsyncConnectionImpl`'s
   // constructor.
   std::shared_ptr<AsyncConnectionImpl> conn = [&] {

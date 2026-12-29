@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/connection_impl.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/tracing_connection.h"
 #include "google/cloud/storage/internal/tracked_features.h"
 #include "google/cloud/storage/options.h"
@@ -1371,8 +1372,8 @@ TEST(RetryClientTest, UnsetsRefreshCredentialsDecoratorOption) {
     EXPECT_TRUE(weak_sentinel.expired());
   }
 
-  // Stub-provided RefreshCredentialsDecoratorOption is also dropped and
-  // released immediately.
+  // Stub-provided RefreshCredentialsDecoratorOption, OTelMeterProviderOption,
+  // and StandardOperationMetricsOption are dropped by MergeStubOptions().
   {
     std::weak_ptr<int> weak_sentinel;
     std::shared_ptr<StorageConnectionImpl> client;
@@ -1381,14 +1382,23 @@ TEST(RetryClientTest, UnsetsRefreshCredentialsDecoratorOption) {
       weak_sentinel = sentinel;
       auto mock = std::make_unique<MockGenericStub>();
       Options stub_opts =
-          Options{}.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
-              make_decorator(std::move(sentinel)));
+          Options{}
+              .set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+                  make_decorator(std::move(sentinel)))
+              .set<storage_internal::OTelMeterProviderOption>(
+                  opentelemetry::metrics::Provider::GetMeterProvider())
+              .set<storage_internal::StandardOperationMetricsOption>(
+                  storage_internal::StandardOperationMetrics{});
       EXPECT_CALL(*mock, options).WillOnce(Return(std::move(stub_opts)));
       client = StorageConnectionImpl::Create(std::move(mock), Options{});
     }
     EXPECT_FALSE(
         client->options()
             .has<oauth2_internal::RefreshCredentialsDecoratorOption>());
+    EXPECT_FALSE(
+        client->options().has<storage_internal::OTelMeterProviderOption>());
+    EXPECT_FALSE(client->options()
+                     .has<storage_internal::StandardOperationMetricsOption>());
     EXPECT_TRUE(weak_sentinel.expired());
   }
 }

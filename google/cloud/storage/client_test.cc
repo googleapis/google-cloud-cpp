@@ -429,14 +429,6 @@ TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
   // Unset OTelMeterProviderOption falls back to the global MeterProvider
   // (2 operation/payload + 4 attempt recorders = 6 GetMeter calls) and keeps
   // using the initial snapshot even if the global provider changes mid-build.
-  auto prev_provider = opentelemetry::metrics::Provider::GetMeterProvider();
-  struct RestoreGlobalProvider {
-    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-        prev;
-    ~RestoreGlobalProvider() {
-      opentelemetry::metrics::Provider::SetMeterProvider(std::move(prev));
-    }
-  } restore_global{std::move(prev_provider)};
   auto global_meter = std::make_shared<NiceMock<MockMeter>>();
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>
       global_meter_ptr(global_meter);
@@ -454,9 +446,9 @@ TEST_F(ClientTest, OTelStandardMetricsWiringAndOrdering) {
     }
     return global_meter_ptr;
   });
-  opentelemetry::metrics::Provider::SetMeterProvider(
+  storage::testing::ScopedGlobalMeterProvider const scoped_provider{
       opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
-          global_mock_provider));
+          global_mock_provider)};
   Client global_provider(
       Options{}
           .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
