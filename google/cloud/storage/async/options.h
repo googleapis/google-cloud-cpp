@@ -88,12 +88,19 @@ struct GOOGLE_CLOUD_CPP_DEPRECATED("Use PrecomputedChecksumsOption instead")
 };
 
 /**
- * Use this option to limit the size of `ObjectDescriptor::Read()` requests.
+ * Sets an upper bound (in bytes) on the per-stream unread-byte backlog
+ * threshold used by `ObjectDescriptor` to trigger multi-stream scale-out.
+ *
+ * When set to a positive value smaller than the default 16 MiB unread-byte
+ * threshold, a stream is treated as saturated once its remaining unread bytes
+ * reach this value. The default (128 MiB) is above the 16 MiB internal
+ * threshold, so this option has no effect unless lowered. It does not truncate
+ * or split `ObjectDescriptor::Read()` requests.
  *
  * @par Example
  * @code
  * auto client = gcs::AsyncClient(gcs::MakeAsyncConnection(
- *   Options{}.set<MaximumRangeSizeOption>(128L * 1024 * 1024)));
+ *   Options{}.set<MaximumRangeSizeOption>(8L * 1024 * 1024)));
  * @endcode
  */
 struct MaximumRangeSizeOption {
@@ -133,6 +140,9 @@ struct MaxStreamsPerDescriptorOption {
  * Limit on concurrent bidirectional read streams used when deciding whether to
  * open new secondary streams across all `storage::ObjectDescriptor` instances
  * opened on one `AsyncConnection` (default: 64).
+ *
+ * Must be set when constructing `AsyncClient` or `MakeAsyncConnection()`;
+ * passing this option to `AsyncClient::Open()` has no effect.
  *
  * Primary streams always open and count toward the in-use total, even when
  * active descriptors exceed this value. New secondary streams open only while

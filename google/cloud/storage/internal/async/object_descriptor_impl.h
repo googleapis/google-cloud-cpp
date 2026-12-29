@@ -25,6 +25,7 @@
 #include "google/cloud/storage/options.h"
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
+#include "google/cloud/internal/clock.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
@@ -68,11 +69,23 @@ struct ReadStream : public storage_internal::StreamBase {
   std::shared_ptr<OpenStream> stream;
   std::unique_ptr<storage::ResumePolicy> resume_policy;
   google::storage::v2::BidiReadObjectRequest next_request;
-  // Ranges already piggybacked in the initial open RPC while `opening == true`.
-  // Kept separate from `next_request` so `OnSubsequentStream()` never sends
-  // them twice, yet `OnSubsequentStreamFailure()` can fail them over cleanly.
-  // Guarded by `mu_`.
+  // Ranges already piggybacked in the initial open RPC while
+  // `lifecycle == StreamLifecycle::kOpening`. Kept separate from
+  // `next_request` (unsent ranges queued behind the open) so
+  // `OnSubsequentStream()` never sends them twice, yet
+  // `OnSubsequentStreamFailure()` can classify per-range errors or fail them
+  // over cleanly. Guarded by `mu_`.
   std::vector<google::storage::v2::ReadRange> opening_initial_ranges;
+  // Stream lifecycle state. Guarded by `mu_`:
+  // - `kOpening`: placeholder registered by `LaunchSubsequentStream()` while
+  //   its open RPC is in flight (`stream == nullptr`, `resuming == false`,
+  //   `write_pending == false`). Any piggybacked triggering range is already
+  //   on the wire in `opening_initial_ranges`; later ranges routed to this
+  //   placeholder wait unsent in `next_request` until `OnSubsequentStream()`.
+  // - `kActive`: established stream eligible for reads and resumes.
+  // - `kClosing`: secondary stream intentionally cancelled while waiting for
+  //   `Finish()` to drain; excluded from read selection, still counted toward
+  //   descriptor admission and connection budget until `OnFinish()` removes it.
   StreamLifecycle lifecycle = StreamLifecycle::kActive;
   BidiStreamBudgetLease budget_lease;
   bool write_pending = false;
@@ -86,13 +99,6 @@ struct ReadStream : public storage_internal::StreamBase {
   // Orders the `OpenStream::SetReadActive()` calls, which are made without
   // holding the descriptor's `mu_`. Guarded by the descriptor's `mu_`.
   std::uint64_t read_active_sequence = 0;
-  // True for a placeholder registered by `MakeSubsequentStream()` while its
-  // open RPC is in flight. While `opening` is true: `stream == nullptr`,
-  // `resuming == false`, `write_pending == false`, no range is on the wire,
-  // and every non-done range in `active_ranges` has its original unsent entry
-  // queued in `next_request` (flushed by `OnSubsequentStream()`, where
-  // `Flush()` drops any ranges cancelled while opening). Guarded by `mu_`.
-  bool opening = false;
   // Consecutive resume attempts for *this* stream, used only for diagnostics.
   // Guarded by the descriptor's `mu_`.
   //
@@ -190,6 +196,8 @@ class ObjectDescriptorImpl
                        std::shared_ptr<OpenStream> stream, Options options,
                        std::function<bool()> transport_ok,
                        std::shared_ptr<BidiStreamBudget> budget,
+                       std::shared_ptr<internal::SteadyClock> clock =
+                           std::make_shared<internal::SteadyClock>(),
                        std::string initial_retry_token = {});
 
   ~ObjectDescriptorImpl() override;
@@ -248,9 +256,11 @@ class ObjectDescriptorImpl
                           StatusOr<OpenStreamResult> result);
   void OnSubsequentStreamFailure(std::unique_lock<std::mutex> lk,
                                  StreamIterator it, Status const& status);
-  // Selects a stream for a new range (`Read()`). Requires at least one
-  // non-closing stream in `stream_manager_`.
-  StreamIterator SelectStreamForRead(std::unique_lock<std::mutex> const&);
+  // Selects a fallback stream for a new range (`Read()`) when no unsaturated
+  // stream was available. Requires at least one non-closing stream in
+  // `stream_manager_`.
+  StreamIterator SelectFallbackStreamForRead(
+      std::unique_lock<std::mutex> const&);
   // Selects an unsaturated non-closing stream for a new range (`Read()`), or
   // returns `stream_manager_->End()` if all candidate streams are saturated.
   StreamIterator SelectUnsaturatedStreamForRead(
@@ -259,14 +269,16 @@ class ObjectDescriptorImpl
   // preferring established non-closing streams over other opening placeholders.
   // Requires at least one non-closing stream in `stream_manager_`.
   StreamIterator SelectStreamForFailover(std::unique_lock<std::mutex> const&);
-  std::size_t EffectiveMaxStreams() const;
-  std::size_t ScaleOutRangeThreshold() const;
-  std::int64_t ScaleOutBytesThreshold() const;
   std::int64_t ComputeInitialUnreadBytes(
-      ReadParams const& p, std::unique_lock<std::mutex> const&) const;
+      std::int64_t start, std::int64_t length,
+      std::unique_lock<std::mutex> const&) const;
   bool IsStreamSaturated(StreamManager::Stream const& s) const;
   bool HasSaturatedStreamLocked(std::unique_lock<std::mutex> const&) const;
+  bool HasOtherLiveStreamLocked(std::shared_ptr<ReadStream> const& excluded,
+                                std::unique_lock<std::mutex> const&) const;
   std::size_t NonClosingStreamCountLocked(
+      std::unique_lock<std::mutex> const&) const;
+  google::storage::v2::BidiReadObjectSpec BuildReadObjectSpecLocked(
       std::unique_lock<std::mutex> const&) const;
   bool CanScaleOutLocked(std::unique_lock<std::mutex> const&) const;
   // Launches a secondary stream open piggybacking @p initial_range (if set).
@@ -398,6 +410,7 @@ class ObjectDescriptorImpl
   PrewarmedRangesMap prewarmed_ranges_;
 
   struct PendingMetadataRange {
+    std::int64_t read_id;
     std::int64_t offset;
     std::int64_t length;
     std::weak_ptr<ReadRange> range;
@@ -424,15 +437,19 @@ class ObjectDescriptorImpl
       5 * 1024 * 1024;  // Default 5 MiB pacing limit
 
   Options options_;
+  std::size_t max_streams_per_descriptor_;
+  std::size_t scale_out_range_threshold_;
+  std::int64_t scale_out_bytes_threshold_;
   std::shared_ptr<BidiStreamBudget> budget_;
+  std::shared_ptr<internal::SteadyClock> clock_;
   std::unique_ptr<StreamManager> stream_manager_;
-  // Opens started by `MakeSubsequentStream()` or `Resume()` that have not
+  // Opens started by `LaunchSubsequentStream()` or `Resume()` that have not
   // completed yet. `Cancel()` cancels them.
   std::int64_t pending_open_id_generator_ = 0;
   std::unordered_map<std::int64_t, future<void>> pending_opens_;
   // Exponential backoff guarding secondary stream opens after open failures.
   std::chrono::seconds scale_out_backoff_{0};
-  std::chrono::steady_clock::time_point next_scale_out_allowed_;
+  internal::SteadyClock::time_point next_scale_out_allowed_;
   bool cancelled_ = false;
   bool has_initial_read_ranges_ = false;
   std::function<bool()> transport_ok_;

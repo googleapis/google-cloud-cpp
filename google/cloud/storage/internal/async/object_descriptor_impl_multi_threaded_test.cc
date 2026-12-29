@@ -301,6 +301,11 @@ class FakeBidiReadService
     return next_stream_id_;
   }
 
+  int PiggybackedOpenCount() const {
+    std::scoped_lock<std::mutex> lk(mu_);
+    return piggybacked_opens_;
+  }
+
   int StreamsThatServedRangesCount() const {
     std::scoped_lock<std::mutex> lk(mu_);
     return streams_with_served_ranges_;
@@ -665,9 +670,6 @@ class FakeBidiReadService
   }
 
   OpenStreamResult CreateOpenStream(Request const& request) {
-    if (!request.read_ranges().empty()) {
-      RecordViolation("steady-state Open() received unexpected read_ranges");
-    }
     int stream_id = 0;
     {
       std::scoped_lock<std::mutex> lk(mu_);
@@ -675,6 +677,14 @@ class FakeBidiReadService
       ++unfinished_streams_;
     }
     auto state = std::make_shared<StreamState>(stream_id);
+    if (!request.read_ranges().empty()) {
+      {
+        std::scoped_lock<std::mutex> lk(mu_);
+        ++piggybacked_opens_;
+      }
+      std::scoped_lock<std::mutex> lk(state->mu);
+      RegisterRangesLocked(*state, request);
+    }
     if (stream_id == 1) {
       std::scoped_lock<std::mutex> lk(mu_);
       initial_stream_state_ = state;
@@ -858,6 +868,7 @@ class FakeBidiReadService
   std::weak_ptr<StreamState> initial_stream_state_;
   std::condition_variable cv_;
   int next_stream_id_ = 0;
+  int piggybacked_opens_ = 0;
   int active_opens_ = 0;
   int unfinished_streams_ = 0;
   int streams_with_served_ranges_ = 0;
@@ -1310,18 +1321,21 @@ void RunConcurrentReadsAndCancel(
   WaitUntilSet(metadata_observer_ready);
   WaitUntilSet(is_open_observer_ready);
 
-  // Deterministically seed a second stream while stream 1 is held busy so
-  // multi-stream coverage never depends on scheduling luck across workers, and
-  // confirm the subsequent `Open()` carries the read handle updated above.
-  std::unique_ptr<AsyncReaderConnection> seed_reader_1;
-  std::unique_ptr<AsyncReaderConnection> seed_reader_2;
+  // Deterministically saturate stream 1 so the 5th read triggers a piggybacked
+  // secondary `Open()` carrying the updated read handle, and also exercise an
+  // explicit `MakeSubsequentStream()` call while streams are held busy.
+  std::vector<std::unique_ptr<AsyncReaderConnection>> seed_readers;
   if (multi_stream) {
     service->SetHoldInitialStreamReads(true);
-    seed_reader_1 = descriptor->Read({0, kObjectSize});
-    descriptor->MakeSubsequentStream();
+    for (int i = 0; i < 4; ++i) {
+      seed_readers.push_back(descriptor->Read({0, kObjectSize}));
+    }
+    // 5th read saturates stream 1 and opens stream 2 via piggybacked Open().
+    seed_readers.push_back(descriptor->Read({0, kObjectSize}));
     EXPECT_THAT(service->FirstSubsequentOpenReadHandle(),
                 Optional(std::string(kFirstUpdateReadHandle)));
-    seed_reader_2 = descriptor->Read({0, kObjectSize});
+    descriptor->MakeSubsequentStream();
+    seed_readers.push_back(descriptor->Read({0, kObjectSize}));
     service->SetHoldInitialStreamReads(false);
   }
 
@@ -1338,11 +1352,8 @@ void RunConcurrentReadsAndCancel(
     });
   }
   go.store(true, std::memory_order_release);
-  if (seed_reader_1) {
-    EXPECT_THAT(DrainSeedRead(*seed_reader_1, service->contents()), IsEmpty());
-  }
-  if (seed_reader_2) {
-    EXPECT_THAT(DrainSeedRead(*seed_reader_2, service->contents()), IsEmpty());
+  for (auto& seed_reader : seed_readers) {
+    EXPECT_THAT(DrainSeedRead(*seed_reader, service->contents()), IsEmpty());
   }
   for (std::thread& worker : workers) worker.join();
   EXPECT_TRUE(service->WaitForPendingOpens(kWatchdog))
@@ -1358,6 +1369,7 @@ void RunConcurrentReadsAndCancel(
   if (multi_stream) {
     EXPECT_GE(descriptor->StreamSize(), std::size_t{2});
     EXPECT_GE(service->OpenedStreamCount(), 2);
+    EXPECT_GE(service->PiggybackedOpenCount(), 1);
     EXPECT_GE(service->StreamsThatServedRangesCount(), 2);
   } else {
     EXPECT_EQ(descriptor->StreamSize(), std::size_t{1});

@@ -15,8 +15,10 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_OPTIONS_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_ASYNC_OPTIONS_H
 
+#include "google/cloud/storage/async/options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/version.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -73,9 +75,10 @@ inline constexpr std::size_t kDefaultMultiStreamScaleOutRangeThreshold = 4;
 inline constexpr std::int64_t kDefaultMultiStreamScaleOutBytesThreshold =
     16 * 1024 * 1024L;
 
-/// Internal option setting the active-range threshold per stream that triggers
-/// bounded multi-stream scale-out. Matches the Cloud Storage backend per-stream
-/// concurrency limit (default 4).
+/// Internal option setting the client-side active-range heuristic per stream
+/// above which a stream is treated as saturated for multi-stream scale-out
+/// (default: 4). This is a client tuning threshold, not a service-enforced
+/// limit.
 struct MultiStreamScaleOutRangeThresholdOption {
   using Type = std::size_t;
 };
@@ -85,6 +88,18 @@ struct MultiStreamScaleOutRangeThresholdOption {
 struct MultiStreamScaleOutBytesThresholdOption {
   using Type = std::int64_t;
 };
+
+inline std::size_t EffectiveMaxStreamsPerDescriptor(Options const& options) {
+  if (!options.get<storage::EnableMultiStreamOptimizationOption>()) {
+    return 1;
+  }
+  if (!options.has<storage_experimental::MaxStreamsPerDescriptorOption>()) {
+    return kDefaultMaxStreamsPerDescriptor;
+  }
+  return (std::max)(std::size_t{1},
+                    options.get<
+                        storage_experimental::MaxStreamsPerDescriptorOption>());
+}
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

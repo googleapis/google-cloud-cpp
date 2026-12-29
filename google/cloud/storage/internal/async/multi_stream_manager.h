@@ -60,18 +60,23 @@ class StreamBase {
 //
 //     void StartRead() {
 //        std::unique_lock<std::mutex> lk(mu_);
-//        auto it = manager_.GetLeastBusyStream();
+//        auto it = manager_.GetLeastLoadedStream(
+//            [](auto const&) { return true; }, 4);
 //     }
 //   };
 template <typename StreamT, typename RangeT>
 class MultiStreamManager {
  public:
+  struct ActiveRange {
+    std::shared_ptr<RangeT> range;
+    // Remaining unread bytes for this range, maintained incrementally under
+    // the owner's mutex so selection never acquires per-range locks.
+    std::int64_t unread_bytes = 0;
+  };
+
   struct Stream {
     std::shared_ptr<StreamT> stream;
-    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> active_ranges;
-    // Remaining unread bytes per active range_id, maintained incrementally
-    // under the owner's mutex so selection never acquires per-range locks.
-    std::unordered_map<std::int64_t, std::int64_t> range_unread_bytes;
+    std::unordered_map<std::int64_t, ActiveRange> active_ranges;
     std::int64_t total_unread_bytes = 0;
   };
 
@@ -82,7 +87,7 @@ class MultiStreamManager {
   // Constructor creates the first stream using the factory immediately.
   explicit MultiStreamManager(StreamFactory stream_factory)
       : stream_factory_(std::move(stream_factory)) {
-    streams_.emplace_back(Stream{stream_factory_(), {}, {}, 0});
+    streams_.emplace_back(Stream{stream_factory_(), {}, 0});
   }
 
   // Constructor accepts an already-created initial stream.
@@ -90,7 +95,7 @@ class MultiStreamManager {
   MultiStreamManager(StreamFactory stream_factory,
                      std::shared_ptr<StreamT> initial_stream)
       : stream_factory_(std::move(stream_factory)) {
-    streams_.emplace_back(Stream{std::move(initial_stream), {}, {}, 0});
+    streams_.emplace_back(Stream{std::move(initial_stream), {}, 0});
   }
 
   StreamIterator GetFirstStream() {
@@ -98,19 +103,32 @@ class MultiStreamManager {
     return streams_.begin();
   }
 
-  // Adds an active range and increments the stream's tracked unread-byte load.
+  // Adds or replaces an active range and updates the stream's tracked
+  // unread-byte load using saturating arithmetic.
   void AddRange(StreamIterator it, std::int64_t id,
                 std::shared_ptr<RangeT> range, std::int64_t unread_bytes) {
     std::int64_t const clamped = (std::max)(std::int64_t{0}, unread_bytes);
-    auto existing = it->range_unread_bytes.find(id);
-    if (existing != it->range_unread_bytes.end()) {
-      DeductUnreadBytes(*it, existing->second);
-      existing->second = clamped;
-    } else {
-      it->range_unread_bytes.emplace(id, clamped);
+    auto existing = it->active_ranges.find(id);
+    if (existing != it->active_ranges.end()) {
+      std::int64_t const prev = existing->second.unread_bytes;
+      existing->second.range = std::move(range);
+      existing->second.unread_bytes = clamped;
+      AdjustUnreadBytes(*it, prev, clamped);
+      return;
     }
+    it->active_ranges.emplace(id, ActiveRange{std::move(range), clamped});
     AddUnreadBytes(*it, clamped);
-    it->active_ranges[id] = std::move(range);
+  }
+
+  // Updates the tracked unread-byte estimate for an existing active range.
+  void UpdateRangeUnreadBytes(StreamIterator it, std::int64_t id,
+                              std::int64_t unread_bytes) {
+    auto existing = it->active_ranges.find(id);
+    if (existing == it->active_ranges.end()) return;
+    std::int64_t const prev = existing->second.unread_bytes;
+    std::int64_t const clamped = (std::max)(std::int64_t{0}, unread_bytes);
+    existing->second.unread_bytes = clamped;
+    AdjustUnreadBytes(*it, prev, clamped);
   }
 
   // Subtracts received payload bytes from a range's tracked unread backlog
@@ -118,59 +136,25 @@ class MultiStreamManager {
   void RecordBytesReceived(StreamIterator it, std::int64_t id,
                            std::int64_t bytes) {
     if (bytes <= 0) return;
-    auto unread_it = it->range_unread_bytes.find(id);
-    if (unread_it == it->range_unread_bytes.end()) return;
-    std::int64_t const delta = (std::min)(bytes, unread_it->second);
-    unread_it->second -= delta;
+    auto range_it = it->active_ranges.find(id);
+    if (range_it == it->active_ranges.end()) return;
+    std::int64_t const delta = (std::min)(bytes, range_it->second.unread_bytes);
+    if (delta == 0) return;
+    range_it->second.unread_bytes -= delta;
     DeductUnreadBytes(*it, delta);
   }
 
   // Removes one range and deducts its remaining tracked unread bytes.
   static void EraseRange(StreamIterator it, std::int64_t id) {
-    it->active_ranges.erase(id);
-    auto unread_it = it->range_unread_bytes.find(id);
-    if (unread_it != it->range_unread_bytes.end()) {
-      DeductUnreadBytes(*it, unread_it->second);
-      it->range_unread_bytes.erase(unread_it);
+    auto range_it = it->active_ranges.find(id);
+    if (range_it == it->active_ranges.end()) return;
+    std::int64_t const removed = range_it->second.unread_bytes;
+    it->active_ranges.erase(range_it);
+    if (it->active_ranges.empty()) {
+      it->total_unread_bytes = 0;
+      return;
     }
-    if (it->active_ranges.empty()) it->total_unread_bytes = 0;
-  }
-
-  // Returns the currently tracked remaining unread bytes for @p id on @p it.
-  std::int64_t UnreadBytesForRange(ConstStreamIterator it,
-                                   std::int64_t id) const {
-    auto unread_it = it->range_unread_bytes.find(id);
-    return unread_it == it->range_unread_bytes.end() ? 0 : unread_it->second;
-  }
-
-  // Returns an iterator to the stream with the fewest active ranges matching
-  // the given predicate. Returns End() if no stream satisfies the predicate.
-  // Strict less-than ensures stability by preferring earlier (older) streams if
-  // tied.
-  template <typename Pred>
-  StreamIterator GetLeastBusyStream(Pred pred) {
-    if (streams_.empty()) return streams_.end();
-    auto least_busy_stream_it = streams_.end();
-    // Track min_ranges to avoid calling .size() repeatedly.
-    std::size_t min_ranges = (std::numeric_limits<std::size_t>::max)();
-
-    for (auto it = streams_.begin(); it != streams_.end(); ++it) {
-      if (!pred(*it)) continue;
-      std::size_t const size = it->active_ranges.size();
-      // Strict less-than ensures stability (preferring older streams if tied).
-      if (size < min_ranges) {
-        least_busy_stream_it = it;
-        min_ranges = size;
-        if (min_ranges == 0) return least_busy_stream_it;
-      }
-    }
-    return least_busy_stream_it;
-  }
-
-  // Overload of `GetLeastBusyStream` without predicate that selects the stream
-  // with the fewest active ranges across all managed streams.
-  StreamIterator GetLeastBusyStream() {
-    return GetLeastBusyStream([](Stream const&) { return true; });
+    DeductUnreadBytes(*it, removed);
   }
 
   // Returns an iterator to the least-loaded stream matching @p pred, ordered by
@@ -208,7 +192,7 @@ class MultiStreamManager {
   }
 
   StreamIterator AddStream(std::shared_ptr<StreamT> stream) {
-    streams_.emplace_front(Stream{std::move(stream), {}, {}, 0});
+    streams_.emplace_front(Stream{std::move(stream), {}, 0});
     return streams_.begin();
   }
 
@@ -224,9 +208,9 @@ class MultiStreamManager {
     return streams;
   }
 
-  std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
-  RemoveStreamAndExtractRanges(StreamIterator it) {
-    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> ranges =
+  std::unordered_map<std::int64_t, ActiveRange> RemoveStreamAndExtractRanges(
+      StreamIterator it) {
+    std::unordered_map<std::int64_t, ActiveRange> ranges =
         std::move(it->active_ranges);
     streams_.erase(it);
     return ranges;
@@ -239,27 +223,26 @@ class MultiStreamManager {
   std::vector<std::shared_ptr<RangeT>> TakeActiveRanges() {
     std::vector<std::shared_ptr<RangeT>> ranges;
     for (Stream& stream : streams_) {
-      for (auto& [id, range] : stream.active_ranges) {
-        ranges.push_back(std::move(range));
+      for (auto& [id, entry] : stream.active_ranges) {
+        ranges.push_back(std::move(entry.range));
       }
       stream.active_ranges.clear();
-      stream.range_unread_bytes.clear();
       stream.total_unread_bytes = 0;
     }
     return ranges;
   }
 
   template <typename Pred>
-  std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
-  RemoveStreamsAndExtractRangesIf(Pred pred) {
-    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> ranges;
+  std::unordered_map<std::int64_t, ActiveRange> RemoveStreamsAndExtractRangesIf(
+      Pred pred) {
+    std::unordered_map<std::int64_t, ActiveRange> ranges;
     for (auto it = streams_.begin(); it != streams_.end();) {
       if (!pred(*it)) {
         ++it;
         continue;
       }
-      for (auto& [id, range] : it->active_ranges) {
-        ranges.emplace(id, std::move(range));
+      for (auto& [id, entry] : it->active_ranges) {
+        ranges.emplace(id, std::move(entry));
       }
       it = streams_.erase(it);
     }
@@ -269,28 +252,35 @@ class MultiStreamManager {
   void MoveActiveRanges(StreamIterator from, StreamIterator to) {
     if (from == to) return;
     to->active_ranges = std::move(from->active_ranges);
-    to->range_unread_bytes = std::move(from->range_unread_bytes);
     to->total_unread_bytes = from->total_unread_bytes;
     from->active_ranges.clear();
-    from->range_unread_bytes.clear();
     from->total_unread_bytes = 0;
   }
 
   void CleanupDoneRanges(StreamIterator it) {
+    auto constexpr kMax = (std::numeric_limits<std::int64_t>::max)();
+    bool const was_saturated = it->total_unread_bytes == kMax;
+    bool removed_any = false;
     auto& active_ranges = it->active_ranges;
     for (auto i = active_ranges.begin(); i != active_ranges.end();) {
-      if (i->second->IsDone()) {
-        auto unread_it = it->range_unread_bytes.find(i->first);
-        if (unread_it != it->range_unread_bytes.end()) {
-          DeductUnreadBytes(*it, unread_it->second);
-          it->range_unread_bytes.erase(unread_it);
-        }
+      if (i->second.range->IsDone()) {
+        std::int64_t const removed = i->second.unread_bytes;
         i = active_ranges.erase(i);
+        removed_any = true;
+        if (!was_saturated) {
+          it->total_unread_bytes = removed >= it->total_unread_bytes
+                                       ? 0
+                                       : it->total_unread_bytes - removed;
+        }
       } else {
         ++i;
       }
     }
-    if (active_ranges.empty()) it->total_unread_bytes = 0;
+    if (active_ranges.empty()) {
+      it->total_unread_bytes = 0;
+    } else if (was_saturated && removed_any) {
+      RecomputeTotalUnreadBytes(*it);
+    }
   }
 
   template <typename Pred>
@@ -323,6 +313,7 @@ class MultiStreamManager {
   }
 
   bool Empty() const { return streams_.empty(); }
+  StreamIterator End() { return streams_.end(); }
   ConstStreamIterator End() const { return streams_.end(); }
   std::size_t Size() const { return streams_.size(); }
 
@@ -343,9 +334,32 @@ class MultiStreamManager {
                                : s.total_unread_bytes + delta;
   }
 
+  static void RecomputeTotalUnreadBytes(Stream& s) {
+    s.total_unread_bytes = 0;
+    for (auto const& [id, entry] : s.active_ranges) {
+      AddUnreadBytes(s, entry.unread_bytes);
+    }
+  }
+
   static void DeductUnreadBytes(Stream& s, std::int64_t delta) {
+    auto constexpr kMax = (std::numeric_limits<std::int64_t>::max)();
+    if (s.total_unread_bytes == kMax) {
+      RecomputeTotalUnreadBytes(s);
+      return;
+    }
     s.total_unread_bytes =
         delta >= s.total_unread_bytes ? 0 : s.total_unread_bytes - delta;
+  }
+
+  static void AdjustUnreadBytes(Stream& s, std::int64_t prev,
+                                std::int64_t next) {
+    auto constexpr kMax = (std::numeric_limits<std::int64_t>::max)();
+    if (s.total_unread_bytes == kMax) {
+      RecomputeTotalUnreadBytes(s);
+      return;
+    }
+    DeductUnreadBytes(s, prev);
+    AddUnreadBytes(s, next);
   }
 
   std::list<Stream> streams_;
