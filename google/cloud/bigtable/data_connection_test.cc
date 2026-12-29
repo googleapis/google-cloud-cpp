@@ -581,6 +581,75 @@ TEST(MakeDataConnection,
   EXPECT_EQ(conn->options().get<EndpointOption>(), "bigtable.googleapis.com");
 }
 
+TEST(MakeDataConnection,
+     SpeculativeDirectPathDefaultsBackgroundThreadPoolSize) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  ScopedEnvironment cbt_dp("CBT_ENABLE_DIRECTPATH", std::nullopt);
+  ScopedEnvironment gcp_dp("GOOGLE_CLOUD_ENABLE_DIRECT_PATH", std::nullopt);
+  InstanceResource const instance_a{Project("my-project"), "instance-a"};
+
+  auto make_options = [](experimental::DirectPathInitializationMode mode) {
+    Options options =
+        TestOptions()
+            .set<EnableMetricsOption>(false)
+            .set<experimental::EnableClientConfigurationPollingOption>(false)
+            .set<GrpcNumChannelsOption>(1)
+            .set<experimental::DirectPathModeOption>(
+                experimental::DirectPathMode::kEnabled)
+            .set<experimental::DirectPathProbeTimeoutOption>(ms(100))
+            .set<experimental::DirectPathDiagnosticsTimeoutOption>(ms(50))
+            .set<experimental::DirectPathInitializationModeOption>(mode);
+    options.unset<EndpointOption>();
+    return options;
+  };
+
+  std::shared_ptr<DataConnection> speculative_default = MakeDataConnection(
+      {instance_a}, make_options(experimental::DirectPathInitializationMode::
+                                     kAsynchronousSpeculative));
+  ASSERT_NE(speculative_default, nullptr);
+  EXPECT_TRUE(
+      speculative_default->options().has<GrpcBackgroundThreadPoolSizeOption>());
+  EXPECT_EQ(
+      speculative_default->options().get<GrpcBackgroundThreadPoolSizeOption>(),
+      2U);
+
+  std::shared_ptr<DataConnection> speculative_one = MakeDataConnection(
+      {instance_a},
+      make_options(
+          experimental::DirectPathInitializationMode::kAsynchronousSpeculative)
+          .set<GrpcBackgroundThreadPoolSizeOption>(1));
+  ASSERT_NE(speculative_one, nullptr);
+  EXPECT_EQ(
+      speculative_one->options().get<GrpcBackgroundThreadPoolSizeOption>(), 1U);
+
+  std::shared_ptr<DataConnection> speculative_four = MakeDataConnection(
+      {instance_a},
+      make_options(
+          experimental::DirectPathInitializationMode::kAsynchronousSpeculative)
+          .set<GrpcBackgroundThreadPoolSizeOption>(4));
+  ASSERT_NE(speculative_four, nullptr);
+  EXPECT_EQ(
+      speculative_four->options().get<GrpcBackgroundThreadPoolSizeOption>(),
+      4U);
+
+  std::shared_ptr<DataConnection> blocking_default = MakeDataConnection(
+      {instance_a},
+      make_options(experimental::DirectPathInitializationMode::kBlocking));
+  ASSERT_NE(blocking_default, nullptr);
+  EXPECT_FALSE(
+      blocking_default->options().has<GrpcBackgroundThreadPoolSizeOption>());
+
+  std::shared_ptr<DataConnection> blocking_explicit = MakeDataConnection(
+      {instance_a},
+      make_options(experimental::DirectPathInitializationMode::kBlocking)
+          .set<GrpcBackgroundThreadPoolSizeOption>(3));
+  ASSERT_NE(blocking_explicit, nullptr);
+  EXPECT_EQ(
+      blocking_explicit->options().get<GrpcBackgroundThreadPoolSizeOption>(),
+      3U);
+}
+
 TEST(MakeDataConnection, DirectPathEnvVarFallbackDisablesDirectPath) {
   testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
                                            std::nullopt);

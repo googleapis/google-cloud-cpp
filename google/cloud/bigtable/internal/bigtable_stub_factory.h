@@ -43,7 +43,7 @@ class PrimingCancellationToken {
     {
       std::lock_guard<std::mutex> lk(mu_);
       cancelled_ = true;
-      active = active_context_;
+      active = std::move(active_context_);
     }
     if (active != nullptr) active->TryCancel();
   }

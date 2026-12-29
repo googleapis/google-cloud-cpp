@@ -452,7 +452,18 @@ TEST(DirectPathProberTest, ProbeWithPeerAuthenticatedDirectPathIpv6MaxSubnet) {
            std::string{"ipv6:[2001:4860:807f:ffff:ffff:ffff:ffff:ffff]:443"},
            std::string{"ipv6:2001:4860:8040::1"},
            std::string{"ipv6:[2001:4860:8040::1%eth0]:443"},
+           std::string{"ipv6:[2001:4860:8040::1%251]:443"},
+           std::string{"ipv6:2001:4860:8040::1%251"},
            std::string{"ipv6:[::ffff:34.126.1.1]:443"},
+           // Percent-encoded IPv6 peer URIs as produced by gRPC's
+           // ClientContext::peer() (case-insensitive %5B/%5D and %25 scope).
+           std::string{"ipv6:%5B2001:4860:8040::1%5D:443"},
+           std::string{"ipv6:%5b2001:4860:8040::1%5d:443"},
+           std::string{"ipv6:%5B2001:4860:8040::1%5d:443"},
+           std::string{"ipv6:%5B2001:4860:8040::1%5D"},
+           std::string{"ipv6:%5B2001:4860:8040::1%251%5D:443"},
+           std::string{"ipv6:%5b2001:4860:8040::1%25eth0%5d:443"},
+           std::string{"ipv6:%5B::ffff:34.126.1.1%5D:443"},
        }) {
     StatusOr<DirectPathProbeResult> const result =
         DirectPathProber::Probe(nullptr, instance, Options{}, CompletionQueue{},
@@ -491,6 +502,17 @@ TEST(DirectPathProberTest, ProbeWithPeerAuthenticatedNonDirectPathIpv6) {
            std::string{"ipv6:[invalid]:443"},
            std::string{"ipv6:[2001:4860:8040::1::2]:443"},
            std::string{"ipv6:[2001:4860:8040::1]:99999"},
+           // Percent-encoded non-DirectPath and malformed IPv6 peers.
+           std::string{"ipv6:%5B2607:f8b0:4000:800::200a%5D:443"},
+           std::string{"ipv6:%5B2001:4860:8080::1%251%5D:443"},
+           std::string{"ipv6:%5B::ffff:34.126.64.1%5D:443"},
+           std::string{"ipv6:%5B2001:4860:8040::1%25%5D:443"},
+           std::string{"ipv6:[2001:4860:8040::1%25]:443"},
+           std::string{"ipv6:%5B2001:4860:8040::1%20%5D:443"},
+           std::string{"ipv6:%5B2001:4860:8040::1"},
+           std::string{"ipv6:%5B2001:4860:8040::1]:443"},
+           std::string{"ipv6:%5B2001:4860:8040::1%5D:99999"},
+           std::string{"ipv6:%5B2001:4860:8040::1%5Dfoo"},
        }) {
     StatusOr<DirectPathProbeResult> const result =
         DirectPathProber::Probe(nullptr, instance, Options{}, CompletionQueue{},

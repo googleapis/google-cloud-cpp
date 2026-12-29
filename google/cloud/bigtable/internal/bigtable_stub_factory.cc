@@ -55,13 +55,14 @@ namespace {
 auto constexpr kDefaultPrimingTimeout =
     std::chrono::milliseconds(std::chrono::seconds(10));
 
-std::chrono::milliseconds PrimingTimeout(Options const& options) {
-  if (bigtable::internal::IsDirectPath(options) &&
+std::chrono::milliseconds PrimingTimeout(Options const& options,
+                                         bool is_speculative) {
+  if (is_speculative && bigtable::internal::IsDirectPath(options) &&
       options.has<bigtable::experimental::DirectPathProbeTimeoutOption>()) {
-    auto const probe_timeout =
+    std::chrono::milliseconds const probe_timeout =
         options.get<bigtable::experimental::DirectPathProbeTimeoutOption>();
     if (probe_timeout > std::chrono::milliseconds::zero()) {
-      return probe_timeout;
+      return (std::min)(probe_timeout, kDefaultPrimingTimeout);
     }
   }
   return kDefaultPrimingTimeout;
@@ -158,8 +159,9 @@ Status PrimeChannelSynchronously(BigtableStub& refresh_stub,
                                  PrimingCancellationToken* token) {
   auto client_context = std::make_shared<grpc::ClientContext>();
   internal::ConfigureContext(*client_context, options);
-  client_context->set_deadline(std::chrono::system_clock::now() +
-                               PrimingTimeout(options));
+  client_context->set_deadline(
+      std::chrono::system_clock::now() +
+      PrimingTimeout(options, /*is_speculative=*/token != nullptr));
   if (token != nullptr && !token->RegisterContext(client_context)) {
     return internal::CancelledError("Speculative priming cancelled",
                                     GCP_ERROR_INFO());

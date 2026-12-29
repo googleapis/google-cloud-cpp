@@ -256,12 +256,14 @@ class SpeculativeStubManagerTask {
       init_options.set<bigtable_internal::PrimingCancellationTokenOption>(
           cancel_token_);
       auto init_stub_creation_fn =
-          [auth = auth_, cq = cq_, init_options](
+          [auth = auth_, cq = cq_, init_options, cancel_token = cancel_token_](
               std::string_view instance_name,
-              bigtable_internal::StubManager::Priming priming) {
-            return bigtable_internal::CreateBigtableStub(
-                auth, cq, instance_name, priming, init_options);
-          };
+              bigtable_internal::StubManager::Priming priming)
+          -> std::shared_ptr<bigtable_internal::BigtableStub> {
+        if (cancel_token->IsCancelled()) return nullptr;
+        return bigtable_internal::CreateBigtableStub(auth, cq, instance_name,
+                                                     priming, init_options);
+      };
       absl::flat_hash_map<std::string,
                           std::shared_ptr<bigtable_internal::BigtableStub>>
           affinity_stubs = bigtable_internal::CreateBigtableAffinityStubs(
