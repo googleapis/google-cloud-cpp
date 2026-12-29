@@ -3727,8 +3727,33 @@ TEST(RestStubTest, ResumableSessionMethodsSetMetricsOption) {
         context, opts_with_flag, QueryResumableUploadRequest("test-url"));
   }
 
-  // When EnableOTelMetricsOption is false, the option span is skipped for all
-  // three resumable session methods.
+  // Debug-only mode (`EnableOTelDebugMetricsOption`) also sets the resumable
+  // upload session option span so relative URLs classify properly.
+  {
+    auto debug_mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*debug_mock, Put(_, _, _)).Times(2).WillRepeatedly([&] {
+      check_option(true, "marker-proj");
+      return PermanentError();
+    });
+    EXPECT_CALL(*debug_mock, Delete(_, _)).WillOnce([&] {
+      check_option(true, "marker-proj");
+      return PermanentError();
+    });
+    RestStub debug_tested(
+        Options{}.set<storage_experimental::EnableOTelDebugMetricsOption>(true),
+        debug_mock, debug_mock);
+    (void)debug_tested.QueryResumableUpload(
+        context, opts, QueryResumableUploadRequest("test-url"));
+    (void)debug_tested.UploadChunk(
+        context, opts,
+        UploadChunkRequest("test-url", 0, {},
+                           std::make_shared<NoOpHashFunction>()));
+    (void)debug_tested.DeleteResumableUpload(
+        context, opts, DeleteResumableUploadRequest("test-url"));
+  }
+
+  // When both EnableOTelMetricsOption and EnableOTelDebugMetricsOption are
+  // false, the option span is skipped for all three resumable session methods.
   auto off_mock = std::make_shared<MockRestClient>();
   EXPECT_CALL(*off_mock, Put(_, _, _)).Times(2).WillRepeatedly([&] {
     check_option(false, "");

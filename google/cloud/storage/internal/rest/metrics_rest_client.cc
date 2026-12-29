@@ -301,6 +301,13 @@ class HttpRetryTracker {
   std::unordered_map<std::string, EntryList::iterator> index_;
 };
 
+bool HasAnyStandardRecorder(RestAttemptMetricsConfig const& config) {
+  return config.attempt_metrics != nullptr ||
+         config.attempt_timing_metrics != nullptr ||
+         config.http_attempt_timing_metrics != nullptr ||
+         config.server_unreached_metrics != nullptr;
+}
+
 struct HttpAttemptState {
   RestAttemptMetricsConfig config;
   std::shared_ptr<HttpRetryTracker> retry_tracker;
@@ -327,12 +334,7 @@ struct HttpAttemptState {
     config.debug_request_metrics->DecrementHttpActiveRequests(operation, ctx);
   }
 
-  bool HasStandardRecorders() const {
-    return config.attempt_metrics != nullptr ||
-           config.attempt_timing_metrics != nullptr ||
-           config.http_attempt_timing_metrics != nullptr ||
-           config.server_unreached_metrics != nullptr;
-  }
+  bool HasStandardRecorders() const { return HasAnyStandardRecorder(config); }
 
   void RecordOnce(std::string_view final_error_type,
                   bool is_retryable_failure) {
@@ -535,6 +537,20 @@ class MetricsRestClient : public rest_internal::RestClient {
       rest_internal::RestRequest const& request, Fn&& fn) {
     opentelemetry::context::Context const ctx =
         opentelemetry::context::RuntimeContext::GetCurrent();
+    if (!HasAnyStandardRecorder(config_) && !config_.debug_request_metrics) {
+      if (config_.network_metrics) {
+        // Clear any timings left on a reused `RestContext` so an early failure
+        // before `CurlHandle::CaptureMetadata()` cannot re-record stale
+        // samples.
+        context.reset_namelookup_time();
+        context.reset_connect_time();
+        context.reset_appconnect_time();
+      }
+      StatusOr<std::unique_ptr<rest_internal::RestResponse>> response =
+          std::forward<Fn>(fn)();
+      RecordNetworkTimingsForResponse(context, ctx, response);
+      return response;
+    }
     bool const is_resumable_session =
         google::cloud::internal::CurrentOptions()
             .get<ResumableUploadSessionRequestOption>();
@@ -654,34 +670,39 @@ class MetricsRestClient : public rest_internal::RestClient {
                                               std::move(state)));
   }
 
+  void RecordNetworkTimingsForResponse(
+      rest_internal::RestContext const& context,
+      opentelemetry::context::Context const& ctx,
+      StatusOr<std::unique_ptr<rest_internal::RestResponse>> const& response)
+      const {
+    if (!config_.network_metrics) return;
+    if (!response) {
+      std::string const error_type = ComputeErrorType(response.status());
+      bool const connect_phase_error =
+          error_type == "CONNECTION_ERROR" &&
+          IsConnectPhaseCurlError(response.status());
+      RecordHttpNetworkTimings(*config_.network_metrics, context, error_type,
+                               connect_phase_error, ctx);
+      return;
+    }
+    if (*response) {
+      RecordHttpNetworkTimings(*config_.network_metrics, context,
+                               /*error_type=*/"",
+                               /*connect_phase_error=*/false, ctx);
+    }
+  }
+
   StatusOr<std::unique_ptr<rest_internal::RestResponse>>
   FinishWithoutStandardMetrics(
       rest_internal::RestContext const& context,
       opentelemetry::context::Context const& ctx,
       std::unique_ptr<HttpAttemptState> state,
       StatusOr<std::unique_ptr<rest_internal::RestResponse>> response) const {
-    if (!response) {
-      if (config_.network_metrics) {
-        std::string const error_type = ComputeErrorType(response.status());
-        bool const connect_phase_error =
-            error_type == "CONNECTION_ERROR" &&
-            IsConnectPhaseCurlError(response.status());
-        RecordHttpNetworkTimings(*config_.network_metrics, context, error_type,
-                                 connect_phase_error, ctx);
-      }
+    RecordNetworkTimingsForResponse(context, ctx, response);
+    if (!response || !*response) {
       state->RecordOnce("OK", /*is_retryable_failure=*/false);
       return response;
     }
-    if (!*response) {
-      state->RecordOnce("OK", /*is_retryable_failure=*/false);
-      return response;
-    }
-    if (config_.network_metrics) {
-      RecordHttpNetworkTimings(*config_.network_metrics, context,
-                               /*error_type=*/"",
-                               /*connect_phase_error=*/false, ctx);
-    }
-    if (!config_.debug_request_metrics) return response;
     return std::unique_ptr<rest_internal::RestResponse>(
         std::make_unique<MetricsRestResponse>(*std::move(response),
                                               std::move(state)));
