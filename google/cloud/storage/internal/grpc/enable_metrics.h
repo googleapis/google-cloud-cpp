@@ -32,12 +32,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 /**
  * Configures the process-wide Cloud Monitoring exporter for gRPC metrics when
- * enabled and export-eligible (including `DetectMetricsExportMode()` and
+ * built with `GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS`, enabled, and
+ * export-eligible (including `DetectMetricsExportMode()` and
  * `MonitoringProject()`).
  *
  * Returns the registered `MeterProvider` for the defaulted `AuthorityOption`,
- * or null when metrics export is disabled, ineligible, missing a monitoring
- * project, or skipped because `OTelMeterProviderOption` is already set.
+ * or null when built without `GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS`,
+ * when metrics export is disabled, ineligible, or missing a monitoring
+ * project, or when `OTelMeterProviderOption` is set and neither
+ * `EnableGrpcMetricsOption` nor `EnableOTelDebugMetricsOption` is enabled.
  */
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
 EnableGrpcMetrics(Options const& storage_options);
