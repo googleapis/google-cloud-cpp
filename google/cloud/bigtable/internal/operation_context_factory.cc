@@ -19,17 +19,12 @@
 #include "google/cloud/bigtable/internal/metrics.h"
 #include "google/cloud/bigtable/internal/table_schema_metrics.h"
 #include "google/cloud/bigtable/options.h"
-#include "google/cloud/opentelemetry/internal/monitoring_exporter.h"
-#include "google/cloud/opentelemetry/monitoring_exporter.h"
+#include "google/cloud/opentelemetry/internal/metrics_meter_provider.h"
 #include "google/cloud/opentelemetry/resource_detector.h"
 #include "google/cloud/internal/algorithm.h"
 #include "absl/strings/str_split.h"
 #include "google/api/monitored_resource.pb.h"
 #include <opentelemetry/context/runtime_context.h>
-#include <opentelemetry/sdk/metrics/export/periodic_exporting_metric_reader.h>
-#include <opentelemetry/sdk/metrics/export/periodic_exporting_metric_reader_factory.h>
-#include <opentelemetry/sdk/metrics/meter_context_factory.h>
-#include <opentelemetry/sdk/metrics/meter_provider_factory.h>
 #include <string_view>
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
 
@@ -351,44 +346,14 @@ void MetricsOperationContextFactory::InitializeProvider(
         return internal::Contains(client_resource_labels, key);
       };
 
-  auto reader_options =
-      opentelemetry::sdk::metrics::PeriodicExportingMetricReaderOptions{};
-  // otel::PeriodicExportingMetricReader enforces that export_timeout_millis <
-  // export_interval_millis.
-  reader_options.export_interval_millis =
-      options.get<bigtable::MetricsPeriodOption>();
-  reader_options.export_timeout_millis =
-      (std::min)(std::chrono::milliseconds(std::chrono::seconds(30)),
-                 reader_options.export_interval_millis / 2);
+  otel_internal::MetricsMeterProviderConfig config;
+  config.export_interval = options.get<bigtable::MetricsPeriodOption>();
+  config.metric_name_prefix = kBigtableMetricNamePath;
+  config.dynamic_resource_fn = std::move(dynamic_resource_fn);
+  config.resource_filter_fn = std::move(resource_filter_fn);
 
-  options.set<otel::ServiceTimeSeriesOption>(true)
-      .set<otel::MetricNameFormatterOption>(
-          [=](auto name) { return kBigtableMetricNamePath + name; });
-
-  std::unique_ptr<opentelemetry::sdk::metrics::PushMetricExporter> exporter;
-  if (conn) {
-    exporter = otel_internal::MakeMonitoringExporter(
-        dynamic_resource_fn, resource_filter_fn, std::move(conn),
-        std::move(options));
-  } else {
-    exporter = otel_internal::MakeMonitoringExporter(
-        dynamic_resource_fn, resource_filter_fn, std::move(options));
-  }
-
-  auto reader =
-      opentelemetry::sdk::metrics::PeriodicExportingMetricReaderFactory::Create(
-          std::move(exporter), reader_options);
-
-  auto context = opentelemetry::sdk::metrics::MeterContextFactory::Create(
-      std::make_unique<opentelemetry::sdk::metrics::ViewRegistry>(),
-      // NOTE: this skips OTel's built in resource detection which is more
-      // confusing than helpful. (The default is {{"service_name",
-      // "unknown_service" }}). And after #14930, this gets copied into our
-      // resource labels. oh god why.
-      opentelemetry::sdk::resource::Resource::GetEmpty());
-  context->AddMetricReader(std::move(reader));
-  provider_ = opentelemetry::sdk::metrics::MeterProviderFactory::Create(
-      std::move(context));
+  provider_ = otel_internal::MakeMetricsMeterProvider(
+      std::move(config), std::move(conn), std::move(options));
   direct_access_compatibility_ = std::make_shared<DirectAccessCompatibility>(
       kBigtableMetricNamePath, provider_, client_resource_labels_);
   outstanding_rpcs_ =

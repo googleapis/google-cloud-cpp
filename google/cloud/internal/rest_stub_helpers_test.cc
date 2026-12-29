@@ -291,6 +291,65 @@ TEST(RestStubHelpers, Get) {
   EXPECT_THAT(result->nanos(), Eq(456));
 }
 
+TEST(RestStubHelpers, GetWithEmptyResponse) {
+  auto mock_client = std::make_unique<MockRestClient>();
+  EXPECT_CALL(*mock_client, Get)
+      .WillOnce([](RestContext&, RestRequest const& request)
+                    -> StatusOr<std::unique_ptr<RestResponse>> {
+        EXPECT_THAT(request.path(), Eq("/v1/get/"));
+        EXPECT_THAT(request.GetQueryParameter("seconds"), Contains("123"));
+        auto mock_200_response = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*mock_200_response, StatusCode()).WillOnce([]() {
+          return HttpStatusCode::kOk;
+        });
+        EXPECT_CALL(std::move(*mock_200_response), ExtractPayload)
+            .WillOnce(
+                []() { return MakeMockHttpPayloadSuccess(std::string{}); });
+        return std::unique_ptr<RestResponse>(std::move(mock_200_response));
+      })
+      .WillOnce([](RestContext&, RestRequest const& request)
+                    -> StatusOr<std::unique_ptr<RestResponse>> {
+        EXPECT_THAT(request.path(), Eq("/v1/get/"));
+        EXPECT_THAT(request.GetQueryParameter("seconds"), Contains("123"));
+        return Status(StatusCode::kInternal, "Internal Error");
+      })
+      .WillOnce([](RestContext&, RestRequest const& request)
+                    -> StatusOr<std::unique_ptr<RestResponse>> {
+        EXPECT_THAT(request.path(), Eq("/v1/get/"));
+        EXPECT_THAT(request.GetQueryParameter("seconds"), Contains("123"));
+        auto mock_403_response = std::make_unique<MockRestResponse>();
+        EXPECT_CALL(*mock_403_response, StatusCode()).WillOnce([]() {
+          return HttpStatusCode::kForbidden;
+        });
+        EXPECT_CALL(std::move(*mock_403_response), ExtractPayload)
+            .WillOnce([]() {
+              return MakeMockHttpPayloadSuccess(std::string(kJsonErrorPayload));
+            });
+        return std::unique_ptr<RestResponse>(std::move(mock_403_response));
+      });
+
+  RestContext context;
+  Request request;
+  std::vector<std::pair<std::string, std::string>> const params = {
+      {"seconds", "123"}};
+  Status result = Get<EmptyResponseType>(*mock_client, context, request, false,
+                                         "/v1/get/", params);
+  EXPECT_THAT(result, IsOk());
+
+  result = Get<EmptyResponseType>(*mock_client, context, request, false,
+                                  "/v1/get/", params);
+  EXPECT_THAT(result, StatusIs(StatusCode::kInternal));
+
+  result = Get<EmptyResponseType>(*mock_client, context, request, false,
+                                  "/v1/get/", params);
+  EXPECT_THAT(result, StatusIs(StatusCode::kPermissionDenied));
+  EXPECT_THAT(result.message(), Eq("Permission foo denied on resource bar."));
+  EXPECT_THAT(result.error_info().domain(), Eq("googleapis.com"));
+  EXPECT_THAT(result.error_info().reason(), Eq("PERMISSION_DENIED"));
+  EXPECT_THAT(result.error_info().metadata(),
+              Contains(Pair("service", "iam.googleapis.com")));
+}
+
 auto constexpr kJsonUpdatePayload =
     R"({"response_type":"response_value","metadata_type":"metadata_value"})";
 
