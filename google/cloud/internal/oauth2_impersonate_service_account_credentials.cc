@@ -15,6 +15,7 @@
 #include "google/cloud/internal/oauth2_impersonate_service_account_credentials.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_credential_constants.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/oauth2_error_credentials.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/service_endpoint.h"
@@ -52,8 +53,13 @@ std::shared_ptr<MinimalIamCredentialsRest> MakeStub(
             GCP_ERROR_INFO())),
         config.options(), std::move(client_factory));
   }
+  // Set an empty callable (rather than unsetting) so `MapCredentials`
+  // suppresses any decorator attached to `base_credentials` itself while
+  // keeping `config.options()` clean for `MinimalIamCredentialsRestStub`.
+  Options base_options = config.options();
+  base_options.set<RefreshCredentialsDecoratorOption>({});
   std::shared_ptr<Credentials> base = rest_internal::MapCredentials(
-      *config.base_credentials(), client_factory, config.options());
+      *config.base_credentials(), client_factory, base_options);
   return MakeMinimalIamCredentialsRestStub(std::move(base), config.options(),
                                            std::move(client_factory));
 }
