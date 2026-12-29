@@ -1388,7 +1388,9 @@ TEST(ReadRange, OverrunLogBackendCanCancelReader) {
     backend->fn = [&](LogRecord const& lr) {
       if (absl::StrContains(lr.message, "more bytes than requested")) {
         ++overrun_logs;
-        if (read_before_data) EXPECT_FALSE(pending.is_ready());
+        if (read_before_data) {
+          EXPECT_FALSE(pending.is_ready());
+        }
         reader->Cancel();
         reader.reset();
       }
