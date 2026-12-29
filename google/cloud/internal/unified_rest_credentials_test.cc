@@ -2978,9 +2978,27 @@ TEST(UnifiedRestCredentialsTest,
   (void)MapCredentials(*MakeInsecureCredentials(), noop_factory, caller_opts);
   (void)MapCredentials(*MakeApiKeyCredentials("test-key"), noop_factory,
                        caller_opts);
-  (void)MapCredentials(
-      *MakeAccessTokenCredentials("tok", now + std::chrono::hours(1)),
-      noop_factory, caller_opts);
+  std::weak_ptr<int> access_token_sentinel;
+  std::shared_ptr<oauth2_internal::Credentials> mapped_access_token;
+  {
+    auto sentinel = std::make_shared<int>(7);
+    access_token_sentinel = sentinel;
+    Options const cfg_opts =
+        Options{}.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+            [&decorate_calls, s = std::move(sentinel)](
+                std::shared_ptr<oauth2_internal::Credentials> impl) {
+              (void)s;
+              ++decorate_calls;
+              return impl;
+            });
+    std::shared_ptr<Credentials> access_token_creds =
+        MakeAccessTokenCredentials("tok", now + std::chrono::hours(1),
+                                   cfg_opts);
+    mapped_access_token =
+        MapCredentials(*access_token_creds, noop_factory, caller_opts);
+  }
+  ASSERT_NE(mapped_access_token, nullptr);
+  EXPECT_TRUE(access_token_sentinel.expired());
   (void)MapCredentials(
       *internal::MakeErrorCredentials(internal::UnavailableError("err")),
       noop_factory, caller_opts);

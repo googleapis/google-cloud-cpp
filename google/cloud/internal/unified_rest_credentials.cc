@@ -186,7 +186,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         }
       }
       result = std::make_shared<oauth2_internal::AccessTokenCredentials>(
-          cfg.access_token(), cfg.options());
+          cfg.access_token(), WithoutRefreshDecorator(cfg.options()));
     }
 
     void visit(ImpersonateServiceAccountConfig const& cfg) override {

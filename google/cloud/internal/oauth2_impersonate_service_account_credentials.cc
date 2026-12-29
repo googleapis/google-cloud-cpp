@@ -45,23 +45,25 @@ GenerateAccessTokenRequest MakeRequest(
 std::shared_ptr<MinimalIamCredentialsRest> MakeStub(
     google::cloud::internal::ImpersonateServiceAccountConfig const& config,
     HttpClientFactory client_factory) {
+  Options stub_options = config.options();
+  stub_options.unset<RefreshCredentialsDecoratorOption>();
   if (!config.base_credentials()) {
     return MakeMinimalIamCredentialsRestStub(
         std::make_shared<ErrorCredentials>(internal::InvalidArgumentError(
             "ImpersonateServiceAccountCredentials base_credentials cannot be "
             "null",
             GCP_ERROR_INFO())),
-        config.options(), std::move(client_factory));
+        std::move(stub_options), std::move(client_factory));
   }
   // Set an empty callable (rather than unsetting) so `MapCredentials`
   // suppresses any decorator attached to `base_credentials` itself while
-  // keeping `config.options()` clean for `MinimalIamCredentialsRestStub`.
-  Options base_options = config.options();
+  // keeping `stub_options` clean for `MinimalIamCredentialsRestStub`.
+  Options base_options = stub_options;
   base_options.set<RefreshCredentialsDecoratorOption>({});
   std::shared_ptr<Credentials> base = rest_internal::MapCredentials(
       *config.base_credentials(), client_factory, base_options);
-  return MakeMinimalIamCredentialsRestStub(std::move(base), config.options(),
-                                           std::move(client_factory));
+  return MakeMinimalIamCredentialsRestStub(
+      std::move(base), std::move(stub_options), std::move(client_factory));
 }
 
 StatusOr<std::optional<std::string>> ParseOptionalUniverseDomain(
