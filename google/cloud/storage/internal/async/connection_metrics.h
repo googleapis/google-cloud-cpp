@@ -48,11 +48,12 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// unwrapped; open appendable writers without `finalize_time` are wrapped.
 ///
 /// `RewriteObject` wraps the returned `AsyncRewriterConnection` so each
-/// `Iterate()` call records operation metrics (`gcp.storage.operation =
-/// "RewriteObject"`, `gcp.client.method = "AsyncRewriter::Iterate"`) using the
-/// `opentelemetry::context::Context` active when `Iterate()` is invoked.
-/// Creating and destroying a rewriter without calling `Iterate()` records
-/// nothing.
+/// rewrite handle records a single logical operation (`gcp.storage.operation =
+/// "RewriteObject"`, `gcp.client.method = "AsyncClient::StartRewrite"` or
+/// `"AsyncClient::ResumeRewrite"`) spanning from the first `Iterate()` call
+/// (capturing its `opentelemetry::context::Context`) until completion
+/// (`has_resource()`), error, or abandonment (`CANCELLED`). Creating and
+/// destroying a rewriter without calling `Iterate()` records nothing.
 ///
 /// `ReadObject` wraps the returned `AsyncReaderConnection` and records
 /// operation metrics on EOF, error, or early close. Matching sync
@@ -98,9 +99,11 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
 /// error, or destruction (whichever comes first, waiting on successful
 /// completion for any in-flight `Write()` or `Flush()` calls to settle before
 /// emitting payload bytes).
-/// Records `0` for valid empty completions and already-finalized opens; omits
-/// the metric when an error or abandonment occurs with `0` bytes recorded,
-/// while still recording prior bytes on partial transfers. Because buffered
+/// Records `0` for valid empty completions and already-finalized opens without
+/// opening payload data (or the opening `checksummed_data` size when an
+/// already-finalized appendable open carries initial bytes); omits the metric
+/// when an error or abandonment occurs with `0` bytes recorded, while still
+/// recording prior bytes on partial transfers. Because buffered
 /// and appendable writers can succeed from `Write()` before the data is
 /// flushed, failed or abandoned buffered or appendable uploads may include
 /// accepted bytes that were not yet flushed to the server.

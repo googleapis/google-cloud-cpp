@@ -119,9 +119,7 @@ class AsyncWriterMetricsState {
 
   void EndInFlightWrite(Status const& status, std::uint64_t bytes_on_ok) {
     bool record_op = false;
-    bool record_payload = false;
-    std::uint64_t total_bytes = 0;
-    bool payload_ok = false;
+    PayloadFlush payload;
     {
       std::lock_guard<std::mutex> const lk(mu_);
       if (pending_writes_ > 0) --pending_writes_;
@@ -132,43 +130,13 @@ class AsyncWriterMetricsState {
         finished_ok_ = false;
         record_op = true;
       }
-      if (finished_ && !payload_recorded_ &&
-          (!finished_ok_ || pending_writes_ == 0)) {
-        payload_recorded_ = true;
-        record_payload = true;
-        total_bytes = bytes_written_;
-        payload_ok = finished_ok_;
-      }
+      payload = TryClaimPayloadLocked(/*force_flush_payload=*/false);
     }
     if (record_op) op_state_.RecordOnce(status);
-    if (record_payload && payload_metrics_ && (payload_ok || total_bytes > 0)) {
-      payload_metrics_->RecordRequestBodySize(
-          {op_state_.operation(), op_state_.client_method()}, total_bytes,
-          op_state_.context());
-    }
+    MaybeRecordPayload(payload);
   }
 
-  void CancelInFlightWrite() {
-    bool record_payload = false;
-    std::uint64_t total_bytes = 0;
-    bool payload_ok = false;
-    {
-      std::lock_guard<std::mutex> const lk(mu_);
-      if (pending_writes_ > 0) --pending_writes_;
-      if (finished_ && !payload_recorded_ &&
-          (!finished_ok_ || pending_writes_ == 0)) {
-        payload_recorded_ = true;
-        record_payload = true;
-        total_bytes = bytes_written_;
-        payload_ok = finished_ok_;
-      }
-    }
-    if (record_payload && payload_metrics_ && (payload_ok || total_bytes > 0)) {
-      payload_metrics_->RecordRequestBodySize(
-          {op_state_.operation(), op_state_.client_method()}, total_bytes,
-          op_state_.context());
-    }
-  }
+  void CancelInFlightWrite() { EndInFlightWrite(Status{}, 0); }
 
   void Finish(Status const& status) {
     FinishImpl(status, 0, /*is_terminal=*/false, /*force_flush_payload=*/false);
@@ -180,12 +148,34 @@ class AsyncWriterMetricsState {
   }
 
  private:
+  struct PayloadFlush {
+    bool record = false;
+    std::uint64_t total_bytes = 0;
+    bool ok = false;
+  };
+
+  PayloadFlush TryClaimPayloadLocked(bool force_flush_payload) {
+    if (!finished_ || payload_recorded_ ||
+        (finished_ok_ && pending_writes_ != 0 && !force_flush_payload)) {
+      return {};
+    }
+    payload_recorded_ = true;
+    return {true, bytes_written_, finished_ok_};
+  }
+
+  void MaybeRecordPayload(PayloadFlush const& payload) {
+    if (payload.record && payload_metrics_ &&
+        (payload.ok || payload.total_bytes > 0)) {
+      payload_metrics_->RecordRequestBodySize(
+          {op_state_.operation(), op_state_.client_method()},
+          payload.total_bytes, op_state_.context());
+    }
+  }
+
   void FinishImpl(Status const& status, std::uint64_t bytes_on_ok,
                   bool is_terminal, bool force_flush_payload) {
     bool record_op = false;
-    bool record_payload = false;
-    std::uint64_t total_bytes = 0;
-    bool payload_ok = false;
+    PayloadFlush payload;
     {
       std::lock_guard<std::mutex> const lk(mu_);
       if (!finished_ && (is_terminal || !terminal_in_flight_)) {
@@ -194,20 +184,10 @@ class AsyncWriterMetricsState {
         record_op = true;
         if (status.ok() && !payload_recorded_) bytes_written_ += bytes_on_ok;
       }
-      if (finished_ && !payload_recorded_ &&
-          (!finished_ok_ || pending_writes_ == 0 || force_flush_payload)) {
-        payload_recorded_ = true;
-        record_payload = true;
-        total_bytes = bytes_written_;
-        payload_ok = finished_ok_;
-      }
+      payload = TryClaimPayloadLocked(force_flush_payload);
     }
     if (record_op) op_state_.RecordOnce(status);
-    if (record_payload && payload_metrics_ && (payload_ok || total_bytes > 0)) {
-      payload_metrics_->RecordRequestBodySize(
-          {op_state_.operation(), op_state_.client_method()}, total_bytes,
-          op_state_.context());
-    }
+    MaybeRecordPayload(payload);
   }
 
   AsyncOperationState op_state_;
@@ -231,7 +211,7 @@ class InFlightWriteToken {
     if (state && state->BeginInFlightWrite()) state_ = std::move(state);
   }
   InFlightWriteToken(InFlightWriteToken&&) noexcept = default;
-  InFlightWriteToken& operator=(InFlightWriteToken&&) noexcept = default;
+  InFlightWriteToken& operator=(InFlightWriteToken&&) = delete;
   InFlightWriteToken(InFlightWriteToken const&) = delete;
   InFlightWriteToken& operator=(InFlightWriteToken const&) = delete;
 
@@ -547,21 +527,57 @@ class MetricsRewriterConnection : public storage::AsyncRewriterConnection {
  public:
   MetricsRewriterConnection(
       std::shared_ptr<storage::AsyncRewriterConnection> impl,
-      std::shared_ptr<OperationMetrics> metrics)
-      : impl_(std::move(impl)), metrics_(std::move(metrics)) {}
+      std::shared_ptr<OperationMetrics> metrics, std::string client_method)
+      : metrics_(std::move(metrics)),
+        client_method_(std::move(client_method)),
+        impl_(std::move(impl)) {}
 
   ~MetricsRewriterConnection() override = default;
 
   future<StatusOr<google::storage::v2::RewriteResponse>> Iterate() override {
-    return WrapUnary<StatusOr<google::storage::v2::RewriteResponse>>(
-        metrics_, "RewriteObject", "AsyncRewriter::Iterate",
-        "google.storage.v2.Storage/RewriteObject",
-        [&] { return impl_->Iterate(); });
+    std::shared_ptr<AsyncOperationState> state;
+    {
+      std::lock_guard<std::mutex> const lk(mu_);
+      if (!state_) {
+        state_ = std::make_shared<AsyncOperationState>(
+            metrics_, "RewriteObject", client_method_,
+            "google.storage.v2.Storage/RewriteObject");
+      }
+      state = state_;
+    }
+    return impl_->Iterate().then(
+        [state = std::move(state)](
+            future<StatusOr<google::storage::v2::RewriteResponse>> f) mutable {
+          // Record `CANCELLED` before propagating if `f.get()` throws (broken
+          // promise), even while the rewriter handle is still alive.
+          struct BrokenPromiseGuard {
+            std::shared_ptr<AsyncOperationState> state;
+            ~BrokenPromiseGuard() {
+              if (state) {
+                state->RecordOnce(
+                    Status(StatusCode::kCancelled, "operation abandoned"));
+              }
+            }
+          } guard{std::move(state)};
+          StatusOr<google::storage::v2::RewriteResponse> result = f.get();
+          std::shared_ptr<AsyncOperationState> settled = std::move(guard.state);
+          if (!result.ok()) {
+            settled->RecordOnce(result.status());
+          } else if (result->has_resource()) {
+            settled->RecordOnce(Status{});
+          }
+          return result;
+        });
   }
 
  private:
-  std::shared_ptr<storage::AsyncRewriterConnection> impl_;
+  // Destroy `impl_` before `state_` so any synchronous cleanup in `~impl_()`
+  // completes before teardown metrics are emitted.
   std::shared_ptr<OperationMetrics> metrics_;
+  std::string client_method_;
+  std::mutex mu_;
+  std::shared_ptr<AsyncOperationState> state_;
+  std::shared_ptr<storage::AsyncRewriterConnection> impl_;
 };
 
 class AsyncMetricsConnection : public storage::AsyncConnection {
@@ -799,12 +815,15 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
   std::shared_ptr<storage::AsyncRewriterConnection> RewriteObject(
       RewriteObjectParams p) override {
     if (!metrics_) return impl_->RewriteObject(std::move(p));
+    std::string client_method = p.request.rewrite_token().empty()
+                                    ? "AsyncClient::StartRewrite"
+                                    : "AsyncClient::ResumeRewrite";
     std::shared_ptr<OperationMetrics> metrics = metrics_;
     std::shared_ptr<storage::AsyncRewriterConnection> rewriter =
         impl_->RewriteObject(std::move(p));
     if (!rewriter) return rewriter;
-    return std::make_shared<MetricsRewriterConnection>(std::move(rewriter),
-                                                       std::move(metrics));
+    return std::make_shared<MetricsRewriterConnection>(
+        std::move(rewriter), std::move(metrics), std::move(client_method));
   }
 
  private:
