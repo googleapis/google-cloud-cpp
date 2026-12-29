@@ -589,7 +589,9 @@ TEST(ImpersonateServiceAccountCredentialsTest,
 
 TEST(ImpersonateServiceAccountCredentialsTest,
      DropsRefreshCredentialsDecoratorOptionInMakeStub) {
-  auto const now = std::chrono::system_clock::now();
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
   for (bool const with_base : {true, false}) {
     SCOPED_TRACE(with_base ? "with base credentials" : "null base credentials");
     int factory_calls = 0;
@@ -620,8 +622,7 @@ TEST(ImpersonateServiceAccountCredentialsTest,
             *mock_client,
             Post(::testing::_, ::testing::_,
                  ::testing::A<std::vector<absl::Span<char const>> const&>()))
-            .Times(::testing::AtLeast(0))
-            .WillRepeatedly([](auto&, auto const&, auto const&) {
+            .WillOnce([](auto&, auto const&, auto const&) {
               return StatusOr<std::unique_ptr<rest_internal::RestResponse>>(
                   Status(StatusCode::kUnavailable, "mock-iam-error"));
             });
@@ -632,7 +633,8 @@ TEST(ImpersonateServiceAccountCredentialsTest,
     }
     EXPECT_TRUE(weak_sentinel.expired());
     StatusOr<AccessToken> token = under_test->GetToken(now);
-    EXPECT_FALSE(token.ok());
+    EXPECT_THAT(token, StatusIs(with_base ? StatusCode::kUnavailable
+                                          : StatusCode::kInvalidArgument));
     EXPECT_EQ(factory_calls, with_base ? 1 : 0);
   }
 }

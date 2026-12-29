@@ -19,6 +19,7 @@
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/format_time_point.h"
+#include "google/cloud/internal/http_header.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/oauth2_decorate_credentials.h"
@@ -33,6 +34,7 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
+#include "absl/types/span.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
 #include <atomic>
@@ -2839,7 +2841,8 @@ TEST(UnifiedRestCredentialsTest,
       ASSERT_NE(mapped, nullptr);
       EXPECT_EQ(decorate_calls, 1);
       EXPECT_TRUE(weak_sentinel.expired());
-      (void)mapped->GetToken(now);
+      EXPECT_THAT(mapped->GetToken(now),
+                  StatusIs(StatusCode::kPermissionDenied));
       EXPECT_GT(factory_calls, 0);
     }
   };
@@ -2956,7 +2959,7 @@ TEST(UnifiedRestCredentialsTest,
     EXPECT_EQ(outer_calls, suppress_outer ? 0 : 1);
     EXPECT_EQ(base_calls, 0);
     EXPECT_TRUE(weak_base_sentinel.expired());
-    (void)mapped->GetToken(now);
+    EXPECT_THAT(mapped->GetToken(now), StatusIs(StatusCode::kPermissionDenied));
     EXPECT_GT(factory_calls, 0);
   }
 }
@@ -2999,6 +3002,8 @@ TEST(UnifiedRestCredentialsTest,
   }
   ASSERT_NE(mapped_access_token, nullptr);
   EXPECT_TRUE(access_token_sentinel.expired());
+  EXPECT_THAT(mapped_access_token->GetToken(now),
+              IsOkAndHolds(AccessToken{"tok", now + std::chrono::hours(1)}));
   (void)MapCredentials(
       *internal::MakeErrorCredentials(internal::UnavailableError("err")),
       noop_factory, caller_opts);
