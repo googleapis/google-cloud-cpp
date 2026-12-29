@@ -1428,9 +1428,9 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   EXPECT_EQ(PersistedOffset(writer2.PersistedState()), kInitialSize);
 
   // The displaced writer must fail on subsequent finalization.
-  EXPECT_THAT(writer.Finalize(std::move(token)).get(),
-              StatusIs(AnyOf(StatusCode::kFailedPrecondition,
-                             StatusCode::kAborted)));
+  EXPECT_THAT(
+      writer.Finalize(std::move(token)).get(),
+      StatusIs(AnyOf(StatusCode::kFailedPrecondition, StatusCode::kAborted)));
   writer = AsyncWriter();
 
   write_token =
