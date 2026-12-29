@@ -2825,9 +2825,13 @@ TEST(UnifiedRestCredentialsTest,
                   ++decorate_calls;
                   return impl;
                 });
-        Options cfg_opts = via_caller ? Options{} : std::move(decorator_opts);
-        Options caller_opts =
-            via_caller ? std::move(decorator_opts) : Options{};
+        Options cfg_opts;
+        Options caller_opts;
+        if (via_caller) {
+          caller_opts = std::move(decorator_opts);
+        } else {
+          cfg_opts = std::move(decorator_opts);
+        }
         std::shared_ptr<Credentials> creds = make_creds(std::move(cfg_opts));
         mapped = MapCredentials(*creds, MakeCheckingHttpFactory(&factory_calls),
                                 caller_opts);
