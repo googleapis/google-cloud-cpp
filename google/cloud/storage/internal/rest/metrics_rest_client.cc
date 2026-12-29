@@ -15,6 +15,7 @@
 #include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
 #include "google/cloud/storage/internal/network_metrics.h"
@@ -313,11 +314,31 @@ struct HttpAttemptState {
   std::chrono::steady_clock::time_point start;
   opentelemetry::context::Context ctx;
   bool recorded = false;
+  bool active_request = false;
+
+  ~HttpAttemptState() { DecrementActiveOnce(); }
+
+  void DecrementActiveOnce() {
+    if (!active_request) return;
+    active_request = false;
+    config.debug_request_metrics->DecrementHttpActiveRequests(operation, ctx);
+  }
+
+  bool HasStandardRecorders() const {
+    return config.attempt_metrics != nullptr ||
+           config.attempt_timing_metrics != nullptr ||
+           config.http_attempt_timing_metrics != nullptr ||
+           config.server_unreached_metrics != nullptr;
+  }
 
   void RecordOnce(std::string_view final_error_type,
                   bool is_retryable_failure) {
     if (recorded) return;
     recorded = true;
+    if (!HasStandardRecorders()) {
+      DecrementActiveOnce();
+      return;
+    }
     std::chrono::steady_clock::duration const elapsed =
         std::chrono::steady_clock::now() - start;
     if (config.http_attempt_timing_metrics) {
@@ -337,6 +358,7 @@ struct HttpAttemptState {
       config.server_unreached_metrics->RecordHttpServerUnreached(
           {operation, final_error_type, kCloudPath}, ctx);
     }
+    DecrementActiveOnce();
   }
 };
 
@@ -348,10 +370,20 @@ class MetricsHttpPayload : public rest_internal::HttpPayload {
 
   ~MetricsHttpPayload() override { RecordWithErrorBody(); }
 
-  bool HasUnreadData() const override { return child_->HasUnreadData(); }
+  bool HasUnreadData() const override {
+    bool const has_unread = child_->HasUnreadData();
+    if (!has_unread) state_->DecrementActiveOnce();
+    return has_unread;
+  }
 
   StatusOr<std::size_t> Read(absl::Span<char> buffer) override {
     StatusOr<std::size_t> result = child_->Read(buffer);
+    if (!state_->HasStandardRecorders()) {
+      if (!result || *result == 0 || !child_->HasUnreadData()) {
+        state_->RecordOnce("OK", /*is_retryable_failure=*/false);
+      }
+      return result;
+    }
     if (!result) {
       if (state_->initial_error_type != "OK") {
         RecordWithErrorBody();
@@ -498,8 +530,6 @@ class MetricsRestClient : public rest_internal::RestClient {
       std::string_view method, bool has_request_body,
       rest_internal::RestContext& context,
       rest_internal::RestRequest const& request, Fn&& fn) {
-    std::chrono::steady_clock::time_point const start =
-        std::chrono::steady_clock::now();
     opentelemetry::context::Context const ctx =
         opentelemetry::context::RuntimeContext::GetCurrent();
     std::string url_template = ComputeUrlTemplate(request.path());
@@ -523,12 +553,6 @@ class MetricsRestClient : public rest_internal::RestClient {
       context.reset_connect_time();
       context.reset_appconnect_time();
     }
-
-    StatusOr<std::unique_ptr<rest_internal::RestResponse>> response =
-        std::forward<Fn>(fn)();
-    std::chrono::steady_clock::duration const headers_elapsed =
-        std::chrono::steady_clock::now() - start;
-
     auto state = std::make_unique<HttpAttemptState>();
     state->config = config_;
     state->retry_tracker = retry_tracker_;
@@ -536,8 +560,26 @@ class MetricsRestClient : public rest_internal::RestClient {
     state->url_template = std::move(url_template);
     state->operation = operation;
     state->idempotency_token = std::move(idempotency_token);
-    state->start = start;
     state->ctx = ctx;
+    if (config_.debug_request_metrics) {
+      config_.debug_request_metrics->IncrementHttpActiveRequests(
+          state->operation, ctx);
+      state->active_request = true;
+    }
+    bool const has_standard = state->HasStandardRecorders();
+    std::chrono::steady_clock::time_point const start =
+        has_standard ? std::chrono::steady_clock::now()
+                     : std::chrono::steady_clock::time_point{};
+    state->start = start;
+
+    StatusOr<std::unique_ptr<rest_internal::RestResponse>> response =
+        std::forward<Fn>(fn)();
+    if (!has_standard) {
+      return FinishWithoutStandardMetrics(context, ctx, std::move(state),
+                                          std::move(response));
+    }
+    std::chrono::steady_clock::duration const headers_elapsed =
+        std::chrono::steady_clock::now() - start;
 
     if (!response) {
       std::string const error_type = ComputeErrorType(response.status());
@@ -604,6 +646,39 @@ class MetricsRestClient : public rest_internal::RestClient {
                                               std::move(state)));
   }
 
+  StatusOr<std::unique_ptr<rest_internal::RestResponse>>
+  FinishWithoutStandardMetrics(
+      rest_internal::RestContext const& context,
+      opentelemetry::context::Context const& ctx,
+      std::unique_ptr<HttpAttemptState> state,
+      StatusOr<std::unique_ptr<rest_internal::RestResponse>> response) const {
+    if (!response) {
+      if (config_.network_metrics) {
+        std::string const error_type = ComputeErrorType(response.status());
+        bool const connect_phase_error =
+            error_type == "CONNECTION_ERROR" &&
+            IsConnectPhaseCurlError(response.status());
+        RecordHttpNetworkTimings(*config_.network_metrics, context, error_type,
+                                 connect_phase_error, ctx);
+      }
+      state->RecordOnce("OK", /*is_retryable_failure=*/false);
+      return response;
+    }
+    if (!*response) {
+      state->RecordOnce("OK", /*is_retryable_failure=*/false);
+      return response;
+    }
+    if (config_.network_metrics) {
+      RecordHttpNetworkTimings(*config_.network_metrics, context,
+                               /*error_type=*/"",
+                               /*connect_phase_error=*/false, ctx);
+    }
+    if (!config_.debug_request_metrics) return response;
+    return std::unique_ptr<rest_internal::RestResponse>(
+        std::make_unique<MetricsRestResponse>(*std::move(response),
+                                              std::move(state)));
+  }
+
   std::shared_ptr<rest_internal::RestClient> child_;
   RestAttemptMetricsConfig config_;
   std::shared_ptr<HttpRetryTracker> retry_tracker_;
@@ -617,7 +692,7 @@ std::shared_ptr<rest_internal::RestClient> MakeMetricsRestClient(
   if (!child) return nullptr;
   if (!config.attempt_metrics && !config.attempt_timing_metrics &&
       !config.http_attempt_timing_metrics && !config.server_unreached_metrics &&
-      !config.network_metrics) {
+      !config.network_metrics && !config.debug_request_metrics) {
     return child;
   }
   return std::make_shared<MetricsRestClient>(std::move(child),

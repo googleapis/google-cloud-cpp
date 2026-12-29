@@ -114,7 +114,7 @@ Status Get(rest_internal::RestClient& client,
       CreateRestRequest(std::move(path), std::move(query_params));
   auto response = client.Get(rest_context, rest_request);
   if (!response.ok()) return response.status();
-  return Status();
+  return AsStatus(std::move(**response));
 }
 
 template <typename Response, typename Request>
