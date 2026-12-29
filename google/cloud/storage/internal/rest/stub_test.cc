@@ -16,6 +16,7 @@
 #include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/sign_blob_requests.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
@@ -3616,6 +3617,136 @@ TEST(RestStubStallDurationTest,
   check_attrs(recorded[3], "google.storage.v2.Storage/WriteObject");
   check_attrs(recorded[4], "google.storage.v2.Storage/WriteObject");
   check_attrs(recorded[5], "google.storage.v2.Storage/QueryWriteStatus");
+}
+
+TEST(RestStubTest, ResolveRestAndIamEndpoints) {
+  {
+    testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                                             std::nullopt);
+    testing_util::ScopedEnvironment testbench(
+        "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+    Options const opts =
+        Options{}
+            .set<RestEndpointOption>("https://private.googleapis.com")
+            .set<IamEndpointOption>("https://iam.private.example/v1");
+    EXPECT_EQ(RestStub::ResolveRestEndpoint(opts),
+              "https://private.googleapis.com");
+    EXPECT_EQ(RestStub::ResolveIamEndpoint(opts),
+              "https://iam.private.example/v1");
+  }
+  {
+    testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                                             "http://localhost:9000");
+    testing_util::ScopedEnvironment testbench(
+        "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+    Options const opts =
+        Options{}
+            .set<RestEndpointOption>("https://private.googleapis.com")
+            .set<IamEndpointOption>("https://iam.private.example/v1");
+    EXPECT_EQ(RestStub::ResolveRestEndpoint(opts), "http://localhost:9000");
+    EXPECT_EQ(RestStub::ResolveIamEndpoint(opts),
+              "http://localhost:9000/iamapi");
+  }
+}
+
+TEST(RestStubTest, ResumableSessionMethodsSetMetricsOption) {
+  auto mock = std::make_shared<MockRestClient>();
+  auto check_option = [](bool expected, std::string_view expected_project) {
+    EXPECT_EQ(google::cloud::internal::CurrentOptions()
+                  .get<storage_internal::ResumableUploadSessionRequestOption>(),
+              expected);
+    if (!expected_project.empty()) {
+      EXPECT_EQ(
+          google::cloud::internal::CurrentOptions().get<UserProjectOption>(),
+          expected_project);
+    }
+  };
+  EXPECT_CALL(*mock, Put(_, _, _)).Times(2).WillRepeatedly([&] {
+    check_option(true, "marker-proj");
+    return PermanentError();
+  });
+  EXPECT_CALL(*mock, Delete(_, _)).WillOnce([&] {
+    check_option(true, "marker-proj");
+    return PermanentError();
+  });
+  EXPECT_CALL(*mock, Get(_, _)).WillOnce([&] {
+    check_option(false, "");
+    return PermanentError();
+  });
+
+  RestStub tested(
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true), mock,
+      mock);
+  auto context = TestContext();
+  Options const opts = TestOptions().set<UserProjectOption>("marker-proj");
+  (void)tested.QueryResumableUpload(context, opts,
+                                    QueryResumableUploadRequest("test-url"));
+  (void)tested.UploadChunk(
+      context, opts,
+      UploadChunkRequest("test-url", 0, {},
+                         std::make_shared<NoOpHashFunction>()));
+  (void)tested.DeleteResumableUpload(context, opts,
+                                     DeleteResumableUploadRequest("test-url"));
+  (void)tested.GetBucketMetadata(context, opts,
+                                 GetBucketMetadataRequest("test-bucket"));
+  check_option(false, "");
+
+  // When an outer span already sets ResumableUploadSessionRequestOption(true),
+  // no replacement span is pushed (so the outer UserProjectOption stays).
+  {
+    auto outer_mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*outer_mock, Put(_, _, _)).WillOnce([&] {
+      check_option(true, "outer-proj");
+      return PermanentError();
+    });
+    RestStub outer_tested(
+        Options{}.set<storage_experimental::EnableOTelMetricsOption>(true),
+        outer_mock, outer_mock);
+    google::cloud::internal::OptionsSpan const outer_span(
+        TestOptions()
+            .set<storage_internal::ResumableUploadSessionRequestOption>(true)
+            .set<UserProjectOption>("outer-proj"));
+    (void)outer_tested.QueryResumableUpload(
+        context, opts, QueryResumableUploadRequest("test-url"));
+  }
+  // When a direct caller only sets the option on `options` (not on
+  // `CurrentOptions()`), a span is still pushed so downstream sees it.
+  {
+    auto direct_mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*direct_mock, Put(_, _, _)).WillOnce([&] {
+      check_option(true, "marker-proj");
+      return PermanentError();
+    });
+    RestStub direct_tested(
+        Options{}.set<storage_experimental::EnableOTelMetricsOption>(true),
+        direct_mock, direct_mock);
+    Options const opts_with_flag =
+        Options(opts)
+            .set<storage_internal::ResumableUploadSessionRequestOption>(true);
+    (void)direct_tested.QueryResumableUpload(
+        context, opts_with_flag, QueryResumableUploadRequest("test-url"));
+  }
+
+  // When EnableOTelMetricsOption is false, the option span is skipped for all
+  // three resumable session methods.
+  auto off_mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*off_mock, Put(_, _, _)).Times(2).WillRepeatedly([&] {
+    check_option(false, "");
+    return PermanentError();
+  });
+  EXPECT_CALL(*off_mock, Delete(_, _)).WillOnce([&] {
+    check_option(false, "");
+    return PermanentError();
+  });
+  RestStub off_tested(Options{}, off_mock, off_mock);
+  (void)off_tested.QueryResumableUpload(
+      context, opts, QueryResumableUploadRequest("test-url"));
+  (void)off_tested.UploadChunk(
+      context, opts,
+      UploadChunkRequest("test-url", 0, {},
+                         std::make_shared<NoOpHashFunction>()));
+  (void)off_tested.DeleteResumableUpload(
+      context, opts, DeleteResumableUploadRequest("test-url"));
 }
 
 }  // namespace
