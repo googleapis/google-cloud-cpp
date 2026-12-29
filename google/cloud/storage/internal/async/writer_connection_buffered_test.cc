@@ -4820,8 +4820,8 @@ TEST_P(WriterConnectionBufferedFlushBoundaryTest,
   EXPECT_STATUS_OK(op.get());
   ASSERT_TRUE(extra.is_ready());
   EXPECT_STATUS_OK(extra.get());
-  EXPECT_EQ(connection->PersistedState(),
-            MakePersistedState(static_cast<std::int64_t>(2 * kMax)));
+  EXPECT_THAT(connection->PersistedState(),
+              VariantWith<std::int64_t>(static_cast<std::int64_t>(2 * kMax)));
 }
 
 INSTANTIATE_TEST_SUITE_P(Mode, WriterConnectionBufferedFlushBoundaryTest,
