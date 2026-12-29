@@ -171,7 +171,7 @@ class ProjectServiceLimitedTimeRetryPolicy : public ProjectServiceRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ProjectServiceClient`.
  *
- * To create a concrete instance, see `MakeProjectServiceConnection()`.
+ * To create a concrete instance, see `MakeProjectServiceConnectionRest()`.
  *
  * For mocking, see `bigquerycontrol_v2_mocks::MockProjectServiceConnection`.
  */

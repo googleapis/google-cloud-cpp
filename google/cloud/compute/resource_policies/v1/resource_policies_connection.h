@@ -176,7 +176,7 @@ class ResourcePoliciesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ResourcePoliciesClient`.
  *
- * To create a concrete instance, see `MakeResourcePoliciesConnection()`.
+ * To create a concrete instance, see `MakeResourcePoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_resource_policies_v1_mocks::MockResourcePoliciesConnection`.

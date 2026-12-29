@@ -196,7 +196,7 @@ class RegionHealthAggregationPoliciesLimitedTimeRetryPolicy
  * objects of type `RegionHealthAggregationPoliciesClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionHealthAggregationPoliciesConnection()`.
+ * `MakeRegionHealthAggregationPoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_health_aggregation_policies_v1_mocks::MockRegionHealthAggregationPoliciesConnection`.

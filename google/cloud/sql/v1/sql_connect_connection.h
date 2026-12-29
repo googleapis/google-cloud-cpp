@@ -172,7 +172,7 @@ class SqlConnectServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `SqlConnectServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlConnectServiceConnection()`.
+ * To create a concrete instance, see `MakeSqlConnectServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlConnectServiceConnection`.
  */

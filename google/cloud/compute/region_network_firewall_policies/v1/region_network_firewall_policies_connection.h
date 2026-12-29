@@ -195,7 +195,7 @@ class RegionNetworkFirewallPoliciesLimitedTimeRetryPolicy
  * objects of type `RegionNetworkFirewallPoliciesClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionNetworkFirewallPoliciesConnection()`.
+ * `MakeRegionNetworkFirewallPoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_network_firewall_policies_v1_mocks::MockRegionNetworkFirewallPoliciesConnection`.

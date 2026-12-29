@@ -185,7 +185,8 @@ class PublicDelegatedPrefixesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `PublicDelegatedPrefixesClient`.
  *
- * To create a concrete instance, see `MakePublicDelegatedPrefixesConnection()`.
+ * To create a concrete instance, see
+ * `MakePublicDelegatedPrefixesConnectionRest()`.
  *
  * For mocking, see
  * `compute_public_delegated_prefixes_v1_mocks::MockPublicDelegatedPrefixesConnection`.

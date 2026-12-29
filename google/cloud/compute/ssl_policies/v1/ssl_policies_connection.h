@@ -174,7 +174,7 @@ class SslPoliciesLimitedTimeRetryPolicy : public SslPoliciesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SslPoliciesClient`.
  *
- * To create a concrete instance, see `MakeSslPoliciesConnection()`.
+ * To create a concrete instance, see `MakeSslPoliciesConnectionRest()`.
  *
  * For mocking, see `compute_ssl_policies_v1_mocks::MockSslPoliciesConnection`.
  */

@@ -174,7 +174,7 @@ class SubnetworksLimitedTimeRetryPolicy : public SubnetworksRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SubnetworksClient`.
  *
- * To create a concrete instance, see `MakeSubnetworksConnection()`.
+ * To create a concrete instance, see `MakeSubnetworksConnectionRest()`.
  *
  * For mocking, see `compute_subnetworks_v1_mocks::MockSubnetworksConnection`.
  */

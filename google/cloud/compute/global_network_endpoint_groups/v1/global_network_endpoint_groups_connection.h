@@ -194,7 +194,7 @@ class GlobalNetworkEndpointGroupsLimitedTimeRetryPolicy
  * objects of type `GlobalNetworkEndpointGroupsClient`.
  *
  * To create a concrete instance, see
- * `MakeGlobalNetworkEndpointGroupsConnection()`.
+ * `MakeGlobalNetworkEndpointGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_global_network_endpoint_groups_v1_mocks::MockGlobalNetworkEndpointGroupsConnection`.
