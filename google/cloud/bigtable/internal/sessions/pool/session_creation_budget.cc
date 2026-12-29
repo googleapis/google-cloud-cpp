@@ -16,6 +16,7 @@
 #include <google/protobuf/duration.pb.h>
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 
@@ -40,8 +41,9 @@ std::chrono::nanoseconds ClampPenalty(std::chrono::nanoseconds penalty) {
 
 SessionCreationBudget::TimePoint AddCapped(SessionCreationBudget::TimePoint now,
                                            std::chrono::nanoseconds delta) {
-  if (delta >= SessionCreationBudget::TimePoint::max() - now) {
-    return SessionCreationBudget::TimePoint::max();
+  if (delta <= std::chrono::nanoseconds(0)) return now;
+  if (now >= (SessionCreationBudget::TimePoint::max)() - delta) {
+    return (SessionCreationBudget::TimePoint::max)();
   }
   return now + delta;
 }
@@ -79,24 +81,25 @@ bool SessionCreationBudget::TryReserve() { return TryReserve(Clock::now()); }
 
 bool SessionCreationBudget::TryReserve(TimePoint now) {
   std::lock_guard<std::mutex> l(mutex_);
-  if (active_creations_ >= max_concurrent_requests_) {
+  auto const limit = static_cast<std::size_t>(max_concurrent_requests_);
+  if (in_flight_creations_ >= limit) return false;
+  std::size_t const allowed_delayed = limit - in_flight_creations_;
+  if (delayed_creation_tokens_.size() >= allowed_delayed) {
     DrainCreationFailuresLocked(now);
+    if (delayed_creation_tokens_.size() >= allowed_delayed) return false;
   }
-  if (active_creations_ >= max_concurrent_requests_) {
-    return false;
-  }
-  active_creations_++;
+  ++in_flight_creations_;
   return true;
 }
 
 void SessionCreationBudget::ForceReserve() {
   std::lock_guard<std::mutex> l(mutex_);
-  active_creations_++;
+  ++in_flight_creations_;
 }
 
 void SessionCreationBudget::OnSuccess() {
   std::lock_guard<std::mutex> l(mutex_);
-  active_creations_ = (std::max)(0, active_creations_ - 1);
+  if (in_flight_creations_ > 0) --in_flight_creations_;
 }
 
 void SessionCreationBudget::OnFailure() { OnFailure(Clock::now()); }
@@ -104,12 +107,13 @@ void SessionCreationBudget::OnFailure() { OnFailure(Clock::now()); }
 void SessionCreationBudget::OnFailure(TimePoint now) {
   std::lock_guard<std::mutex> l(mutex_);
   DrainCreationFailuresLocked(now);
+  if (in_flight_creations_ > 0) --in_flight_creations_;
   TimePoint const exp = AddCapped(now, penalty_duration_);
-  if (static_cast<int>(delayed_creation_tokens_.size()) >=
-      (std::max)(1, max_concurrent_requests_)) {
+  auto const max_tokens =
+      static_cast<std::size_t>((std::max)(1, max_concurrent_requests_));
+  if (delayed_creation_tokens_.size() >= max_tokens) {
     delayed_creation_tokens_.back() =
         (std::max)(delayed_creation_tokens_.back(), exp);
-    active_creations_ = (std::max)(0, active_creations_ - 1);
   } else if (delayed_creation_tokens_.empty() ||
              delayed_creation_tokens_.back() <= exp) {
     delayed_creation_tokens_.push_back(exp);
@@ -128,15 +132,12 @@ SessionCreationBudget::TimePoint SessionCreationBudget::NextAvailableTime()
 SessionCreationBudget::TimePoint SessionCreationBudget::NextAvailableTime(
     TimePoint now) const {
   std::lock_guard<std::mutex> l(mutex_);
-  int remaining = active_creations_;
-  if (remaining < max_concurrent_requests_) return now;
-  for (auto const& token : delayed_creation_tokens_) {
-    remaining = (std::max)(0, remaining - 1);
-    if (remaining < max_concurrent_requests_) {
-      return (std::max)(now, token);
-    }
-  }
-  return now;
+  auto const limit = static_cast<std::size_t>(max_concurrent_requests_);
+  if (in_flight_creations_ >= limit) return now;
+  std::size_t const allowed_delayed = limit - in_flight_creations_;
+  if (delayed_creation_tokens_.size() < allowed_delayed) return now;
+  std::size_t const idx = delayed_creation_tokens_.size() - allowed_delayed;
+  return (std::max)(now, delayed_creation_tokens_[idx]);
 }
 
 int SessionCreationBudget::max_concurrent_requests() const {
@@ -147,7 +148,6 @@ int SessionCreationBudget::max_concurrent_requests() const {
 void SessionCreationBudget::DrainCreationFailuresLocked(TimePoint now) {
   while (!delayed_creation_tokens_.empty() &&
          delayed_creation_tokens_.front() <= now) {
-    active_creations_ = (std::max)(0, active_creations_ - 1);
     delayed_creation_tokens_.pop_front();
   }
 }

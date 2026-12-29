@@ -14,9 +14,13 @@
 
 #include "google/cloud/bigtable/internal/sessions/pool/session_creation_budget.h"
 #include <gmock/gmock.h>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -60,6 +64,43 @@ TEST(SessionCreationBudgetTest, ClampsNegativeConstructorArguments) {
   SessionCreationBudget budget(-3, milliseconds(-10));
   EXPECT_EQ(budget.max_concurrent_requests(), 0);
   EXPECT_FALSE(budget.TryReserve(kBaseTime));
+  EXPECT_EQ(budget.NextAvailableTime(kBaseTime), kBaseTime);
+
+  // Negative penalty clamps to 0, so a failed slot is immediately reusable.
+  SessionCreationBudget zero_penalty(1, milliseconds(-10));
+  ASSERT_TRUE(zero_penalty.TryReserve(kBaseTime));
+  zero_penalty.OnFailure(kBaseTime);
+  EXPECT_EQ(zero_penalty.NextAvailableTime(kBaseTime), kBaseTime);
+  EXPECT_TRUE(zero_penalty.TryReserve(kBaseTime));
+}
+
+TEST(SessionCreationBudgetTest,
+     ExtraOnSuccessDoesNotErodePendingPenaltyOrInFlightSlots) {
+  SessionCreationBudget budget(2, milliseconds(50));
+  ASSERT_TRUE(budget.TryReserve(kBaseTime));
+  budget.OnFailure(kBaseTime);  // in_flight=0, delayed=[+50ms]
+
+  // Extra OnSuccess calls must not consume the pending cooldown token.
+  budget.OnSuccess();
+  budget.OnSuccess();
+
+  EXPECT_TRUE(budget.TryReserve(kBaseTime));  // in_flight=1, delayed=[+50ms]
+  EXPECT_FALSE(budget.TryReserve(kBaseTime));
+  EXPECT_EQ(budget.NextAvailableTime(kBaseTime), kBaseTime + milliseconds(50));
+
+  // When the penalty expires, only 1 slot opens; the in-flight slot stays held.
+  EXPECT_TRUE(budget.TryReserve(kBaseTime + milliseconds(50)));  // in_flight=2
+  EXPECT_FALSE(budget.TryReserve(kBaseTime + milliseconds(50)));
+
+  // When in-flight reservations alone meet the limit, NextAvailableTime returns
+  // `now` even if a penalty token is also pending.
+  budget.ForceReserve();                           // in_flight=3
+  budget.OnFailure(kBaseTime + milliseconds(50));  // in_flight=2, [+100ms]
+  EXPECT_EQ(budget.NextAvailableTime(kBaseTime + milliseconds(50)),
+            kBaseTime + milliseconds(50));
+  budget.OnSuccess();  // in_flight=1, [+100ms]
+  EXPECT_EQ(budget.NextAvailableTime(kBaseTime + milliseconds(50)),
+            kBaseTime + milliseconds(100));
 }
 
 TEST(SessionCreationBudgetTest, OnFailureHoldsSlotUntilPenaltyExpires) {
@@ -133,13 +174,29 @@ TEST(SessionCreationBudgetTest,
   ASSERT_TRUE(budget.TryReserve(kBaseTime));
   budget.OnFailure(kBaseTime);  // expires at +100ms
 
-  // Non-positive config updates are ignored.
-  google::bigtable::v2::SessionClientConfiguration::SessionPoolConfiguration
-      ignored;
-  ignored.set_new_session_creation_budget(0);
-  ignored.mutable_new_session_creation_penalty()->set_seconds(-1);
-  budget.UpdateConfig(ignored);
-  EXPECT_EQ(budget.max_concurrent_requests(), 2);
+  // Non-positive config updates are ignored and preserve the prior penalty.
+  for (auto const& [secs, nanos] :
+       std::vector<std::pair<std::int64_t, std::int32_t>>{
+           {-1, 0}, {0, 0}, {0, -1}}) {
+    google::bigtable::v2::SessionClientConfiguration::SessionPoolConfiguration
+        ignored;
+    ignored.set_new_session_creation_budget(0);
+    ignored.mutable_new_session_creation_penalty()->set_seconds(secs);
+    ignored.mutable_new_session_creation_penalty()->set_nanos(nanos);
+    budget.UpdateConfig(ignored);
+    EXPECT_EQ(budget.max_concurrent_requests(), 2);
+  }
+  budget.OnFailure(kBaseTime + milliseconds(10));  // still 100ms -> +110ms
+  EXPECT_EQ(budget.NextAvailableTime(kBaseTime + milliseconds(10)),
+            kBaseTime + milliseconds(100));
+  ASSERT_TRUE(budget.TryReserve(kBaseTime + milliseconds(100)));
+  EXPECT_FALSE(budget.TryReserve(kBaseTime + milliseconds(109)));
+  EXPECT_EQ(budget.NextAvailableTime(kBaseTime + milliseconds(100)),
+            kBaseTime + milliseconds(110));
+  // Re-establish one +100ms penalty token and one in-flight reservation.
+  ASSERT_TRUE(budget.TryReserve(kBaseTime + milliseconds(110)));
+  TimePoint const t1 = kBaseTime + milliseconds(110);
+  budget.OnFailure(t1);  // expires at t1 + 100ms
 
   google::bigtable::v2::SessionClientConfiguration::SessionPoolConfiguration
       cfg;
@@ -148,12 +205,12 @@ TEST(SessionCreationBudgetTest,
   cfg.mutable_new_session_creation_penalty()->set_nanos(20'000'000);  // 20ms
   budget.UpdateConfig(cfg);
 
-  // Shorter penalty inserted before the earlier +100ms token.
-  budget.OnFailure(kBaseTime + milliseconds(5));  // expires at +25ms
-  EXPECT_EQ(budget.NextAvailableTime(kBaseTime + milliseconds(5)),
-            kBaseTime + milliseconds(25));
-  EXPECT_FALSE(budget.TryReserve(kBaseTime + milliseconds(24)));
-  EXPECT_TRUE(budget.TryReserve(kBaseTime + milliseconds(25)));
+  // Shorter penalty inserted before the earlier t1 + 100ms token.
+  budget.OnFailure(t1 + milliseconds(5));  // expires at t1 + 25ms
+  EXPECT_EQ(budget.NextAvailableTime(t1 + milliseconds(5)),
+            t1 + milliseconds(25));
+  EXPECT_FALSE(budget.TryReserve(t1 + milliseconds(24)));
+  EXPECT_TRUE(budget.TryReserve(t1 + milliseconds(25)));
 }
 
 TEST(SessionCreationBudgetTest,
@@ -193,9 +250,85 @@ TEST(SessionCreationBudgetTest, DefaultClockWrappersAndMaxTimePoint) {
   EXPECT_GE(budget.NextAvailableTime(), TimePoint{});
 
   SessionCreationBudget saturating(1, seconds(10));
-  ASSERT_TRUE(saturating.TryReserve(TimePoint::max()));
-  saturating.OnFailure(TimePoint::max());
-  EXPECT_EQ(saturating.NextAvailableTime(kBaseTime), TimePoint::max());
+  ASSERT_TRUE(saturating.TryReserve((TimePoint::max)()));
+  saturating.OnFailure((TimePoint::max)());
+  EXPECT_EQ(saturating.NextAvailableTime(kBaseTime), (TimePoint::max)());
+
+  SessionCreationBudget min_time(1, seconds(10));
+  ASSERT_TRUE(min_time.TryReserve((TimePoint::min)()));
+  min_time.OnFailure((TimePoint::min)());
+  EXPECT_EQ(min_time.NextAvailableTime((TimePoint::min)()),
+            (TimePoint::min)() + seconds(10));
+  EXPECT_FALSE(min_time.TryReserve((TimePoint::min)() + seconds(9)));
+  EXPECT_TRUE(min_time.TryReserve((TimePoint::min)() + seconds(10)));
+}
+
+TEST(SessionCreationBudgetTest, ConcurrentAccessRespectsBudget) {
+  constexpr int kLimit = 4;
+  constexpr int kThreads = 8;
+  constexpr int kIterations = 500;
+
+  SessionCreationBudget bounded(kLimit, nanoseconds(100));
+  std::atomic<int> in_flight{0};
+  std::atomic<int> max_observed{0};
+  std::vector<std::thread> threads;
+  threads.reserve(kThreads);
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&, t] {
+      for (int i = 0; i < kIterations; ++i) {
+        if (bounded.TryReserve()) {
+          int const cur = in_flight.fetch_add(1, std::memory_order_relaxed) + 1;
+          int prev = max_observed.load(std::memory_order_relaxed);
+          while (cur > prev && !max_observed.compare_exchange_weak(
+                                   prev, cur, std::memory_order_relaxed)) {
+          }
+          in_flight.fetch_sub(1, std::memory_order_relaxed);
+          if ((i + t) % 3 == 0) {
+            bounded.OnFailure();
+          } else {
+            bounded.OnSuccess();
+          }
+        } else {
+          (void)bounded.NextAvailableTime();
+        }
+      }
+    });
+  }
+  for (std::thread& thread : threads) thread.join();
+  EXPECT_LE(max_observed.load(std::memory_order_relaxed), kLimit);
+
+  // Exercise all mutating and read-only methods concurrently under TSan.
+  SessionCreationBudget mixed(2, milliseconds(1));
+  threads.clear();
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&, t] {
+      for (int i = 0; i < kIterations; ++i) {
+        TimePoint const now = kBaseTime + nanoseconds(i * 1000);
+        if (i % 5 == 0) {
+          mixed.ForceReserve();
+          mixed.OnFailure(now);
+        } else if (mixed.TryReserve(now)) {
+          if ((i + t) % 2 == 0) {
+            mixed.OnSuccess();
+          } else {
+            mixed.OnFailure(now);
+          }
+        }
+        if (i % 7 == 0) mixed.OnSuccess();
+        if (i % 11 == 0) {
+          google::bigtable::v2::SessionClientConfiguration::
+              SessionPoolConfiguration cfg;
+          cfg.set_new_session_creation_budget(1 + ((i + t) % 4));
+          cfg.mutable_new_session_creation_penalty()->set_nanos(1000 *
+                                                                (1 + (t % 3)));
+          mixed.UpdateConfig(cfg);
+        }
+        (void)mixed.NextAvailableTime(now);
+        EXPECT_GE(mixed.max_concurrent_requests(), 1);
+      }
+    });
+  }
+  for (std::thread& thread : threads) thread.join();
 }
 
 }  // namespace

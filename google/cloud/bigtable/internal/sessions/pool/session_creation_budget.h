@@ -16,8 +16,9 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_INTERNAL_SESSIONS_POOL_SESSION_CREATION_BUDGET_H
 
 #include "google/cloud/version.h"
-#include <google/bigtable/v2/session.pb.h>
+#include "google/bigtable/v2/session.pb.h"
 #include <chrono>
+#include <cstddef>
 #include <deque>
 #include <mutex>
 
@@ -55,7 +56,9 @@ class SessionCreationBudget {
   /// Reserves a slot unconditionally (used during startup pre-warming).
   void ForceReserve();
 
-  /// Releases an active reservation slot upon successful stream opening.
+  /// Releases an active in-flight reservation slot upon successful stream
+  /// opening. Extra calls when no reservations are in flight are ignored and do
+  /// not affect pending cooldown penalty tokens.
   void OnSuccess();
 
   /// Converts an active reservation slot into a cooldown penalty token.
@@ -68,9 +71,12 @@ class SessionCreationBudget {
   void OnFailure(TimePoint now);
 
   /// Returns the earliest timestamp at which enough cooldown tokens will have
-  /// expired to drop active usage below `max_concurrent_requests()`, or `now`
-  /// if capacity is already available (or blocked solely by in-flight
-  /// reservations without pending penalty timers).
+  /// expired to drop total usage (in-flight reservations plus unexpired
+  /// cooldown tokens) below `max_concurrent_requests()`. Returns `now` if
+  /// capacity is already available, or whenever in-flight reservations alone
+  /// are `>= max_concurrent_requests()` (even when penalty timers are also
+  /// present, e.g., after `ForceReserve()`, or when
+  /// `max_concurrent_requests() == 0`).
   TimePoint NextAvailableTime() const;
   TimePoint NextAvailableTime(TimePoint now) const;
 
@@ -82,8 +88,9 @@ class SessionCreationBudget {
   mutable std::mutex mutex_;
   int max_concurrent_requests_;
   std::chrono::nanoseconds penalty_duration_;
-  // In-flight reservations plus unexpired cooldown penalty tokens.
-  int active_creations_{0};
+  // Active in-flight reservations (tracked separately from cooldown tokens so
+  // extra OnSuccess() calls cannot erode pending penalties).
+  std::size_t in_flight_creations_{0};
   // Sorted in non-decreasing expiration order.
   std::deque<TimePoint> delayed_creation_tokens_;
 };
