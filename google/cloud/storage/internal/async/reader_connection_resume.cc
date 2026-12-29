@@ -82,9 +82,9 @@ class AsyncReaderConnectionResume::State
   std::unique_ptr<storage::internal::HashValidator> hash_validator_
       ABSL_GUARDED_BY(mu_);
   AsyncReaderConnectionFactory reader_factory_;
-  std::optional<std::int64_t> requested_length_;
-  std::string bucket_name_;
-  std::string object_name_;
+  std::optional<std::int64_t> const requested_length_;
+  std::string const bucket_name_;
+  std::string const object_name_;
   bool is_transcoded_ ABSL_GUARDED_BY(mu_) = false;
   bool logged_warning_ ABSL_GUARDED_BY(mu_) = false;
   // Consecutive resumes without any data in between, used only for
