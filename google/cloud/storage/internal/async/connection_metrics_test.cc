@@ -298,15 +298,14 @@ TEST(AsyncMetricsConnectionTest, RecordsUnaryAsyncOperationsAndContext) {
 TEST(AsyncMetricsConnectionTest,
      StartAndResumeAppendableUploadsForwardParamsAndRecordMetrics) {
   std::unique_ptr<MetricsHarness> harness = MakeHarness();
-  auto mock = std::make_shared<MockAsyncConnection>();
-  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
-      mock, harness->metrics, harness->payload_metrics);
-
   // 1. StartAppendableObjectUpload: forwards request + options, captures call
   // context even when the open resolves asynchronously after token detach,
   // wraps open appendable Object in PersistedState(), and counts Write + Flush
   // + Close delta bytes.
   {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     promise<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
         open_promise;
     EXPECT_CALL(*mock, StartAppendableObjectUpload)
@@ -377,6 +376,9 @@ TEST(AsyncMetricsConnectionTest,
   // 2. ResumeAppendableObjectUpload: forwards request + options, wraps open
   // appendable object with prior size 100, and counts only delta bytes.
   {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     auto resume_writer = std::make_unique<MockAsyncWriterConnection>();
     google::storage::v2::Object resumed_obj;
     resumed_obj.set_name("resume-obj");
@@ -437,13 +439,13 @@ TEST(AsyncMetricsConnectionTest,
 TEST(AsyncMetricsConnectionTest,
      AppendableUploadsCountOpeningPayloadAndHandleFinalizedOpens) {
   std::unique_ptr<MetricsHarness> harness = MakeHarness();
-  auto mock = std::make_shared<MockAsyncConnection>();
-  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
-      mock, harness->metrics, harness->payload_metrics);
 
   // 1. Opening payload in `checksummed_data` followed by empty `Close()`
   // records the opening bytes.
   {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     auto open_writer = std::make_unique<MockAsyncWriterConnection>();
     google::storage::v2::Object open_obj;
     open_obj.set_name("with-open-data");
@@ -471,6 +473,9 @@ TEST(AsyncMetricsConnectionTest,
   // 2. Open with `finish_write = true` records OK + opening payload and returns
   // the underlying writer unwrapped so dropping it does not record CANCELLED.
   {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     auto finalized_writer = std::make_unique<MockAsyncWriterConnection>();
     MockAsyncWriterConnection* raw_ptr = finalized_writer.get();
     EXPECT_CALL(*mock, StartAppendableObjectUpload)
@@ -493,9 +498,44 @@ TEST(AsyncMetricsConnectionTest,
     harness->req_payloads.clear();
   }
 
+  // 2b. `StartAppendableObjectUpload` whose `PersistedState()` already has
+  // `finalize_time` records OK + opening payload and returns unwrapped.
+  {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
+    auto finalized_writer = std::make_unique<MockAsyncWriterConnection>();
+    MockAsyncWriterConnection* raw_ptr = finalized_writer.get();
+    google::storage::v2::Object finalized_obj;
+    finalized_obj.set_name("started-finalized");
+    finalized_obj.mutable_finalize_time()->set_seconds(123456);
+    EXPECT_CALL(*finalized_writer, PersistedState)
+        .WillRepeatedly(Return(finalized_obj));
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(ReturnWriter(std::move(finalized_writer)));
+
+    google::storage::v2::BidiWriteObjectRequest req;
+    SetMutableContent(*req.mutable_checksummed_data(), ContentType("fin"));
+    {
+      StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+          conn->StartAppendableObjectUpload({std::move(req), {}}).get();
+      ASSERT_STATUS_OK(writer);
+      EXPECT_EQ(writer->get(), raw_ptr);
+    }
+    ASSERT_EQ(harness->ops.size(), 1U);
+    EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+    ASSERT_EQ(harness->req_payloads.size(), 1U);
+    EXPECT_EQ(harness->req_payloads[0].bytes, 3U);
+    harness->ops.clear();
+    harness->req_payloads.clear();
+  }
+
   // 3. Resuming an already-finalized appendable object (`has_finalize_time()`)
   // records OK + 0 bytes and returns the underlying writer unwrapped.
   {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     auto finalized_writer = std::make_unique<MockAsyncWriterConnection>();
     MockAsyncWriterConnection* raw_ptr = finalized_writer.get();
     google::storage::v2::Object finalized_obj;
@@ -523,6 +563,9 @@ TEST(AsyncMetricsConnectionTest,
   // 4. `ResumeAppendableObjectUpload` with opening `checksummed_data` records
   // opening bytes on `Close()` and on `finish_write = true` (unwrapped).
   {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     auto open_writer = std::make_unique<MockAsyncWriterConnection>();
     google::storage::v2::Object open_obj;
     open_obj.set_name("resumed-with-open-data");
@@ -549,7 +592,11 @@ TEST(AsyncMetricsConnectionTest,
               "AsyncClient::ResumeAppendableObjectUpload");
     harness->ops.clear();
     harness->req_payloads.clear();
-
+  }
+  {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     auto finalized_writer = std::make_unique<MockAsyncWriterConnection>();
     MockAsyncWriterConnection* raw_ptr = finalized_writer.get();
     EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
@@ -575,56 +622,61 @@ TEST(AsyncMetricsConnectionTest,
 }
 
 TEST(AsyncMetricsConnectionTest,
-     AppendableUploadsDefersPayloadUntilInFlightFlushesSettle) {
+     AppendableUploadsDeferPayloadUntilInFlightFlushesSettle) {
   std::unique_ptr<MetricsHarness> harness = MakeHarness();
-  auto mock = std::make_shared<MockAsyncConnection>();
-  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
-      mock, harness->metrics, harness->payload_metrics);
-
-  auto raw_writer = std::make_unique<MockAsyncWriterConnection>();
   google::storage::v2::Object open_obj;
   open_obj.set_name("shared-ack-obj");
-  EXPECT_CALL(*raw_writer, PersistedState).WillRepeatedly(Return(open_obj));
-  promise<Status> flush1_promise;
-  promise<Status> flush2_promise;
-  EXPECT_CALL(*raw_writer, Flush)
-      .WillOnce(Return(ByMove(flush1_promise.get_future())))
-      .WillOnce(Return(ByMove(flush2_promise.get_future())));
-  EXPECT_CALL(*raw_writer, Close)
-      .WillOnce(Return(ByMove(make_ready_future(Status{}))));
-  EXPECT_CALL(*mock, StartAppendableObjectUpload)
-      .WillOnce(ReturnWriter(std::move(raw_writer)));
-
-  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
-      conn->StartAppendableObjectUpload({}).get();
-  ASSERT_STATUS_OK(writer);
 
   // Two nonempty flushes share one server acknowledgement; the first callback
   // completes Close() inline before the second flush continuation runs.
-  future<Status> f1 = (*writer)->Flush(storage::WritePayload("abc"));
-  future<Status> f2 = (*writer)->Flush(storage::WritePayload("defg"));
-  future<Status> close_chained = f1.then([&writer](future<Status> f) {
-    EXPECT_STATUS_OK(f.get());
-    return (*writer)->Close(storage::WritePayload("h"));
-  });
+  {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
+    auto raw_writer = std::make_unique<MockAsyncWriterConnection>();
+    EXPECT_CALL(*raw_writer, PersistedState).WillRepeatedly(Return(open_obj));
+    promise<Status> flush1_promise;
+    promise<Status> flush2_promise;
+    EXPECT_CALL(*raw_writer, Flush)
+        .WillOnce(Return(ByMove(flush1_promise.get_future())))
+        .WillOnce(Return(ByMove(flush2_promise.get_future())));
+    EXPECT_CALL(*raw_writer, Close)
+        .WillOnce(Return(ByMove(make_ready_future(Status{}))));
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(ReturnWriter(std::move(raw_writer)));
 
-  flush1_promise.set_value(Status{});
-  ASSERT_STATUS_OK(close_chained.get());
-  ASSERT_EQ(harness->ops.size(), 1U);
-  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
-  // Payload recording waits for the second in-flight flush to settle.
-  EXPECT_TRUE(harness->req_payloads.empty());
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+        conn->StartAppendableObjectUpload({}).get();
+    ASSERT_STATUS_OK(writer);
 
-  flush2_promise.set_value(Status{});
-  ASSERT_STATUS_OK(f2.get());
-  ASSERT_EQ(harness->req_payloads.size(), 1U);
-  EXPECT_EQ(harness->req_payloads[0].bytes, 8U);
-  harness->ops.clear();
-  harness->req_payloads.clear();
+    future<Status> f1 = (*writer)->Flush(storage::WritePayload("abc"));
+    future<Status> f2 = (*writer)->Flush(storage::WritePayload("defg"));
+    future<Status> close_chained = f1.then([&writer](future<Status> f) {
+      EXPECT_STATUS_OK(f.get());
+      return (*writer)->Close(storage::WritePayload("h"));
+    });
+
+    flush1_promise.set_value(Status{});
+    ASSERT_STATUS_OK(close_chained.get());
+    ASSERT_EQ(harness->ops.size(), 1U);
+    EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+    // Payload recording waits for the second in-flight flush to settle.
+    EXPECT_TRUE(harness->req_payloads.empty());
+
+    flush2_promise.set_value(Status{});
+    ASSERT_STATUS_OK(f2.get());
+    ASSERT_EQ(harness->req_payloads.size(), 1U);
+    EXPECT_EQ(harness->req_payloads[0].bytes, 8U);
+    harness->ops.clear();
+    harness->req_payloads.clear();
+  }
 
   // Write() and Flush() started while Close() is already in flight do not
   // acquire an in-flight write token and do not add post-terminal bytes.
   {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     auto post_term_writer = std::make_unique<MockAsyncWriterConnection>();
     EXPECT_CALL(*post_term_writer, PersistedState)
         .WillRepeatedly(Return(open_obj));
@@ -663,6 +715,9 @@ TEST(AsyncMetricsConnectionTest,
   // A pre-Close() Write() failing while Close() is pending does not latch the
   // operation error over the in-flight Close().
   {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
     auto race_writer = std::make_unique<MockAsyncWriterConnection>();
     EXPECT_CALL(*race_writer, PersistedState).WillRepeatedly(Return(open_obj));
     promise<Status> write_promise;
@@ -693,100 +748,173 @@ TEST(AsyncMetricsConnectionTest,
     EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
     ASSERT_EQ(harness->req_payloads.size(), 1U);
     EXPECT_EQ(harness->req_payloads[0].bytes, 2U);
+    harness->ops.clear();
+    harness->req_payloads.clear();
+  }
+
+  // A failing Close() with a pending Flush() records the failure and prior
+  // bytes immediately rather than waiting for the pending Flush() to settle.
+  {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
+    auto fail_close_writer = std::make_unique<MockAsyncWriterConnection>();
+    EXPECT_CALL(*fail_close_writer, PersistedState)
+        .WillRepeatedly(Return(open_obj));
+    promise<Status> flush_promise;
+    EXPECT_CALL(*fail_close_writer, Write)
+        .WillOnce(Return(ByMove(make_ready_future(Status{}))));
+    EXPECT_CALL(*fail_close_writer, Flush)
+        .WillOnce(Return(ByMove(flush_promise.get_future())));
+    EXPECT_CALL(*fail_close_writer, Close)
+        .WillOnce(Return(ByMove(
+            make_ready_future(Status(StatusCode::kInternal, "close failed")))));
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(ReturnWriter(std::move(fail_close_writer)));
+
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+        conn->StartAppendableObjectUpload({}).get();
+    ASSERT_STATUS_OK(writer);
+    ASSERT_STATUS_OK((*writer)->Write(storage::WritePayload("ab")).get());
+    future<Status> pending_flush =
+        (*writer)->Flush(storage::WritePayload("cdef"));
+    EXPECT_THAT((*writer)->Close(storage::WritePayload("g")).get(),
+                StatusIs(StatusCode::kInternal));
+
+    ASSERT_EQ(harness->ops.size(), 1U);
+    EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "INTERNAL");
+    ASSERT_EQ(harness->req_payloads.size(), 1U);
+    EXPECT_EQ(harness->req_payloads[0].bytes, 2U);
+
+    // Late resolution of the pending Flush() does not emit a second payload.
+    flush_promise.set_value(Status{});
+    ASSERT_STATUS_OK(pending_flush.get());
+    EXPECT_EQ(harness->ops.size(), 1U);
+    EXPECT_EQ(harness->req_payloads.size(), 1U);
   }
 }
 
 TEST(AsyncMetricsConnectionTest,
      AppendableUploadsHandleErrorsAbandonmentAndPayloadOnlyMode) {
   std::unique_ptr<MetricsHarness> harness = MakeHarness();
-  auto mock = std::make_shared<MockAsyncConnection>();
-  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
-      mock, harness->metrics, harness->payload_metrics);
+  google::storage::v2::Object open_obj;
+  open_obj.set_name("open-obj");
 
-  // 1. Open failures record errors and omit request.body.size.
-  EXPECT_CALL(*mock, StartAppendableObjectUpload)
-      .WillOnce(Return(ByMove(make_ready_future(
-          StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
-              Status(StatusCode::kFailedPrecondition, "exists"))))));
-  EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
-      .WillOnce(Return(ByMove(make_ready_future(
-          StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
-              Status(StatusCode::kNotFound, "missing"))))));
-  EXPECT_THAT(conn->StartAppendableObjectUpload({}).get(),
-              StatusIs(StatusCode::kFailedPrecondition));
-  EXPECT_THAT(conn->ResumeAppendableObjectUpload({}).get(),
-              StatusIs(StatusCode::kNotFound));
-  ASSERT_EQ(harness->ops.size(), 2U);
-  EXPECT_EQ(harness->ops[0].op_attrs["gcp.client.method"],
-            "AsyncClient::StartAppendableObjectUpload");
-  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "FAILED_PRECONDITION");
-  EXPECT_EQ(harness->ops[1].op_attrs["gcp.client.method"],
-            "AsyncClient::ResumeAppendableObjectUpload");
-  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "NOT_FOUND");
-  EXPECT_TRUE(harness->req_payloads.empty());
-  harness->ops.clear();
+  // 1. Open failures record errors and omit request.body.size even when the
+  // opening request carries `checksummed_data`.
+  {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(Return(ByMove(make_ready_future(
+            StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+                Status(StatusCode::kFailedPrecondition, "exists"))))));
+    EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
+        .WillOnce(Return(ByMove(make_ready_future(
+            StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+                Status(StatusCode::kNotFound, "missing"))))));
+    google::storage::v2::BidiWriteObjectRequest start_req;
+    SetMutableContent(*start_req.mutable_checksummed_data(),
+                      ContentType("dropped"));
+    EXPECT_THAT(
+        conn->StartAppendableObjectUpload({std::move(start_req), {}}).get(),
+        StatusIs(StatusCode::kFailedPrecondition));
+    EXPECT_THAT(conn->ResumeAppendableObjectUpload({}).get(),
+                StatusIs(StatusCode::kNotFound));
+    ASSERT_EQ(harness->ops.size(), 2U);
+    EXPECT_EQ(harness->ops[0].op_attrs["gcp.client.method"],
+              "AsyncClient::StartAppendableObjectUpload");
+    EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "FAILED_PRECONDITION");
+    EXPECT_EQ(harness->ops[1].op_attrs["gcp.client.method"],
+              "AsyncClient::ResumeAppendableObjectUpload");
+    EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "NOT_FOUND");
+    EXPECT_TRUE(harness->req_payloads.empty());
+    harness->ops.clear();
+  }
 
-  // 2. Null writer records OK + 0 bytes.
-  EXPECT_CALL(*mock, StartAppendableObjectUpload)
-      .WillOnce(ReturnWriter(nullptr));
-  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> null_writer =
-      conn->StartAppendableObjectUpload({}).get();
-  ASSERT_STATUS_OK(null_writer);
-  EXPECT_EQ(*null_writer, nullptr);
-  ASSERT_EQ(harness->ops.size(), 1U);
-  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
-  ASSERT_EQ(harness->req_payloads.size(), 1U);
-  EXPECT_EQ(harness->req_payloads[0].bytes, 0U);
-  harness->ops.clear();
-  harness->req_payloads.clear();
+  // 2. Null writer records OK + opening payload bytes.
+  {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(ReturnWriter(nullptr));
+    google::storage::v2::BidiWriteObjectRequest req;
+    SetMutableContent(*req.mutable_checksummed_data(), ContentType("init"));
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> null_writer =
+        conn->StartAppendableObjectUpload({std::move(req), {}}).get();
+    ASSERT_STATUS_OK(null_writer);
+    EXPECT_EQ(*null_writer, nullptr);
+    ASSERT_EQ(harness->ops.size(), 1U);
+    EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+    ASSERT_EQ(harness->req_payloads.size(), 1U);
+    EXPECT_EQ(harness->req_payloads[0].bytes, 4U);
+    harness->ops.clear();
+    harness->req_payloads.clear();
+  }
 
   // 3. Abandoned open writers record CANCELLED (+ partial bytes only).
-  auto partial_writer = std::make_unique<MockAsyncWriterConnection>();
-  EXPECT_CALL(*partial_writer, Write)
-      .WillOnce(Return(ByMove(make_ready_future(Status{}))));
-  EXPECT_CALL(*mock, StartAppendableObjectUpload)
-      .WillOnce(ReturnWriter(std::move(partial_writer)));
-  auto empty_abandoned = std::make_unique<MockAsyncWriterConnection>();
-  EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
-      .WillOnce(ReturnWriter(std::move(empty_abandoned)));
   {
-    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
-        conn->StartAppendableObjectUpload({}).get();
-    ASSERT_STATUS_OK(writer);
-    ASSERT_STATUS_OK((*writer)->Write(storage::WritePayload("1234")).get());
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
+    auto partial_writer = std::make_unique<MockAsyncWriterConnection>();
+    EXPECT_CALL(*partial_writer, PersistedState)
+        .WillRepeatedly(Return(open_obj));
+    EXPECT_CALL(*partial_writer, Write)
+        .WillOnce(Return(ByMove(make_ready_future(Status{}))));
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(ReturnWriter(std::move(partial_writer)));
+    auto empty_abandoned = std::make_unique<MockAsyncWriterConnection>();
+    EXPECT_CALL(*empty_abandoned, PersistedState)
+        .WillRepeatedly(Return(open_obj));
+    EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
+        .WillOnce(ReturnWriter(std::move(empty_abandoned)));
+    {
+      StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+          conn->StartAppendableObjectUpload({}).get();
+      ASSERT_STATUS_OK(writer);
+      ASSERT_STATUS_OK((*writer)->Write(storage::WritePayload("1234")).get());
+    }
+    {
+      StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+          conn->ResumeAppendableObjectUpload({}).get();
+      ASSERT_STATUS_OK(writer);
+    }
+    ASSERT_EQ(harness->ops.size(), 2U);
+    EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "CANCELLED");
+    EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "CANCELLED");
+    ASSERT_EQ(harness->req_payloads.size(), 1U);
+    EXPECT_EQ(harness->req_payloads[0].bytes, 4U);
+    harness->ops.clear();
+    harness->req_payloads.clear();
   }
-  {
-    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
-        conn->ResumeAppendableObjectUpload({}).get();
-    ASSERT_STATUS_OK(writer);
-  }
-  ASSERT_EQ(harness->ops.size(), 2U);
-  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "CANCELLED");
-  EXPECT_EQ(harness->ops[1].op_attrs["error.type"], "CANCELLED");
-  ASSERT_EQ(harness->req_payloads.size(), 1U);
-  EXPECT_EQ(harness->req_payloads[0].bytes, 4U);
-  harness->ops.clear();
-  harness->req_payloads.clear();
 
   // 4. Payload-only mode records request.body.size without operation metrics.
-  auto payload_only_writer = std::make_unique<MockAsyncWriterConnection>();
-  EXPECT_CALL(*payload_only_writer, Close)
-      .WillOnce(Return(ByMove(make_ready_future(Status{}))));
-  EXPECT_CALL(*mock, StartAppendableObjectUpload)
-      .WillOnce(ReturnWriter(std::move(payload_only_writer)));
-  std::shared_ptr<storage::AsyncConnection> payload_only_conn =
-      MakeMetricsAsyncConnection(mock, nullptr, harness->payload_metrics);
   {
-    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
-        payload_only_conn->StartAppendableObjectUpload({}).get();
-    ASSERT_STATUS_OK(writer);
-    ASSERT_STATUS_OK((*writer)->Close(storage::WritePayload("hi")).get());
+    auto mock = std::make_shared<MockAsyncConnection>();
+    auto payload_only_writer = std::make_unique<MockAsyncWriterConnection>();
+    EXPECT_CALL(*payload_only_writer, PersistedState)
+        .WillRepeatedly(Return(open_obj));
+    EXPECT_CALL(*payload_only_writer, Close)
+        .WillOnce(Return(ByMove(make_ready_future(Status{}))));
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(ReturnWriter(std::move(payload_only_writer)));
+    std::shared_ptr<storage::AsyncConnection> payload_only_conn =
+        MakeMetricsAsyncConnection(mock, nullptr, harness->payload_metrics);
+    {
+      StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+          payload_only_conn->StartAppendableObjectUpload({}).get();
+      ASSERT_STATUS_OK(writer);
+      ASSERT_STATUS_OK((*writer)->Close(storage::WritePayload("hi")).get());
+    }
+    EXPECT_TRUE(harness->ops.empty());
+    ASSERT_EQ(harness->req_payloads.size(), 1U);
+    EXPECT_EQ(harness->req_payloads[0].bytes, 2U);
+    EXPECT_EQ(harness->req_payloads[0].attrs["gcp.client.method"],
+              "AsyncClient::StartAppendableObjectUpload");
   }
-  EXPECT_TRUE(harness->ops.empty());
-  ASSERT_EQ(harness->req_payloads.size(), 1U);
-  EXPECT_EQ(harness->req_payloads[0].bytes, 2U);
-  EXPECT_EQ(harness->req_payloads[0].attrs["gcp.client.method"],
-            "AsyncClient::StartAppendableObjectUpload");
 }
 
 TEST(AsyncMetricsConnectionTest, RewriteObjectRecordsSingleOperationPerHandle) {
@@ -882,6 +1010,8 @@ TEST(AsyncMetricsConnectionTest, RewriteObjectRecordsSingleOperationPerHandle) {
     ASSERT_STATUS_OK(iter2_result);
     EXPECT_EQ(iter2_result->resource().name(), "dst-obj");
   }
+  // Completion records eagerly on `has_resource()`, before handle destruction.
+  ASSERT_EQ(harness->ops.size(), 1U);
   rewriter.reset();
   ASSERT_EQ(harness->ops.size(), 1U);
 
@@ -893,6 +1023,7 @@ TEST(AsyncMetricsConnectionTest, RewriteObjectRecordsSingleOperationPerHandle) {
     EXPECT_EQ(harness->ops.size(), 1U);
     EXPECT_THAT(failing->Iterate().get(),
                 StatusIs(StatusCode::kPermissionDenied));
+    ASSERT_EQ(harness->ops.size(), 2U);
   }
   ASSERT_EQ(harness->ops.size(), 2U);
 
@@ -1005,6 +1136,55 @@ TEST(AsyncMetricsConnectionTest,
   EXPECT_EQ(harness->ops[0].dur_attrs["rpc.method"],
             "google.storage.v2.Storage/RewriteObject");
   EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+}
+
+TEST(AsyncMetricsConnectionTest, RewriteObjectDestroyedBeforeTeardownMetrics) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  bool impl_destroyed_before_metric = false;
+  bool impl_destroyed = false;
+
+  class TrackingRewriter : public storage::AsyncRewriterConnection {
+   public:
+    TrackingRewriter(bool& destroyed, bool& destroyed_before_metric,
+                     std::vector<RecordedOp> const& ops)
+        : destroyed_(destroyed),
+          destroyed_before_metric_(destroyed_before_metric),
+          ops_(ops) {}
+    ~TrackingRewriter() override {
+      destroyed_ = true;
+      destroyed_before_metric_ = ops_.empty();
+    }
+    future<StatusOr<google::storage::v2::RewriteResponse>> Iterate() override {
+      google::storage::v2::RewriteResponse partial;
+      partial.set_rewrite_token("tok");
+      return make_ready_future(make_status_or(std::move(partial)));
+    }
+
+   private:
+    bool& destroyed_;
+    bool& destroyed_before_metric_;
+    std::vector<RecordedOp> const& ops_;
+  };
+
+  auto mock = std::make_shared<MockAsyncConnection>();
+  EXPECT_CALL(*mock, RewriteObject).WillOnce([&] {
+    return std::make_shared<TrackingRewriter>(
+        impl_destroyed, impl_destroyed_before_metric, harness->ops);
+  });
+
+  std::shared_ptr<storage::AsyncConnection> conn =
+      MakeMetricsAsyncConnection(mock, harness->metrics);
+  {
+    std::shared_ptr<storage::AsyncRewriterConnection> rewriter =
+        conn->RewriteObject({});
+    ASSERT_NE(rewriter, nullptr);
+    ASSERT_STATUS_OK(rewriter->Iterate().get());
+    EXPECT_TRUE(harness->ops.empty());
+  }
+  EXPECT_TRUE(impl_destroyed);
+  EXPECT_TRUE(impl_destroyed_before_metric);
+  ASSERT_EQ(harness->ops.size(), 1U);
+  EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "CANCELLED");
 }
 
 TEST(AsyncMetricsConnectionTest, NullMetricsReturnsImplUnchanged) {
@@ -3266,12 +3446,17 @@ TEST(AsyncMetricsConnectionTest,
   std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
       mock, harness->metrics, harness->payload_metrics);
 
+  google::storage::v2::BidiWriteObjectRequest start_req;
+  SetMutableContent(*start_req.mutable_checksummed_data(), ContentType("lost"));
   std::size_t start_ops_at_downstream = 0;
-  future<void> start_done = conn->StartAppendableObjectUpload({}).then(
-      [&](future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> f) {
-        start_ops_at_downstream = harness->ops.size();
-        EXPECT_THROW((void)f.get(), std::future_error);
-      });
+  future<void> start_done =
+      conn->StartAppendableObjectUpload({std::move(start_req), {}})
+          .then([&](future<
+                    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+                        f) {
+            start_ops_at_downstream = harness->ops.size();
+            EXPECT_THROW((void)f.get(), std::future_error);
+          });
   start_p.reset();
   start_done.get();
   EXPECT_EQ(start_ops_at_downstream, 1U);
@@ -3360,8 +3545,8 @@ TEST(AsyncMetricsConnectionTest,
 /// `AsyncWriterConnectionImpl` when a caller triggers a locally rejected
 /// overlapping `Flush()` during an in-flight `Write()` and then recovers with a
 /// second `Write()` and `Finalize()`. `AsyncMetricsWriterConnection::Flush()`
-/// calls `Finish(status)` on any non-OK status, so the rejection latches
-/// `FAILED_PRECONDITION` and later writes record no payload size.
+/// calls `EndInFlightWrite(status, ...)` on any non-OK status, so the rejection
+/// latches `FAILED_PRECONDITION` and later writes record no payload size.
 TEST(AsyncMetricsConnectionTest,
      UnbufferedOverlapFlushRejectionLatchesMetricsAndDropsLaterBytes) {
   using MockStream = ::google::cloud::mocks::MockAsyncStreamingReadWriteRpc<
@@ -3459,8 +3644,9 @@ TEST(AsyncMetricsConnectionTest,
 
   ASSERT_EQ(harness->ops.size(), 1U);
   EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "FAILED_PRECONDITION");
-  // `Finish(FAILED_PRECONDITION)` ran before `write1`, `write2`, or
-  // `Finalize()` added bytes, so no request payload size is recorded.
+  // `EndInFlightWrite(FAILED_PRECONDITION, ...)` ran before `write1`,
+  // `write2`, or `Finalize()` added bytes, so no request payload size is
+  // recorded.
   EXPECT_TRUE(harness->req_payloads.empty());
 }
 

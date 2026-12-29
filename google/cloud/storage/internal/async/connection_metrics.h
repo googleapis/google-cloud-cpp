@@ -43,8 +43,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// destruction (destroying an open writer records `CANCELLED`).
 /// Already-finalized opens (resumed non-appendable writers whose
 /// `PersistedState()` holds an `Object`, appendable opens with
-/// `finish_write()`, or resumed appendable writers whose `PersistedState()`
-/// `Object` has `finalize_time`) record `OK` immediately and are returned
+/// `finish_write()`, or appendable writers whose `PersistedState()` `Object`
+/// has `finalize_time`) record `OK` immediately and are returned
 /// unwrapped; open appendable writers without `finalize_time` are wrapped.
 ///
 /// `RewriteObject` wraps the returned `AsyncRewriterConnection` so each

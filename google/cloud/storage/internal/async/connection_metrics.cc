@@ -54,24 +54,6 @@ Status const& ExtractStatus(StatusOr<T> const& result) {
   return result.status();
 }
 
-template <typename Result, typename Fn>
-future<Result> WrapUnary(std::shared_ptr<OperationMetrics> const& metrics,
-                         std::string operation, std::string client_method,
-                         std::string rpc_method, Fn&& start_fn) {
-  if (!metrics) return std::forward<Fn>(start_fn)();
-  std::shared_ptr<AsyncOperationState> state =
-      std::make_shared<AsyncOperationState>(metrics, std::move(operation),
-                                            std::move(client_method),
-                                            std::move(rpc_method));
-  return std::forward<Fn>(start_fn)().then(
-      [state = std::move(state)](future<Result> f) mutable -> Result {
-        std::shared_ptr<AsyncOperationState> local_state = std::move(state);
-        Result result = f.get();
-        local_state->RecordOnce(ExtractStatus(result));
-        return result;
-      });
-}
-
 /// Shared, thread-safe metrics state for an `AsyncWriterConnection` upload
 /// lifecycle. Tracks delta bytes written across successful `Write()`,
 /// `Flush()`, `Close()`, and `Finalize()` calls, and emits operation metrics
@@ -89,8 +71,7 @@ class AsyncWriterMetricsState {
         payload_metrics_(std::move(payload_metrics)) {}
 
   ~AsyncWriterMetricsState() {
-    FinishImpl(Status(StatusCode::kCancelled, "operation abandoned"), 0,
-               /*is_terminal=*/true, /*force_flush_payload=*/true);
+    FinishTerminal(Status(StatusCode::kCancelled, "operation abandoned"), 0);
   }
 
   /// Claims ownership of terminal completion for `Finalize()` or `Close()`.
@@ -106,7 +87,6 @@ class AsyncWriterMetricsState {
 
   void AddBytes(std::uint64_t bytes) {
     std::lock_guard<std::mutex> const lk(mu_);
-    if (payload_recorded_) return;
     bytes_written_ += bytes;
   }
 
@@ -122,15 +102,15 @@ class AsyncWriterMetricsState {
     PayloadFlush payload;
     {
       std::lock_guard<std::mutex> const lk(mu_);
-      if (pending_writes_ > 0) --pending_writes_;
+      --pending_writes_;
       if (status.ok()) {
-        if (!payload_recorded_) bytes_written_ += bytes_on_ok;
+        bytes_written_ += bytes_on_ok;
       } else if (!finished_ && !terminal_in_flight_) {
         finished_ = true;
         finished_ok_ = false;
         record_op = true;
       }
-      payload = TryClaimPayloadLocked(/*force_flush_payload=*/false);
+      payload = TryClaimPayloadLocked();
     }
     if (record_op) op_state_.RecordOnce(status);
     MaybeRecordPayload(payload);
@@ -139,12 +119,11 @@ class AsyncWriterMetricsState {
   void CancelInFlightWrite() { EndInFlightWrite(Status{}, 0); }
 
   void Finish(Status const& status) {
-    FinishImpl(status, 0, /*is_terminal=*/false, /*force_flush_payload=*/false);
+    FinishImpl(status, 0, /*is_terminal=*/false);
   }
 
   void FinishTerminal(Status const& status, std::uint64_t bytes_on_ok) {
-    FinishImpl(status, bytes_on_ok, /*is_terminal=*/true,
-               /*force_flush_payload=*/false);
+    FinishImpl(status, bytes_on_ok, /*is_terminal=*/true);
   }
 
  private:
@@ -154,9 +133,9 @@ class AsyncWriterMetricsState {
     bool ok = false;
   };
 
-  PayloadFlush TryClaimPayloadLocked(bool force_flush_payload) {
+  PayloadFlush TryClaimPayloadLocked() {
     if (!finished_ || payload_recorded_ ||
-        (finished_ok_ && pending_writes_ != 0 && !force_flush_payload)) {
+        (finished_ok_ && pending_writes_ != 0)) {
       return {};
     }
     payload_recorded_ = true;
@@ -173,7 +152,7 @@ class AsyncWriterMetricsState {
   }
 
   void FinishImpl(Status const& status, std::uint64_t bytes_on_ok,
-                  bool is_terminal, bool force_flush_payload) {
+                  bool is_terminal) {
     bool record_op = false;
     PayloadFlush payload;
     {
@@ -182,9 +161,9 @@ class AsyncWriterMetricsState {
         finished_ = true;
         finished_ok_ = status.ok();
         record_op = true;
-        if (status.ok() && !payload_recorded_) bytes_written_ += bytes_on_ok;
+        if (status.ok()) bytes_written_ += bytes_on_ok;
       }
-      payload = TryClaimPayloadLocked(force_flush_payload);
+      payload = TryClaimPayloadLocked();
     }
     if (record_op) op_state_.RecordOnce(status);
     MaybeRecordPayload(payload);
@@ -599,7 +578,7 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
       return impl_->GetBucket(std::move(p));
     }
     return WrapUnary<StatusOr<google::storage::v2::Bucket>>(
-        metrics_, "GetBucket", "AsyncClient::GetBucket",
+        "GetBucket", "AsyncClient::GetBucket",
         "google.storage.v2.Storage/GetBucket",
         [&] { return impl_->GetBucket(std::move(p)); });
   }
@@ -800,14 +779,13 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
   future<StatusOr<google::storage::v2::Object>> ComposeObject(
       ComposeObjectParams p) override {
     return WrapUnary<StatusOr<google::storage::v2::Object>>(
-        metrics_, "ComposeObject", "AsyncClient::ComposeObject",
+        "ComposeObject", "AsyncClient::ComposeObject",
         "google.storage.v2.Storage/ComposeObject",
         [&] { return impl_->ComposeObject(std::move(p)); });
   }
 
   future<Status> DeleteObject(DeleteObjectParams p) override {
-    return WrapUnary<Status>(metrics_, "DeleteObject",
-                             "AsyncClient::DeleteObject",
+    return WrapUnary<Status>("DeleteObject", "AsyncClient::DeleteObject",
                              "google.storage.v2.Storage/DeleteObject",
                              [&] { return impl_->DeleteObject(std::move(p)); });
   }
@@ -827,6 +805,23 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
   }
 
  private:
+  template <typename Result, typename Fn>
+  future<Result> WrapUnary(std::string operation, std::string client_method,
+                           std::string rpc_method, Fn&& start_fn) const {
+    if (!metrics_) return std::forward<Fn>(start_fn)();
+    std::shared_ptr<AsyncOperationState> state =
+        std::make_shared<AsyncOperationState>(metrics_, std::move(operation),
+                                              std::move(client_method),
+                                              std::move(rpc_method));
+    return std::forward<Fn>(start_fn)().then(
+        [state = std::move(state)](future<Result> f) mutable -> Result {
+          std::shared_ptr<AsyncOperationState> local_state = std::move(state);
+          Result result = f.get();
+          local_state->RecordOnce(ExtractStatus(result));
+          return result;
+        });
+  }
+
   enum class FinalizedCheck { kNever, kOnObject, kOnFinalizeTime };
 
   static bool IsAlreadyFinalized(storage::AsyncWriterConnection const& writer,
