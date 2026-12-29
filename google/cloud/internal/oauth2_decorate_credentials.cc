@@ -28,13 +28,10 @@ std::shared_ptr<oauth2_internal::Credentials> Decorate(
     std::shared_ptr<oauth2_internal::Credentials> impl,
     HttpClientFactory client_factory, Options const& opts) {
   if (!impl) return nullptr;
-  if (opts.has<RefreshCredentialsDecoratorOption>()) {
-    RefreshCredentialsDecoratorOption::Type const& decorator =
-        opts.get<RefreshCredentialsDecoratorOption>();
-    if (decorator) {
-      std::shared_ptr<oauth2_internal::Credentials> decorated = decorator(impl);
-      if (decorated) impl = std::move(decorated);
-    }
+  if (RefreshCredentialsDecoratorOption::Type const& decorator =
+          opts.get<RefreshCredentialsDecoratorOption>()) {
+    std::shared_ptr<oauth2_internal::Credentials> decorated = decorator(impl);
+    if (decorated) impl = std::move(decorated);
   }
   impl = WithLogging(std::move(impl), opts, "refresh");
   impl = WithCaching(std::move(impl));

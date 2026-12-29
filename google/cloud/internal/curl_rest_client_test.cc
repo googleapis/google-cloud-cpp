@@ -13,12 +13,14 @@
 // limitations under the License.
 
 #include "google/cloud/internal/curl_rest_client.h"
+#include "google/cloud/access_token.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/internal/base64_transforms.h"
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/curl_handle_factory.h"
 #include "google/cloud/internal/filesystem.h"
+#include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
 #include "google/cloud/internal/parse_service_account_p12_file.h"

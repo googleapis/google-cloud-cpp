@@ -35,14 +35,17 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// The callable receives the non-null underlying refreshing `Credentials` and
 /// returns the decorated `Credentials` (returning null or setting an empty
 /// callable leaves the input unchanged and suppresses any decorator stored on
-/// credential-level options).
+/// credential-level options). Returned wrappers must forward all virtual
+/// `Credentials` methods, including non-pure virtuals such as
+/// `AllowedLocationsRequest()` and `SignBlob()`.
 struct RefreshCredentialsDecoratorOption {
   using Type =
       std::function<std::shared_ptr<Credentials>(std::shared_ptr<Credentials>)>;
 };
 
-/// Add a full stack of logging (if requested in @p opts) and caching decorators
-/// to the credentials.
+/// Add a full stack of refresh decorator (if set in @p opts), logging (if
+/// requested in @p opts), caching, and regional access boundary decorators to
+/// the credentials. Returns `nullptr` if @p impl is null.
 std::shared_ptr<oauth2_internal::Credentials> Decorate(
     std::shared_ptr<oauth2_internal::Credentials> impl,
     HttpClientFactory client_factory, Options const& opts);
