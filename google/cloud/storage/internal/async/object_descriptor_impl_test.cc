@@ -14954,6 +14954,203 @@ TEST(ObjectDescriptorImpl,
   EXPECT_TRUE(weak.expired());
 }
 
+TEST(ObjectDescriptorImpl,
+     SubsequentStreamTransientFailureResumesWithStoredRetryToken) {
+  using MockResumeFactory =
+      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(Request,
+                                                                 std::string)>;
+  AsyncSequencer<bool> sequencer;
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Write).WillOnce([](Request const&, grpc::WriteOptions) {
+    return make_ready_future(true);
+  });
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[2]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream2, Finish)
+      .WillOnce(Return(make_ready_future(TransientError())));
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  MockFactory make_stream;
+  EXPECT_CALL(make_stream, Call).Times(0);
+  MockFactory make_subsequent;
+  EXPECT_CALL(make_subsequent, Call).WillOnce([&](Request const&) {
+    return make_ready_future(make_status_or(
+        OpenStreamResult{std::make_shared<OpenStream>(std::move(stream2)),
+                         Response{}, "subseq-tok"}));
+  });
+  MockResumeFactory make_resume;
+  EXPECT_CALL(make_resume, Call(_, Eq("subseq-tok")))
+      .WillOnce([](Request const&, std::string const&) {
+        return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+      });
+
+  OpenStreamFactories factories;
+  factories.make_stream = make_stream.AsStdFunction();
+  factories.make_subsequent_stream = make_subsequent.AsStdFunction();
+  factories.make_resume_stream = make_resume.AsStdFunction();
+
+  Options options;
+  options.set<storage::EnableMultiStreamOptimizationOption>(true);
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      std::move(factories), google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), std::move(options),
+      [] { return true; }, "init-tok");
+  tested->Start(Response{});
+  std::pair<promise<bool>, std::string> read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+
+  std::unique_ptr<storage::AsyncReaderConnection> reader1 =
+      tested->Read({0, 100});
+  tested->MakeSubsequentStream();
+  std::pair<promise<bool>, std::string> read2 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read2.second, "Read[2]");
+
+  read2.first.set_value(false);
+  tested->Cancel();
+  read1.first.set_value(false);
+}
+
+TEST(ObjectDescriptorImpl, ChainedTransientResumesPropagateReturnedRetryToken) {
+  using MockResumeFactory =
+      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(Request,
+                                                                 std::string)>;
+  AsyncSequencer<bool> sequencer;
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish)
+      .WillOnce(Return(make_ready_future(TransientError())));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  auto stream2 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream2, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[2]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream2, Finish)
+      .WillOnce(Return(make_ready_future(TransientError())));
+  EXPECT_CALL(*stream2, Cancel).Times(AtMost(1));
+
+  MockFactory make_stream;
+  EXPECT_CALL(make_stream, Call).Times(0);
+  MockResumeFactory make_resume;
+  EXPECT_CALL(make_resume, Call(_, Eq("init-tok")))
+      .WillOnce([&](Request const&, std::string const&) {
+        return make_ready_future(make_status_or(
+            OpenStreamResult{std::make_shared<OpenStream>(std::move(stream2)),
+                             Response{}, "resumed-tok"}));
+      });
+  EXPECT_CALL(make_resume, Call(_, Eq("resumed-tok")))
+      .WillOnce([](Request const&, std::string const&) {
+        return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+      });
+
+  OpenStreamFactories factories;
+  factories.make_stream = make_stream.AsStdFunction();
+  factories.make_resume_stream = make_resume.AsStdFunction();
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(2)(),
+      std::move(factories), google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), Options{},
+      [] { return true; }, "init-tok");
+  tested->Start(Response{});
+  std::pair<promise<bool>, std::string> read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  read1.first.set_value(false);
+
+  std::pair<promise<bool>, std::string> read2 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read2.second, "Read[2]");
+  read2.first.set_value(false);
+}
+
+TEST(ObjectDescriptorImpl, FailedCleanReopenDoesNotReuseStaleRetryToken) {
+  using MockResumeFactory =
+      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(Request,
+                                                                 std::string)>;
+  AsyncSequencer<bool> sequencer;
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory make_clean_resume;
+  EXPECT_CALL(make_clean_resume, Call).WillOnce([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(TransientError()));
+  });
+  MockResumeFactory make_resume;
+  EXPECT_CALL(make_resume, Call).Times(0);
+  MockFactory make_stream;
+  EXPECT_CALL(make_stream, Call).WillOnce([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  });
+
+  OpenStreamFactories factories;
+  factories.make_stream = make_stream.AsStdFunction();
+  factories.make_clean_resume_stream = make_clean_resume.AsStdFunction();
+  factories.make_resume_stream = make_resume.AsStdFunction();
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      std::move(factories), google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), Options{},
+      [] { return true; }, "init-tok");
+  tested->Start(Response{});
+  std::pair<promise<bool>, std::string> read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  read1.first.set_value(false);
+}
+
+TEST(ObjectDescriptorImpl, EmptyResumeStreamFactoryFallsBackToMakeStream) {
+  AsyncSequencer<bool> sequencer;
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish)
+      .WillOnce(Return(make_ready_future(TransientError())));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory make_stream;
+  EXPECT_CALL(make_stream, Call).WillOnce([](Request const&) {
+    return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
+  });
+
+  OpenStreamFactories factories;
+  factories.make_stream = make_stream.AsStdFunction();
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      std::move(factories), google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), Options{},
+      [] { return true; }, "init-tok");
+  tested->Start(Response{});
+  std::pair<promise<bool>, std::string> read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  read1.first.set_value(false);
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

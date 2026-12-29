@@ -147,8 +147,8 @@ class ObjectDescriptorImpl
    * so a range parked on an opening placeholder fails over promptly to an
    * existing stream on transient open errors).
    *
-   * Either `factories.make_clean_resume_stream` or
-   * `factories.make_subsequent_stream` may be empty, in which case
+   * `factories.make_clean_resume_stream`, `factories.make_subsequent_stream`,
+   * and `factories.make_resume_stream` may be empty, in which case
    * `factories.make_stream` is used as fallback.
    */
   ObjectDescriptorImpl(CompletionQueue cq,

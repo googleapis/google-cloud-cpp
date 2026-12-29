@@ -734,11 +734,22 @@ TEST_F(AsyncConnectionImplAppendableTest,
         check_same_token(*context, options);
         return make_failing_stream(PermanentError());
       })
-      // Client enabled + per-call disabled still propagates a token.
+      // Client enabled + per-call disabled still propagates a non-empty token
+      // matching the wire idempotency header.
       .WillOnce([&](CompletionQueue const&,
-                    std::shared_ptr<grpc::ClientContext> const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options) {
+        std::multimap<std::string, std::string> const metadata =
+            validate_metadata.GetMetadata(*context);
+        auto const it = metadata.find("x-goog-gcs-idempotency-token");
+        EXPECT_NE(it, metadata.end());
         EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        if (it != metadata.end() &&
+            options->has<GrpcAttemptIdempotencyTokenOption>()) {
+          EXPECT_FALSE(it->second.empty());
+          EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                    it->second);
+        }
         return make_failing_stream(PermanentError());
       })
       // Client disabled + per-call enabled omits the token.

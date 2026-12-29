@@ -1742,6 +1742,14 @@ TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
         EXPECT_FALSE(options.has<GrpcAttemptIdempotencyTokenOption>());
         return std::make_unique<
             google::cloud::storage::testing::MockObjectMediaStream>();
+      })
+      .WillOnce([](std::shared_ptr<grpc::ClientContext> const&,
+                   Options const& options, v2::ReadObjectRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "caller-token");
+        return std::make_unique<
+            google::cloud::storage::testing::MockObjectMediaStream>();
       });
   auto enabled_client = std::make_unique<GrpcStub>(
       enabled_mock, unused,
@@ -1771,6 +1779,11 @@ TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
       storage::internal::MoveObjectRequest("test-bucket", "src", "dst")));
   EXPECT_STATUS_OK(enabled_client->ReadObject(
       context, call_enabled,
+      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")));
+  EXPECT_STATUS_OK(enabled_client->ReadObject(
+      context,
+      Options(call_enabled)
+          .set<GrpcAttemptIdempotencyTokenOption>("caller-token"),
       storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")));
 }
 

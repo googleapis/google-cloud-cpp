@@ -1423,6 +1423,36 @@ TEST_F(AsyncConnectionImplTest,
   ASSERT_EQ(resume_tokens.size(), 3U);
   EXPECT_EQ(resume_tokens[0], resume_tokens[1]);
   EXPECT_NE(resume_tokens[1], resume_tokens[2]);
+
+  // Metrics-disabled client ignores per-call `EnableOTelMetricsOption(true)`
+  // on `Open()`.
+  auto disabled_open_mock =
+      std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*disabled_open_mock, AsyncBidiReadObject)
+      .WillOnce([](CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&,
+                   google::cloud::internal::ImmutableOptions const& options) {
+        EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        auto stream =
+            std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(false);
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(PermanentError());
+        });
+        return stream;
+      });
+  Options const disabled_open_opts = TestOptions(
+      Options{}
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<storage_experimental::EnableReadHedgingOption>(false));
+  std::shared_ptr<storage::AsyncConnection> disabled_open_conn =
+      MakeTestConnection(pool.cq(), disabled_open_mock, disabled_open_opts);
+  EXPECT_THAT(disabled_open_conn
+                  ->Open({google::storage::v2::BidiReadObjectSpec{}, call_opts})
+                  .get(),
+              StatusIs(PermanentError().code()));
 }
 
 }  // namespace

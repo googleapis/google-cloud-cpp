@@ -33,8 +33,10 @@
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -771,7 +773,9 @@ TEST_F(AsyncConnectionImplTest,
   EXPECT_EQ(tokens[0], tokens[1]);
   EXPECT_EQ(tokens[1], tokens[2]);
 
-  // Metrics-disabled client omits the token.
+  // Metrics-disabled client omits the token on both `AsyncStartResumableWrite`
+  // and `AsyncBidiWriteObject`, even when per-call `EnableOTelMetricsOption`
+  // is true.
   auto disabled_mock = std::make_shared<storage::testing::MockStorageStub>();
   EXPECT_CALL(*disabled_mock, AsyncStartResumableWrite)
       .WillOnce([](CompletionQueue&,
@@ -779,19 +783,35 @@ TEST_F(AsyncConnectionImplTest,
                    google::cloud::internal::ImmutableOptions const& options,
                    google::storage::v2::StartResumableWriteRequest const&) {
         EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
-        return make_ready_future(
-            StatusOr<google::storage::v2::StartResumableWriteResponse>(
-                PermanentError()));
+        google::storage::v2::StartResumableWriteResponse response;
+        response.set_upload_id("disabled-upload-id");
+        return make_ready_future(make_status_or(response));
       });
-  auto disabled_conn = MakeTestConnection(
+  EXPECT_CALL(*disabled_mock, AsyncBidiWriteObject)
+      .WillOnce([](CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&,
+                   google::cloud::internal::ImmutableOptions const& options) {
+        EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(false);
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(PermanentError());
+        });
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      });
+  std::shared_ptr<storage::AsyncConnection> disabled_conn = MakeTestConnection(
       pool.cq(), disabled_mock,
       Options{}.set<storage_experimental::EnableOTelMetricsOption>(false));
-  EXPECT_THAT(disabled_conn
-                  ->StartUnbufferedUpload(
-                      {google::storage::v2::StartResumableWriteRequest{},
-                       disabled_conn->options()})
-                  .get(),
-              StatusIs(PermanentError().code()));
+  EXPECT_THAT(
+      disabled_conn
+          ->StartUnbufferedUpload(
+              {google::storage::v2::StartResumableWriteRequest{},
+               Options(disabled_conn->options())
+                   .set<storage_experimental::EnableOTelMetricsOption>(true)})
+          .get(),
+      StatusIs(PermanentError().code()));
 }
 
 TEST_F(AsyncConnectionImplTest,

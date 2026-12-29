@@ -185,8 +185,8 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
-    // Empty clean-resume and subsequent-stream factories fall back to
-    // `make_stream` so every open behaves the same way.
+    // Empty clean-resume, subsequent-stream, and retry-resume factories fall
+    // back to `make_stream` so every open behaves the same way.
     : ObjectDescriptorImpl(
           std::move(cq), std::move(resume_policy),
           [&make_stream] {
@@ -1318,7 +1318,7 @@ void ObjectDescriptorImpl::Resume(
   done_ranges.clear();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
   future<StatusOr<OpenStreamResult>> pending_open =
-      (report && make_resume_stream_ && !resume_token.empty())
+      (make_resume_stream_ && !resume_token.empty())
           ? make_resume_stream_(std::move(request), std::move(resume_token))
           : (*factory)(std::move(request));
   TrackPendingOpen(

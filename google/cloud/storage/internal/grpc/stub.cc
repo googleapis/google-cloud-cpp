@@ -620,6 +620,9 @@ GrpcStub::ReadObject(rest_internal::RestContext& context,
   ApplyRestContextHeaders(*ctx, context);
   auto proto_request = ToProto(request);
   if (!proto_request) return std::move(proto_request).status();
+  // Sync `ReadObject` intentionally omits `GrpcAttemptIdempotencyTokenOption`
+  // because `RetryObjectReadSource::MakeChild()` starts from a fresh
+  // `RestContext` on each resume.
   std::optional<Options> const effective_options =
       OptionsWithoutOverriddenUserProject(options, request);
   auto stream = stub_->ReadObject(
