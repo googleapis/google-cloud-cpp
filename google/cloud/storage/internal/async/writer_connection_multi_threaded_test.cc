@@ -135,7 +135,7 @@ Matcher<std::optional<HandleProto>> HasHandle(std::string h) {
   return testing::Optional(
       testing::Property(&HandleProto::handle, Eq(std::move(h))));
 }
-enum class DropMode { kNone, kMid, kTerm, kCancelDrop };
+enum class DropMode { kNone, kMid, kTerm, kCancelDrop, kFirst };
 struct StreamState {
   explicit StreamState(std::int64_t offset) : next_offset(offset) {}
   void Begin(bool& op, bool fin) {
@@ -164,8 +164,9 @@ int InitialDrops(DropMode m) {
   return m == DropMode::kNone ? 0 : 1;
 }
 struct FakeStreamServer {
-  FakeStreamServer(DropMode m, std::size_t hold_chains)
+  FakeStreamServer(DropMode m, std::size_t hold_chains, bool pause_factory)
       : hold_chains_(hold_chains),
+        pause_factory_(pause_factory),
         mode_(m),
         drops_(InitialDrops(m)),
         worker_([this] {
@@ -214,9 +215,35 @@ struct FakeStreamServer {
     });
     first_flush_released_ = true;
   }
+  void WaitForFactoryRelease() {
+    if (!pause_factory_) return;
+    std::unique_lock<std::mutex> lk(hold_mu_);
+    if (factory_released_) return;
+    factory_paused_ = true;
+    hold_cv_.notify_all();
+    (void)hold_cv_.wait_for(lk, kWatchdog, [this] {
+      return release_hold_ || release_factory_;
+    });
+    factory_released_ = true;
+  }
+  bool WaitUntilFactoryPaused(Clock::time_point dl) {
+    std::unique_lock<std::mutex> lk(hold_mu_);
+    return hold_cv_.wait_until(
+               lk, dl, [this] { return factory_paused_ || release_hold_; }) &&
+           factory_paused_;
+  }
+  void ReleaseFactory() {
+    std::unique_lock<std::mutex> lk(hold_mu_);
+    release_factory_ = true;
+    lk.unlock();
+    hold_cv_.notify_all();
+  }
   void Drain(Clock::time_point dl) {
     std::unique_lock<std::mutex> lk(mu_);
-    (void)idle_cv_.wait_until(lk, dl, [this] { return q_.empty() && !busy_; });
+    if (!idle_cv_.wait_until(lk, dl, [this] { return q_.empty() && !busy_; })) {
+      ADD_FAILURE() << "server worker drain timed out";
+      idle_cv_.wait(lk, [this] { return q_.empty() && !busy_; });
+    }
   }
   std::thread::id WorkerId() const { return worker_.get_id(); }
   template <typename T, typename Fn>
@@ -236,8 +263,10 @@ struct FakeStreamServer {
     bool const term = req.finish_write() || last;
     bool drop = !term && call >= 2;
     if (mode_ == DropMode::kTerm) drop = term;
-    if (mode_ == DropMode::kCancelDrop) drop = !term;
-    if (drops_ > 0 && drop) {
+    if (mode_ == DropMode::kCancelDrop || mode_ == DropMode::kFirst)
+      drop = !term;
+    int const pre_persist_floor = mode_ == DropMode::kMid ? 1 : 0;
+    if (drops_ > pre_persist_floor && drop) {
       --drops_;
       if (mode_ == DropMode::kCancelDrop) dropped = true;
       return st.Fail(TransientError().code());
@@ -261,6 +290,12 @@ struct FakeStreamServer {
     persisted_data_.append(st.buffered, 0, n);
     st.buffered.erase(0, n);
     persisted.store(static_cast<std::int64_t>(persisted_data_.size()));
+    if (mode_ == DropMode::kMid && drops_ == 1 && !term && req.flush() &&
+        n > 0) {
+      --drops_;
+      ++partial_persist_drops;
+      return st.Fail(TransientError().code());
+    }
     Response& r = st.responses.emplace_back();
     if (req.finish_write()) {
       *r.mutable_resource() = MakeObject(persisted);
@@ -278,8 +313,8 @@ struct FakeStreamServer {
     std::lock_guard<std::mutex> lk(mu_);
     return persisted_data_;
   }
-  std::atomic<int> writes{0}, non_flush_writes{0}, reconnects{0}, hseq{0},
-      delivered_hseq{0};
+  std::atomic<int> writes{0}, non_flush_writes{0}, partial_persist_drops{0},
+      reconnects{0}, hseq{0}, delivered_hseq{0};
   std::atomic<std::int64_t> persisted{0};
   std::atomic<bool> dropped{false}, cancel_done{false};
   std::mutex mu_;
@@ -291,9 +326,13 @@ struct FakeStreamServer {
   std::mutex hold_mu_;
   std::condition_variable hold_cv_;
   std::size_t const hold_chains_ = 0;
+  bool const pause_factory_ = false;
   std::size_t attached_chains_ = 0;
   bool release_hold_ = false;
   bool first_flush_released_ = false;
+  bool factory_paused_ = false;
+  bool release_factory_ = false;
+  bool factory_released_ = false;
   DropMode mode_ = DropMode::kNone;
   int drops_ = 0;
   std::string persisted_data_;
@@ -461,6 +500,7 @@ ConnPtr MakeWriter(Kind kind, FakeStreamServer& s) {
     return MakeWriterConnectionBuffered(
         [&s, imm] {
           return s.Post<StatusOr<ConnPtr>>([&s, imm] {
+            s.WaitForFactoryRelease();
             ++s.reconnects;
             return MakeImpl(s, imm);
           });
@@ -475,6 +515,7 @@ ConnPtr MakeWriter(Kind kind, FakeStreamServer& s) {
   return MakeWriterConnectionResumed(
       [&s](Request req) {
         return s.Post<StatusOr<WriteRes>>([&s, req = std::move(req)] {
+          s.WaitForFactoryRelease();
           google::storage::v2::AppendObjectSpec const& sp =
               req.append_object_spec();
           if (sp.bucket() != "projects/_/buckets/b" || sp.object() != "o" ||
@@ -508,7 +549,7 @@ TEST(AsyncWriterConnectionImplMultiThreadedTest, SerializedOpsAndStreamDrop) {
   for (std::size_t i = 0; i != kWrites; ++i)
     exp.append(kChunk, i % 2 ? 'b' : 'a');
   auto run_case = [&](DropMode dm, std::int64_t max, auto fn) {
-    FakeStreamServer server(dm, 0);
+    FakeStreamServer server(dm, 0, false);
     ConnPtr w = MakeImpl(server, imm);
     Observer obs(*w, server, "u", max, false);
     fn(server, *w);
@@ -564,9 +605,7 @@ struct ExpectedStatuses {
 ExpectedStatuses FaultMatchers(Fault fault) {
   StatusCode const kc = StatusCode::kCancelled;
   StatusCode const ku = TransientError().code();
-  if (fault == Fault::kTermDrop)
-    return {AnyOf(IsOk(), StatusIs(ku)), AnyOf(IsOk(), StatusIs(ku)),
-            StatusIs(ku)};
+  if (fault == Fault::kTermDrop) return {IsOk(), IsOk(), StatusIs(ku)};
   if (fault == Fault::kCancelDrop)
     return {AnyOf(IsOk(), StatusIs(ku)), StatusIs(ku), StatusIs(ku)};
   if (fault == Fault::kCancel)
@@ -581,7 +620,7 @@ bool IsFlushOp(std::size_t i) { return i % 3 == 0; }
 Matcher<int> ExpectedReconnects(Fault fault) {
   if (fault == Fault::kMidDrop) return Eq(2);
   if (fault >= Fault::kCancel) return Eq(0);
-  return testing::Ge(1);
+  return Eq(1);
 }
 std::thread StartCanceller(AsyncWriterConnection& w, FakeStreamServer& server,
                            Fault fault, std::atomic<bool> const& done) {
@@ -676,7 +715,7 @@ void RunStressIteration(Param param, ExpectedStatuses const& matchers,
                                  DropMode::kNone};
   bool const check_reentry = (run == 0 && fault == Fault::kMidDrop);
   FakeStreamServer server(kDrops[static_cast<int>(fault)],
-                          check_reentry ? kThreads : 0);
+                          check_reentry ? kThreads : 0, false);
   ConnPtr w = MakeWriter(kind, server);
   Observer obs(*w, server, res ? "" : "u", kTotal, res);
   std::atomic<bool> done{false};
@@ -701,9 +740,14 @@ void RunStressIteration(Param param, ExpectedStatuses const& matchers,
   ASSERT_THAT(st, matchers.term);
   if (st.ok()) VerifySuccessRun(*w, server, sz, res, hits);
   EXPECT_THAT(server.reconnects.load(), ExpectedReconnects(fault));
+  if (fault == Fault::kMidDrop)
+    EXPECT_EQ(server.partial_persist_drops.load(), 1);
   for (std::size_t idx = 0; idx != futs.size(); ++idx) {
+    std::size_t const op_idx = idx % kWrites;
     Matcher<Status> const& m =
-        IsFlushOp(idx % kWrites) ? matchers.flush : matchers.write;
+        (IsFlushOp(op_idx) || (fault == Fault::kCancelDrop && op_idx >= 2))
+            ? matchers.flush
+            : matchers.write;
     ASSERT_THAT(Wait(std::move(futs[idx]), dl), m);
   }
   EXPECT_THAT(obs.Join(), IsEmpty());
@@ -730,6 +774,45 @@ INSTANTIATE_TEST_SUITE_P(
                                      Fault::kCancel, Fault::kCancelDrop,
                                      Fault::kRace)),
     ParamName);
+/// @test Cancelling while the reconnect factory is paused still lets
+/// `OnResume()` install the replacement stream and replay queued writes on
+/// both buffered and resumed writers.
+TEST(WriterConnectionReconnectCancelTest, CancelDuringPendingReconnect) {
+  for (Kind const kind : {Kind::kResumed, Kind::kBuffered}) {
+    SCOPED_TRACE(kind == Kind::kResumed ? "Resumed" : "Buffered");
+    FakeStreamServer server(DropMode::kFirst, 0, true);
+    ConnPtr w = MakeWriter(kind, server);
+    std::vector<future<Status>> futs;
+    bool clean = false;
+    CleanupGuard cleanup([&] {
+      if (clean) return;
+      server.ReleaseAll();
+      w->Cancel();
+      Clock::time_point const cdl = Clock::now() + kWatchdog;
+      for (future<Status>& f : futs)
+        if (f.valid()) (void)f.wait_until(cdl);
+      server.Drain(cdl);
+    });
+    Clock::time_point const dl = Clock::now() + kWatchdog;
+    futs.push_back(w->Flush(TaggedChunk(0, 0)));
+    ASSERT_TRUE(server.WaitUntilFactoryPaused(dl))
+        << "reconnect factory did not pause";
+    w->Cancel();
+    futs.push_back(w->Write(TaggedChunk(0, 1)));
+    futs.push_back(w->Write(TaggedChunk(0, 2)));
+    ASSERT_FALSE(futs.back().is_ready());
+    int const writes_before = server.writes.load();
+    server.ReleaseFactory();
+    for (future<Status>& f : futs) ASSERT_THAT(Wait(std::move(f), dl), IsOk());
+    StatusOr<Object> obj = Wait(w->Finalize(WritePayload{}), dl);
+    ASSERT_THAT(obj, IsOk());
+    EXPECT_EQ(obj->size(), static_cast<std::int64_t>(3 * kChunk));
+    EXPECT_EQ(server.reconnects.load(), 1);
+    EXPECT_GT(server.writes.load(), writes_before);
+    VerifyPerWorkerChunks(server.PersistedData(), 1, 3);
+    clean = true;
+  }
+}
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
