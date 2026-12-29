@@ -514,12 +514,12 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
           } else {
             EXPECT_CALL(*stream, Write)
                 .WillOnce([&] { return sequencer.PushBack("Write"); })
-                .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&
-                                  r,
-                              grpc::WriteOptions) {
-                  EXPECT_EQ(r.write_offset(), 128);
-                  return sequencer.PushBack("Write(Data)");
-                });
+                .WillOnce(
+                    [&](google::storage::v2::BidiWriteObjectRequest const& r,
+                        grpc::WriteOptions) {
+                      EXPECT_EQ(r.write_offset(), 128);
+                      return sequencer.PushBack("Write(Data)");
+                    });
           }
           EXPECT_CALL(*stream, Read).WillOnce([&] {
             return sequencer.PushBack("Read").then([&](future<bool>) {
@@ -569,9 +569,9 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
       StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
           pending.get();
       ASSERT_STATUS_OK(writer);
-      EXPECT_THAT((*writer)->PersistedState(),
-                  VariantWith<google::storage::v2::Object>(
-                      IsProtoEqual(expected)));
+      EXPECT_THAT(
+          (*writer)->PersistedState(),
+          VariantWith<google::storage::v2::Object>(IsProtoEqual(expected)));
       EXPECT_THAT((*writer)->Flush(storage::WritePayload{}).get(),
                   StatusIs(StatusCode::kFailedPrecondition));
       EXPECT_THAT((*writer)->Close(storage::WritePayload{}).get(),
@@ -582,9 +582,9 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
     StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
         pending.get();
     ASSERT_STATUS_OK(writer);
-    EXPECT_THAT((*writer)->PersistedState(),
-                VariantWith<google::storage::v2::Object>(
-                    IsProtoEqual(expected)));
+    EXPECT_THAT(
+        (*writer)->PersistedState(),
+        VariantWith<google::storage::v2::Object>(IsProtoEqual(expected)));
     EXPECT_STATUS_OK(
         (*writer)->Write(storage::WritePayload("more data")).get());
     auto next = sequencer.PopFrontWithName();
