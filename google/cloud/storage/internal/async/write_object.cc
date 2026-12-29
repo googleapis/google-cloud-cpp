@@ -122,8 +122,11 @@ void WriteObject::OnRead(
     *response->mutable_write_handle() = *std::move(latest_write_handle_);
   }
   std::unique_ptr<StreamingRpc> rpc = std::move(rpc_);
+  google::storage::v2::BidiWriteObjectRequest request =
+      std::move(initial_request_);
   lk.unlock();
-  promise_.set_value(WriteResult{std::move(rpc), std::move(*response)});
+  promise_.set_value(
+      WriteResult{std::move(rpc), std::move(*response), std::move(request)});
 }
 
 void WriteObject::MaybeStartFinishLocked(std::unique_lock<std::mutex> lk) {

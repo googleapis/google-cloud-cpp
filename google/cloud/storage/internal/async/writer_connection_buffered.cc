@@ -311,6 +311,14 @@ class AsyncWriterConnectionBufferedState
     Status status;
   };
 
+  // Per-thread queue for an active `DeliverNotifications()` call on this
+  // writer. Each entry points to the outermost call's stack-local deque for
+  // that thread and is accessed only while holding `mu_`.
+  struct ThreadNotificationQueue {
+    std::thread::id thread_id;
+    std::deque<PendingNotification>* queue;
+  };
+
   static std::unique_ptr<BufferShrinkHandler> MakeLwmWaiter(promise<Status> p) {
     struct Impl : public BufferShrinkHandler {
       promise<Status> p;
@@ -426,45 +434,36 @@ class AsyncWriterConnectionBufferedState
   void DeliverNotifications(std::unique_lock<std::mutex> lk,
                             std::deque<PendingNotification> notifications,
                             bool start_writing) {
-    if (notifying_) {
-      if (notifying_thread_ == std::this_thread::get_id()) {
-        for (auto& n : notifications) {
-          pending_notifications_.push_back(std::move(n));
+    std::thread::id const tid = std::this_thread::get_id();
+    for (ThreadNotificationQueue const& active : notifying_queues_) {
+      if (active.thread_id == tid) {
+        for (PendingNotification& n : notifications) {
+          active.queue->push_back(std::move(n));
         }
         if (start_writing) StartWriting(std::move(lk));
         return;
       }
-      // Another thread is currently running a user callback and may be
-      // waiting on this thread's operation. Deliver directly and restart the
-      // write loop independently to avoid deadlock.
-      if (!notifications.empty()) {
+    }
+    if (!notifications.empty()) {
+      notifying_queues_.push_back(ThreadNotificationQueue{tid, &notifications});
+      while (!notifications.empty()) {
+        PendingNotification n = std::move(notifications.front());
+        notifications.pop_front();
+        // The callback may re-enter this class and need the lock.
         lk.unlock();
-        for (auto& n : notifications) {
-          n.handler->Execute(std::move(n.status));
-        }
-        if (!start_writing) return;
+        n.handler->Execute(std::move(n.status));
         lk.lock();
       }
-      if (start_writing) StartWriting(std::move(lk));
-      return;
+      for (std::size_t i = 0; i < notifying_queues_.size(); ++i) {
+        if (notifying_queues_[i].thread_id == tid) {
+          notifying_queues_[i] = notifying_queues_.back();
+          notifying_queues_.pop_back();
+          break;
+        }
+      }
     }
-    for (auto& n : notifications) {
-      pending_notifications_.push_back(std::move(n));
-    }
-    notifying_ = true;
-    notifying_thread_ = std::this_thread::get_id();
-    while (!pending_notifications_.empty()) {
-      auto n = std::move(pending_notifications_.front());
-      pending_notifications_.pop_front();
-      // The callback may re-enter this class and need the lock.
-      lk.unlock();
-      n.handler->Execute(std::move(n.status));
-      lk.lock();
-    }
-    notifying_ = false;
-    notifying_thread_ = std::thread::id{};
     // A no-op if a callback already restarted the write loop.
-    StartWriting(std::move(lk));
+    if (start_writing) StartWriting(std::move(lk));
   }
 
   void WriteLoop(std::unique_lock<std::mutex> lk) {
@@ -1134,14 +1133,9 @@ class AsyncWriterConnectionBufferedState
   //   small enough.
   std::vector<std::unique_ptr<BufferShrinkHandler>> flush_handlers_;
 
-  // Callbacks awaiting delivery, oldest first. See `NotifyAndStartWriting()`.
-  std::deque<PendingNotification> pending_notifications_;
-
-  // True while a `NotifyAndStartWriting()` call is draining
-  // `pending_notifications_`. Nested calls on the same thread must only
-  // enqueue.
-  bool notifying_ = false;
-  std::thread::id notifying_thread_;
+  // Active per-thread notification queues on this writer. Nested calls on the
+  // same thread append to that thread's queue; see `NotifyAndStartWriting()`.
+  std::vector<ThreadNotificationQueue> notifying_queues_;
 
   // True if the writing loop is activate.
   bool writing_ = false;

@@ -143,7 +143,6 @@ class AsyncWriterConnectionResumedState
         initial_request_(std::move(initial_request)),
         hash_function_(std::move(hash_function)),
         options_(internal::MakeImmutableOptions(options)),
-        first_response_(std::move(first_response)),
         buffer_size_lwm_(buffer_size_lwm),
         buffer_size_hwm_(buffer_size_hwm) {
     finalized_future_ = finalized_.get_future();
@@ -155,12 +154,19 @@ class AsyncWriterConnectionResumedState
       buffer_offset_ = std::get<std::int64_t>(state);
     }
     max_submitted_offset_ = buffer_offset_;
-    if (first_response_.has_write_handle()) {
-      latest_write_handle_ = first_response_.write_handle();
+    if (first_response.has_write_handle()) {
+      latest_write_handle_ = first_response.write_handle();
     } else if (initial_request_.has_append_object_spec() &&
                initial_request_.append_object_spec().has_write_handle()) {
       latest_write_handle_ =
           initial_request_.append_object_spec().write_handle();
+    }
+    if (first_response.has_resource() &&
+        first_response.resource().generation() != 0) {
+      latest_generation_ = first_response.resource().generation();
+    } else if (initial_request_.has_append_object_spec() &&
+               initial_request_.append_object_spec().generation() != 0) {
+      latest_generation_ = initial_request_.append_object_spec().generation();
     }
   }
 
@@ -359,6 +365,14 @@ class AsyncWriterConnectionResumedState
     Status status;
   };
 
+  // Per-thread queue for an active `DeliverNotifications()` call on this
+  // writer. Each entry points to the outermost call's stack-local deque for
+  // that thread and is accessed only while holding `mu_`.
+  struct ThreadNotificationQueue {
+    std::thread::id thread_id;
+    std::deque<PendingNotification>* queue;
+  };
+
   static std::unique_ptr<BufferShrinkHandler> MakeLwmWaiter(promise<Status> p) {
     struct Impl : public BufferShrinkHandler {
       promise<Status> p;
@@ -461,45 +475,36 @@ class AsyncWriterConnectionResumedState
   void DeliverNotifications(std::unique_lock<std::mutex> lk,
                             std::deque<PendingNotification> notifications,
                             bool start_writing) {
-    if (notifying_) {
-      if (notifying_thread_ == std::this_thread::get_id()) {
-        for (auto& n : notifications) {
-          pending_notifications_.push_back(std::move(n));
+    std::thread::id const tid = std::this_thread::get_id();
+    for (ThreadNotificationQueue const& active : notifying_queues_) {
+      if (active.thread_id == tid) {
+        for (PendingNotification& n : notifications) {
+          active.queue->push_back(std::move(n));
         }
         if (start_writing) StartWriting(std::move(lk));
         return;
       }
-      // Another thread is currently running a user callback and may be
-      // waiting on this thread's operation. Deliver directly and restart the
-      // write loop independently to avoid deadlock.
-      if (!notifications.empty()) {
+    }
+    if (!notifications.empty()) {
+      notifying_queues_.push_back(ThreadNotificationQueue{tid, &notifications});
+      while (!notifications.empty()) {
+        PendingNotification n = std::move(notifications.front());
+        notifications.pop_front();
+        // The callback may re-enter this class and need the lock.
         lk.unlock();
-        for (auto& n : notifications) {
-          n.handler->Execute(std::move(n.status));
-        }
-        if (!start_writing) return;
+        n.handler->Execute(std::move(n.status));
         lk.lock();
       }
-      if (start_writing) StartWriting(std::move(lk));
-      return;
+      for (std::size_t i = 0; i < notifying_queues_.size(); ++i) {
+        if (notifying_queues_[i].thread_id == tid) {
+          notifying_queues_[i] = notifying_queues_.back();
+          notifying_queues_.pop_back();
+          break;
+        }
+      }
     }
-    for (auto& n : notifications) {
-      pending_notifications_.push_back(std::move(n));
-    }
-    notifying_ = true;
-    notifying_thread_ = std::this_thread::get_id();
-    while (!pending_notifications_.empty()) {
-      auto n = std::move(pending_notifications_.front());
-      pending_notifications_.pop_front();
-      // The callback may re-enter this class and need the lock.
-      lk.unlock();
-      n.handler->Execute(std::move(n.status));
-      lk.lock();
-    }
-    notifying_ = false;
-    notifying_thread_ = std::thread::id{};
     // A no-op if a callback already restarted the write loop.
-    StartWriting(std::move(lk));
+    if (start_writing) StartWriting(std::move(lk));
   }
 
   void WriteLoop(std::unique_lock<std::mutex> lk) {
@@ -751,6 +756,8 @@ class AsyncWriterConnectionResumedState
     bool was_finalizing;
     bool was_closing;
     std::uint64_t resume_id = 0;
+    std::optional<google::storage::v2::BidiWriteHandle> write_handle;
+    std::optional<std::int64_t> generation;
     {
       std::unique_lock<std::mutex> lk(mu_);
       if (state_ == State::kResuming) return;
@@ -764,6 +771,8 @@ class AsyncWriterConnectionResumedState
       }
       state_ = State::kResuming;
       resume_id = ++next_resume_id_;
+      write_handle = latest_write_handle_;
+      generation = latest_generation_;
     }
 
     auto proto_status = ExtractGrpcStatus(s);
@@ -780,15 +789,11 @@ class AsyncWriterConnectionResumedState
     }
     // Include write_handle to enable fast resume instead of slow
     // takeover. Without handle, server performs full state validation.
-    if (latest_write_handle_) {
-      *append_object_spec.mutable_write_handle() = *latest_write_handle_;
+    if (write_handle) {
+      *append_object_spec.mutable_write_handle() = *std::move(write_handle);
     }
-    if (first_response_.has_resource()) {
-      append_object_spec.set_generation(
-          first_response_.resource().generation());
-    } else if (initial_request_.has_append_object_spec()) {
-      append_object_spec.set_generation(
-          initial_request_.append_object_spec().generation());
+    if (generation) {
+      append_object_spec.set_generation(*generation);
     }
     ApplyWriteRedirectErrors(append_object_spec, std::move(proto_status));
 
@@ -936,6 +941,15 @@ class AsyncWriterConnectionResumedState
 
     if (response.has_write_handle()) {
       latest_write_handle_ = response.write_handle();
+    } else if (res->request.has_append_object_spec() &&
+               res->request.append_object_spec().has_write_handle()) {
+      latest_write_handle_ = res->request.append_object_spec().write_handle();
+    }
+    if (response.has_resource() && response.resource().generation() != 0) {
+      latest_generation_ = response.resource().generation();
+    } else if (res->request.has_append_object_spec() &&
+               res->request.append_object_spec().generation() != 0) {
+      latest_generation_ = res->request.append_object_spec().generation();
     }
 
     impl_ = std::make_unique<AsyncWriterConnectionImpl>(
@@ -1176,8 +1190,6 @@ class AsyncWriterConnectionResumedState
 
   google::cloud::internal::ImmutableOptions options_;
 
-  google::storage::v2::BidiWriteObjectResponse first_response_;
-
   // Request a server-side flush if the buffer goes over this threshold.
   std::size_t const buffer_size_lwm_;
 
@@ -1256,14 +1268,9 @@ class AsyncWriterConnectionResumedState
   //   small enough.
   std::vector<std::unique_ptr<BufferShrinkHandler>> flush_handlers_;
 
-  // Callbacks awaiting delivery, oldest first. See `NotifyAndStartWriting()`.
-  std::deque<PendingNotification> pending_notifications_;
-
-  // True while a `NotifyAndStartWriting()` call is draining
-  // `pending_notifications_`. Nested calls on the same thread must only
-  // enqueue.
-  bool notifying_ = false;
-  std::thread::id notifying_thread_;
+  // Active per-thread notification queues on this writer. Nested calls on the
+  // same thread append to that thread's queue; see `NotifyAndStartWriting()`.
+  std::vector<ThreadNotificationQueue> notifying_queues_;
 
   // True if the writing loop is activate.
   enum class State {
@@ -1291,8 +1298,10 @@ class AsyncWriterConnectionResumedState
   // Tracks if the final promise (`closed_`) has been completed.
   bool closed_promise_completed_ = false;
 
-  // Track the latest write handle seen in responses.
+  // Track the latest write handle and object generation seen in responses or
+  // redirected open requests.
   std::optional<google::storage::v2::BidiWriteHandle> latest_write_handle_;
+  std::optional<std::int64_t> latest_generation_;
 
   // Tracks if the `Finalize()` method has been called.
   // This is distinct from `finalize_` (which tracks if a finalize operation is

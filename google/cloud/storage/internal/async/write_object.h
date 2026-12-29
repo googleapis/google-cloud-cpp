@@ -88,6 +88,7 @@ class WriteObject : public std::enable_shared_from_this<WriteObject> {
   struct WriteResult {
     std::unique_ptr<StreamingRpc> stream;
     google::storage::v2::BidiWriteObjectResponse first_response;
+    google::storage::v2::BidiWriteObjectRequest request = {};
   };
 
   /// Start the coroutine.

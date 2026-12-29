@@ -666,6 +666,9 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
       -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
         auto rpc = f.get();
         if (!rpc) return std::move(rpc).status();
+        if (rpc->request.has_append_object_spec()) {
+          request = std::move(rpc->request);
+        }
         std::unique_ptr<AsyncWriterConnectionImpl> impl;
         if (rpc->first_response.has_resource()) {
           impl = std::make_unique<AsyncWriterConnectionImpl>(
