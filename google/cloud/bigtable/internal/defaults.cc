@@ -26,14 +26,19 @@
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/universe_domain_options.h"
+#ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
+#endif
 #include "absl/algorithm/container.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace google {
@@ -72,10 +77,8 @@ auto constexpr kDefaultKeepaliveTime = std::chrono::seconds(30);
 // for a keepalive ping.
 auto constexpr kDefaultKeepaliveTimeout = std::chrono::seconds(10);
 
-auto constexpr kGoogleDefaultUniverse = "googleapis.com";
 auto constexpr kDirectPathScheme = "google-c2p:///";
-auto constexpr kGduDirectPathDataEndpoint =
-    "google-c2p:///bigtable.googleapis.com";
+auto constexpr kGduDirectPathAuthority = "bigtable.googleapis.com";
 
 Options ApplyUniverseDomainEnv(Options opts) {
   std::optional<std::string> ud =
@@ -90,11 +93,11 @@ bool IsGoogleDefaultUniverse(Options const& options) {
   std::optional<std::string> const ud_env =
       google::cloud::internal::GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
   if (ud_env && !ud_env->empty()) {
-    return *ud_env == kGoogleDefaultUniverse;
+    return google::cloud::internal::IsGoogleDefaultUniverseDomain(*ud_env);
   }
   if (options.has<google::cloud::internal::UniverseDomainOption>()) {
-    return options.get<google::cloud::internal::UniverseDomainOption>() ==
-           kGoogleDefaultUniverse;
+    return google::cloud::internal::IsGoogleDefaultUniverseDomain(
+        options.get<google::cloud::internal::UniverseDomainOption>());
   }
   return true;
 }
@@ -103,14 +106,20 @@ bool IsDirectPathEndpoint(std::string_view endpoint) {
   return absl::StartsWith(endpoint, kDirectPathScheme);
 }
 
+bool IsGduDirectPathEndpoint(std::string_view endpoint) {
+  if (!IsDirectPathEndpoint(endpoint)) return false;
+  endpoint.remove_prefix(std::string_view(kDirectPathScheme).size());
+  return absl::EqualsIgnoreCase(endpoint, kGduDirectPathAuthority);
+}
+
 // Assumes `IsGoogleDefaultUniverse(options)` has already returned true.
 bool HasCustomEndpoint(Options const& options) {
   using ::google::cloud::bigtable_internal::DataEndpointOption;
   if (options.has<DataEndpointOption>()) {
-    return options.get<DataEndpointOption>() != kGduDirectPathDataEndpoint;
+    return !IsGduDirectPathEndpoint(options.get<DataEndpointOption>());
   }
   if (options.has<EndpointOption>()) {
-    return options.get<EndpointOption>() != kGduDirectPathDataEndpoint;
+    return !IsGduDirectPathEndpoint(options.get<EndpointOption>());
   }
   return false;
 }
@@ -122,18 +131,50 @@ Options DefaultConnectionRefreshOptions(Options opts) {
     opts.set<MinConnectionRefreshOption>(kDefaultMinRefreshPeriod);
     opts.set<MaxConnectionRefreshOption>(kDefaultMaxRefreshPeriod);
   } else if (has_min && !has_max) {
-    opts.set<MaxConnectionRefreshOption>((std::max)(
-        opts.get<MinConnectionRefreshOption>(), kDefaultMaxRefreshPeriod));
+    auto const min_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MinConnectionRefreshOption>());
+    opts.set<MinConnectionRefreshOption>(min_refresh);
+    opts.set<MaxConnectionRefreshOption>(
+        (std::max)(min_refresh, kDefaultMaxRefreshPeriod));
   } else if (!has_min && has_max) {
-    opts.set<MinConnectionRefreshOption>((std::min)(
-        opts.get<MaxConnectionRefreshOption>(), kDefaultMinRefreshPeriod));
+    auto const max_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MaxConnectionRefreshOption>());
+    opts.set<MaxConnectionRefreshOption>(max_refresh);
+    opts.set<MinConnectionRefreshOption>(
+        (std::min)(max_refresh, kDefaultMinRefreshPeriod));
   } else {
-    // If the range is invalid, use the greater value as both the min and max
-    auto const p = opts.get<MinConnectionRefreshOption>();
-    if (p > opts.get<MaxConnectionRefreshOption>()) {
-      opts.set<MaxConnectionRefreshOption>(std::move(p));
+    auto const max_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MaxConnectionRefreshOption>());
+    if (max_refresh == std::chrono::milliseconds(0)) {
+      opts.set<MinConnectionRefreshOption>(std::chrono::milliseconds(0));
+      opts.set<MaxConnectionRefreshOption>(std::chrono::milliseconds(0));
+    } else {
+      // If the range is invalid, use the greater value as both the min and max
+      auto const min_refresh = (std::max)(
+          std::chrono::milliseconds(0), opts.get<MinConnectionRefreshOption>());
+      opts.set<MinConnectionRefreshOption>(min_refresh);
+      if (min_refresh > max_refresh) {
+        opts.set<MaxConnectionRefreshOption>(min_refresh);
+      }
     }
   }
+  return opts;
+}
+
+Options ConfigureConnectionRefreshOptions(Options opts, bool has_emulator) {
+  if (!has_emulator) return DefaultConnectionRefreshOptions(std::move(opts));
+  auto const zero = std::chrono::milliseconds(0);
+  auto const max_refresh =
+      (std::max)(zero, opts.get<MaxConnectionRefreshOption>());
+  if (max_refresh == zero) {
+    opts.set<MinConnectionRefreshOption>(zero);
+    opts.set<MaxConnectionRefreshOption>(zero);
+    return opts;
+  }
+  auto const min_refresh =
+      (std::max)(zero, opts.get<MinConnectionRefreshOption>());
+  opts.set<MinConnectionRefreshOption>(min_refresh);
+  opts.set<MaxConnectionRefreshOption>((std::max)(min_refresh, max_refresh));
   return opts;
 }
 
@@ -175,8 +216,11 @@ int DefaultConnectionPoolSize() {
 }
 
 std::string DefaultDirectPathAuthority(Options const& opts) {
+  if (IsGoogleDefaultUniverse(opts)) {
+    return std::string(kGduDirectPathAuthority);
+  }
   return google::cloud::internal::UniverseDomainEndpoint(
-      "bigtable.googleapis.com", opts);
+      kGduDirectPathAuthority, opts);
 }
 
 std::string DefaultDirectPathDataEndpoint(Options const& opts) {
@@ -343,7 +387,8 @@ Options DefaultOptions(Options opts) {
 
   opts = MergeOptions(std::move(opts), std::move(defaults));
 
-  if (!emulator) opts = DefaultConnectionRefreshOptions(std::move(opts));
+  opts =
+      ConfigureConnectionRefreshOptions(std::move(opts), emulator.has_value());
   opts = DefaultChannelArgumentOptions(std::move(opts));
 
   // Inserts our user-agent string at the front.
@@ -422,6 +467,17 @@ Options DefaultDataOptions(Options opts) {
   if (!opts.has<EnableServerRetriesOption>()) {
     opts.set<EnableServerRetriesOption>(true);
   }
+  std::optional<std::string> const emulator = GetEnv("BIGTABLE_EMULATOR_HOST");
+  if (!opts.has<experimental::EnableClientConfigurationPollingOption>()) {
+    opts.set<experimental::EnableClientConfigurationPollingOption>(
+        !emulator.has_value());
+  }
+  if (!opts.has<UnifiedCredentialsOption>() &&
+      !opts.has<GrpcCredentialOption>()) {
+    opts.set<UnifiedCredentialsOption>(emulator.has_value()
+                                           ? MakeInsecureCredentials()
+                                           : MakeGoogleDefaultCredentials());
+  }
   opts = DefaultOptions(std::move(opts));
   if (!opts.has<AuthorityOption>()) {
     auto ep = google::cloud::internal::UniverseDomainEndpoint(
@@ -446,16 +502,37 @@ Options DefaultTableAdminOptions(Options opts) {
 }
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-Options MetricsExporterConnectionOptions(Options options) {
-  options.unset<EndpointOption>();
-  options.unset<AuthorityOption>();
-  auto collector = google::cloud::internal::GetEnv(
-      "GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR");
-  if (collector.has_value()) {
-    options.set<google::cloud::UnifiedCredentialsOption>(
-        google::cloud::MakeInsecureCredentials());
+namespace {
+
+Options ResolveMetricsEndpointOption(Options const& options) {
+  if (!options.has<EndpointOption>() &&
+      options.has<::google::cloud::bigtable_internal::DataEndpointOption>()) {
+    Options resolved = options;
+    resolved.set<EndpointOption>(
+        options.get<::google::cloud::bigtable_internal::DataEndpointOption>());
+    return resolved;
   }
   return options;
+}
+
+}  // namespace
+
+MetricsExportMode DetectMetricsExportMode(Options const& options) {
+  return otel_internal::DetectMetricsExportMode(
+      ResolveMetricsEndpointOption(options));
+}
+
+Options MetricsExporterConnectionOptions(Options const& options) {
+  Options result = otel_internal::MetricsExporterConnectionOptions(
+      ResolveMetricsEndpointOption(options));
+  std::optional<std::string> const collector = google::cloud::internal::GetEnv(
+      "GOOGLE_CLOUD_CPP_TESTING_OTEL_COLLECTOR");
+  if (collector.has_value()) {
+    result.set<google::cloud::UnifiedCredentialsOption>(
+        google::cloud::MakeInsecureCredentials());
+    result.unset<google::cloud::GrpcCredentialOption>();
+  }
+  return result;
 }
 #endif
 

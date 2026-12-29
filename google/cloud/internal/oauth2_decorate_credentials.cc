@@ -43,8 +43,8 @@ std::shared_ptr<oauth2_internal::Credentials> WithLogging(
     std::shared_ptr<oauth2_internal::Credentials> impl, Options const& opts,
     std::string stage) {
   if (opts.get<LoggingComponentsOption>().count("auth") == 0) return impl;
-  return std::make_shared<oauth2_internal::LoggingCredentials>(
-      std::move(stage), TracingOptions(), std::move(impl));
+  return std::make_shared<oauth2_internal::LoggingCredentials>(std::move(stage),
+                                                               std::move(impl));
 }
 
 std::shared_ptr<oauth2_internal::Credentials> WithCaching(

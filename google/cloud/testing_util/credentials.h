@@ -47,6 +47,7 @@ struct TestCredentialsVisitor : public internal::CredentialsVisitor {
   void visit(internal::AccessTokenConfig const& cfg) override {
     name = "AccessTokenConfig";
     access_token = cfg.access_token();
+    options = cfg.options();
   }
   void visit(internal::ImpersonateServiceAccountConfig const& cfg) override {
     name = "ImpersonateServiceAccountConfig";

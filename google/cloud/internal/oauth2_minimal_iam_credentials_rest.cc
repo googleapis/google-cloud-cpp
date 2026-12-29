@@ -23,11 +23,13 @@
 #include "google/cloud/internal/parse_rfc3339.h"
 #include "google/cloud/internal/rest_client.h"
 #include "google/cloud/internal/rest_response.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/log.h"
 #include "google/cloud/options.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string_view>
 
 namespace google {
@@ -36,9 +38,17 @@ namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+// Always derive the IAM Credentials endpoint from the validated universe
+// domain rather than honoring `EndpointOption`, matching gRPC impersonation so
+// target-service endpoints cannot redirect IAM requests or bypass universe
+// domain checks.
 StatusOr<std::string> IamCredentialsEndpoint(
     StatusOr<std::string> universe_domain) {
   if (!universe_domain) return std::move(universe_domain).status();
+  if (universe_domain->empty()) {
+    return internal::InvalidArgumentError(
+        "credentials universe_domain cannot be empty", GCP_ERROR_INFO());
+  }
   return absl::StrCat("https://iamcredentials.", *universe_domain);
 }
 
@@ -90,7 +100,7 @@ MinimalIamCredentialsRestStub::GenerateAccessToken(
 StatusOr<std::string> MinimalIamCredentialsRestStub::MakeRequestPath(
     GenerateAccessTokenRequest const& request) const {
   StatusOr<std::string> endpoint =
-      IamCredentialsEndpoint(universe_domain(options_));
+      IamCredentialsEndpoint(universe_domain(Options{}));
   if (!endpoint) return std::move(endpoint).status();
   return absl::StrCat(*endpoint, "/v1/projects/-/serviceAccounts/",
                       request.service_account, ":generateAccessToken");
@@ -100,7 +110,7 @@ StatusOr<AllowedLocationsResponse>
 MinimalIamCredentialsRestStub::AllowedLocationsHelper(
     std::string_view relative_path) {
   StatusOr<std::string> endpoint =
-      IamCredentialsEndpoint(universe_domain(options_));
+      IamCredentialsEndpoint(universe_domain(Options{}));
   if (!endpoint) return std::move(endpoint).status();
   StatusOr<rest_internal::HttpHeader> authorization_header =
       credentials_->Authorization(std::chrono::system_clock::now());
@@ -144,6 +154,28 @@ MinimalIamCredentialsRestStub::AllowedLocations(
   return AllowedLocationsHelper(
       absl::StrCat("/v1/locations/global/workforcePools/", request.pool_id,
                    "/allowedLocations"));
+}
+
+StatusOr<std::string> MinimalIamCredentialsRestStub::universe_domain(
+    Options const& options) const {
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, options);
+  if (!configured_ud) return std::move(configured_ud).status();
+
+  Options const merged_options = internal::MergeOptions(options, options_);
+  StatusOr<std::string> cred_ud = credentials_->universe_domain(merged_options);
+  if (!cred_ud) return std::move(cred_ud).status();
+  if (cred_ud->empty()) {
+    return InvalidArgumentError("credentials universe_domain cannot be empty",
+                                GCP_ERROR_INFO());
+  }
+  if (configured_ud->has_value()) {
+    Status match = internal::CheckUniverseDomainMatch(
+        *cred_ud, "credentials universe_domain", **configured_ud,
+        "configured universe_domain");
+    if (!match.ok()) return match;
+  }
+  return cred_ud;
 }
 
 MinimalIamCredentialsRestLogging::MinimalIamCredentialsRestLogging(

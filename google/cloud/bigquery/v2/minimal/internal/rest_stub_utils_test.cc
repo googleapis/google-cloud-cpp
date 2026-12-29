@@ -23,6 +23,10 @@ namespace cloud {
 namespace bigquery_v2_minimal_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
+using ::google::cloud::testing_util::IsOkAndHolds;
+using ::google::cloud::testing_util::StatusIs;
+using ::testing::Eq;
+
 TEST(GetBaseEndpointTest, Success) {
   struct EndpointTest {
     std::string endpoint;
@@ -48,6 +52,25 @@ TEST(GetBaseEndpointTest, Success) {
     auto actual = GetBaseEndpoint(opts);
     EXPECT_EQ(test.expected, actual);
   }
+}
+
+TEST(BuildRestPathTest, EncodesAndValidatesSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+
+  EXPECT_THAT(
+      BuildRestPath(opts, "projects", "example.com:my-proj", "datasets",
+                    "ds?a=1#frag"),
+      IsOkAndHolds(Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+                      "example.com%3Amy-proj/datasets/ds%3Fa%3D1%23frag")));
+
+  EXPECT_THAT(BuildRestPath(opts, "projects", "", "datasets"),
+              StatusIs(StatusCode::kInvalidArgument,
+                       Eq("Invalid URI path \"/projects//datasets\": "
+                          "path segments must not be empty.")));
+
+  EXPECT_THAT(BuildRestPath(opts, "projects", "..", "datasets"),
+              StatusIs(StatusCode::kInvalidArgument));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

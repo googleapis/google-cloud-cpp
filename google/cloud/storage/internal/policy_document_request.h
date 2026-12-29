@@ -19,6 +19,7 @@
 #include "google/cloud/storage/signed_url_options.h"
 #include "google/cloud/storage/version.h"
 #include "google/cloud/storage/well_known_parameters.h"
+#include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include <chrono>
 #include <map>
@@ -183,6 +184,7 @@ class PolicyDocumentV4Request {
 
   std::chrono::system_clock::time_point ExpirationDate() const;
   std::string Url() const;
+  Status Validate() const;
 
   void SetSigningEmail(std::string signing_email) {
     signing_email_ = std::move(signing_email);

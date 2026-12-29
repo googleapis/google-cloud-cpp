@@ -17,13 +17,14 @@ github:
   name: google-cloud-cpp
   owner: googleapis
   pullRequest:
-    branch: main
+    branch: ^main$
     commentControl: COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 name: quickstart-bazel-pr
 substitutions:
   _BUILD_NAME: quickstart-bazel
   _DISTRO: ubuntu-24.04
+  _POOL_REGION: us-west2
   _TRIGGER_TYPE: pr
 tags:
 - pr

@@ -168,6 +168,8 @@ add_library(
     internal/bulk_mutator.cc
     internal/bulk_mutator.h
     internal/channel_usage.h
+    internal/client_configuration_manager.cc
+    internal/client_configuration_manager.h
     internal/client_options_defaults.h
     internal/client_schema_metrics.cc
     internal/client_schema_metrics.h
@@ -226,6 +228,13 @@ add_library(
     internal/row_reader_impl.h
     internal/rpc_policy_parameters.h
     internal/rpc_policy_parameters.inc
+    internal/sessions/logging_helper.h
+    internal/sessions/transport/peak_ewma_tracker.cc
+    internal/sessions/transport/peak_ewma_tracker.h
+    internal/sessions/transport/peer_info.cc
+    internal/sessions/transport/peer_info.h
+    internal/sessions/transport/session_stream.cc
+    internal/sessions/transport/session_stream.h
     internal/stub_manager.cc
     internal/stub_manager.h
     internal/table_schema_metrics.cc
@@ -471,6 +480,7 @@ if (BUILD_TESTING)
         internal/bigtable_stub_factory_test.cc
         internal/bulk_mutator_test.cc
         internal/channel_usage_test.cc
+        internal/client_configuration_manager_test.cc
         internal/client_schema_metrics_test.cc
         internal/connection_refresh_state_test.cc
         internal/convert_policies_test.cc
@@ -494,6 +504,9 @@ if (BUILD_TESTING)
         internal/query_plan_test.cc
         internal/rate_limiter_test.cc
         internal/retry_traits_test.cc
+        internal/sessions/transport/peak_ewma_tracker_test.cc
+        internal/sessions/transport/peer_info_test.cc
+        internal/sessions/transport/session_stream_test.cc
         internal/stub_manager_test.cc
         internal/table_schema_metrics_test.cc
         internal/traced_row_reader_test.cc

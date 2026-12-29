@@ -69,24 +69,33 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * certificates file, and proxy configuration. Telemetry is exported only when
  * the client's endpoint host belongs to the client's universe domain, the
  * client does not use `google::cloud::MakeInsecureCredentials()`,
- * `google::cloud::MakeApiKeyCredentials()`, or
- * `google::cloud::MakeGDCHServiceAccountCredentials()`, and any credentials
- * file's universe domain matches the client's universe domain. A credentials
- * file without a `universe_domain` field defaults to `googleapis.com`; export
- * is disabled if the file's universe domain cannot be determined. Credential
- * types without a file (such as access tokens, metadata-server credentials, or
- * `google::cloud::GrpcCredentialOption`) skip the universe-domain check. These
- * requirements apply to `EnableGrpcMetricsOption`, `EnableOTelMetricsOption`,
- * and `EnableOTelDebugMetricsOption`; setting any of those options to `true`
- * does not override them.
+ * `google::cloud::MakeApiKeyCredentials()`,
+ * `google::cloud::MakeGDCHServiceAccountCredentials()`, or error credentials,
+ * and the credentials' universe domain (from a credentials file, access token,
+ * or credential-level universe domain option) matches the client's universe
+ * domain. A credentials file or access token without an explicit universe
+ * domain defaults to `googleapis.com`; export is disabled if the credentials'
+ * universe domain cannot be determined. Metadata-server credentials without a
+ * universe domain option and opaque `google::cloud::GrpcCredentialOption` skip
+ * the universe-domain check. These requirements apply to
+ * `EnableGrpcMetricsOption`, `EnableOTelMetricsOption`, and
+ * `EnableOTelDebugMetricsOption`; setting any of those options to `true` does
+ * not override them.
  *
  * Clients with the same `google::cloud::AuthorityOption` (by default,
  * `storage.` followed by the universe domain) share one Cloud Monitoring
  * exporter for the life of the process. The first qualifying client creates
- * the exporter, and subsequent clients sharing that authority reuse it without
- * re-checking these requirements.
+ * the exporter. For `EnableGrpcMetricsOption`, once the shared gRPC plugin is
+ * registered, subsequent clients sharing that authority reuse it without
+ * re-checking these requirements. For `EnableOTelMetricsOption`, each client
+ * re-checks these requirements and verifies a monitoring project resolves
+ * before attaching to the shared provider, so an ineligible client skips
+ * standard metrics export instead of reusing another client's exporter. Because
+ * the shared registry is keyed on `AuthorityOption` alone, two eligible clients
+ * sharing an authority with different monitoring projects both export under the
+ * first exporter's project.
  *
- * Monitored resource attributes from the host (project, zone, and instance)
+ * Monitored resource attributes from the host (project, region, and instance)
  * are used when the client authenticates through the host's metadata server.
  * For other credential types, the monitoring project comes from
  * `google::cloud::storage::ProjectIdOption` or the credentials, and metrics
@@ -146,18 +155,20 @@ struct GrpcMetricsExportTimeoutOption {
 /**
  * gRPC telemetry excluded labels.
  *
- * A set of OpenTelemetry resource attribute keys to exclude from metric labels
- * when exporting gRPC telemetry. For example, to exclude the `service.name`
- * label, configure the option with `{"service_name"}`.
+ * A set of sanitized metric label keys (non-alphanumeric characters replaced
+ * with `_`) to exclude when exporting gRPC telemetry. OpenTelemetry resource
+ * attributes (`service_name`, `service_namespace`, `service_instance_id`) are
+ * not emitted because the exporter uses an empty OpenTelemetry resource, and
+ * this option does not filter monitored resource labels.
  *
- * @par Example: Exclude specific labels from telemetry
+ * @par Example: Exclude an optional label (grpc.lb.locality)
  * @code
  * namespace gcs_ex = google::cloud::storage_experimental;
  * auto client = google::cloud::storage::MakeGrpcClient(
  *     google::cloud::Options{}
  *         .set<gcs_ex::EnableGrpcMetricsOption>(true)
  *         .set<gcs_ex::GrpcMetricsExcludedLabelsOption>(
- *             std::set<std::string>{"service_name", "service_version"}));
+ *             std::set<std::string>{"grpc_lb_locality"}));
  * @endcode
  */
 struct GrpcMetricsExcludedLabelsOption {

@@ -32,15 +32,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 class Options;
 namespace internal {
-Options MergeOptions(Options, Options);
-void CheckExpectedOptionsImpl(std::set<std::type_index> const&, Options const&,
-                              char const*);
-// TODO(#8800) - Remove when bigtable::Table no longer uses bigtable::DataClient
-bool IsEmpty(Options const&);
-template <typename T>
-std::optional<typename T::Type> ExtractOption(Options&);
-template <typename T>
-std::optional<typename T::Type> FetchOption(Options const&);
+struct OptionsInternals;
 template <typename T>
 inline T const& DefaultValue() {
   static auto const* const kDefaultValue = new T{};
@@ -244,14 +236,7 @@ class Options {
   }
 
  private:
-  friend Options internal::MergeOptions(Options, Options);
-  friend void internal::CheckExpectedOptionsImpl(
-      std::set<std::type_index> const&, Options const&, char const*);
-  friend bool internal::IsEmpty(Options const&);
-  template <typename T>
-  friend std::optional<typename T::Type> internal::ExtractOption(Options&);
-  template <typename T>
-  friend std::optional<typename T::Type> internal::FetchOption(Options const&);
+  friend struct internal::OptionsInternals;
 
   // The type-erased data holder of all the option values.
   class DataHolder {
@@ -297,6 +282,37 @@ template <typename... T>
 using OptionList = internal::TypeList<T...>;
 
 namespace internal {
+
+struct OptionsInternals {
+  static void CheckExpectedOptionsImpl(
+      std::set<std::type_index> const& expected, Options const& opts,
+      char const* caller);
+  static bool IsEmpty(Options const& options);
+  static Options MergeOptions(Options preferred, Options alternatives);
+
+  template <typename T>
+  static std::optional<typename T::Type> ExtractOption(Options& opts) {
+    // Use std::unordered_map::extract() when minimum language version >= C++17.
+    auto const it = opts.m_.find(typeid(T));
+    if (it == opts.m_.end()) return std::nullopt;
+    auto dh = std::move(it->second);
+    opts.m_.erase(it);
+    return std::move(*reinterpret_cast<typename T::Type*>(dh->data_address()));
+  }
+
+  template <typename T>
+  static std::optional<typename T::Type> FetchOption(Options const& opts) {
+    auto const it = opts.m_.find(typeid(T));
+    if (it == opts.m_.end()) return std::nullopt;
+    return *reinterpret_cast<typename T::Type const*>(
+        it->second->data_address());
+  }
+};
+
+void CheckExpectedOptionsImpl(std::set<std::type_index> const&, Options const&,
+                              char const*);
+// TODO(#8800) - Remove when bigtable::Table no longer uses bigtable::DataClient
+bool IsEmpty(Options const&);
 
 // Wraps `T` in a `OptionList`, unless it was already one.
 template <typename T>
@@ -366,12 +382,7 @@ Options MergeOptions(Options preferred, Options alternatives);
  */
 template <typename T>
 std::optional<typename T::Type> ExtractOption(Options& opts) {
-  // Use std::unordered_map::extract() when minimum language version >= C++17.
-  auto const it = opts.m_.find(typeid(T));
-  if (it == opts.m_.end()) return std::nullopt;
-  auto dh = std::move(it->second);
-  opts.m_.erase(it);
-  return std::move(*reinterpret_cast<typename T::Type*>(dh->data_address()));
+  return OptionsInternals::ExtractOption<T>(opts);
 }
 
 /**
@@ -382,9 +393,7 @@ std::optional<typename T::Type> ExtractOption(Options& opts) {
  */
 template <typename T>
 std::optional<typename T::Type> FetchOption(Options const& opts) {
-  auto const it = opts.m_.find(typeid(T));
-  if (it == opts.m_.end()) return std::nullopt;
-  return *reinterpret_cast<typename T::Type const*>(it->second->data_address());
+  return OptionsInternals::FetchOption<T>(opts);
 }
 
 /**

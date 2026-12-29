@@ -464,6 +464,44 @@ DefaultSqlInstancesServiceRestStub::Restart(
 }
 
 StatusOr<google::cloud::sql::v1::Operation>
+DefaultSqlInstancesServiceRestStub::Start(
+    google::cloud::rest_internal::RestContext& rest_context,
+    Options const& options,
+    google::cloud::sql::v1::SqlInstancesStartRequest const& request) {
+  StatusOr<std::string> path = rest_internal::EncodePath(
+      rest_internal::DetermineApiVersion("v1", options), "projects",
+      request.project(), "instances", request.instance(),
+      rest_internal::PathPiece::Verb("start"));
+  if (!path) return std::move(path).status();
+  std::vector<std::pair<std::string, std::string>> query_params;
+  query_params.push_back({"location", request.location()});
+  query_params =
+      rest_internal::TrimEmptyQueryParameters(std::move(query_params));
+  return rest_internal::Post<google::cloud::sql::v1::Operation>(
+      *service_, rest_context, request, true, *std::move(path),
+      std::move(query_params));
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+DefaultSqlInstancesServiceRestStub::Stop(
+    google::cloud::rest_internal::RestContext& rest_context,
+    Options const& options,
+    google::cloud::sql::v1::SqlInstancesStopRequest const& request) {
+  StatusOr<std::string> path = rest_internal::EncodePath(
+      rest_internal::DetermineApiVersion("v1", options), "projects",
+      request.project(), "instances", request.instance(),
+      rest_internal::PathPiece::Verb("stop"));
+  if (!path) return std::move(path).status();
+  std::vector<std::pair<std::string, std::string>> query_params;
+  query_params.push_back({"location", request.location()});
+  query_params =
+      rest_internal::TrimEmptyQueryParameters(std::move(query_params));
+  return rest_internal::Post<google::cloud::sql::v1::Operation>(
+      *service_, rest_context, request, true, *std::move(path),
+      std::move(query_params));
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
 DefaultSqlInstancesServiceRestStub::RestoreBackup(
     google::cloud::rest_internal::RestContext& rest_context,
     Options const& options,
@@ -761,6 +799,26 @@ DefaultSqlInstancesServiceRestStub::GetLatestRecoveryTime(
       std::move(query_params));
 }
 
+StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+DefaultSqlInstancesServiceRestStub::ExecuteSqlReadOnly(
+    google::cloud::rest_internal::RestContext& rest_context,
+    Options const& options,
+    google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+        request) {
+  StatusOr<std::string> path = rest_internal::EncodePath(
+      rest_internal::DetermineApiVersion("v1", options), "projects",
+      request.project(), "instances", request.instance(), "executeSqlReadOnly");
+  if (!path) return std::move(path).status();
+  std::vector<std::pair<std::string, std::string>> query_params;
+  query_params.push_back({"location", request.location()});
+  query_params =
+      rest_internal::TrimEmptyQueryParameters(std::move(query_params));
+  return rest_internal::Post<
+      google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>(
+      *service_, rest_context, request.body(), true, *std::move(path),
+      std::move(query_params));
+}
+
 StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>
 DefaultSqlInstancesServiceRestStub::ExecuteSql(
     google::cloud::rest_internal::RestContext& rest_context,
@@ -854,6 +912,23 @@ DefaultSqlInstancesServiceRestStub::PointInTimeRestore(
   std::vector<std::pair<std::string, std::string>> query_params;
   return rest_internal::Post<google::cloud::sql::v1::Operation>(
       *service_, rest_context, request.context(), true, *std::move(path),
+      std::move(query_params));
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+DefaultSqlInstancesServiceRestStub::ReconcileNetworking(
+    google::cloud::rest_internal::RestContext& rest_context,
+    Options const& options,
+    google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
+        request) {
+  StatusOr<std::string> path = rest_internal::EncodePath(
+      rest_internal::DetermineApiVersion("v1", options), "projects",
+      request.project(), "instances", request.instance(),
+      rest_internal::PathPiece::Verb("reconcileNetworking"));
+  if (!path) return std::move(path).status();
+  std::vector<std::pair<std::string, std::string>> query_params;
+  return rest_internal::Post<google::cloud::sql::v1::Operation>(
+      *service_, rest_context, request, true, *std::move(path),
       std::move(query_params));
 }
 

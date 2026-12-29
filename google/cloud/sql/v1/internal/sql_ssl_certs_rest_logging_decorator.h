@@ -61,6 +61,25 @@ class SqlSslCertsServiceRestLogging : public SqlSslCertsServiceRestStub {
       Options const& options,
       google::cloud::sql::v1::SqlSslCertsListRequest const& request) override;
 
+  StatusOr<google::cloud::sql::v1::Operation> UpdateCustomerManagedCertificate(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&
+          request) override;
+
+  StatusOr<google::cloud::sql::v1::Operation> DeleteCustomerManagedCertificate(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&
+          request) override;
+
+  StatusOr<google::cloud::sql::v1::ListCustomerManagedCertificatesResponse>
+  ListCustomerManagedCertificates(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&
+          request) override;
+
  private:
   std::shared_ptr<SqlSslCertsServiceRestStub> child_;
   TracingOptions tracing_options_;

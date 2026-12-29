@@ -20,17 +20,48 @@
 #include "google/cloud/storage/internal/hash_validator.h"
 #include "google/cloud/storage/internal/storage_connection.h"
 #include "google/cloud/storage/version.h"
+#include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace google {
 namespace cloud {
+namespace storage_internal {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+class OperationMetrics;
+class PayloadMetrics;
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage_internal
 namespace storage {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 class ObjectWriteStream;
 namespace internal {
+
+/// Optional OpenTelemetry recorders for logical `WriteObject` metrics
+/// (`gcp.storage.client.operations`, `gcp.client.request.duration`, and
+/// `gcp.storage.client.request.body.size`) tracked over the lifetime of an
+/// `ObjectWriteStreambuf`.
+///
+/// When `start_time` is omitted, duration starts at `ObjectWriteStreambuf`
+/// construction; callers that initiate or query the upload session first
+/// should pass the pre-session timestamp so `gcp.client.request.duration`
+/// includes session setup. Recording completes once on finalization, error
+/// (before post-finalization `ValidateHash()` in `ObjectWriteStream`), or
+/// destruction while still open (`CANCELLED`). `request.body.size` records
+/// only the delta bytes uploaded by this stream (excluding any pre-existing
+/// `committed_size`), and omits `0`-byte failed or abandoned uploads while
+/// still recording `0` for empty successful uploads.
+struct UploadMetricsConfig {
+  std::shared_ptr<storage_internal::OperationMetrics> operation_metrics;
+  std::shared_ptr<storage_internal::PayloadMetrics> payload_metrics;
+  std::string client_method;
+  std::optional<std::chrono::steady_clock::time_point> start_time =
+      std::nullopt;
+};
 
 /**
  * Defines a compilation barrier for libcurl.
@@ -41,7 +72,7 @@ namespace internal {
  */
 class ObjectWriteStreambuf : public std::basic_streambuf<char> {
  public:
-  ObjectWriteStreambuf() = default;
+  ObjectWriteStreambuf();
 
   explicit ObjectWriteStreambuf(Status status);
 
@@ -55,7 +86,15 @@ class ObjectWriteStreambuf : public std::basic_streambuf<char> {
                        std::unique_ptr<HashValidator> hash_validator,
                        AutoFinalizeConfig auto_finalize);
 
-  ~ObjectWriteStreambuf() override = default;
+  ObjectWriteStreambuf(
+      std::shared_ptr<StorageConnection> connection,
+      ResumableUploadRequest request, std::string upload_id,
+      std::uint64_t committed_size, std::optional<ObjectMetadata> metadata,
+      std::size_t max_buffer_size, std::unique_ptr<HashFunction> hash_function,
+      HashValues known_hashes, std::unique_ptr<HashValidator> hash_validator,
+      AutoFinalizeConfig auto_finalize, UploadMetricsConfig metrics);
+
+  ~ObjectWriteStreambuf() override;
 
   ObjectWriteStreambuf(ObjectWriteStreambuf&& rhs) = delete;
   ObjectWriteStreambuf& operator=(ObjectWriteStreambuf&& rhs) = delete;
@@ -109,6 +148,8 @@ class ObjectWriteStreambuf : public std::basic_streambuf<char> {
 
   void UpdatePutArea();
 
+  void RecordMetricsOnce(Status const& status);
+
   std::shared_ptr<StorageConnection> connection_;
   ResumableUploadRequest request_;
   Status last_status_;
@@ -132,6 +173,9 @@ class ObjectWriteStreambuf : public std::basic_streambuf<char> {
   // Capture the options in effect when the stream was created, to reuse as
   // new requests are generated.
   google::cloud::Options span_options_;
+
+  struct MetricsState;
+  std::unique_ptr<MetricsState> metrics_state_;
 };
 
 }  // namespace internal

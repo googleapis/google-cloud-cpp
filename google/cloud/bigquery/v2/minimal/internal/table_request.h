@@ -158,8 +158,12 @@ class ListTablesRequest {
 };
 
 // Builds RestRequest from GetTableRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(GetTableRequest const& r);
 // Builds RestRequest from ListTablesRequest.
+// Callers must pass raw (unencoded) resource IDs; path segments are validated
+// and percent-encoded.
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     ListTablesRequest const& r);
 

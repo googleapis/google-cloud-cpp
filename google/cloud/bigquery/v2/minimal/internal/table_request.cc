@@ -58,16 +58,13 @@ ListTablesRequest::ListTablesRequest(std::string project_id,
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     GetTableRequest const& r) {
-  auto const& opts = internal::CurrentOptions();
+  StatusOr<std::string> path =
+      BuildRestPath(internal::CurrentOptions(), "projects", r.project_id(),
+                    "datasets", r.dataset_id(), "tables", r.table_id());
+  if (!path) return std::move(path).status();
 
   rest_internal::RestRequest request;
-
-  std::string endpoint = GetBaseEndpoint(opts);
-
-  std::string path =
-      absl::StrCat(endpoint, "/projects/", r.project_id(), "/datasets/",
-                   r.dataset_id(), "/tables/", r.table_id());
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   // Add query params.
   if (!r.selected_fields().empty()) {
@@ -94,14 +91,13 @@ StatusOr<rest_internal::RestRequest> BuildRestRequest(
 
 StatusOr<rest_internal::RestRequest> BuildRestRequest(
     ListTablesRequest const& r) {
+  StatusOr<std::string> path =
+      BuildRestPath(internal::CurrentOptions(), "projects", r.project_id(),
+                    "datasets", r.dataset_id(), "tables");
+  if (!path) return std::move(path).status();
+
   rest_internal::RestRequest request;
-  auto const& opts = internal::CurrentOptions();
-
-  std::string endpoint = GetBaseEndpoint(opts);
-
-  std::string path = absl::StrCat(endpoint, "/projects/", r.project_id(),
-                                  "/datasets/", r.dataset_id(), "/tables");
-  request.SetPath(std::move(path));
+  request.SetPath(*std::move(path));
 
   // Add query params.
   if (r.max_results() > 0) {

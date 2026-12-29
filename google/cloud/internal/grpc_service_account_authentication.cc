@@ -13,6 +13,10 @@
 // limitations under the License.
 
 #include "google/cloud/internal/grpc_service_account_authentication.h"
+#include "google/cloud/internal/make_status.h"
+#include <memory>
+#include <optional>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -22,13 +26,18 @@ namespace internal {
 GrpcServiceAccountAuthentication::GrpcServiceAccountAuthentication(
     std::string const& json_object, Options const& opts)
     : credentials_(grpc::ServiceAccountJWTAccessCredentials(json_object)) {
-  auto cainfo = LoadCAInfo(opts);
+  std::optional<std::string> cainfo = LoadCAInfo(opts);
   if (cainfo) ssl_options_.pem_root_certs = std::move(*cainfo);
 }
 
 std::shared_ptr<grpc::Channel> GrpcServiceAccountAuthentication::CreateChannel(
     std::string const& endpoint, grpc::ChannelArguments const& arguments) {
-  auto credentials = grpc::SslCredentials(ssl_options_);
+  if (!credentials_) {
+    return grpc::CreateCustomChannel("error:///",
+                                     grpc::InsecureChannelCredentials(), {});
+  }
+  std::shared_ptr<grpc::ChannelCredentials> credentials =
+      grpc::SslCredentials(ssl_options_);
   return grpc::CreateCustomChannel(endpoint, credentials, arguments);
 }
 
@@ -38,6 +47,11 @@ bool GrpcServiceAccountAuthentication::RequiresConfigureContext() const {
 
 Status GrpcServiceAccountAuthentication::ConfigureContext(
     grpc::ClientContext& context) {
+  if (!credentials_) {
+    return InvalidArgumentError(
+        "Error creating grpc::ServiceAccountJWTAccessCredentials",
+        GCP_ERROR_INFO());
+  }
   context.set_credentials(credentials_);
   return Status{};
 }
@@ -45,6 +59,12 @@ Status GrpcServiceAccountAuthentication::ConfigureContext(
 future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
 GrpcServiceAccountAuthentication::AsyncConfigureContext(
     std::shared_ptr<grpc::ClientContext> context) {
+  if (!credentials_) {
+    return make_ready_future<StatusOr<std::shared_ptr<grpc::ClientContext>>>(
+        InvalidArgumentError(
+            "Error creating grpc::ServiceAccountJWTAccessCredentials",
+            GCP_ERROR_INFO()));
+  }
   context->set_credentials(credentials_);
   return make_ready_future(make_status_or(std::move(context)));
 }

@@ -100,6 +100,41 @@ DefaultOracleDatabaseStub::CreateCloudExadataInfrastructure(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateCloudExadataInfrastructure(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  return internal::MakeUnaryRpcImpl<google::cloud::oracledatabase::v1::
+                                        UpdateCloudExadataInfrastructureRequest,
+                                    google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 UpdateCloudExadataInfrastructureRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateCloudExadataInfrastructure(context,
+                                                                 request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateCloudExadataInfrastructure(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateCloudExadataInfrastructure(&context, request,
+                                                             &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
 DefaultOracleDatabaseStub::AsyncDeleteCloudExadataInfrastructure(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -232,6 +267,40 @@ DefaultOracleDatabaseStub::CreateCloudVmCluster(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateCloudVmCluster(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](
+          grpc::ClientContext* context,
+          google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+              request,
+          grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateCloudVmCluster(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateCloudVmCluster(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateCloudVmCluster(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
 DefaultOracleDatabaseStub::AsyncDeleteCloudVmCluster(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -265,12 +334,169 @@ DefaultOracleDatabaseStub::DeleteCloudVmCluster(
   return response;
 }
 
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncEnableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 EnableCloudVmClusterIdentityConnectorRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncEnableCloudVmClusterIdentityConnector(
+            context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::EnableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->EnableCloudVmClusterIdentityConnector(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncDisableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 DisableCloudVmClusterIdentityConnectorRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDisableCloudVmClusterIdentityConnector(
+            context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::DisableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->DisableCloudVmClusterIdentityConnector(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncEnableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 EnableExadbVmClusterIdentityConnectorRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncEnableExadbVmClusterIdentityConnector(
+            context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::EnableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->EnableExadbVmClusterIdentityConnector(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncDisableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 DisableExadbVmClusterIdentityConnectorRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDisableExadbVmClusterIdentityConnector(
+            context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::DisableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->DisableExadbVmClusterIdentityConnector(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
 StatusOr<google::cloud::oracledatabase::v1::ListEntitlementsResponse>
 DefaultOracleDatabaseStub::ListEntitlements(
     grpc::ClientContext& context, Options const&,
     google::cloud::oracledatabase::v1::ListEntitlementsRequest const& request) {
   google::cloud::oracledatabase::v1::ListEntitlementsResponse response;
   auto status = grpc_stub_->ListEntitlements(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListFlexComponentsResponse>
+DefaultOracleDatabaseStub::ListFlexComponents(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::oracledatabase::v1::ListFlexComponentsRequest const&
+        request) {
+  google::cloud::oracledatabase::v1::ListFlexComponentsResponse response;
+  auto status = grpc_stub_->ListFlexComponents(&context, request, &response);
   if (!status.ok()) {
     return google::cloud::MakeStatusFromRpcError(status);
   }
@@ -841,6 +1067,37 @@ DefaultOracleDatabaseStub::CreateOdbNetwork(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateOdbNetwork(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateOdbNetwork(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateOdbNetwork(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateOdbNetwork(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
 DefaultOracleDatabaseStub::AsyncDeleteOdbNetwork(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -927,6 +1184,37 @@ DefaultOracleDatabaseStub::CreateOdbSubnet(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateOdbSubnet(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateOdbSubnet(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateOdbSubnet(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateOdbSubnet(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
 DefaultOracleDatabaseStub::AsyncDeleteOdbSubnet(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1006,6 +1294,37 @@ DefaultOracleDatabaseStub::CreateOdbDnsZone(
     google::cloud::oracledatabase::v1::CreateOdbDnsZoneRequest const& request) {
   google::longrunning::Operation response;
   auto status = grpc_stub_->CreateOdbDnsZone(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateOdbDnsZone(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateOdbDnsZone(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateOdbDnsZone(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateOdbDnsZone(&context, request, &response);
   if (!status.ok()) {
     return google::cloud::MakeStatusFromRpcError(status);
   }
@@ -1272,6 +1591,41 @@ DefaultOracleDatabaseStub::CreateExascaleDbStorageVault(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateExascaleDbStorageVault(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateExascaleDbStorageVaultRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 UpdateExascaleDbStorageVaultRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateExascaleDbStorageVault(context, request,
+                                                             cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateExascaleDbStorageVault(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->UpdateExascaleDbStorageVault(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
 DefaultOracleDatabaseStub::AsyncDeleteExascaleDbStorageVault(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1316,6 +1670,22 @@ DefaultOracleDatabaseStub::ListDbSystemInitialStorageSizes(
       response;
   auto status =
       grpc_stub_->ListDbSystemInitialStorageSizes(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<
+    google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesResponse>
+DefaultOracleDatabaseStub::ListDbSystemComputePerformances(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::oracledatabase::v1::
+        ListDbSystemComputePerformancesRequest const& request) {
+  google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesResponse
+      response;
+  auto status =
+      grpc_stub_->ListDbSystemComputePerformances(&context, request, &response);
   if (!status.ok()) {
     return google::cloud::MakeStatusFromRpcError(status);
   }
@@ -1429,6 +1799,37 @@ DefaultOracleDatabaseStub::CreateDbSystem(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateDbSystem(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::UpdateDbSystemRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateDbSystem(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateDbSystem(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateDbSystem(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
 DefaultOracleDatabaseStub::AsyncDeleteDbSystem(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1516,6 +1917,41 @@ DefaultOracleDatabaseStub::CreateGoldengateDeployment(
   google::longrunning::Operation response;
   auto status =
       grpc_stub_->CreateGoldengateDeployment(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateGoldengateDeployment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateDeploymentRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateGoldengateDeployment(context, request,
+                                                           cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateGoldengateDeployment(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->UpdateGoldengateDeployment(&context, request, &response);
   if (!status.ok()) {
     return google::cloud::MakeStatusFromRpcError(status);
   }
@@ -1682,6 +2118,41 @@ DefaultOracleDatabaseStub::CreateGoldengateConnection(
   google::longrunning::Operation response;
   auto status =
       grpc_stub_->CreateGoldengateConnection(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateGoldengateConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateConnectionRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateGoldengateConnection(context, request,
+                                                           cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateGoldengateConnection(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->UpdateGoldengateConnection(&context, request, &response);
   if (!status.ok()) {
     return google::cloud::MakeStatusFromRpcError(status);
   }
@@ -1880,6 +2351,42 @@ DefaultOracleDatabaseStub::CreateGoldengateConnectionAssignment(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateGoldengateConnectionAssignment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateConnectionAssignmentRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateGoldengateConnectionAssignment(
+            context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateGoldengateConnectionAssignment(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateGoldengateConnectionAssignment(
+      &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
 DefaultOracleDatabaseStub::AsyncDeleteGoldengateConnectionAssignment(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1925,6 +2432,161 @@ DefaultOracleDatabaseStub::TestGoldengateConnectionAssignment(
       response;
   auto status = grpc_stub_->TestGoldengateConnectionAssignment(
       &context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListDatabaseConnectionsResponse>
+DefaultOracleDatabaseStub::ListDatabaseConnections(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest const&
+        request) {
+  google::cloud::oracledatabase::v1::ListDatabaseConnectionsResponse response;
+  auto status =
+      grpc_stub_->ListDatabaseConnections(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+DefaultOracleDatabaseStub::GetDatabaseConnection(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+        request) {
+  google::cloud::oracledatabase::v1::DatabaseConnection response;
+  auto status = grpc_stub_->GetDatabaseConnection(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncCreateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 CreateDatabaseConnectionRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncCreateDatabaseConnection(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::CreateDatabaseConnection(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->CreateDatabaseConnection(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncUpdateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 UpdateDatabaseConnectionRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateDatabaseConnection(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::UpdateDatabaseConnection(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->UpdateDatabaseConnection(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultOracleDatabaseStub::AsyncDeleteDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::oracledatabase::v1::
+                 DeleteDatabaseConnectionRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDeleteDatabaseConnection(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultOracleDatabaseStub::DeleteDatabaseConnection(
+    grpc::ClientContext& context, Options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->DeleteDatabaseConnection(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+DefaultOracleDatabaseStub::TestDatabaseConnection(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+        request) {
+  google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse response;
+  auto status =
+      grpc_stub_->TestDatabaseConnection(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+DefaultOracleDatabaseStub::ExecuteSql(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request) {
+  google::cloud::oracledatabase::v1::ExecuteSqlResponse response;
+  auto status = grpc_stub_->ExecuteSql(&context, request, &response);
   if (!status.ok()) {
     return google::cloud::MakeStatusFromRpcError(status);
   }

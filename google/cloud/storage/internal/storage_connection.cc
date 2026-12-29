@@ -38,6 +38,7 @@ StatusOr<CreateOrResumeResponse> CreateOrResume(
   }
 
   auto query = internal::QueryResumableUploadRequest(session_id);
+  query.set_option(request.GetOption<UserProject>());
   auto response = connection.QueryResumableUpload(query);
   if (!response) return std::move(response).status();
   return CreateOrResumeResponse{std::move(session_id),

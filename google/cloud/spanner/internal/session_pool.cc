@@ -165,7 +165,8 @@ void SessionPool::ReplaceMultiplexedSession() {
   auto refresh_limit = now - multiplexed_session_replacement_interval_;
   std::unique_lock<std::mutex> lk(mu_);
   if (create_calls_in_progress_ == 0 &&
-      (*multiplexed_session_)->creation_time() <= refresh_limit) {
+      (!multiplexed_session_.ok() ||
+       (*multiplexed_session_)->creation_time() <= refresh_limit)) {
     ++create_calls_in_progress_;
     auto stub_and_channel = GetStub(std::move(lk));
     std::weak_ptr<SessionPool> pool = shared_from_this();
@@ -287,7 +288,9 @@ Status SessionPool::HandleMultiplexedCreateSessionDone(
   std::unique_lock<std::mutex> lk(mu_);
   --create_calls_in_progress_;
   if (!response.ok()) {
-    multiplexed_session_ = response.status();
+    if (!multiplexed_session_.ok()) {
+      multiplexed_session_ = response.status();
+    }
     return response.status();
   }
 

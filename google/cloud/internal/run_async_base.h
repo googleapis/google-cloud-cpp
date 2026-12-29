@@ -16,6 +16,9 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_RUN_ASYNC_BASE_H
 
 #include "google/cloud/version.h"
+#include <memory>
+#include <type_traits>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -27,6 +30,23 @@ struct RunAsyncBase {
   virtual ~RunAsyncBase() = default;
   virtual void exec() = 0;
 };
+
+/// Type-erase a zero-argument callable into a `RunAsyncBase`.
+template <typename Functor>
+std::unique_ptr<RunAsyncBase> MakeRunAsync(Functor&& functor) {
+  static_assert(std::is_invocable_v<std::decay_t<Functor>&>,
+                "Functor must be invocable with no arguments");
+  class Wrapper : public RunAsyncBase {
+   public:
+    explicit Wrapper(Functor&& f) : fun_(std::forward<Functor>(f)) {}
+    ~Wrapper() override = default;
+    void exec() override { fun_(); }
+
+   private:
+    std::decay_t<Functor> fun_;
+  };
+  return std::make_unique<Wrapper>(std::forward<Functor>(functor));
+}
 
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

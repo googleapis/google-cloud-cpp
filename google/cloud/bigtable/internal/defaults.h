@@ -18,6 +18,9 @@
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/bigtable/version.h"
 #include "google/cloud/options.h"
+#ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
+#include "google/cloud/opentelemetry/internal/metrics_exporter_options.h"
+#endif
 #include <chrono>
 #include <string>
 
@@ -109,7 +112,19 @@ Options DefaultInstanceAdminOptions(Options opts);
 Options DefaultTableAdminOptions(Options opts);
 
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
-Options MetricsExporterConnectionOptions(Options options);
+/// How Cloud Monitoring metrics export should be configured for a Bigtable
+/// client.
+using ::google::cloud::otel_internal::MetricsExportMode;
+
+/**
+ * Determines the `MetricsExportMode` for the resolved Bigtable @p options.
+ *
+ * Delegates endpoint-vs-universe and credential validation to
+ * `otel_internal::DetectMetricsExportMode()`.
+ */
+MetricsExportMode DetectMetricsExportMode(Options const& options);
+
+Options MetricsExporterConnectionOptions(Options const& options);
 #endif
 
 }  // namespace internal

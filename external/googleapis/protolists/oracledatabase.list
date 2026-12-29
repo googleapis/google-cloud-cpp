@@ -5,9 +5,11 @@
 @googleapis//google/cloud/oracledatabase/v1:common.proto
 @googleapis//google/cloud/oracledatabase/v1:database.proto
 @googleapis//google/cloud/oracledatabase/v1:database_character_set.proto
+@googleapis//google/cloud/oracledatabase/v1:database_connection.proto
 @googleapis//google/cloud/oracledatabase/v1:db_node.proto
 @googleapis//google/cloud/oracledatabase/v1:db_server.proto
 @googleapis//google/cloud/oracledatabase/v1:db_system.proto
+@googleapis//google/cloud/oracledatabase/v1:db_system_compute_performance.proto
 @googleapis//google/cloud/oracledatabase/v1:db_system_initial_storage_size.proto
 @googleapis//google/cloud/oracledatabase/v1:db_system_shape.proto
 @googleapis//google/cloud/oracledatabase/v1:db_version.proto
@@ -15,6 +17,8 @@
 @googleapis//google/cloud/oracledatabase/v1:exadata_infra.proto
 @googleapis//google/cloud/oracledatabase/v1:exadb_vm_cluster.proto
 @googleapis//google/cloud/oracledatabase/v1:exascale_db_storage_vault.proto
+@googleapis//google/cloud/oracledatabase/v1:execute_sql.proto
+@googleapis//google/cloud/oracledatabase/v1:flex_component.proto
 @googleapis//google/cloud/oracledatabase/v1:gi_version.proto
 @googleapis//google/cloud/oracledatabase/v1:goldengate_connection.proto
 @googleapis//google/cloud/oracledatabase/v1:goldengate_connection_assignment.proto

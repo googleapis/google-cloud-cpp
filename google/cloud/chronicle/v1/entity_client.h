@@ -106,8 +106,8 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.GetWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L162}
-  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L87}
+  /// [google.cloud.chronicle.v1.GetWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L210}
+  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L135}
   ///
   // clang-format on
   StatusOr<google::cloud::chronicle::v1::Watchlist> GetWatchlist(
@@ -136,8 +136,8 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.GetWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L162}
-  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L87}
+  /// [google.cloud.chronicle.v1.GetWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L210}
+  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L135}
   ///
   // clang-format on
   StatusOr<google::cloud::chronicle::v1::Watchlist> GetWatchlist(
@@ -172,8 +172,8 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.ListWatchlistsRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L176}
-  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L87}
+  /// [google.cloud.chronicle.v1.ListWatchlistsRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L224}
+  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L135}
   ///
   // clang-format on
   StreamRange<google::cloud::chronicle::v1::Watchlist> ListWatchlists(
@@ -211,8 +211,8 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.ListWatchlistsRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L176}
-  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L87}
+  /// [google.cloud.chronicle.v1.ListWatchlistsRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L224}
+  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L135}
   ///
   // clang-format on
   StreamRange<google::cloud::chronicle::v1::Watchlist> ListWatchlists(
@@ -245,8 +245,8 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.CreateWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L219}
-  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L87}
+  /// [google.cloud.chronicle.v1.CreateWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L267}
+  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L135}
   ///
   // clang-format on
   StatusOr<google::cloud::chronicle::v1::Watchlist> CreateWatchlist(
@@ -278,8 +278,8 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.CreateWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L219}
-  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L87}
+  /// [google.cloud.chronicle.v1.CreateWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L267}
+  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L135}
   ///
   // clang-format on
   StatusOr<google::cloud::chronicle::v1::Watchlist> CreateWatchlist(
@@ -309,8 +309,8 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.UpdateWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L241}
-  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L87}
+  /// [google.cloud.chronicle.v1.UpdateWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L289}
+  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L135}
   ///
   // clang-format on
   StatusOr<google::cloud::chronicle::v1::Watchlist> UpdateWatchlist(
@@ -340,8 +340,8 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.UpdateWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L241}
-  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L87}
+  /// [google.cloud.chronicle.v1.UpdateWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L289}
+  /// [google.cloud.chronicle.v1.Watchlist]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L135}
   ///
   // clang-format on
   StatusOr<google::cloud::chronicle::v1::Watchlist> UpdateWatchlist(
@@ -369,7 +369,7 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.DeleteWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L255}
+  /// [google.cloud.chronicle.v1.DeleteWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L303}
   ///
   // clang-format on
   Status DeleteWatchlist(std::string const& name, bool force,
@@ -396,7 +396,7 @@ class EntityServiceClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.chronicle.v1.DeleteWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L255}
+  /// [google.cloud.chronicle.v1.DeleteWatchlistRequest]: @googleapis_reference_link{google/cloud/chronicle/v1/entity.proto#L303}
   ///
   // clang-format on
   Status DeleteWatchlist(

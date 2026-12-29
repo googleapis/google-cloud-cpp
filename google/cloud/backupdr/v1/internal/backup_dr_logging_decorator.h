@@ -464,6 +464,186 @@ class BackupDRLogging : public BackupDRStub {
       google::cloud::backupdr::v1::ListBindingMatchingResourcesRequest const&
           request) override;
 
+  future<StatusOr<google::longrunning::Operation>> AsyncCreateRestoreTemplate(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> CreateRestoreTemplate(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::cloud::backupdr::v1::RestoreTemplate> GetRestoreTemplate(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::cloud::backupdr::v1::ListRestoreTemplatesResponse>
+  ListRestoreTemplates(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::backupdr::v1::ListRestoreTemplatesRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncUpdateRestoreTemplate(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateRestoreTemplate(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncDeleteRestoreTemplate(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> DeleteRestoreTemplate(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncRunRestoreTemplate(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> RunRestoreTemplate(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request)
+      override;
+
+  StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+  GetRestoreTemplateExecution(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+          request) override;
+
+  StatusOr<google::cloud::backupdr::v1::ListRestoreTemplateExecutionsResponse>
+  ListRestoreTemplateExecutions(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest const&
+          request) override;
+
+  future<StatusOr<google::longrunning::Operation>> AsyncTriggerRestoreCleanup(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> TriggerRestoreCleanup(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateRestoreVerificationPlan(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> CreateRestoreVerificationPlan(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+          request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateRestoreVerificationPlanAssociation(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::
+          CreateRestoreVerificationPlanAssociationRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation>
+  CreateRestoreVerificationPlanAssociation(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::
+          CreateRestoreVerificationPlanAssociationRequest const& request)
+      override;
+
+  StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+  GetRestoreVerificationPlanAssociation(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::backupdr::v1::
+          GetRestoreVerificationPlanAssociationRequest const& request) override;
+
+  StatusOr<google::cloud::backupdr::v1::
+               ListRestoreVerificationPlanAssociationsResponse>
+  ListRestoreVerificationPlanAssociations(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::backupdr::v1::
+          ListRestoreVerificationPlanAssociationsRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncDeleteRestoreVerificationPlanAssociation(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::
+          DeleteRestoreVerificationPlanAssociationRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation>
+  DeleteRestoreVerificationPlanAssociation(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::
+          DeleteRestoreVerificationPlanAssociationRequest const& request)
+      override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncTriggerRestoreVerification(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> TriggerRestoreVerification(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+          request) override;
+
+  StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+  GetRestoreVerificationPlan(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+          request) override;
+
+  StatusOr<google::cloud::backupdr::v1::ListRestoreVerificationPlansResponse>
+  ListRestoreVerificationPlans(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest const&
+          request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncDeleteRestoreVerificationPlan(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> DeleteRestoreVerificationPlan(
+      grpc::ClientContext& context, Options options,
+      google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+          request) override;
+
   StatusOr<google::cloud::location::ListLocationsResponse> ListLocations(
       grpc::ClientContext& context, Options const& options,
       google::cloud::location::ListLocationsRequest const& request) override;

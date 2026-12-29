@@ -234,6 +234,23 @@ SqlInstancesServiceTracingConnection::Restart(
 }
 
 StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceTracingConnection::Start(
+    google::cloud::sql::v1::SqlInstancesStartRequest const& request) {
+  auto span =
+      internal::MakeSpan("sql_v1::SqlInstancesServiceConnection::Start");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->Start(request));
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceTracingConnection::Stop(
+    google::cloud::sql::v1::SqlInstancesStopRequest const& request) {
+  auto span = internal::MakeSpan("sql_v1::SqlInstancesServiceConnection::Stop");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->Stop(request));
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
 SqlInstancesServiceTracingConnection::RestoreBackup(
     google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const& request) {
   auto span = internal::MakeSpan(
@@ -387,6 +404,16 @@ SqlInstancesServiceTracingConnection::GetLatestRecoveryTime(
   return internal::EndSpan(*span, child_->GetLatestRecoveryTime(request));
 }
 
+StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+SqlInstancesServiceTracingConnection::ExecuteSqlReadOnly(
+    google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "sql_v1::SqlInstancesServiceConnection::ExecuteSqlReadOnly");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->ExecuteSqlReadOnly(request));
+}
+
 StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>
 SqlInstancesServiceTracingConnection::ExecuteSql(
     google::cloud::sql::v1::SqlInstancesExecuteSqlRequest const& request) {
@@ -434,6 +461,16 @@ SqlInstancesServiceTracingConnection::PointInTimeRestore(
       "sql_v1::SqlInstancesServiceConnection::PointInTimeRestore");
   auto scope = opentelemetry::trace::Scope(span);
   return internal::EndSpan(*span, child_->PointInTimeRestore(request));
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceTracingConnection::ReconcileNetworking(
+    google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "sql_v1::SqlInstancesServiceConnection::ReconcileNetworking");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->ReconcileNetworking(request));
 }
 
 std::shared_ptr<sql_v1::SqlInstancesServiceConnection>

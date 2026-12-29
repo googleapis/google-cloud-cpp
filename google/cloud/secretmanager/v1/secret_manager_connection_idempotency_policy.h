@@ -23,6 +23,7 @@
 #include "google/cloud/secretmanager/v1/service.grpc.pb.h"
 #include "google/cloud/idempotency.h"
 #include "google/cloud/version.h"
+#include "google/longrunning/operations.grpc.pb.h"
 #include <memory>
 
 namespace google {
@@ -99,6 +100,15 @@ class SecretManagerServiceConnectionIdempotencyPolicy {
 
   virtual google::cloud::Idempotency GetLocation(
       google::cloud::location::GetLocationRequest const& request);
+
+  virtual google::cloud::Idempotency ListOperations(
+      google::longrunning::ListOperationsRequest request);
+
+  virtual google::cloud::Idempotency GetOperation(
+      google::longrunning::GetOperationRequest const& request);
+
+  virtual google::cloud::Idempotency CancelOperation(
+      google::longrunning::CancelOperationRequest const& request);
 };
 
 std::unique_ptr<SecretManagerServiceConnectionIdempotencyPolicy>

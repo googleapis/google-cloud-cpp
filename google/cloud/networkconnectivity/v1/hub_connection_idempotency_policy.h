@@ -117,6 +117,26 @@ class HubServiceConnectionIdempotencyPolicy {
       google::cloud::networkconnectivity::v1::UpdateGroupRequest const&
           request);
 
+  virtual google::cloud::Idempotency CreateGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          CreateGatewayAdvertisedRouteRequest const& request);
+
+  virtual google::cloud::Idempotency GetGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          GetGatewayAdvertisedRouteRequest const& request);
+
+  virtual google::cloud::Idempotency ListGatewayAdvertisedRoutes(
+      google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesRequest
+          request);
+
+  virtual google::cloud::Idempotency UpdateGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          UpdateGatewayAdvertisedRouteRequest const& request);
+
+  virtual google::cloud::Idempotency DeleteGatewayAdvertisedRoute(
+      google::cloud::networkconnectivity::v1::
+          DeleteGatewayAdvertisedRouteRequest const& request);
+
   virtual google::cloud::Idempotency ListLocations(
       google::cloud::location::ListLocationsRequest request);
 

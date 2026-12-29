@@ -21,6 +21,7 @@
 #include "google/cloud/internal/rest_response.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -36,6 +37,9 @@ class RestObjectReadSource : public ObjectReadSource {
  public:
   explicit RestObjectReadSource(
       std::unique_ptr<google::cloud::rest_internal::RestResponse> response);
+  RestObjectReadSource(
+      std::unique_ptr<google::cloud::rest_internal::RestResponse> response,
+      std::function<void()> on_stall);
 
   ~RestObjectReadSource() override = default;
 
@@ -49,6 +53,7 @@ class RestObjectReadSource : public ObjectReadSource {
   google::cloud::rest_internal::HttpStatusCode status_code_;
   std::multimap<std::string, std::string> headers_;
   std::unique_ptr<google::cloud::rest_internal::HttpPayload> payload_;
+  std::function<void()> on_stall_;
 };
 
 }  // namespace internal

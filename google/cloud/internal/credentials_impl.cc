@@ -16,7 +16,9 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/populate_common_options.h"
+#include "google/cloud/universe_domain_options.h"
 #include <chrono>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -26,6 +28,15 @@ namespace {
 
 auto constexpr kDefaultScope = "https://www.googleapis.com/auth/cloud-platform";
 auto constexpr kDefaultTokenLifetime = std::chrono::hours(1);
+
+Options PopulateAccessTokenOptions(Options options) {
+  options = PopulateAuthOptions(std::move(options));
+  std::optional<std::string> env_ud = GetEnv("GOOGLE_CLOUD_UNIVERSE_DOMAIN");
+  if (env_ud && !env_ud->empty()) {
+    options.set<UniverseDomainOption>(*std::move(env_ud));
+  }
+  return options;
+}
 
 }  // namespace
 
@@ -71,7 +82,7 @@ AccessTokenConfig::AccessTokenConfig(
     std::string token, std::chrono::system_clock::time_point expiration,
     Options opts)
     : access_token_(AccessToken{std::move(token), expiration}),
-      options_(PopulateAuthOptions(std::move(opts))) {}
+      options_(PopulateAccessTokenOptions(std::move(opts))) {}
 
 ImpersonateServiceAccountConfig::ImpersonateServiceAccountConfig(
     std::shared_ptr<Credentials> base_credentials,

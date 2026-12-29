@@ -301,6 +301,29 @@ DataformConnection::CreateWorkspace(
   return Status(StatusCode::kUnimplemented, "not implemented");
 }
 
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformConnection::CreateWorkspaceLongRunning(
+    google::cloud::dataform::v1::CreateWorkspaceRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::dataform::v1::Workspace>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+DataformConnection::CreateWorkspaceLongRunning(
+    NoAwaitTag, google::cloud::dataform::v1::CreateWorkspaceRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::dataform::v1::Workspace>>
+DataformConnection::CreateWorkspaceLongRunning(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::dataform::v1::Workspace>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 Status DataformConnection::DeleteWorkspace(
     google::cloud::dataform::v1::DeleteWorkspaceRequest const&) {
   return Status(StatusCode::kUnimplemented, "not implemented");

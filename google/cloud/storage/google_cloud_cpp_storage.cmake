@@ -69,6 +69,8 @@ add_library(
     include_folders_as_prefixes.h
     internal/attempt_metrics.cc
     internal/attempt_metrics.h
+    internal/attempt_timing_metrics.cc
+    internal/attempt_timing_metrics.h
     internal/base64.cc
     internal/base64.h
     internal/binary_data_as_debug_string.h
@@ -96,6 +98,8 @@ add_library(
     internal/crc32c.h
     internal/curl/request.h
     internal/curl/request_builder.h
+    internal/debug_request_metrics.cc
+    internal/debug_request_metrics.h
     internal/default_object_acl_requests.cc
     internal/default_object_acl_requests.h
     internal/empty_response.cc
@@ -119,6 +123,7 @@ add_library(
     internal/hash_validator_impl.h
     internal/hash_values.cc
     internal/hash_values.h
+    internal/hedge_limiter.h
     internal/hedged_object_read_source.cc
     internal/hedged_object_read_source.h
     internal/hedged_read_metrics.cc
@@ -128,6 +133,8 @@ add_library(
     internal/hmac_key_metadata_parser.h
     internal/hmac_key_requests.cc
     internal/hmac_key_requests.h
+    internal/http_attempt_timing_metrics.cc
+    internal/http_attempt_timing_metrics.h
     internal/http_response.cc
     internal/http_response.h
     internal/lifecycle_rule_parser.cc
@@ -142,9 +149,15 @@ add_library(
     internal/metadata_parser.h
     internal/metrics_attributes.cc
     internal/metrics_attributes.h
+    internal/metrics_connection.cc
+    internal/metrics_connection.h
     internal/metrics_constants.h
+    internal/metrics_credentials.cc
+    internal/metrics_credentials.h
     internal/metrics_error_type.cc
     internal/metrics_error_type.h
+    internal/network_metrics.cc
+    internal/network_metrics.h
     internal/notification_metadata_parser.cc
     internal/notification_metadata_parser.h
     internal/notification_requests.cc
@@ -169,10 +182,16 @@ add_library(
     internal/patch_builder.h
     internal/patch_builder_details.cc
     internal/patch_builder_details.h
+    internal/payload_metrics.cc
+    internal/payload_metrics.h
+    internal/payload_object_read_source.cc
+    internal/payload_object_read_source.h
     internal/policy_document_request.cc
     internal/policy_document_request.h
     internal/request_project_id.cc
     internal/request_project_id.h
+    internal/rest/metrics_rest_client.cc
+    internal/rest/metrics_rest_client.h
     internal/rest/object_read_source.cc
     internal/rest/object_read_source.h
     internal/rest/request_builder.cc
@@ -183,6 +202,10 @@ add_library(
     internal/retry_logging.h
     internal/retry_object_read_source.cc
     internal/retry_object_read_source.h
+    internal/server_duration_metrics.cc
+    internal/server_duration_metrics.h
+    internal/server_unreached_metrics.cc
+    internal/server_unreached_metrics.h
     internal/service_account_parser.cc
     internal/service_account_parser.h
     internal/service_account_requests.cc
@@ -368,6 +391,7 @@ if (BUILD_TESTING)
         testing/client_unit_test.h
         testing/constants.h
         testing/detect_sanitizers.h
+        testing/metrics_test_utils.h
         testing/mock_client.h
         testing/mock_generic_stub.h
         testing/mock_hash_function.h
@@ -439,6 +463,7 @@ if (BUILD_TESTING)
         hmac_key_metadata_test.cc
         idempotency_policy_test.cc
         internal/attempt_metrics_test.cc
+        internal/attempt_timing_metrics_test.cc
         internal/base64_test.cc
         internal/bucket_acl_requests_test.cc
         internal/bucket_metadata_cache_test.cc
@@ -459,23 +484,29 @@ if (BUILD_TESTING)
         internal/connection_impl_test.cc
         internal/const_buffer_test.cc
         internal/crc32c_test.cc
+        internal/debug_request_metrics_test.cc
         internal/default_object_acl_requests_test.cc
         internal/generate_message_boundary_test.cc
         internal/generic_request_test.cc
         internal/hash_function_impl_test.cc
         internal/hash_validator_test.cc
         internal/hash_values_test.cc
+        internal/hedge_limiter_test.cc
         internal/hedged_object_read_source_test.cc
         internal/hedged_read_metrics_test.cc
         internal/hedging_thread_pool_test.cc
         internal/hmac_key_requests_test.cc
+        internal/http_attempt_timing_metrics_test.cc
         internal/http_response_test.cc
         internal/logging_stub_test.cc
         internal/make_jwt_assertion_test.cc
         internal/md5hash_test.cc
         internal/metadata_parser_test.cc
         internal/metrics_attributes_test.cc
+        internal/metrics_connection_test.cc
+        internal/metrics_credentials_test.cc
         internal/metrics_error_type_test.cc
+        internal/network_metrics_test.cc
         internal/notification_requests_test.cc
         internal/object_acl_requests_test.cc
         internal/object_read_streambuf_test.cc
@@ -483,13 +514,18 @@ if (BUILD_TESTING)
         internal/object_write_streambuf_test.cc
         internal/operation_metrics_test.cc
         internal/patch_builder_test.cc
+        internal/payload_metrics_test.cc
+        internal/payload_object_read_source_test.cc
         internal/policy_document_request_test.cc
         internal/request_project_id_test.cc
+        internal/rest/metrics_rest_client_test.cc
         internal/rest/object_read_source_test.cc
         internal/rest/request_builder_test.cc
         internal/rest/stub_test.cc
         internal/retry_logging_test.cc
         internal/retry_object_read_source_test.cc
+        internal/server_duration_metrics_test.cc
+        internal/server_unreached_metrics_test.cc
         internal/service_account_requests_test.cc
         internal/sign_blob_requests_test.cc
         internal/signed_url_requests_test.cc

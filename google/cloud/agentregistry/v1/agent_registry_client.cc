@@ -501,6 +501,572 @@ AgentRegistryClient::FetchAvailableBindings(
   return connection_->FetchAvailableBindings(std::move(request));
 }
 
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryClient::CreateSkill(
+    std::string const& parent,
+    google::cloud::agentregistry::v1::Skill const& skill,
+    std::string const& skill_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::CreateSkillRequest request;
+  request.set_parent(parent);
+  *request.mutable_skill() = skill;
+  request.set_skill_id(skill_id);
+  return connection_->CreateSkill(request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryClient::CreateSkill(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::agentregistry::v1::Skill const& skill,
+    std::string const& skill_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::CreateSkillRequest request;
+  request.set_parent(parent);
+  *request.mutable_skill() = skill;
+  request.set_skill_id(skill_id);
+  return connection_->CreateSkill(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryClient::CreateSkill(
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateSkill(request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryClient::CreateSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateSkill(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryClient::CreateSkill(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateSkill(operation);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill> AgentRegistryClient::GetSkill(
+    std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetSkillRequest request;
+  request.set_name(name);
+  return connection_->GetSkill(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill> AgentRegistryClient::GetSkill(
+    google::cloud::agentregistry::v1::GetSkillRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetSkill(request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryClient::UpdateSkill(
+    google::cloud::agentregistry::v1::Skill const& skill,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::UpdateSkillRequest request;
+  *request.mutable_skill() = skill;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateSkill(request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryClient::UpdateSkill(
+    NoAwaitTag, google::cloud::agentregistry::v1::Skill const& skill,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::UpdateSkillRequest request;
+  *request.mutable_skill() = skill;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateSkill(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryClient::UpdateSkill(
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateSkill(request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryClient::UpdateSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateSkill(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryClient::UpdateSkill(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateSkill(operation);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryClient::DeleteSkill(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::DeleteSkillRequest request;
+  request.set_name(name);
+  return connection_->DeleteSkill(request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryClient::DeleteSkill(
+    NoAwaitTag, std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::DeleteSkillRequest request;
+  request.set_name(name);
+  return connection_->DeleteSkill(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryClient::DeleteSkill(
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteSkill(request);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryClient::DeleteSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteSkill(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryClient::DeleteSkill(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteSkill(operation);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryClient::ListSkills(std::string const& parent, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::ListSkillsRequest request;
+  request.set_parent(parent);
+  return connection_->ListSkills(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryClient::ListSkills(
+    google::cloud::agentregistry::v1::ListSkillsRequest request, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListSkills(std::move(request));
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryClient::SearchSkills(
+    google::cloud::agentregistry::v1::SearchSkillsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->SearchSkills(std::move(request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryClient::CreateSkillRevision(
+    std::string const& parent,
+    google::cloud::agentregistry::v1::SkillRevision const& skill_revision,
+    std::string const& skill_revision_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::CreateSkillRevisionRequest request;
+  request.set_parent(parent);
+  *request.mutable_skill_revision() = skill_revision;
+  request.set_skill_revision_id(skill_revision_id);
+  return connection_->CreateSkillRevision(request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryClient::CreateSkillRevision(
+    NoAwaitTag, std::string const& parent,
+    google::cloud::agentregistry::v1::SkillRevision const& skill_revision,
+    std::string const& skill_revision_id, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::CreateSkillRevisionRequest request;
+  request.set_parent(parent);
+  *request.mutable_skill_revision() = skill_revision;
+  request.set_skill_revision_id(skill_revision_id);
+  return connection_->CreateSkillRevision(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryClient::CreateSkillRevision(
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateSkillRevision(request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryClient::CreateSkillRevision(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateSkillRevision(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryClient::CreateSkillRevision(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->CreateSkillRevision(operation);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryClient::GetSkillRevision(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetSkillRevisionRequest request;
+  request.set_name(name);
+  return connection_->GetSkillRevision(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryClient::GetSkillRevision(
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetSkillRevision(request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryClient::DeleteSkillRevision(std::string const& name,
+                                         Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::DeleteSkillRevisionRequest request;
+  request.set_name(name);
+  return connection_->DeleteSkillRevision(request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryClient::DeleteSkillRevision(NoAwaitTag, std::string const& name,
+                                         Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::DeleteSkillRevisionRequest request;
+  request.set_name(name);
+  return connection_->DeleteSkillRevision(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryClient::DeleteSkillRevision(
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteSkillRevision(request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryClient::DeleteSkillRevision(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteSkillRevision(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryClient::DeleteSkillRevision(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->DeleteSkillRevision(operation);
+}
+
+StreamRange<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryClient::ListSkillRevisions(std::string const& parent,
+                                        Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::ListSkillRevisionsRequest request;
+  request.set_parent(parent);
+  return connection_->ListSkillRevisions(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryClient::ListSkillRevisions(
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListSkillRevisions(std::move(request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryClient::GetPublisher(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetPublisherRequest request;
+  request.set_name(name);
+  return connection_->GetPublisher(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryClient::GetPublisher(
+    google::cloud::agentregistry::v1::GetPublisherRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetPublisher(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryClient::ListPublishers(std::string const& parent, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::ListPublishersRequest request;
+  request.set_parent(parent);
+  return connection_->ListPublishers(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryClient::ListPublishers(
+    google::cloud::agentregistry::v1::ListPublishersRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListPublishers(std::move(request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryClient::GetAiApplication(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetAiApplicationRequest request;
+  request.set_name(name);
+  return connection_->GetAiApplication(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryClient::GetAiApplication(
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetAiApplication(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryClient::ListAiApplications(std::string const& parent,
+                                        Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::ListAiApplicationsRequest request;
+  request.set_parent(parent);
+  return connection_->ListAiApplications(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryClient::ListAiApplications(
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListAiApplications(std::move(request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryClient::GetAiApplicationAgent(std::string const& name,
+                                           Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetAiApplicationAgentRequest request;
+  request.set_name(name);
+  return connection_->GetAiApplicationAgent(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryClient::GetAiApplicationAgent(
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetAiApplicationAgent(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Agent>
+AgentRegistryClient::ListAiApplicationAgents(std::string const& parent,
+                                             Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest request;
+  request.set_parent(parent);
+  return connection_->ListAiApplicationAgents(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Agent>
+AgentRegistryClient::ListAiApplicationAgents(
+    google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListAiApplicationAgents(std::move(request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryClient::GetAiApplicationMcpServer(std::string const& name,
+                                               Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest request;
+  request.set_name(name);
+  return connection_->GetAiApplicationMcpServer(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryClient::GetAiApplicationMcpServer(
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetAiApplicationMcpServer(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryClient::ListAiApplicationMcpServers(std::string const& parent,
+                                                 Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest request;
+  request.set_parent(parent);
+  return connection_->ListAiApplicationMcpServers(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryClient::ListAiApplicationMcpServers(
+    google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListAiApplicationMcpServers(std::move(request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryClient::GetFinding(std::string const& name, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetFindingRequest request;
+  request.set_name(name);
+  return connection_->GetFinding(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryClient::GetFinding(
+    google::cloud::agentregistry::v1::GetFindingRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetFinding(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Finding>
+AgentRegistryClient::ListFindings(std::string const& parent, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::ListFindingsRequest request;
+  request.set_parent(parent);
+  return connection_->ListFindings(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Finding>
+AgentRegistryClient::ListFindings(
+    google::cloud::agentregistry::v1::ListFindingsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListFindings(std::move(request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryClient::GetAiApplicationEndpoint(std::string const& name,
+                                              Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest request;
+  request.set_name(name);
+  return connection_->GetAiApplicationEndpoint(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryClient::GetAiApplicationEndpoint(
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetAiApplicationEndpoint(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryClient::ListAiApplicationEndpoints(std::string const& parent,
+                                                Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest request;
+  request.set_parent(parent);
+  return connection_->ListAiApplicationEndpoints(request);
+}
+
+StreamRange<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryClient::ListAiApplicationEndpoints(
+    google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ListAiApplicationEndpoints(std::move(request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryClient::GetSkillEncryptionSpec(std::string const& name,
+                                            Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest request;
+  request.set_name(name);
+  return connection_->GetSkillEncryptionSpec(request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryClient::GetSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->GetSkillEncryptionSpec(request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryClient::UpdateSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::SkillEncryptionSpec const&
+        skill_encryption_spec,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest request;
+  *request.mutable_skill_encryption_spec() = skill_encryption_spec;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateSkillEncryptionSpec(request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryClient::UpdateSkillEncryptionSpec(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::SkillEncryptionSpec const&
+        skill_encryption_spec,
+    google::protobuf::FieldMask const& update_mask, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest request;
+  *request.mutable_skill_encryption_spec() = skill_encryption_spec;
+  *request.mutable_update_mask() = update_mask;
+  return connection_->UpdateSkillEncryptionSpec(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryClient::UpdateSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateSkillEncryptionSpec(request);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryClient::UpdateSkillEncryptionSpec(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateSkillEncryptionSpec(NoAwaitTag{}, request);
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryClient::UpdateSkillEncryptionSpec(
+    google::longrunning::Operation const& operation, Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->UpdateSkillEncryptionSpec(operation);
+}
+
 StreamRange<google::cloud::location::Location>
 AgentRegistryClient::ListLocations(
     google::cloud::location::ListLocationsRequest request, Options opts) {

@@ -36,6 +36,10 @@ add_library(
     google_cloud_cpp_opentelemetry # cmake-format: sort
     configure_basic_tracing.cc
     configure_basic_tracing.h
+    internal/metrics_exporter_options.cc
+    internal/metrics_exporter_options.h
+    internal/metrics_meter_provider.cc
+    internal/metrics_meter_provider.h
     internal/monitored_resource.cc
     internal/monitored_resource.h
     internal/monitoring_exporter.cc
@@ -127,6 +131,8 @@ add_subdirectory(integration_tests)
 
 set(opentelemetry_unit_tests
     # cmake-format: sort
+    internal/metrics_exporter_options_test.cc
+    internal/metrics_meter_provider_test.cc
     internal/monitored_resource_test.cc
     internal/monitoring_exporter_test.cc
     internal/recordable_test.cc

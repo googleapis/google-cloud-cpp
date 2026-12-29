@@ -323,7 +323,7 @@ class AsyncRestRetryLoopImpl
     cancelled_ = true;
     future<void> f = std::move(pending_operation_);
     lk.unlock();
-    f.cancel();
+    if (f.valid()) f.cancel();
   }
 
   std::unique_ptr<RetryPolicyType> retry_policy_;

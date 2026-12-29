@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/testing_util/fake_completion_queue_impl.h"
+#include "google/cloud/internal/call_context.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/options.h"
 
@@ -68,6 +69,29 @@ class FakeAsyncFunction : public internal::AsyncGrpcOperation {
 
   std::unique_ptr<internal::RunAsyncBase> function_;
   Options options_ = internal::CurrentOptions();
+};
+
+// Like `FakeAsyncFunction`, but runs its function on every notification
+// (including the `ok == false` notification delivered on shutdown) and
+// propagates the full `CallContext`.
+class FakeAsyncFunctionOrInline : public internal::AsyncGrpcOperation {
+ public:
+  explicit FakeAsyncFunctionOrInline(
+      std::unique_ptr<internal::RunAsyncBase> function)
+      : function_(std::move(function)) {}
+
+  void Cancel() override {}
+
+  bool Notify(bool /*ok*/) override {
+    internal::ScopedCallContext scope(std::move(call_context_));
+    std::unique_ptr<internal::RunAsyncBase> function = std::move(function_);
+    function->exec();
+    return true;
+  }
+
+ private:
+  std::unique_ptr<internal::RunAsyncBase> function_;
+  internal::CallContext call_context_;
 };
 
 }  // namespace
@@ -127,6 +151,20 @@ void FakeCompletionQueueImpl::RunAsync(
     return;
   }
   pending_ops_.push_back(op);
+}
+
+void FakeCompletionQueueImpl::RunAsyncOrInline(
+    std::unique_ptr<internal::RunAsyncBase> function) {
+  auto op = std::make_shared<FakeAsyncFunctionOrInline>(std::move(function));
+  std::unique_lock<std::mutex> lk(mu_);
+  if (shutdown_) {
+    // Release the lock before running the function, which may re-enter the
+    // queue.
+    lk.unlock();
+    op->Notify(/*ok=*/false);
+    return;
+  }
+  pending_ops_.push_back(std::move(op));
 }
 
 void FakeCompletionQueueImpl::StartOperation(

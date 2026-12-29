@@ -99,20 +99,27 @@ add_library(
     async/writer_connection.h
     grpc_plugin.cc
     grpc_plugin.h
+    internal/async/bidi_stream_budget.cc
+    internal/async/bidi_stream_budget.h
     internal/async/checksum_helpers.h
     internal/async/connection_fwd.h
     internal/async/connection_impl.cc
     internal/async/connection_impl.h
+    internal/async/connection_metrics.cc
+    internal/async/connection_metrics.h
     internal/async/connection_tracing.cc
     internal/async/connection_tracing.h
     internal/async/default_options.cc
     internal/async/default_options.h
     internal/async/handle_redirect_error.cc
     internal/async/handle_redirect_error.h
+    internal/async/hedged_open_stream.cc
+    internal/async/hedged_open_stream.h
     internal/async/insert_object.cc
     internal/async/insert_object.h
     internal/async/multi_stream_manager.cc
     internal/async/multi_stream_manager.h
+    internal/async/mutex.h
     internal/async/object_descriptor_connection_tracing.cc
     internal/async/object_descriptor_connection_tracing.h
     internal/async/object_descriptor_impl.cc
@@ -125,6 +132,7 @@ add_library(
     internal/async/open_object.h
     internal/async/open_stream.cc
     internal/async/open_stream.h
+    internal/async/operation_metrics_state.h
     internal/async/options.h
     internal/async/partial_upload.cc
     internal/async/partial_upload.h
@@ -193,6 +201,8 @@ add_library(
     internal/grpc/metrics_histograms.h
     internal/grpc/metrics_meter_provider.cc
     internal/grpc/metrics_meter_provider.h
+    internal/grpc/metrics_stub.cc
+    internal/grpc/metrics_stub.h
     internal/grpc/monitoring_project.cc
     internal/grpc/monitoring_project.h
     internal/grpc/object_access_control_parser.cc
@@ -237,10 +247,20 @@ target_link_libraries(
            google-cloud-cpp::common
            nlohmann_json::nlohmann_json
            gRPC::grpc++
+           absl::core_headers
            absl::strings
            absl::time
            Threads::Threads)
 google_cloud_cpp_add_common_options(google_cloud_cpp_storage_grpc)
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-Wthread-safety
+                            GOOGLE_CLOUD_CPP_COMPILER_SUPPORTS_WTHREAD_SAFETY)
+    if (GOOGLE_CLOUD_CPP_COMPILER_SUPPORTS_WTHREAD_SAFETY)
+        target_compile_options(google_cloud_cpp_storage_grpc
+                               PRIVATE "-Wthread-safety")
+    endif ()
+endif ()
 target_include_directories(
     google_cloud_cpp_storage_grpc
     PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
@@ -286,6 +306,7 @@ google_cloud_cpp_add_pkgconfig(
     "google_cloud_cpp_grpc_utils"
     "google_cloud_cpp_common"
     "grpc++"
+    "absl_core_headers"
     "absl_strings"
     "absl_time"
     ${EXTRA_MODULES})
@@ -415,6 +436,7 @@ set(storage_client_grpc_unit_tests
     async/token_test.cc
     async/writer_test.cc
     grpc_plugin_test.cc
+    internal/async/bidi_stream_budget_test.cc
     internal/async/connection_impl_appendable_upload_test.cc
     internal/async/connection_impl_insert_test.cc
     internal/async/connection_impl_open_test.cc
@@ -423,19 +445,25 @@ set(storage_client_grpc_unit_tests
     internal/async/connection_impl_test.cc
     internal/async/connection_impl_upload_hash_test.cc
     internal/async/connection_impl_upload_test.cc
+    internal/async/connection_metrics_test.cc
     internal/async/connection_tracing_test.cc
     internal/async/default_options_test.cc
     internal/async/handle_redirect_error_test.cc
+    internal/async/hedged_open_stream_test.cc
     internal/async/insert_object_test.cc
     internal/async/multi_stream_manager_test.cc
+    internal/async/mutex_test.cc
     internal/async/object_descriptor_connection_tracing_test.cc
+    internal/async/object_descriptor_impl_multi_threaded_test.cc
     internal/async/object_descriptor_impl_test.cc
     internal/async/object_descriptor_reader_test.cc
     internal/async/object_descriptor_reader_tracing_test.cc
     internal/async/open_object_test.cc
     internal/async/open_stream_test.cc
+    internal/async/operation_metrics_state_test.cc
     internal/async/partial_upload_test.cc
     internal/async/read_payload_impl_test.cc
+    internal/async/read_range_multi_threaded_test.cc
     internal/async/read_range_test.cc
     internal/async/reader_connection_factory_test.cc
     internal/async/reader_connection_impl_test.cc
@@ -464,6 +492,7 @@ set(storage_client_grpc_unit_tests
     internal/grpc/metrics_exporter_options_test.cc
     internal/grpc/metrics_histograms_test.cc
     internal/grpc/metrics_meter_provider_test.cc
+    internal/grpc/metrics_stub_test.cc
     internal/grpc/monitoring_project_test.cc
     internal/grpc/object_access_control_parser_test.cc
     internal/grpc/object_metadata_parser_test.cc
@@ -501,6 +530,9 @@ foreach (fname ${storage_client_grpc_unit_tests})
                 CURL::libcurl
                 nlohmann_json::nlohmann_json)
     google_cloud_cpp_add_common_options(${target})
+    if (GOOGLE_CLOUD_CPP_COMPILER_SUPPORTS_WTHREAD_SAFETY)
+        target_compile_options(${target} PRIVATE "-Wthread-safety")
+    endif ()
     if ((TARGET gRPC::grpcpp_otel_plugin)
         AND (TARGET google-cloud-cpp::opentelemetry)
         AND (TARGET opentelemetry-cpp::metrics))

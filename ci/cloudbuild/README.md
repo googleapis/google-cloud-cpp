@@ -102,26 +102,71 @@ likelihood of the code working for our customers.
 - We want to test our user-facing instructions (i.e., how to install and use) as
   much as possible (this is difficult on macOS and Windows without docker)
 
-## GCB Worker Pool
+## GCB Worker Pools
 
-We use a lot of GCB quota, so our GCB builds are run in a
-[custom worker pool][custom-worker-pool]. You can see our worker pool(s) in the
-web UI at
+We use a lot of GCB quota, so our GCB builds run in
+[private worker pools][custom-worker-pool]. To spread the load we have a pool in
+each of several regions, all with the same configuration and the same name,
+`google-cloud-cpp-pool`:
+
+- `us-east1`
+- `us-central1`
+- `us-west1`
+- `us-west2`
+
+You can see the worker pools in the web UI at
 https://console.cloud.google.com/cloud-build/settings/worker-pool?project=cloud-cpp-testing-resources
-See `gcloud beta builds worker-pools --help` for more info about worker pools.
+See `gcloud builds worker-pools --help` for more info about worker pools.
 
-We initially created the pool with the following command:
+Each trigger selects a region with the `_POOL_REGION` substitution in its file
+in `ci/cloudbuild/triggers/`. `cloudbuild.yaml` uses `_POOL_REGION` to select
+the worker pool, and the Artifact Registry repository for the build's docker
+image. When choosing the region for a new build:
 
+- Use the same region for the `-pr` and `-ci` triggers of the build.
+- Builds that run integration tests against production should use `us-central1`,
+  where most test resources live, or `us-east1`. Hermetic builds, and builds
+  that only use emulators, can use any region.
+- Prefer a region that already runs builds with the same `_DISTRO`, as the
+  docker image cache for that distro is already warm there.
+- Keep the load in each region roughly proportional to its quota.
+
+Always compare a trigger file with the trigger on the server before importing
+it:
+
+```shell
+ci/cloudbuild/trigger.sh --diff ci/cloudbuild/triggers/asan-pr.yaml
+ci/cloudbuild/trigger.sh --import ci/cloudbuild/triggers/asan-pr.yaml
 ```
-$ gcloud beta builds worker-pools create \
-  --region=us-east1 \
+
+To add a region, create the worker pool and the Artifact Registry repository for
+the docker image cache:
+
+```shell
+region=...
+gcloud builds worker-pools create google-cloud-cpp-pool \
   --project=cloud-cpp-testing-resources \
+  --region="${region}" \
   --worker-machine-type=e2-standard-32 \
-  --worker-disk-size=100 \
-  google-cloud-cpp-pool
+  --worker-disk-size=256GB
+gcloud artifacts repositories create gcb \
+  --project=cloud-cpp-testing-resources \
+  --location="${region}" \
+  --repository-format=docker \
+  --description="gcb cache for google-cloud-cpp" \
+  --disable-vulnerability-scanning
+cat >/tmp/cleanup-policy.json <<_EOF_
+[{"name": "Remove old images", "action": {"type": "Delete"},
+  "condition": {"tagState": "any", "olderThan": "30d"}}]
+_EOF_
+gcloud artifacts repositories set-cleanup-policies gcb \
+  --project=cloud-cpp-testing-resources \
+  --location="${region}" \
+  --policy=/tmp/cleanup-policy.json \
+  --no-dry-run
 ```
 
-Details of the pool can be changed with the **`update`** (rather than `create`)
+Details of a pool can be changed with the **`update`** (rather than `create`)
 command.
 
 ## Scheduled Jobs

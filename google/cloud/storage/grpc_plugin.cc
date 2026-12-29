@@ -34,8 +34,12 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 google::cloud::storage::Client MakeGrpcClient(Options opts) {
   opts = google::cloud::storage_internal::DefaultOptionsGrpc(std::move(opts));
-  storage_internal::EnableGrpcMetrics(opts);
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+      provider = storage_internal::EnableGrpcMetrics(opts);
+  (void)storage_internal::AttachGrpcStandardOperationMetrics(
+      opts, std::move(provider));
   auto stub = std::make_unique<storage_internal::GrpcStub>(opts);
+  opts.unset<storage_internal::OTelMeterProviderOption>();
   storage_internal::TracingConnection::AsyncRunner runner;
   if (google::cloud::internal::TracingEnabled(opts)) {
     runner = [cq = stub->cq()](std::function<void()> f) mutable {
