@@ -57,7 +57,10 @@ bazel test "${args[@]}" "${integration_args[@]}" \
   --test_tag_filters="integration-test,-ud-only" --test_timeout=-1,-1,-1,10800 \
   "//google/cloud/spanner/..."
 
-io::log_h2 "Running Storage Rapid integration tests (against prod)"
-bazel test "${args[@]}" "${integration_args[@]}" \
-  --test_tag_filters="integration-test,-ud-only" \
-  "//google/cloud/storage/tests:async_client_integration_test-grpc-metadata"
+if [[ -n "${GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME:-}" ]]; then
+  io::log_h2 "Running Storage Rapid integration tests (against prod)"
+  bazel test "${args[@]}" "${integration_args[@]}" \
+    --test_tag_filters="integration-test,-ud-only" \
+    --test_filter="AsyncClientAppendableIntegrationTest.*" \
+    "//google/cloud/storage/tests:async_client_integration_test-grpc-metadata"
+fi

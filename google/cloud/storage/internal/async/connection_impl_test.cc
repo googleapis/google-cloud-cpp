@@ -516,7 +516,9 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadFinalized) {
             return std::make_optional(std::move(response));
           });
         });
-        EXPECT_CALL(*stream, Cancel).Times(1);
+        EXPECT_CALL(*stream, Cancel).WillOnce([&] {
+          (void)sequencer.PushBack("Cancel");
+        });
         EXPECT_CALL(*stream, Finish).WillOnce([&] {
           return sequencer.PushBack("Finish").then(
               [](auto) { return Status(StatusCode::kCancelled, "cancelled"); });
@@ -542,6 +544,11 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadFinalized) {
     next.first.set_value(true);
   }
   auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Cancel");
+  EXPECT_FALSE(pending.is_ready());
+  next.first.set_value(true);
+
+  next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Finish");
   EXPECT_FALSE(pending.is_ready());
   next.first.set_value(true);
@@ -555,6 +562,98 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadFinalized) {
               StatusIs(StatusCode::kFailedPrecondition));
   EXPECT_THAT((*writer)->Close(storage::WritePayload{}).get(),
               StatusIs(StatusCode::kFailedPrecondition));
+}
+
+TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadUnfinalized) {
+  auto constexpr kRequestText = R"pb(
+    append_object_spec {
+      bucket: "projects/_/buckets/test-bucket"
+      object: "test-object"
+      generation: 42
+    }
+  )pb";
+  google::storage::v2::Object expected;
+  expected.set_bucket("projects/_/buckets/test-bucket");
+  expected.set_name("test-object");
+  expected.set_generation(42);
+  expected.set_size(128);
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncBidiWriteObject)
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    internal::ImmutableOptions const&) {
+        auto stream = std::make_unique<::google::cloud::storage::testing::
+                                           MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&] {
+          return sequencer.PushBack("Start");
+        });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const& r,
+                          grpc::WriteOptions) {
+              EXPECT_TRUE(r.state_lookup());
+              return sequencer.PushBack("Write(StateLookup)");
+            })
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const& r,
+                          grpc::WriteOptions) {
+              EXPECT_EQ(r.write_offset(), 128);
+              return sequencer.PushBack("Write(Data)");
+            });
+        EXPECT_CALL(*stream, Read).WillOnce([&] {
+          return sequencer.PushBack("Read").then([&](future<bool>) {
+            google::storage::v2::BidiWriteObjectResponse response;
+            *response.mutable_resource() = expected;
+            response.mutable_write_handle()->set_handle("handle-1");
+            return std::make_optional(std::move(response));
+          });
+        });
+        EXPECT_CALL(*stream, Cancel).WillOnce([&] {
+          (void)sequencer.PushBack("Cancel");
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([&] {
+          return sequencer.PushBack("Finish").then(
+              [](auto) { return Status(StatusCode::kCancelled, "cancelled"); });
+        });
+        using AsyncBidiWriteObjectStream =
+            ::google::cloud::AsyncStreamingReadWriteRpc<
+                google::storage::v2::BidiWriteObjectRequest,
+                google::storage::v2::BidiWriteObjectResponse>;
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  auto connection = MakeTestConnection(pool.cq(), mock);
+  google::storage::v2::BidiWriteObjectRequest request;
+  ASSERT_TRUE(TextFormat::ParseFromString(kRequestText, &request));
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeAppendableObjectUpload(
+          {std::move(request), connection->options()});
+
+  for (char const* name : {"Start", "Write(StateLookup)", "Read"}) {
+    auto next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, name);
+    next.first.set_value(true);
+  }
+
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+      pending.get();
+  ASSERT_STATUS_OK(writer);
+  EXPECT_THAT((*writer)->PersistedState(),
+              VariantWith<google::storage::v2::Object>(IsProtoEqual(expected)));
+
+  future<Status> write = (*writer)->Write(storage::WritePayload("more data"));
+  EXPECT_STATUS_OK(write.get());
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Write(Data)");
+  next.first.set_value(true);
+
+  writer->reset();
+  for (char const* name : {"Cancel", "Finish"}) {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, name);
+    next.first.set_value(true);
+  }
 }
 
 /// @test Verify `MakeAsyncConnection()` accepts `GrpcCredentialOption` without

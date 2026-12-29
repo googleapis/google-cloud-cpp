@@ -518,7 +518,7 @@ TEST(AsyncClient, StartAppendableObjectUpload1) {
         EXPECT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &expected));
         EXPECT_THAT(p.request, IsProtoEqual(expected));
         auto writer = std::make_unique<MockAsyncWriterConnection>();
-        EXPECT_CALL(*writer, PersistedState).Times(0);
+        EXPECT_CALL(*writer, PersistedState).WillOnce(Return(0));
         EXPECT_CALL(*writer, Finalize).WillRepeatedly([] {
           return make_ready_future(make_status_or(TestProtoObject()));
         });
@@ -564,7 +564,7 @@ TEST(AsyncClient, StartAppendableObjectUpload2) {
         EXPECT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &expected));
         EXPECT_THAT(p.request, IsProtoEqual(expected));
         auto writer = std::make_unique<MockAsyncWriterConnection>();
-        EXPECT_CALL(*writer, PersistedState).Times(0);
+        EXPECT_CALL(*writer, PersistedState).WillOnce(Return(0));
         EXPECT_CALL(*writer, Finalize).WillRepeatedly([] {
           return make_ready_future(make_status_or(TestProtoObject()));
         });
@@ -658,26 +658,54 @@ TEST(AsyncClient, ResumeAppendableObjectUploadFinalized) {
       {finalized, false},
   };
   for (Case const& tc : cases) {
-    auto mock = std::make_shared<MockAsyncConnection>();
-    EXPECT_CALL(*mock, options).WillRepeatedly(Return(Options{}));
-    EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
-        .WillOnce([&](AsyncConnection::AppendableUploadParams const&) {
-          auto writer = std::make_unique<MockAsyncWriterConnection>();
-          EXPECT_CALL(*writer, PersistedState).WillRepeatedly(Return(tc.state));
-          return make_ready_future(make_status_or(
-              std::unique_ptr<AsyncWriterConnection>(std::move(writer))));
-        });
-    AsyncClient client(mock);
-    StatusOr<std::pair<AsyncWriter, AsyncToken>> wt =
-        client
-            .ResumeAppendableObjectUpload(BucketName("test-bucket"),
-                                          "test-object", 42)
-            .get();
-    ASSERT_STATUS_OK(wt);
-    AsyncWriter w;
-    AsyncToken t;
-    std::tie(w, t) = *std::move(wt);
-    EXPECT_EQ(t.valid(), tc.expected_valid);
+    {
+      auto mock = std::make_shared<MockAsyncConnection>();
+      EXPECT_CALL(*mock, options).WillRepeatedly(Return(Options{}));
+      EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
+          .WillOnce([&](AsyncConnection::AppendableUploadParams const&) {
+            auto writer = std::make_unique<MockAsyncWriterConnection>();
+            EXPECT_CALL(*writer, PersistedState)
+                .WillRepeatedly(Return(tc.state));
+            return make_ready_future(make_status_or(
+                std::unique_ptr<AsyncWriterConnection>(std::move(writer))));
+          });
+      AsyncClient client(mock);
+      StatusOr<std::pair<AsyncWriter, AsyncToken>> wt =
+          client
+              .ResumeAppendableObjectUpload(BucketName("test-bucket"),
+                                            "test-object", 42)
+              .get();
+      ASSERT_STATUS_OK(wt);
+      AsyncWriter w;
+      AsyncToken t;
+      std::tie(w, t) = *std::move(wt);
+      EXPECT_EQ(t.valid(), tc.expected_valid);
+    }
+    {
+      auto mock = std::make_shared<MockAsyncConnection>();
+      EXPECT_CALL(*mock, options).WillRepeatedly(Return(Options{}));
+      EXPECT_CALL(*mock, StartAppendableObjectUpload)
+          .WillOnce([&](AsyncConnection::AppendableUploadParams const&) {
+            auto writer = std::make_unique<MockAsyncWriterConnection>();
+            EXPECT_CALL(*writer, PersistedState)
+                .WillRepeatedly(Return(tc.state));
+            return make_ready_future(make_status_or(
+                std::unique_ptr<AsyncWriterConnection>(std::move(writer))));
+          });
+      AsyncClient client(mock);
+      google::storage::v2::BidiWriteObjectRequest request;
+      request.mutable_append_object_spec()->set_bucket(
+          "projects/_/buckets/test-bucket");
+      request.mutable_append_object_spec()->set_object("test-object");
+      request.mutable_append_object_spec()->set_generation(42);
+      StatusOr<std::pair<AsyncWriter, AsyncToken>> wt =
+          client.StartAppendableObjectUpload(std::move(request)).get();
+      ASSERT_STATUS_OK(wt);
+      AsyncWriter w;
+      AsyncToken t;
+      std::tie(w, t) = *std::move(wt);
+      EXPECT_EQ(t.valid(), tc.expected_valid);
+    }
   }
 }
 

@@ -51,6 +51,7 @@ substitutions:
   _LIBRARIES: 'all_bar_compute'
   _SHARD: '__default__'
   _INTEGRATION_LIBRARIES: 'all'
+  _STORAGE_TEST_ZONAL_BUCKET_NAME: ''
 
 timeout: 36000s
 tags: [
@@ -134,6 +135,7 @@ steps:
     'BAZEL_REMOTE_CACHE=https://storage.googleapis.com/${_CACHE_BUCKET}/bazel-cache/${_DISTRO}-${_BUILD_NAME}',
     'LIBRARIES=${_LIBRARIES}',
     'INTEGRATION_LIBRARIES=${_INTEGRATION_LIBRARIES}',
+    'GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME=${_STORAGE_TEST_ZONAL_BUCKET_NAME}',
     'SHARD=${_SHARD}',
     'SCCACHE_GCS_BUCKET=${_CACHE_BUCKET}',
     'SCCACHE_GCS_KEY_PREFIX=sccache/${_DISTRO}-${_BUILD_NAME}',
