@@ -210,7 +210,7 @@ class FirstResponseLatency : public TableSchemaMetric {
   TableDataLabels data_labels_;
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Histogram<double>>
       first_response_latencies_;
-  OperationContext::Clock::time_point operation_start_;
+  std::optional<OperationContext::Clock::time_point> operation_start_;
   std::optional<LatencyDuration> first_response_latency_;
 };
 
@@ -259,7 +259,7 @@ class ApplicationBlockingLatency : public TableSchemaMetric {
   TableDataLabels data_labels_;
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Histogram<double>>
       application_blocking_latencies_;
-  OperationContext::Clock::time_point element_delivery_time_;
+  std::optional<OperationContext::Clock::time_point> element_delivery_time_;
   std::vector<LatencyDuration> pending_latencies_;
 };
 
