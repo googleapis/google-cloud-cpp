@@ -1067,13 +1067,12 @@ TEST_F(AsyncClientIntegrationTest, ResumeRewriteFailure) {
   ASSERT_THAT(iteration, Not(IsOk()));
 }
 
-TEST_F(AsyncClientAppendableIntegrationTest,
-       StartAppendableObjectUploadEmpty) {
+TEST_F(AsyncClientAppendableIntegrationTest, StartAppendableObjectUploadEmpty) {
   auto async = AsyncClient(TestOptions());
   std::string const object_name = MakeRandomObjectName();
 
-  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
-               .get();
+  auto w =
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
@@ -1097,8 +1096,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kBlockCount = 16;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
-               .get();
+  auto w =
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
@@ -1133,8 +1132,8 @@ TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
   auto constexpr kDesiredSize = kBlockSize * kTotalBlockCount;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
-               .get();
+  auto w =
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
@@ -1208,8 +1207,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kBlockSize = static_cast<std::int64_t>(256 * 1024);
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
-               .get();
+  auto w =
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
@@ -1248,8 +1247,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kBlockSize = static_cast<std::int64_t>(256 * 1024);
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
-               .get();
+  auto w =
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
@@ -1283,8 +1282,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kIterations = 10;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
-               .get();
+  auto w =
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
@@ -1325,8 +1324,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kBurstCount = 5;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
-               .get();
+  auto w =
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
