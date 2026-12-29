@@ -221,16 +221,15 @@ struct FakeStreamServer {
     if (factory_released_) return;
     factory_paused_ = true;
     hold_cv_.notify_all();
-    (void)hold_cv_.wait_for(lk, kWatchdog, [this] {
-      return release_hold_ || release_factory_;
-    });
+    (void)hold_cv_.wait_for(
+        lk, kWatchdog, [this] { return release_hold_ || release_factory_; });
     factory_released_ = true;
   }
   bool WaitUntilFactoryPaused(Clock::time_point dl) {
     std::unique_lock<std::mutex> lk(hold_mu_);
-    return hold_cv_.wait_until(
-               lk, dl, [this] { return factory_paused_ || release_hold_; }) &&
-           factory_paused_;
+    return hold_cv_.wait_until(lk, dl, [this] {
+      return factory_paused_ || release_hold_;
+    }) && factory_paused_;
   }
   void ReleaseFactory() {
     std::unique_lock<std::mutex> lk(hold_mu_);
