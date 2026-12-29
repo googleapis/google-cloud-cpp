@@ -378,6 +378,428 @@ DefaultAgentRegistryStub::FetchAvailableBindings(
   return response;
 }
 
+future<StatusOr<google::longrunning::Operation>>
+DefaultAgentRegistryStub::AsyncCreateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::agentregistry::v1::CreateSkillRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](
+          grpc::ClientContext* context,
+          google::cloud::agentregistry::v1::CreateSkillRequest const& request,
+          grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncCreateSkill(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation> DefaultAgentRegistryStub::CreateSkill(
+    grpc::ClientContext& context, Options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->CreateSkill(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill>
+DefaultAgentRegistryStub::GetSkill(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+  google::cloud::agentregistry::v1::Skill response;
+  auto status = grpc_stub_->GetSkill(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultAgentRegistryStub::AsyncUpdateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::agentregistry::v1::UpdateSkillRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](
+          grpc::ClientContext* context,
+          google::cloud::agentregistry::v1::UpdateSkillRequest const& request,
+          grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateSkill(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation> DefaultAgentRegistryStub::UpdateSkill(
+    grpc::ClientContext& context, Options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->UpdateSkill(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultAgentRegistryStub::AsyncDeleteSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::agentregistry::v1::DeleteSkillRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](
+          grpc::ClientContext* context,
+          google::cloud::agentregistry::v1::DeleteSkillRequest const& request,
+          grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDeleteSkill(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation> DefaultAgentRegistryStub::DeleteSkill(
+    grpc::ClientContext& context, Options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->DeleteSkill(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillsResponse>
+DefaultAgentRegistryStub::ListSkills(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::ListSkillsRequest const& request) {
+  google::cloud::agentregistry::v1::ListSkillsResponse response;
+  auto status = grpc_stub_->ListSkills(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::SearchSkillsResponse>
+DefaultAgentRegistryStub::SearchSkills(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::SearchSkillsRequest const& request) {
+  google::cloud::agentregistry::v1::SearchSkillsResponse response;
+  auto status = grpc_stub_->SearchSkills(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultAgentRegistryStub::AsyncCreateSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::agentregistry::v1::CreateSkillRevisionRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncCreateSkillRevision(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultAgentRegistryStub::CreateSkillRevision(
+    grpc::ClientContext& context, Options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->CreateSkillRevision(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+DefaultAgentRegistryStub::GetSkillRevision(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request) {
+  google::cloud::agentregistry::v1::SkillRevision response;
+  auto status = grpc_stub_->GetSkillRevision(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultAgentRegistryStub::AsyncDeleteSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::agentregistry::v1::DeleteSkillRevisionRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+                 request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncDeleteSkillRevision(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultAgentRegistryStub::DeleteSkillRevision(
+    grpc::ClientContext& context, Options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status = grpc_stub_->DeleteSkillRevision(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillRevisionsResponse>
+DefaultAgentRegistryStub::ListSkillRevisions(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest const&
+        request) {
+  google::cloud::agentregistry::v1::ListSkillRevisionsResponse response;
+  auto status = grpc_stub_->ListSkillRevisions(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+DefaultAgentRegistryStub::GetPublisher(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetPublisherRequest const& request) {
+  google::cloud::agentregistry::v1::Publisher response;
+  auto status = grpc_stub_->GetPublisher(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListPublishersResponse>
+DefaultAgentRegistryStub::ListPublishers(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::ListPublishersRequest const& request) {
+  google::cloud::agentregistry::v1::ListPublishersResponse response;
+  auto status = grpc_stub_->ListPublishers(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+DefaultAgentRegistryStub::GetAiApplication(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const& request) {
+  google::cloud::agentregistry::v1::AiApplication response;
+  auto status = grpc_stub_->GetAiApplication(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationsResponse>
+DefaultAgentRegistryStub::ListAiApplications(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest const&
+        request) {
+  google::cloud::agentregistry::v1::ListAiApplicationsResponse response;
+  auto status = grpc_stub_->ListAiApplications(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+DefaultAgentRegistryStub::GetAiApplicationAgent(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+        request) {
+  google::cloud::agentregistry::v1::Agent response;
+  auto status = grpc_stub_->GetAiApplicationAgent(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationAgentsResponse>
+DefaultAgentRegistryStub::ListAiApplicationAgents(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest const&
+        request) {
+  google::cloud::agentregistry::v1::ListAiApplicationAgentsResponse response;
+  auto status =
+      grpc_stub_->ListAiApplicationAgents(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+DefaultAgentRegistryStub::GetAiApplicationMcpServer(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+        request) {
+  google::cloud::agentregistry::v1::McpServer response;
+  auto status =
+      grpc_stub_->GetAiApplicationMcpServer(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationMcpServersResponse>
+DefaultAgentRegistryStub::ListAiApplicationMcpServers(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest const&
+        request) {
+  google::cloud::agentregistry::v1::ListAiApplicationMcpServersResponse
+      response;
+  auto status =
+      grpc_stub_->ListAiApplicationMcpServers(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+DefaultAgentRegistryStub::GetFinding(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+  google::cloud::agentregistry::v1::Finding response;
+  auto status = grpc_stub_->GetFinding(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListFindingsResponse>
+DefaultAgentRegistryStub::ListFindings(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::ListFindingsRequest const& request) {
+  google::cloud::agentregistry::v1::ListFindingsResponse response;
+  auto status = grpc_stub_->ListFindings(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+DefaultAgentRegistryStub::GetAiApplicationEndpoint(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+        request) {
+  google::cloud::agentregistry::v1::Endpoint response;
+  auto status =
+      grpc_stub_->GetAiApplicationEndpoint(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationEndpointsResponse>
+DefaultAgentRegistryStub::ListAiApplicationEndpoints(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest const&
+        request) {
+  google::cloud::agentregistry::v1::ListAiApplicationEndpointsResponse response;
+  auto status =
+      grpc_stub_->ListAiApplicationEndpoints(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+DefaultAgentRegistryStub::GetSkillEncryptionSpec(
+    grpc::ClientContext& context, Options const&,
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+        request) {
+  google::cloud::agentregistry::v1::SkillEncryptionSpec response;
+  auto status =
+      grpc_stub_->GetSkillEncryptionSpec(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
+future<StatusOr<google::longrunning::Operation>>
+DefaultAgentRegistryStub::AsyncUpdateSkillEncryptionSpec(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  return internal::MakeUnaryRpcImpl<
+      google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest,
+      google::longrunning::Operation>(
+      cq,
+      [this](grpc::ClientContext* context,
+             google::cloud::agentregistry::v1::
+                 UpdateSkillEncryptionSpecRequest const& request,
+             grpc::CompletionQueue* cq) {
+        return grpc_stub_->AsyncUpdateSkillEncryptionSpec(context, request, cq);
+      },
+      request, std::move(context));
+}
+
+StatusOr<google::longrunning::Operation>
+DefaultAgentRegistryStub::UpdateSkillEncryptionSpec(
+    grpc::ClientContext& context, Options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  google::longrunning::Operation response;
+  auto status =
+      grpc_stub_->UpdateSkillEncryptionSpec(&context, request, &response);
+  if (!status.ok()) {
+    return google::cloud::MakeStatusFromRpcError(status);
+  }
+  return response;
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 DefaultAgentRegistryStub::ListLocations(
     grpc::ClientContext& context, Options const&,

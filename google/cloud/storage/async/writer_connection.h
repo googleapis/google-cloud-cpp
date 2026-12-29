@@ -78,17 +78,32 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * We expect most applications will use this class in mocks or via the
  * `AsyncWriter` wrapper, and do not recommend its use outside mocks.
  *
- * If using this class directly keep in mind the following restrictions:
+ * If using this class directly, keep in mind the following restrictions for all
+ * connections:
  *
- * - Never destroy an `AsyncWriterConnection` object while any
- *   calls to `Write()`, `Flush()`, `Query()`, or `Finalize()` are pending.
- * - Have at most one call to `Write()` or `Flush()` pending.
- * - Do not issue a `Write()` call while a `Flush()` call is pending or
- *   vice-versa.
- * - Do not issue any `Finalize()` calls while a `Write()`, `Flush()`, or
- *   `Query()` call is pending.
- * - Only issue one `Finalize()` call.
- * - Issue exactly one `Query()` call after a `Flush()` call completes.
+ * - Never destroy an `AsyncWriterConnection` object while any calls to
+ *   `Write()`, `Flush()`, `Query()`, `Finalize()`, or `Close()` are pending.
+ * - Issue at most one terminal call (`Finalize()` or `Close()`). Wait for
+ *   prior `Write()` and `Flush()` calls to return their futures before calling
+ *   `Finalize()` or `Close()` (those futures may still be pending on buffered
+ *   and appendable connections), and do not issue `Write()` or `Flush()` after
+ *   the terminal call starts.
+ *
+ * Connections returned by `StartBufferedUpload()`, `ResumeBufferedUpload()`,
+ * `StartAppendableObjectUpload()`, and `ResumeAppendableObjectUpload()`
+ * synchronize entry points and allow overlapping calls subject to the
+ * restrictions above. Connections returned by `StartUnbufferedUpload()` or
+ * `ResumeUnbufferedUpload()` have these additional restrictions:
+ *
+ * - Wait for each `Write()` or `Flush()` future to complete before calling
+ *   `Write()`, `Flush()`, `Finalize()`, or `Close()`.
+ * - Do not call these four operations after the stream finishes. The
+ *   connection rejects overlapping calls and calls on a finished stream with
+ *   `StatusCode::kFailedPrecondition`.
+ *
+ * `Query()` does not count as an in-flight operation for these restrictions.
+ * On a live upload it returns the last known persisted size without issuing
+ * an RPC. To see the result of a `Flush()`, wait for its future to complete.
  * @endparblock
  */
 class AsyncWriterConnection {
@@ -101,8 +116,9 @@ class AsyncWriterConnection {
   /// Returns the upload id. Used to checkpoint the state and resume uploads.
   virtual std::string UploadId() const = 0;
 
-  /// Returns the last known state of the upload. Updated during initialization
-  /// and by successful `Query()` or `Finalize()` requests.
+  /// Returns the last known state of the upload. The connection initializes
+  /// this state when it opens the upload and updates it as it processes
+  /// `Flush()` and `Finalize()` responses. `Query()` only reads this state.
   virtual std::variant<std::int64_t, google::storage::v2::Object>
   PersistedState() const = 0;
 
@@ -122,7 +138,8 @@ class AsyncWriterConnection {
     return Flush(std::move(payload));
   }
 
-  /// Wait for the result of a `Flush()` call.
+  /// Returns the last known persisted size immediately. Callers that need the
+  /// result of a `Flush()` call must wait for its future to complete first.
   virtual future<StatusOr<std::int64_t>> Query() = 0;
 
   /// Return the request metadata.

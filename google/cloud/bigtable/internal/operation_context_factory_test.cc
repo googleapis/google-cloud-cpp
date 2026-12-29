@@ -586,6 +586,88 @@ TEST(MetricsOperationContextFactoryTest,
   EXPECT_THAT(unary_mean, DoubleEq(7.5));
 }
 
+TEST(MetricsOperationContextFactoryTest,
+     InitializeProviderUsesExplicitDetectedResource) {
+  auto capture_client_resource_labels =
+      [](opentelemetry::sdk::resource::Resource const& detected_resource) {
+        auto mock_conn = std::make_shared<MockMetricServiceConnection>();
+        std::mutex mu;
+        std::condition_variable cv;
+        bool exported = false;
+        std::map<std::string, std::string> captured_labels;
+        EXPECT_CALL(*mock_conn, CreateServiceTimeSeries)
+            .WillRepeatedly(
+                [&](google::monitoring::v3::CreateTimeSeriesRequest const&
+                        request) {
+                  std::lock_guard<std::mutex> lk(mu);
+                  for (google::monitoring::v3::TimeSeries const& ts :
+                       request.time_series()) {
+                    if (ts.resource().type() == "bigtable_client") {
+                      for (auto const& [k, v] : ts.resource().labels()) {
+                        captured_labels[k] = v;
+                      }
+                      exported = true;
+                    }
+                  }
+                  if (exported) cv.notify_all();
+                  return Status();
+                });
+
+        Options const options = Options{}.set<bigtable::MetricsPeriodOption>(
+            std::chrono::seconds(1));
+        {
+          MetricsOperationContextFactory factory("test-uid", mock_conn,
+                                                 detected_resource, options);
+          std::shared_ptr<OperationContext> op = factory.ReadRow(
+              "projects/my-project/instances/my-instance/tables/my-table",
+              "my-app-profile");
+          EXPECT_THAT(op, NotNull());
+          if (op != nullptr) {
+            op->StubSelection(StubSelectionParams{
+                1, ChannelPoolLbPolicy::kRoundRobin, TransportType::kCloudPath,
+                RpcType::kUnary});
+            op->OnDone(Status());
+          }
+          std::unique_lock<std::mutex> lk(mu);
+          cv.wait_for(lk, std::chrono::seconds(5), [&] { return exported; });
+        }
+        return captured_labels;
+      };
+
+  std::map<std::string, std::string> const empty_labels =
+      capture_client_resource_labels(
+          opentelemetry::sdk::resource::Resource::GetEmpty());
+  EXPECT_THAT(empty_labels,
+              testing::AllOf(
+                  testing::Contains(testing::Pair("project_id", "my-project")),
+                  testing::Contains(testing::Pair("region", "global")),
+                  testing::Contains(testing::Pair("cloud_platform", "unknown")),
+                  testing::Contains(testing::Pair("host_id", "unknown"))));
+  EXPECT_THAT(empty_labels,
+              testing::Not(testing::Contains(testing::Key("client_project"))));
+  EXPECT_THAT(empty_labels,
+              testing::Not(testing::Contains(testing::Key("host_name"))));
+
+  std::map<std::string, std::string> const custom_labels =
+      capture_client_resource_labels(
+          opentelemetry::sdk::resource::Resource::Create({
+              {"cloud.account.id", "host-project"},
+              {"cloud.region", "us-central1"},
+              {"cloud.platform", "gcp_compute_engine"},
+              {"host.id", "vm-12345"},
+              {"host.name", "vm-host"},
+          }));
+  EXPECT_THAT(
+      custom_labels,
+      testing::AllOf(
+          testing::Contains(testing::Pair("client_project", "host-project")),
+          testing::Contains(testing::Pair("region", "us-central1")),
+          testing::Contains(
+              testing::Pair("cloud_platform", "gcp_compute_engine")),
+          testing::Contains(testing::Pair("host_id", "vm-12345")),
+          testing::Contains(testing::Pair("host_name", "vm-host"))));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable_internal

@@ -89,28 +89,34 @@ availableSecrets:
 logsBucket: 'gs://${_LOGS_BUCKET}/logs/google-cloud-cpp/${_TRIGGER_SOURCE}/${COMMIT_SHA}/${_DISTRO}-${_BUILD_NAME}-${_SHARD}'
 
 steps:
-  # Builds the docker image that will be used by the main build step. Makes 3
-  # attempts to workaround #6438.
-- name: 'gcr.io/kaniko-project/executor:v1.24.0-debug@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd'
+  # Builds the docker image that will be used by the main build step. Makes 5
+  # attempts to workaround #6438 and transient download errors. Each attempt is
+  # a separate step, so it runs in a new container. The script explains why,
+  # and skips the build if a previous attempt succeeded.
+- name: 'ghcr.io/osscontainertools/kaniko:v1.24.1-debug@sha256:a9a1e844cb6e649f3923a706eca580ad301376f584ab2089b05e33360f4e2dbe'
   id: 'kaniko-build'
+  allowFailure: true
   entrypoint: '/busybox/sh'
-  args:
-    - -c
-    - |
-      status=1
-      for delay in 0 30 30 30 30; do
-        sleep $$delay
-        /kaniko/executor --log-format=text \
-          --context=dir:///workspace/ci \
-          --dockerfile=ci/cloudbuild/dockerfiles/${_DISTRO}.Dockerfile \
-          --cache=true \
-          --destination=${_POOL_REGION}-docker.pkg.dev/${PROJECT_ID}/gcb/${_IMAGE}:${BUILD_ID}
-        if [[ $? -eq 0 ]]; then
-          status=0
-          break
-        fi
-      done
-      exit $$status
+  args: [ 'ci/cloudbuild/kaniko-build.sh', '0', '${_DISTRO}', '${_POOL_REGION}-docker.pkg.dev/${PROJECT_ID}/gcb/${_IMAGE}:${BUILD_ID}' ]
+- name: 'ghcr.io/osscontainertools/kaniko:v1.24.1-debug@sha256:a9a1e844cb6e649f3923a706eca580ad301376f584ab2089b05e33360f4e2dbe'
+  id: 'kaniko-build-retry-1'
+  allowFailure: true
+  entrypoint: '/busybox/sh'
+  args: [ 'ci/cloudbuild/kaniko-build.sh', '30', '${_DISTRO}', '${_POOL_REGION}-docker.pkg.dev/${PROJECT_ID}/gcb/${_IMAGE}:${BUILD_ID}' ]
+- name: 'ghcr.io/osscontainertools/kaniko:v1.24.1-debug@sha256:a9a1e844cb6e649f3923a706eca580ad301376f584ab2089b05e33360f4e2dbe'
+  id: 'kaniko-build-retry-2'
+  allowFailure: true
+  entrypoint: '/busybox/sh'
+  args: [ 'ci/cloudbuild/kaniko-build.sh', '30', '${_DISTRO}', '${_POOL_REGION}-docker.pkg.dev/${PROJECT_ID}/gcb/${_IMAGE}:${BUILD_ID}' ]
+- name: 'ghcr.io/osscontainertools/kaniko:v1.24.1-debug@sha256:a9a1e844cb6e649f3923a706eca580ad301376f584ab2089b05e33360f4e2dbe'
+  id: 'kaniko-build-retry-3'
+  allowFailure: true
+  entrypoint: '/busybox/sh'
+  args: [ 'ci/cloudbuild/kaniko-build.sh', '30', '${_DISTRO}', '${_POOL_REGION}-docker.pkg.dev/${PROJECT_ID}/gcb/${_IMAGE}:${BUILD_ID}' ]
+- name: 'ghcr.io/osscontainertools/kaniko:v1.24.1-debug@sha256:a9a1e844cb6e649f3923a706eca580ad301376f584ab2089b05e33360f4e2dbe'
+  id: 'kaniko-build-retry-4'
+  entrypoint: '/busybox/sh'
+  args: [ 'ci/cloudbuild/kaniko-build.sh', '30', '${_DISTRO}', '${_POOL_REGION}-docker.pkg.dev/${PROJECT_ID}/gcb/${_IMAGE}:${BUILD_ID}' ]
 
   # Pull the docker image. The step running 'ci/cloud/build.sh' would do this
   # automatically, and also fill the log with about 2-3 pages of noise.
@@ -138,7 +144,7 @@ steps:
   ]
 
   # Remove the image created by this build.
-- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:a66a652919f6e62c81559502b5900e20db810a9e46da4f6ec5ca5890d6886120'
+- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:faeccdf2bae2d31b85b6510a9bc1d9165869a560661c4482bd656df3addfdafa'
   id: 'remove-image'
   allowFailure: true
   entrypoint: 'bash'
@@ -150,7 +156,7 @@ steps:
 
   # Cancels in-progress builds for previous commits in the current PR so we can
   # free up resources to start running the builds for the new commit.
-- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:a66a652919f6e62c81559502b5900e20db810a9e46da4f6ec5ca5890d6886120'
+- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:faeccdf2bae2d31b85b6510a9bc1d9165869a560661c4482bd656df3addfdafa'
   id: 'cancel-in-progress-builds-for-PR'
   allowFailure: true
   waitFor: [ '-' ]

@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "google/cloud/pubsub/connection_options.h"
+#include "google/cloud/pubsub/internal/defaults.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/internal/user_agent_prefix.h"
 #include <thread>
 
@@ -22,7 +24,7 @@ namespace pubsub {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 std::string ConnectionOptionsTraits::default_endpoint() {
-  return "pubsub.googleapis.com";
+  return pubsub_internal::DefaultCommonOptions(Options{}).get<EndpointOption>();
 }
 
 std::string ConnectionOptionsTraits::user_agent_prefix() {

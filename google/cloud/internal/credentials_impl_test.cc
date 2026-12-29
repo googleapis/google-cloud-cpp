@@ -15,7 +15,10 @@
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/populate_common_options.h"
 #include "google/cloud/testing_util/credentials.h"
+#include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -23,6 +26,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
 namespace {
 
+using ::google::cloud::testing_util::ScopedEnvironment;
 using ::google::cloud::testing_util::TestCredentialsVisitor;
 using ::testing::ElementsAre;
 using ::testing::Eq;
@@ -54,14 +58,46 @@ TEST(Credentials, GoogleDefaultCredentials) {
 }
 
 TEST(Credentials, AccessTokenCredentials) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   TestCredentialsVisitor visitor;
 
-  auto const expiration = std::chrono::system_clock::now();
-  auto credentials = MakeAccessTokenCredentials("test-token", expiration);
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now();
+  std::shared_ptr<Credentials> credentials =
+      MakeAccessTokenCredentials("test-token", expiration);
   CredentialsVisitor::dispatch(*credentials, visitor);
   ASSERT_EQ("AccessTokenConfig", visitor.name);
   EXPECT_EQ("test-token", visitor.access_token.token);
   EXPECT_EQ(expiration, visitor.access_token.expiration);
+  EXPECT_FALSE(visitor.options.has<UniverseDomainOption>());
+}
+
+TEST(Credentials, AccessTokenCredentialsUniverseDomainEnvVar) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "env-ud.net");
+  TestCredentialsVisitor visitor;
+
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now();
+  std::shared_ptr<Credentials> credentials = MakeAccessTokenCredentials(
+      "test-token", expiration,
+      Options{}.set<UniverseDomainOption>("opt-ud.net"));
+  CredentialsVisitor::dispatch(*credentials, visitor);
+  ASSERT_EQ("AccessTokenConfig", visitor.name);
+  EXPECT_THAT(visitor.options.get<UniverseDomainOption>(), Eq("env-ud.net"));
+}
+
+TEST(Credentials, AccessTokenCredentialsEmptyUniverseDomainEnvVarIgnored) {
+  ScopedEnvironment const env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", "");
+  TestCredentialsVisitor visitor;
+
+  std::chrono::system_clock::time_point const expiration =
+      std::chrono::system_clock::now();
+  std::shared_ptr<Credentials> credentials = MakeAccessTokenCredentials(
+      "test-token", expiration,
+      Options{}.set<UniverseDomainOption>("opt-ud.net"));
+  CredentialsVisitor::dispatch(*credentials, visitor);
+  ASSERT_EQ("AccessTokenConfig", visitor.name);
+  EXPECT_THAT(visitor.options.get<UniverseDomainOption>(), Eq("opt-ud.net"));
 }
 
 TEST(Credentials, ImpersonateServiceAccountCredentialsDefault) {

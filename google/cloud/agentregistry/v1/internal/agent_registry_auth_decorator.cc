@@ -319,6 +319,351 @@ AgentRegistryAuth::FetchAvailableBindings(
   return child_->FetchAvailableBindings(context, options, request);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryAuth::AsyncCreateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncCreateSkill(cq, *std::move(context),
+                                       std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryAuth::CreateSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->CreateSkill(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill> AgentRegistryAuth::GetSkill(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetSkill(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryAuth::AsyncUpdateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateSkill(cq, *std::move(context),
+                                       std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryAuth::UpdateSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateSkill(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryAuth::AsyncDeleteSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncDeleteSkill(cq, *std::move(context),
+                                       std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryAuth::DeleteSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->DeleteSkill(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillsResponse>
+AgentRegistryAuth::ListSkills(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListSkillsRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListSkills(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SearchSkillsResponse>
+AgentRegistryAuth::SearchSkills(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::SearchSkillsRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->SearchSkills(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryAuth::AsyncCreateSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncCreateSkillRevision(cq, *std::move(context),
+                                               std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryAuth::CreateSkillRevision(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->CreateSkillRevision(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryAuth::GetSkillRevision(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetSkillRevision(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryAuth::AsyncDeleteSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncDeleteSkillRevision(cq, *std::move(context),
+                                               std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryAuth::DeleteSkillRevision(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->DeleteSkillRevision(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillRevisionsResponse>
+AgentRegistryAuth::ListSkillRevisions(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListSkillRevisions(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryAuth::GetPublisher(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetPublisherRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetPublisher(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListPublishersResponse>
+AgentRegistryAuth::ListPublishers(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListPublishersRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListPublishers(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryAuth::GetAiApplication(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetAiApplication(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationsResponse>
+AgentRegistryAuth::ListAiApplications(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListAiApplications(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryAuth::GetAiApplicationAgent(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetAiApplicationAgent(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationAgentsResponse>
+AgentRegistryAuth::ListAiApplicationAgents(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListAiApplicationAgents(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryAuth::GetAiApplicationMcpServer(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetAiApplicationMcpServer(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationMcpServersResponse>
+AgentRegistryAuth::ListAiApplicationMcpServers(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListAiApplicationMcpServers(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryAuth::GetFinding(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetFinding(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListFindingsResponse>
+AgentRegistryAuth::ListFindings(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListFindingsRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListFindings(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryAuth::GetAiApplicationEndpoint(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetAiApplicationEndpoint(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationEndpointsResponse>
+AgentRegistryAuth::ListAiApplicationEndpoints(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListAiApplicationEndpoints(context, options, request);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryAuth::GetSkillEncryptionSpec(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetSkillEncryptionSpec(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryAuth::AsyncUpdateSkillEncryptionSpec(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateSkillEncryptionSpec(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryAuth::UpdateSkillEncryptionSpec(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateSkillEncryptionSpec(context, options, request);
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 AgentRegistryAuth::ListLocations(
     grpc::ClientContext& context, Options const& options,

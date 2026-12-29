@@ -16,13 +16,18 @@
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
 #include "google/cloud/storage/async/connection.h"
 #include "google/cloud/storage/async/retry_policy.h"
+#include "google/cloud/storage/async/writer.h"
+#include "google/cloud/storage/internal/async/token_impl.h"
 #include "google/cloud/storage/internal/async/writer_connection_impl.h"
+#include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
+#include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/mocks/mock_async_writer_connection.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_hash_function.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "absl/strings/cord.h"
 #include <gmock/gmock.h>
 #include <chrono>
 #include <cstdint>
@@ -31,7 +36,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -150,6 +157,7 @@ TEST(WriteConnectionBuffered, FinalizedOnConstruction) {
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
   EXPECT_CALL(*mock, PersistedState).WillRepeatedly(Return(TestObject()));
   EXPECT_CALL(*mock, Finalize).Times(0);
+  EXPECT_CALL(*mock, Flush).Times(0);
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).Times(0);
@@ -160,6 +168,10 @@ TEST(WriteConnectionBuffered, FinalizedOnConstruction) {
   EXPECT_THAT(
       connection->PersistedState(),
       VariantWith<google::storage::v2::Object>(IsProtoEqual(TestObject())));
+
+  future<Status> flush = connection->Flush({});
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_THAT(flush.get(), StatusIs(StatusCode::kCancelled));
 
   auto finalize = connection->Finalize({});
   EXPECT_TRUE(finalize.is_ready());
@@ -224,6 +236,7 @@ TEST(WriteConnectionBuffered, FinalizeFailsAndResumeFails) {
       return StatusOr<google::storage::v2::Object>(TransientError());
     });
   });
+  EXPECT_CALL(*mock, Flush).Times(0);
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&]() {
@@ -249,6 +262,9 @@ TEST(WriteConnectionBuffered, FinalizeFailsAndResumeFails) {
 
   // The finalization should fail with the error from the failed resume attempt.
   EXPECT_THAT(finalize.get(), StatusIs(resume_error.code()));
+  future<Status> flush = connection->Flush({});
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_THAT(flush.get(), Eq(resume_error));
 }
 
 TEST(WriteConnectionBuffered, WriteResumes) {
@@ -451,6 +467,7 @@ TEST(WriteConnectionBuffered, ReconnectError) {
     return sequencer.PushBack("Write").then(
         [](auto) { return TransientError(); });
   });
+  EXPECT_CALL(*mock, Flush).Times(0);
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).Times(1).WillOnce([&sequencer] {
@@ -482,7 +499,7 @@ TEST(WriteConnectionBuffered, ReconnectError) {
   ASSERT_TRUE(write.is_ready());
   EXPECT_THAT(write.get(), StatusIs(TransientError().code()));
 
-  auto flush = connection->Write(TestPayload(8 * 1024));
+  future<Status> flush = connection->Flush(TestPayload(8 * 1024));
   ASSERT_TRUE(flush.is_ready());
   EXPECT_THAT(flush.get(), StatusIs(TransientError().code()));
 
@@ -1898,7 +1915,138 @@ TEST(WriteConnectionBuffered, DuplicateFinalizeFails) {
   EXPECT_THAT(finalize2.get(), StatusIs(StatusCode::kFailedPrecondition));
 }
 
+/// Fixture parameterized by whether the terminal error comes from a failed
+/// reconnect (`true`) or a permanent write error (`false`).
+class WriterConnectionBufferedErrorTest
+    : public ::testing::TestWithParam<bool> {
+ protected:
+  void SetUp() override {
+    auto mock = std::make_unique<MockAsyncWriterConnection>();
+    auto persisted = std::make_shared<std::int64_t>(0);
+    mock_lifetime_ = persisted;
+    EXPECT_CALL(*mock, PersistedState).WillRepeatedly([persisted] {
+      return MakePersistedState(*persisted);
+    });
+    EXPECT_CALL(*mock, Write).WillOnce(Return(write_rpc_.get_future()));
+    EXPECT_CALL(*mock, Flush).Times(0);
+    bool const reconnect_fails = GetParam();
+    if (reconnect_fails) {
+      write_error_ = TransientError();
+      // Use a distinct status to verify the reconnect error is returned.
+      expected_error_ =
+          Status(StatusCode::kDeadlineExceeded, "reconnect failed");
+      EXPECT_CALL(factory_, Call)
+          .WillOnce(Return(make_ready_future(
+              StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+                  expected_error_))));
+    } else {
+      // Include `ErrorInfo` so tests verify the exact status is preserved.
+      write_error_ =
+          Status(StatusCode::kFailedPrecondition, "Object is finalized",
+                 ErrorInfo("FINALIZED", "storage.googleapis.com", {}));
+      expected_error_ = write_error_;
+      EXPECT_CALL(factory_, Call).Times(0);
+    }
+    connection_ = MakeWriterConnectionBuffered(factory_.AsStdFunction(),
+                                               std::move(mock), TestOptions());
+  }
+
+  Status write_error_;
+  Status expected_error_;
+  MockFactory factory_;
+  promise<Status> write_rpc_;
+  // Only the underlying mock's `PersistedState` action owns the backing
+  // `shared_ptr` after `SetUp()`, so expiration tracks mock destruction.
+  std::weak_ptr<std::int64_t> mock_lifetime_;
+  std::unique_ptr<storage::AsyncWriterConnection> connection_;
+};
+
+/// @test Verify that `Flush()` calls after a background write error complete
+/// immediately with the stored error and do not retain the connection once the
+/// `AsyncWriter` is destroyed.
+TEST_P(WriterConnectionBufferedErrorTest,
+       FlushAfterBackgroundWriteErrorReturnsStoredError) {
+  storage::AsyncToken token = MakeAsyncToken(connection_.get());
+  auto writer = std::make_unique<storage::AsyncWriter>(std::move(connection_));
+  // Below both the 16 KiB low-water mark and 32 KiB high-water mark, so the
+  // call sends a plain `Write()` RPC and returns its token immediately.
+  future<StatusOr<storage::AsyncToken>> write =
+      writer->Write(std::move(token), TestPayload(1024));
+  ASSERT_TRUE(write.is_ready());
+  ASSERT_STATUS_OK(write.get());
+  write_rpc_.set_value(write_error_);
+
+  ASSERT_FALSE(mock_lifetime_.expired());
+  future<Status> flush = writer->Flush();
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_THAT(flush.get(), Eq(expected_error_));
+  future<Status> second_flush = writer->Flush();
+  ASSERT_TRUE(second_flush.is_ready());
+  EXPECT_THAT(second_flush.get(), Eq(expected_error_));
+  writer.reset();
+  EXPECT_TRUE(mock_lifetime_.expired());
+}
+
+/// @test Verify that a queued `Flush()` and a `Flush()` started from its error
+/// continuation both complete with the stored error without issuing another
+/// RPC.
+TEST_P(WriterConnectionBufferedErrorTest,
+       FlushFromErrorCallbackReturnsStoredError) {
+  future<Status> write = connection_->Write(TestPayload(1024));
+  ASSERT_TRUE(write.is_ready());
+  ASSERT_STATUS_OK(write.get());
+  future<Status> queued_flush = connection_->Flush({});
+  ASSERT_FALSE(queued_flush.is_ready());
+  future<Status> nested_flush;
+  future<void> callback_done = queued_flush.then([&](future<Status> result) {
+    EXPECT_THAT(result.get(), Eq(expected_error_));
+    nested_flush = connection_->Flush({});
+    EXPECT_TRUE(nested_flush.is_ready());
+  });
+  write_rpc_.set_value(write_error_);
+  ASSERT_TRUE(callback_done.is_ready());
+  ASSERT_TRUE(nested_flush.is_ready());
+  EXPECT_THAT(nested_flush.get(), Eq(expected_error_));
+}
+
+/// @test Verify that a `Flush()` started from a failed high-water mark waiter
+/// continuation completes immediately with the stored error. `SetError()`
+/// notifies waiters before pending flushes, so `resume_status_` must already
+/// be published there.
+TEST_P(WriterConnectionBufferedErrorTest,
+       FlushFromBlockedWriteCallbackReturnsStoredError) {
+  future<Status> first_write = connection_->Write(TestPayload(1024));
+  ASSERT_TRUE(first_write.is_ready());
+  ASSERT_STATUS_OK(first_write.get());
+  // Reach the 32 KiB high-water mark while the first write is in flight.
+  future<Status> blocked_write = connection_->Write(TestPayload(31 * 1024));
+  ASSERT_FALSE(blocked_write.is_ready());
+  future<void> callback_done = blocked_write.then([&](future<Status> result) {
+    EXPECT_THAT(result.get(), Eq(expected_error_));
+    future<Status> flush = connection_->Flush({});
+    ASSERT_TRUE(flush.is_ready());
+    EXPECT_THAT(flush.get(), Eq(expected_error_));
+  });
+  write_rpc_.set_value(write_error_);
+  ASSERT_TRUE(callback_done.is_ready());
+}
+
+INSTANTIATE_TEST_SUITE_P(WriteConnectionBuffered,
+                         WriterConnectionBufferedErrorTest, ::testing::Bool(),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "ReconnectFailed" : "Permanent";
+                         });
+
+/// @test Verify that a permanent error does not attempt a resume, and that
+/// subsequent `Write()` and `Flush()` calls fail immediately with the stored
+/// error and release their payloads while the connection is still alive.
 TEST(WriteConnectionBuffered, PermanentErrorNoResume) {
+  // Declared before `connection` so the backing storage and flags outlive any
+  // `Cord` retained by the connection. Use 64 KiB so appending to the resend
+  // buffer shares the external reference rather than copying.
+  std::string const payload_data(64 * 1024, 'x');
+  bool write_payload_released = false;
+  bool flush_payload_released = false;
   AsyncSequencer<bool> sequencer;
   auto failed_precondition =
       Status(StatusCode::kFailedPrecondition, "precondition failed");
@@ -1911,6 +2059,7 @@ TEST(WriteConnectionBuffered, PermanentErrorNoResume) {
     return sequencer.PushBack("Write").then(
         [failed_precondition](auto) { return failed_precondition; });
   });
+  EXPECT_CALL(*mock, Flush).Times(0);
 
   MockFactory mock_factory;
   // factory_ should NOT be called because error is permanent
@@ -1927,10 +2076,26 @@ TEST(WriteConnectionBuffered, PermanentErrorNoResume) {
   EXPECT_THAT(next.second, Eq("Write"));
   next.first.set_value(true);
 
-  auto write2 = connection->Write(TestPayload(1));
-  EXPECT_THAT(write2.get(), StatusIs(StatusCode::kFailedPrecondition));
+  future<Status> write2 = connection->Write(storage::WritePayload(
+      absl::MakeCordFromExternal(payload_data, [&write_payload_released] {
+        write_payload_released = true;
+      })));
+  ASSERT_TRUE(write2.is_ready());
+  EXPECT_THAT(write2.get(), Eq(failed_precondition));
+  EXPECT_TRUE(write_payload_released);
+
+  future<Status> rejected_flush = connection->Flush(storage::WritePayload(
+      absl::MakeCordFromExternal(payload_data, [&flush_payload_released] {
+        flush_payload_released = true;
+      })));
+  ASSERT_TRUE(rejected_flush.is_ready());
+  EXPECT_THAT(rejected_flush.get(), Eq(failed_precondition));
+  EXPECT_TRUE(flush_payload_released);
 }
 
+/// @test Verify that when a custom retry policy treats a normally retryable
+/// error as permanent, no resume is attempted and subsequent `Write()` and
+/// `Flush()` calls fail immediately with that error.
 TEST(WriteConnectionBuffered, CustomRetryPolicyOption) {
   struct CustomAsyncRetryPolicy : public storage::AsyncRetryPolicy {
     std::unique_ptr<storage::AsyncRetryPolicy> clone() const override {
@@ -1939,22 +2104,20 @@ TEST(WriteConnectionBuffered, CustomRetryPolicyOption) {
     bool OnFailure(Status const&) override { return false; }
     bool IsExhausted() const override { return false; }
     bool IsPermanentFailure(Status const& s) const override {
-      return s.code() == StatusCode::kInvalidArgument;
+      return s.code() == StatusCode::kUnavailable;
     }
   };
 
   AsyncSequencer<bool> sequencer;
-  auto invalid_argument =
-      Status(StatusCode::kInvalidArgument, "custom permanent error");
-
   auto mock = std::make_unique<MockAsyncWriterConnection>();
   EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
   EXPECT_CALL(*mock, PersistedState)
       .WillRepeatedly(Return(MakePersistedState(0)));
   EXPECT_CALL(*mock, Write).WillOnce([&](auto) {
     return sequencer.PushBack("Write").then(
-        [invalid_argument](auto) { return invalid_argument; });
+        [](auto) { return TransientError(); });
   });
+  EXPECT_CALL(*mock, Flush).Times(0);
 
   MockFactory mock_factory;
   // factory_ should NOT be called because error is permanent per custom policy.
@@ -1974,7 +2137,11 @@ TEST(WriteConnectionBuffered, CustomRetryPolicyOption) {
   next.first.set_value(true);
 
   auto write2 = connection->Write(TestPayload(1));
-  EXPECT_THAT(write2.get(), StatusIs(StatusCode::kInvalidArgument));
+  ASSERT_TRUE(write2.is_ready());
+  EXPECT_THAT(write2.get(), Eq(TransientError()));
+  future<Status> flush = connection->Flush({});
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_THAT(flush.get(), Eq(TransientError()));
 }
 
 /// Test case for an operation issued from inside a `Flush()` continuation.
@@ -2645,6 +2812,9 @@ TEST(WriteConnectionBuffered, ChainedOpPermanentErrorDoesNotRestartWriteLoop) {
   EXPECT_THAT(*write_calls, Eq(1));
   EXPECT_THAT(connection->Write(TestPayload(1)).get(),
               StatusIs(PermanentError().code()));
+  future<Status> flush = connection->Flush({});
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_THAT(flush.get(), Eq(PermanentError()));
 }
 
 /// @test Verify that a chained operation failing inline with a permanent error
@@ -3358,6 +3528,297 @@ TEST(WriteConnectionBuffered, ResumeReplaysUnpersistedFlushedData) {
   ASSERT_TRUE(f2.is_ready());
   EXPECT_STATUS_OK(f2.get());
 }
+
+TEST(WriteConnectionBuffered, FlushAfterPermanentErrorReturnsStoredError) {
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, PersistedState)
+      .WillRepeatedly(Return(MakePersistedState(0)));
+  EXPECT_CALL(*mock, Flush).WillOnce([](storage::WritePayload const&) {
+    return make_ready_future(PermanentError());
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+
+  future<Status> f1 = connection->Flush(TestPayload(1024));
+  ASSERT_TRUE(f1.is_ready());
+  EXPECT_THAT(f1.get(),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+
+  future<Status> f2 = connection->Flush(TestPayload(512));
+  ASSERT_TRUE(f2.is_ready());
+  EXPECT_THAT(f2.get(),
+              StatusIs(PermanentError().code(), PermanentError().message()));
+}
+
+/// @test Verify that a buffered writer over real `AsyncWriterConnectionImpl`
+/// instances serializes multi-chunk replay and finalization without
+/// precondition errors, preserves bytes and offsets, finishes each stream once,
+/// and rejects a late empty `Flush()` without reconnecting.
+TEST(WriteConnectionBuffered, BufferedOverRealImplSerializesAndFinishesOnce) {
+  using Request = google::storage::v2::BidiWriteObjectRequest;
+  using Response = google::storage::v2::BidiWriteObjectResponse;
+  using MockStream =
+      ::google::cloud::mocks::MockAsyncStreamingReadWriteRpc<Request, Response>;
+  std::size_t constexpr kChunk =
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES;
+  std::string const multi_chunk_payload =
+      std::string(kChunk, 'A') + std::string(1024, 'B');
+  std::string const flush1_payload(1024, 'C');
+  std::string const flush2_payload(512, 'D');
+  std::string const write2_payload(512, 'E');
+  std::string const finalize_payload(1024, 'F');
+  std::string const expected_bytes = multi_chunk_payload + flush1_payload +
+                                     flush2_payload + write2_payload +
+                                     finalize_payload;
+
+  AsyncSequencer<bool> sequencer;
+  auto complete_step = [&](std::string_view expected_step, bool result) {
+    ASSERT_FALSE(sequencer.empty()) << "Missing RPC: " << expected_step;
+    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, expected_step);
+    next.first.set_value(result);
+  };
+  std::string stream2_written;
+  int stream2_reads = 0;
+
+  auto make_stream1 = [&] {
+    auto mock = std::make_unique<MockStream>();
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Write)
+        .WillOnce([&](Request const& request, grpc::WriteOptions) {
+          EXPECT_EQ(request.write_offset(), 0);
+          EXPECT_FALSE(request.flush());
+          return sequencer.PushBack("Stream1Chunk1");
+        })
+        .WillOnce([&](Request const& request, grpc::WriteOptions) {
+          EXPECT_EQ(request.write_offset(), static_cast<std::int64_t>(kChunk));
+          EXPECT_TRUE(request.flush());
+          return sequencer.PushBack("Stream1Chunk2Fail");
+        });
+    EXPECT_CALL(*mock, Finish).WillOnce([&] {
+      return sequencer.PushBack("Stream1Finish").then([](future<bool> f) {
+        return f.get() ? Status{} : TransientError();
+      });
+    });
+    return mock;
+  };
+
+  auto make_stream2 = [&] {
+    auto mock = std::make_unique<MockStream>();
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Write)
+        .WillRepeatedly([&](Request const& request, grpc::WriteOptions) {
+          EXPECT_EQ(request.write_offset(),
+                    static_cast<std::int64_t>(stream2_written.size()));
+          absl::Cord const content(GetContent(request.checksummed_data()));
+          absl::AppendCordToString(content, &stream2_written);
+          if (request.finish_write()) {
+            return sequencer.PushBack("Stream2FinalizeWrite");
+          }
+          return sequencer.PushBack(request.flush() ? "Stream2FlushLastChunk"
+                                                    : "Stream2FlushChunk");
+        });
+    EXPECT_CALL(*mock, Read)
+        .WillRepeatedly([&]() -> future<std::optional<Response>> {
+          int const index = stream2_reads++;
+          return sequencer.PushBack("Stream2Read" + std::to_string(index + 1))
+              .then([&, index](future<bool> f) -> std::optional<Response> {
+                f.get();
+                if (index == 0 || index == 1) {
+                  Response response;
+                  response.set_persisted_size(
+                      static_cast<std::int64_t>(stream2_written.size()));
+                  return response;
+                }
+                if (index == 2) {
+                  google::storage::v2::Object object = TestObject();
+                  object.set_size(
+                      static_cast<std::int64_t>(stream2_written.size()));
+                  Response response;
+                  *response.mutable_resource() = std::move(object);
+                  return response;
+                }
+                return std::nullopt;
+              });
+        });
+    EXPECT_CALL(*mock, Finish).WillOnce([&] {
+      return sequencer.PushBack("Stream2Finish").then([](future<bool> f) {
+        return f.get() ? Status{} : PermanentError();
+      });
+    });
+    return mock;
+  };
+
+  Request initial_request;
+  initial_request.set_upload_id("test-upload-id");
+  std::shared_ptr<storage::internal::HashFunction> hash1(
+      storage::internal::CreateNullHashFunction());
+  auto impl1 = std::make_unique<AsyncWriterConnectionImpl>(
+      internal::MakeImmutableOptions(TestOptions()), initial_request,
+      make_stream1(), hash1,
+      /*persisted_size=*/0);
+  int resume_calls = 0;
+  WriterConnectionFactory factory = [&]()
+      -> future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> {
+    ++resume_calls;
+    return sequencer.PushBack("Resume").then(
+        [&](future<bool> f)
+            -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
+          f.get();
+          std::shared_ptr<storage::internal::HashFunction> hash2(
+              storage::internal::CreateNullHashFunction());
+          return std::unique_ptr<storage::AsyncWriterConnection>(
+              std::make_unique<AsyncWriterConnectionImpl>(
+                  internal::MakeImmutableOptions(TestOptions()),
+                  initial_request, make_stream2(), hash2,
+                  /*persisted_size=*/0));
+        });
+  };
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(std::move(factory), std::move(impl1),
+                                   TestOptions());
+
+  // The first write spans two chunks and exceeds the high watermark, so
+  // subsequent flushes and writes queue while it is pending.
+  future<Status> write1 =
+      connection->Write(storage::WritePayload(multi_chunk_payload));
+  ASSERT_FALSE(write1.is_ready());
+  future<Status> flush1 =
+      connection->Flush(storage::WritePayload(flush1_payload));
+  future<Status> flush2 =
+      connection->Flush(storage::WritePayload(flush2_payload));
+  future<Status> write2 =
+      connection->Write(storage::WritePayload(write2_payload));
+
+  ASSERT_NO_FATAL_FAILURE(complete_step("Stream1Chunk1", true));
+  ASSERT_NO_FATAL_FAILURE(complete_step("Stream1Chunk2Fail", false));
+  ASSERT_NO_FATAL_FAILURE(complete_step("Stream1Finish", false));
+  ASSERT_NO_FATAL_FAILURE(complete_step("Resume", true));
+
+  // Replay sends the multi-chunk buffered payload in two chunks before Read1.
+  for (std::string_view const step :
+       {"Stream2FlushChunk", "Stream2FlushLastChunk", "Stream2Read1"}) {
+    ASSERT_NO_FATAL_FAILURE(complete_step(step, true));
+  }
+  ASSERT_TRUE(write1.is_ready());
+  EXPECT_THAT(write1.get(), testing_util::IsOk());
+  ASSERT_TRUE(flush1.is_ready());
+  EXPECT_THAT(flush1.get(), testing_util::IsOk());
+  ASSERT_TRUE(flush2.is_ready());
+  EXPECT_THAT(flush2.get(), testing_util::IsOk());
+  ASSERT_TRUE(write2.is_ready());
+  EXPECT_THAT(write2.get(), testing_util::IsOk());
+
+  future<StatusOr<google::storage::v2::Object>> finalized =
+      connection->Finalize(storage::WritePayload(finalize_payload));
+  // `Finalize()` flushes the newly appended bytes before finalizing the inner
+  // connection.
+  for (std::string_view const step :
+       {"Stream2FlushLastChunk", "Stream2Read2", "Stream2FinalizeWrite",
+        "Stream2Read3", "Stream2Read4", "Stream2Finish"}) {
+    ASSERT_NO_FATAL_FAILURE(complete_step(step, true));
+  }
+
+  ASSERT_TRUE(finalized.is_ready());
+  StatusOr<google::storage::v2::Object> object = finalized.get();
+  ASSERT_THAT(object, testing_util::IsOk());
+  EXPECT_EQ(object->size(), static_cast<std::int64_t>(expected_bytes.size()));
+  EXPECT_EQ(resume_calls, 1);
+  EXPECT_EQ(stream2_written, expected_bytes);
+
+  // This empty flush reaches the finished inner connection. The default
+  // retry policy treats its rejection as permanent, so there is no reconnect.
+  future<Status> late_flush = connection->Flush({});
+  ASSERT_TRUE(late_flush.is_ready());
+  EXPECT_THAT(late_flush.get(),
+              StatusIs(StatusCode::kFailedPrecondition,
+                       ::testing::HasSubstr("on a finished stream")));
+  EXPECT_EQ(resume_calls, 1);
+  EXPECT_TRUE(sequencer.empty());
+
+  connection.reset();
+  EXPECT_TRUE(sequencer.empty());
+}
+
+class WriterConnectionBufferedDestroyTest
+    : public ::testing::TestWithParam<bool> {};
+
+/// @test Verify that destroying a buffered writer while an underlying
+/// `AsyncWriterConnectionImpl` write is still in flight does not cause a
+/// use-after-free when the in-flight write later completes (either succeeding
+/// or failing).
+TEST_P(WriterConnectionBufferedDestroyTest, PendingWriteOutlivesConnection) {
+  bool const write_succeeds = GetParam();
+  using Request = google::storage::v2::BidiWriteObjectRequest;
+  using Response = google::storage::v2::BidiWriteObjectResponse;
+  using MockStream =
+      ::google::cloud::mocks::MockAsyncStreamingReadWriteRpc<Request, Response>;
+
+  AsyncSequencer<bool> sequencer;
+  auto mock_stream = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock_stream, Cancel).Times(AtLeast(1));
+  EXPECT_CALL(*mock_stream, Write)
+      .WillOnce([&](Request const&, grpc::WriteOptions) {
+        return sequencer.PushBack("StreamWrite");
+      });
+  EXPECT_CALL(*mock_stream, Finish).WillOnce([&]() {
+    return sequencer.PushBack("StreamFinish").then([](future<bool> f) {
+      if (f.get()) return Status{};
+      return PermanentError();
+    });
+  });
+
+  auto hash = std::make_shared<storage::testing::MockHashFunction>();
+  EXPECT_CALL(*hash, Update(::testing::_, ::testing::An<absl::Cord const&>(),
+                            ::testing::_))
+      .WillRepeatedly(Return(Status{}));
+
+  Request initial_request;
+  initial_request.set_upload_id("test-upload-id");
+  auto impl = std::make_unique<AsyncWriterConnectionImpl>(
+      google::cloud::internal::MakeImmutableOptions(TestOptions()),
+      std::move(initial_request), std::move(mock_stream), std::move(hash),
+      /*persisted_size=*/0);
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(impl), TestOptions());
+
+  // Buffer is below the high-water mark, so `Write()` returns immediately while
+  // the underlying `AsyncWriterConnectionImpl::Write()` is still in flight.
+  future<Status> write = connection->Write(TestPayload(1024));
+  ASSERT_TRUE(write.is_ready());
+  EXPECT_STATUS_OK(write.get());
+
+  // Pop the pending stream write, then destroy the buffered writer before the
+  // stream write completes.
+  std::pair<promise<bool>, std::string> pending_write =
+      sequencer.PopFrontWithName();
+  ASSERT_EQ(pending_write.second, "StreamWrite");
+  connection.reset();
+
+  // Completing the pending write after destruction must not use-after-free.
+  pending_write.first.set_value(write_succeeds);
+
+  std::pair<promise<bool>, std::string> pending_finish =
+      sequencer.PopFrontWithName();
+  ASSERT_EQ(pending_finish.second, "StreamFinish");
+  pending_finish.first.set_value(write_succeeds);
+}
+
+INSTANTIATE_TEST_SUITE_P(WriteOutcome, WriterConnectionBufferedDestroyTest,
+                         ::testing::Bool(),
+                         [](::testing::TestParamInfo<bool> const& info) {
+                           return info.param ? "WriteSucceeds" : "WriteFails";
+                         });
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

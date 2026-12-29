@@ -470,6 +470,133 @@ StatusOr<google::longrunning::Operation> HubServiceTracingStub::UpdateGroup(
                            child_->UpdateGroup(context, options, request));
 }
 
+future<StatusOr<google::longrunning::Operation>>
+HubServiceTracingStub::AsyncCreateGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.networkconnectivity.v1.HubService",
+                             "CreateGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncCreateGatewayAdvertisedRoute(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceTracingStub::CreateGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.networkconnectivity.v1.HubService",
+                             "CreateGatewayAdvertisedRoute");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->CreateGatewayAdvertisedRoute(context, options, request));
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceTracingStub::GetGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.networkconnectivity.v1.HubService",
+                             "GetGatewayAdvertisedRoute");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->GetGatewayAdvertisedRoute(context, options, request));
+}
+
+StatusOr<
+    google::cloud::networkconnectivity::v1::ListGatewayAdvertisedRoutesResponse>
+HubServiceTracingStub::ListGatewayAdvertisedRoutes(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::networkconnectivity::v1::
+        ListGatewayAdvertisedRoutesRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.networkconnectivity.v1.HubService",
+                             "ListGatewayAdvertisedRoutes");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->ListGatewayAdvertisedRoutes(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+HubServiceTracingStub::AsyncUpdateGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.networkconnectivity.v1.HubService",
+                             "UpdateGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateGatewayAdvertisedRoute(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceTracingStub::UpdateGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.networkconnectivity.v1.HubService",
+                             "UpdateGatewayAdvertisedRoute");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->UpdateGatewayAdvertisedRoute(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+HubServiceTracingStub::AsyncDeleteGatewayAdvertisedRoute(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.networkconnectivity.v1.HubService",
+                             "DeleteGatewayAdvertisedRoute");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDeleteGatewayAdvertisedRoute(
+      cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceTracingStub::DeleteGatewayAdvertisedRoute(
+    grpc::ClientContext& context, Options options,
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const& request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.networkconnectivity.v1.HubService",
+                             "DeleteGatewayAdvertisedRoute");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->DeleteGatewayAdvertisedRoute(context, options, request));
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 HubServiceTracingStub::ListLocations(
     grpc::ClientContext& context, Options const& options,

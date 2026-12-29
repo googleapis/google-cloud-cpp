@@ -18,9 +18,11 @@
 #include "google/cloud/internal/curl_options.h"  // for HttpVersionOption
 #include "google/cloud/internal/rest_background_threads_impl.h"
 #include "google/cloud/internal/rest_client.h"
+#include "google/cloud/rest_options.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
 #include "google/showcase/v1beta1/echo_client.h"
 #include "google/showcase/v1beta1/internal/echo_option_defaults.h"
 #include "google/showcase/v1beta1/internal/echo_rest_connection_impl.h"
@@ -28,12 +30,16 @@
 #include "google/showcase/v1beta1/internal/echo_rest_stub.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <openssl/ssl.h>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -46,12 +52,10 @@ using ::google::cloud::rest_internal::RestClient;
 using ::google::cloud::rest_internal::RestContext;
 using ::google::cloud::rest_internal::RestRequest;
 using ::google::cloud::rest_internal::RestResponse;
-using ::google::cloud::testing_util::IsOkAndHolds;
+using ::testing::Contains;
 using ::testing::Eq;
-using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
-using ::testing::NotNull;
 
 class HeaderInterceptingRestClient : public RestClient {
  public:
@@ -115,24 +119,84 @@ class HeaderInterceptingRestClient : public RestClient {
       header_callback_;
 };
 
-TEST(EchoRestIntegrationTest, EchoSuccessRestWithPqcVerification) {
-  std::string ca_path;
-  if (auto* ca_env = std::getenv("SHOWCASE_CA_CERT")) {
-    ca_path = ca_env;
-  } else {
-    auto* test_srcdir = std::getenv("TEST_SRCDIR");
-    ASSERT_THAT(test_srcdir, NotNull());
-    ca_path = std::string(test_srcdir) + "/_main/ci/showcase/showcase.pem";
+std::string ResolveCaPath(char const* env_var,
+                          std::string const& default_filename) {
+  if (auto const* ca_env = std::getenv(env_var);
+      ca_env != nullptr && *ca_env != '\0') {
+    return ca_env;
   }
+  auto const* test_srcdir = std::getenv("TEST_SRCDIR");
+  if (test_srcdir == nullptr || *test_srcdir == '\0') return {};
+  return absl::StrCat(test_srcdir, "/_main/ci/showcase/", default_filename);
+}
+
+std::string ResolvePort(char const* env_var, std::string const& default_port) {
+  if (auto const* port_env = std::getenv(env_var);
+      port_env != nullptr && *port_env != '\0') {
+    return port_env;
+  }
+  return default_port;
+}
+
+std::string GetHeaderValue(
+    std::multimap<std::string, std::string> const& headers,
+    std::string const& key) {
+  for (auto const& [k, v] : headers) {
+    if (absl::EqualsIgnoreCase(k, key)) {
+      return v;
+    }
+  }
+  return {};
+}
+
+std::vector<std::string> SplitGroups(std::string const& header) {
+  return absl::StrSplit(header, ',', absl::SkipEmpty());
+}
+
+std::optional<EchoClient> MakeInterceptingRestEchoClient(
+    std::string const& endpoint, Options options,
+    std::multimap<std::string, std::string>& intercepted_headers) {
+  options = v1beta1_internal::EchoDefaultOptions(std::move(options));
+
+  auto header_callback =
+      [&intercepted_headers](
+          std::multimap<std::string, std::string> const& headers) {
+        intercepted_headers = headers;
+      };
+
+  auto real_client = rest_internal::MakePooledRestClient(endpoint, options);
+  if (real_client == nullptr) return std::nullopt;
+
+  auto intercepting_client = std::make_shared<HeaderInterceptingRestClient>(
+      std::move(real_client), std::move(header_callback));
+
+  std::shared_ptr<v1beta1_internal::EchoRestStub> stub =
+      std::make_shared<v1beta1_internal::DefaultEchoRestStub>(
+          intercepting_client, intercepting_client, options);
+
+  // Append "rest/" to the API client header to satisfy showcase REST checks.
+  std::string api_client_header = absl::StrCat(
+      "rest/1.0.0 ", google::cloud::internal::GeneratedLibClientHeader());
+  stub = std::make_shared<v1beta1_internal::EchoRestMetadata>(
+      std::move(stub), std::move(api_client_header));
+
+  auto background = std::make_unique<
+      rest_internal::AutomaticallyCreatedRestBackgroundThreads>();
+  auto connection = std::make_shared<v1beta1_internal::EchoRestConnectionImpl>(
+      std::move(background), std::move(stub), std::move(options));
+
+  return EchoClient(std::move(connection));
+}
+
+TEST(EchoRestIntegrationTest, EchoSuccessRestWithPqcVerification) {
+  std::string const ca_path = ResolveCaPath("SHOWCASE_CA_CERT", "showcase.pem");
+  ASSERT_THAT(ca_path, Not(IsEmpty())) << "SHOWCASE_CA_CERT/TEST_SRCDIR unset";
 
   std::ifstream ca_file(ca_path);
   ASSERT_TRUE(ca_file.good()) << "Failed to open CA file at " << ca_path;
 
-  std::string port = "7469";
-  if (auto* port_env = std::getenv("SHOWCASE_PORT")) {
-    port = port_env;
-  }
-  std::string endpoint = absl::StrCat("https://localhost:", port);
+  std::string const endpoint =
+      absl::StrCat("https://localhost:", ResolvePort("SHOWCASE_PORT", "7469"));
 
   auto credentials = MakeAccessTokenCredentials(
       "dummy-token", std::chrono::system_clock::now() + std::chrono::hours(1));
@@ -145,66 +209,23 @@ TEST(EchoRestIntegrationTest, EchoSuccessRestWithPqcVerification) {
           .set<CARootsFilePathOption>(ca_path)
           .set<UnifiedCredentialsOption>(credentials)
           .set<google::cloud::rest_internal::HttpVersionOption>("1.1");
-  options = v1beta1_internal::EchoDefaultOptions(std::move(options));
 
   std::multimap<std::string, std::string> intercepted_headers;
-  auto header_callback =
-      [&intercepted_headers](
-          std::multimap<std::string, std::string> const& headers) {
-        intercepted_headers = headers;
-      };
-
-  // Create the real REST client
-  auto real_client = rest_internal::MakePooledRestClient(endpoint, options);
-  ASSERT_THAT(real_client, NotNull()) << "Failed to create real REST client";
-
-  // Wrap it with our interceptor
-  auto intercepting_client = std::make_shared<HeaderInterceptingRestClient>(
-      std::move(real_client), header_callback);
-
-  // Create DefaultEchoRestStub using the intercepting client
-  std::shared_ptr<v1beta1_internal::EchoRestStub> stub =
-      std::make_shared<v1beta1_internal::DefaultEchoRestStub>(
-          intercepting_client, intercepting_client, options);
-
-  // Decorate with metadata decorator (required for X-Goog-Api-Client header)
-  // We must append "rest/" to the API client header to satisfy showcase REST
-  // checks.
-  std::string api_client_header = absl::StrCat(
-      "rest/1.0.0 ", google::cloud::internal::GeneratedLibClientHeader());
-  stub = std::make_shared<v1beta1_internal::EchoRestMetadata>(
-      std::move(stub), std::move(api_client_header));
-
-  // Create ConnectionImpl
-  auto background = std::make_unique<
-      rest_internal::AutomaticallyCreatedRestBackgroundThreads>();
-  auto connection = std::make_shared<v1beta1_internal::EchoRestConnectionImpl>(
-      std::move(background), std::move(stub), options);
-
-  auto client = EchoClient(connection);
+  std::optional<EchoClient> client = MakeInterceptingRestEchoClient(
+      endpoint, std::move(options), intercepted_headers);
+  ASSERT_TRUE(client.has_value()) << "Failed to create real REST client";
 
   ::google::showcase::v1beta1::EchoRequest request;
   request.set_content("Hello from C++ GAPIC REST!");
 
-  auto response = client.Echo(request);
+  StatusOr<google::showcase::v1beta1::EchoResponse> response =
+      client->Echo(request);
   ASSERT_STATUS_OK(response);
   EXPECT_THAT(response->content(), Eq("Hello from C++ GAPIC REST!"));
 
-  // Verify headers
-  auto get_header_value =
-      [](std::multimap<std::string, std::string> const& headers,
-         std::string const& key) -> std::string {
-    for (auto const& pair : headers) {
-      if (absl::EqualsIgnoreCase(pair.first, key)) {
-        return pair.second;
-      }
-    }
-    return "";
-  };
-
-  std::string tls_group =
-      get_header_value(intercepted_headers, "x-showcase-tls-group");
-  std::string supported_groups = get_header_value(
+  std::string const tls_group =
+      GetHeaderValue(intercepted_headers, "x-showcase-tls-group");
+  std::string const supported_groups = GetHeaderValue(
       intercepted_headers, "x-showcase-tls-client-supported-groups");
 
   EXPECT_THAT(tls_group, Not(IsEmpty()))
@@ -212,9 +233,82 @@ TEST(EchoRestIntegrationTest, EchoSuccessRestWithPqcVerification) {
   EXPECT_THAT(supported_groups, Not(IsEmpty()))
       << "x-showcase-tls-client-supported-groups header not found";
 
-  // Assert PQC was used.
+  // Assert hybrid PQC was used by default.
   EXPECT_THAT(tls_group, Eq("X25519MLKEM768"));
-  EXPECT_THAT(supported_groups, HasSubstr("X25519MLKEM768"));
+  EXPECT_THAT(SplitGroups(supported_groups), Contains("X25519MLKEM768"));
+}
+
+// Note: A negative REST test (default client failing against a server pinned to
+// ML-KEM-1024 / 0x0202) is intentionally omitted for now. Today,
+// `google/cloud/internal/ssl_ec_curves.cc` (via
+// `google/cloud/internal/openssl/ssl_ec_curves.cc`) queries all implemented TLS
+// groups (including MLKEM1024) and passes them to `CURLOPT_SSL_EC_CURVES`, so
+// an unconfigured REST client currently succeeds against `--tls-groups 0x0202`.
+// Once `ssl_ec_curves.cc` stops advertising MLKEM1024 by default, add a REST
+// negative test (and an `OPENSSL_CONF` test on OpenSSL >= 3.5 builds).
+TEST(EchoRestIntegrationTest, EchoSuccessRestWithMlKem1024OptIn) {
+  std::string const ca_path =
+      ResolveCaPath("SHOWCASE_MLKEM1024_CA_CERT", "showcase_mlkem1024.pem");
+  ASSERT_THAT(ca_path, Not(IsEmpty()))
+      << "SHOWCASE_MLKEM1024_CA_CERT/TEST_SRCDIR unset";
+
+  std::ifstream ca_file(ca_path);
+  ASSERT_TRUE(ca_file.good()) << "Failed to open CA file at " << ca_path;
+
+  std::string const endpoint = absl::StrCat(
+      "https://localhost:", ResolvePort("SHOWCASE_MLKEM1024_PORT", "7471"));
+
+  auto credentials = MakeAccessTokenCredentials(
+      "dummy-token", std::chrono::system_clock::now() + std::chrono::hours(1));
+
+  // libcurl runs `CURLOPT_SSL_CTX_FUNCTION` after `CURLOPT_SSL_EC_CURVES`,
+  // allowing `SSL_CTX_set1_groups_list` to override the SDK's default group
+  // list. Because `SslCtxCallbackOption` causes `CurlHandleFactory` to skip
+  // `CARootsFilePathOption`, load the Showcase CA cert inside the callback.
+  auto ssl_ctx_callback = [ca_path](void* /*curl*/, void* ssl_ctx,
+                                    void* /*userptr*/) -> int {
+    constexpr int kCurleOk = 0;
+    constexpr int kCurleAbortedByCallback = 42;
+    auto* ctx = static_cast<SSL_CTX*>(ssl_ctx);
+    if (ctx == nullptr) return kCurleAbortedByCallback;
+    if (SSL_CTX_load_verify_locations(ctx, ca_path.c_str(), nullptr) != 1) {
+      return kCurleAbortedByCallback;
+    }
+    if (SSL_CTX_set1_groups_list(ctx, "MLKEM1024") != 1) {
+      return kCurleAbortedByCallback;
+    }
+    return kCurleOk;
+  };
+
+  auto options =
+      Options{}
+          .set<EndpointOption>(endpoint)
+          .set<UnifiedCredentialsOption>(credentials)
+          .set<google::cloud::experimental::SslCtxCallbackOption>(
+              std::move(ssl_ctx_callback))
+          .set<google::cloud::rest_internal::HttpVersionOption>("1.1");
+
+  std::multimap<std::string, std::string> intercepted_headers;
+  std::optional<EchoClient> client = MakeInterceptingRestEchoClient(
+      endpoint, std::move(options), intercepted_headers);
+  ASSERT_TRUE(client.has_value()) << "Failed to create real REST client";
+
+  ::google::showcase::v1beta1::EchoRequest request;
+  request.set_content("Hello ML-KEM-1024 from C++ GAPIC REST!");
+
+  StatusOr<google::showcase::v1beta1::EchoResponse> response =
+      client->Echo(request);
+  ASSERT_STATUS_OK(response);
+  EXPECT_THAT(response->content(),
+              Eq("Hello ML-KEM-1024 from C++ GAPIC REST!"));
+
+  std::string const tls_group =
+      GetHeaderValue(intercepted_headers, "x-showcase-tls-group");
+  std::string const supported_groups = GetHeaderValue(
+      intercepted_headers, "x-showcase-tls-client-supported-groups");
+
+  EXPECT_THAT(tls_group, Eq("MLKEM1024"));
+  EXPECT_THAT(supported_groups, Eq("MLKEM1024"));
 }
 
 }  // namespace

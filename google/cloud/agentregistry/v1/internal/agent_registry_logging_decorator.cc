@@ -394,6 +394,445 @@ AgentRegistryLogging::FetchAvailableBindings(
       context, options, request, __func__, tracing_options_);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryLogging::AsyncCreateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+        return child_->AsyncCreateSkill(cq, std::move(context),
+                                        std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryLogging::CreateSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+        return child_->CreateSkill(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill>
+AgentRegistryLogging::GetSkill(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+        return child_->GetSkill(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryLogging::AsyncUpdateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+        return child_->AsyncUpdateSkill(cq, std::move(context),
+                                        std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryLogging::UpdateSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+        return child_->UpdateSkill(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryLogging::AsyncDeleteSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+        return child_->AsyncDeleteSkill(cq, std::move(context),
+                                        std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryLogging::DeleteSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+        return child_->DeleteSkill(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillsResponse>
+AgentRegistryLogging::ListSkills(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListSkillsRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::ListSkillsRequest const& request) {
+        return child_->ListSkills(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SearchSkillsResponse>
+AgentRegistryLogging::SearchSkills(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::SearchSkillsRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::SearchSkillsRequest const&
+                 request) {
+        return child_->SearchSkills(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryLogging::AsyncCreateSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+                 request) {
+        return child_->AsyncCreateSkillRevision(cq, std::move(context),
+                                                std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryLogging::CreateSkillRevision(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+                 request) {
+        return child_->CreateSkillRevision(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryLogging::GetSkillRevision(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::GetSkillRevisionRequest const&
+                 request) {
+        return child_->GetSkillRevision(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryLogging::AsyncDeleteSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+                 request) {
+        return child_->AsyncDeleteSkillRevision(cq, std::move(context),
+                                                std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryLogging::DeleteSkillRevision(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+                 request) {
+        return child_->DeleteSkillRevision(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillRevisionsResponse>
+AgentRegistryLogging::ListSkillRevisions(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::ListSkillRevisionsRequest const&
+                 request) {
+        return child_->ListSkillRevisions(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryLogging::GetPublisher(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetPublisherRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::GetPublisherRequest const&
+                 request) {
+        return child_->GetPublisher(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListPublishersResponse>
+AgentRegistryLogging::ListPublishers(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListPublishersRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::ListPublishersRequest const&
+                 request) {
+        return child_->ListPublishers(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryLogging::GetAiApplication(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::GetAiApplicationRequest const&
+                 request) {
+        return child_->GetAiApplication(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationsResponse>
+AgentRegistryLogging::ListAiApplications(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::ListAiApplicationsRequest const&
+                 request) {
+        return child_->ListAiApplications(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryLogging::GetAiApplicationAgent(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+              request) {
+        return child_->GetAiApplicationAgent(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationAgentsResponse>
+AgentRegistryLogging::ListAiApplicationAgents(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 ListAiApplicationAgentsRequest const& request) {
+        return child_->ListAiApplicationAgents(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryLogging::GetAiApplicationMcpServer(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 GetAiApplicationMcpServerRequest const& request) {
+        return child_->GetAiApplicationMcpServer(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationMcpServersResponse>
+AgentRegistryLogging::ListAiApplicationMcpServers(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 ListAiApplicationMcpServersRequest const& request) {
+        return child_->ListAiApplicationMcpServers(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryLogging::GetFinding(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+        return child_->GetFinding(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListFindingsResponse>
+AgentRegistryLogging::ListFindings(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListFindingsRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::ListFindingsRequest const&
+                 request) {
+        return child_->ListFindings(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryLogging::GetAiApplicationEndpoint(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 GetAiApplicationEndpointRequest const& request) {
+        return child_->GetAiApplicationEndpoint(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationEndpointsResponse>
+AgentRegistryLogging::ListAiApplicationEndpoints(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 ListAiApplicationEndpointsRequest const& request) {
+        return child_->ListAiApplicationEndpoints(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryLogging::GetSkillEncryptionSpec(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+              request) {
+        return child_->GetSkillEncryptionSpec(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryLogging::AsyncUpdateSkillEncryptionSpec(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::agentregistry::v1::
+                 UpdateSkillEncryptionSpecRequest const& request) {
+        return child_->AsyncUpdateSkillEncryptionSpec(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryLogging::UpdateSkillEncryptionSpec(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::agentregistry::v1::
+                 UpdateSkillEncryptionSpecRequest const& request) {
+        return child_->UpdateSkillEncryptionSpec(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 AgentRegistryLogging::ListLocations(
     grpc::ClientContext& context, Options const& options,

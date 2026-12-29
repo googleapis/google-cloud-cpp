@@ -338,6 +338,381 @@ AgentRegistryTracingConnection::FetchAvailableBindings(
                                                  std::move(sr));
 }
 
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryTracingConnection::CreateSkill(
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::CreateSkill");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->CreateSkill(request));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingConnection::CreateSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::CreateSkill");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span, child_->CreateSkill(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryTracingConnection::CreateSkill(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::CreateSkill");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->CreateSkill(operation));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill>
+AgentRegistryTracingConnection::GetSkill(
+    google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+  auto span =
+      internal::MakeSpan("agentregistry_v1::AgentRegistryConnection::GetSkill");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetSkill(request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryTracingConnection::UpdateSkill(
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::UpdateSkill");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->UpdateSkill(request));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingConnection::UpdateSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::UpdateSkill");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span, child_->UpdateSkill(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::Skill>>
+AgentRegistryTracingConnection::UpdateSkill(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::UpdateSkill");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->UpdateSkill(operation));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryTracingConnection::DeleteSkill(
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::DeleteSkill");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->DeleteSkill(request));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingConnection::DeleteSkill(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::DeleteSkill");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span, child_->DeleteSkill(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryTracingConnection::DeleteSkill(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::DeleteSkill");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span), child_->DeleteSkill(operation));
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryTracingConnection::ListSkills(
+    google::cloud::agentregistry::v1::ListSkillsRequest request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::ListSkills");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListSkills(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::Skill>(std::move(span), std::move(sr));
+}
+
+StreamRange<google::cloud::agentregistry::v1::Skill>
+AgentRegistryTracingConnection::SearchSkills(
+    google::cloud::agentregistry::v1::SearchSkillsRequest request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::SearchSkills");
+  internal::OTelScope scope(span);
+  auto sr = child_->SearchSkills(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::Skill>(std::move(span), std::move(sr));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryTracingConnection::CreateSkillRevision(
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::CreateSkillRevision");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateSkillRevision(request));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingConnection::CreateSkillRevision(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::CreateSkillRevision");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span,
+                           child_->CreateSkillRevision(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillRevision>>
+AgentRegistryTracingConnection::CreateSkillRevision(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::CreateSkillRevision");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateSkillRevision(operation));
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryTracingConnection::GetSkillRevision(
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::GetSkillRevision");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetSkillRevision(request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryTracingConnection::DeleteSkillRevision(
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::DeleteSkillRevision");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteSkillRevision(request));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingConnection::DeleteSkillRevision(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::DeleteSkillRevision");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span,
+                           child_->DeleteSkillRevision(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::OperationMetadata>>
+AgentRegistryTracingConnection::DeleteSkillRevision(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::DeleteSkillRevision");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteSkillRevision(operation));
+}
+
+StreamRange<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryTracingConnection::ListSkillRevisions(
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::ListSkillRevisions");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListSkillRevisions(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::SkillRevision>(std::move(span),
+                                                       std::move(sr));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryTracingConnection::GetPublisher(
+    google::cloud::agentregistry::v1::GetPublisherRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::GetPublisher");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetPublisher(request));
+}
+
+StreamRange<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryTracingConnection::ListPublishers(
+    google::cloud::agentregistry::v1::ListPublishersRequest request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::ListPublishers");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListPublishers(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::Publisher>(std::move(span),
+                                                   std::move(sr));
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryTracingConnection::GetAiApplication(
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::GetAiApplication");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetAiApplication(request));
+}
+
+StreamRange<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryTracingConnection::ListAiApplications(
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::ListAiApplications");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListAiApplications(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::AiApplication>(std::move(span),
+                                                       std::move(sr));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryTracingConnection::GetAiApplicationAgent(
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::GetAiApplicationAgent");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetAiApplicationAgent(request));
+}
+
+StreamRange<google::cloud::agentregistry::v1::Agent>
+AgentRegistryTracingConnection::ListAiApplicationAgents(
+    google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::ListAiApplicationAgents");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListAiApplicationAgents(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::Agent>(std::move(span), std::move(sr));
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryTracingConnection::GetAiApplicationMcpServer(
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::GetAiApplicationMcpServer");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetAiApplicationMcpServer(request));
+}
+
+StreamRange<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryTracingConnection::ListAiApplicationMcpServers(
+    google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::ListAiApplicationMcpServers");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListAiApplicationMcpServers(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::McpServer>(std::move(span),
+                                                   std::move(sr));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryTracingConnection::GetFinding(
+    google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::GetFinding");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetFinding(request));
+}
+
+StreamRange<google::cloud::agentregistry::v1::Finding>
+AgentRegistryTracingConnection::ListFindings(
+    google::cloud::agentregistry::v1::ListFindingsRequest request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::ListFindings");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListFindings(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::Finding>(std::move(span),
+                                                 std::move(sr));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryTracingConnection::GetAiApplicationEndpoint(
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::GetAiApplicationEndpoint");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetAiApplicationEndpoint(request));
+}
+
+StreamRange<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryTracingConnection::ListAiApplicationEndpoints(
+    google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::ListAiApplicationEndpoints");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListAiApplicationEndpoints(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::agentregistry::v1::Endpoint>(std::move(span),
+                                                  std::move(sr));
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryTracingConnection::GetSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::GetSkillEncryptionSpec");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetSkillEncryptionSpec(request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryTracingConnection::UpdateSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::UpdateSkillEncryptionSpec");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateSkillEncryptionSpec(request));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingConnection::UpdateSkillEncryptionSpec(
+    NoAwaitTag,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::UpdateSkillEncryptionSpec");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->UpdateSkillEncryptionSpec(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>>
+AgentRegistryTracingConnection::UpdateSkillEncryptionSpec(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "agentregistry_v1::AgentRegistryConnection::UpdateSkillEncryptionSpec");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateSkillEncryptionSpec(operation));
+}
+
 StreamRange<google::cloud::location::Location>
 AgentRegistryTracingConnection::ListLocations(
     google::cloud::location::ListLocationsRequest request) {

@@ -18,11 +18,12 @@
 #include "google/cloud/spanner/internal/defaults.h"
 #include "google/cloud/spanner/options.h"
 #include "google/cloud/spanner/version.h"
-#include "google/cloud/grpc_options.h"
+#include "google/cloud/options.h"
 #include <algorithm>
 #include <chrono>
 #include <map>
 #include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -76,7 +77,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  */
 class SessionPoolOptions {
  public:
-  SessionPoolOptions() : opts_(spanner_internal::DefaultOptions()) {}
+  SessionPoolOptions()
+      : opts_(spanner_internal::DefaultSessionPoolOptionsOnly(Options{})) {}
 
   /**
    * Enforce the stated constraints on the option values, altering them if
@@ -87,8 +89,8 @@ class SessionPoolOptions {
    * @p num_channels the number of RPC channels in use by the pool.
    */
   SessionPoolOptions& EnforceConstraints(int num_channels) {
-    opts_.set<GrpcNumChannelsOption>(num_channels);
-    opts_ = spanner_internal::DefaultOptions(std::move(opts_));
+    opts_ = spanner_internal::DefaultSessionPoolOptionsOnly(std::move(opts_),
+                                                            num_channels);
     return *this;
   }
 

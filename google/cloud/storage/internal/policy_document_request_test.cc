@@ -18,6 +18,7 @@
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
 #include <map>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -178,6 +179,64 @@ TEST(PolicyDocumentV4Request, UrlWithVirtualHostName) {
                                         custom_endpoint_authority + "/"};
   EXPECT_EQ(request.Url(), expected_url);
 }
+
+struct PolicyV4BucketCase {
+  std::string label;
+  std::string bucket;
+  StatusCode expected;
+};
+
+void PrintTo(PolicyV4BucketCase const& test_case, std::ostream* os) {
+  *os << test_case.label;
+}
+
+std::string PolicyV4BucketCaseLabel(
+    ::testing::TestParamInfo<PolicyV4BucketCase> const& info) {
+  return info.param.label;
+}
+
+class PolicyDocumentV4ValidateTest
+    : public ::testing::TestWithParam<PolicyV4BucketCase> {};
+
+/// @test Verify `PolicyDocumentV4Request::Validate` enforces valid non-empty
+/// bucket names in path-style, virtual-hosted, and bucket-bound modes.
+TEST_P(PolicyDocumentV4ValidateTest, ValidatesBucketName) {
+  PolicyV4BucketCase const& test_case = GetParam();
+  PolicyDocumentV4 doc;
+  doc.bucket = test_case.bucket;
+
+  PolicyDocumentV4Request path_style(doc);
+  PolicyDocumentV4Request virtual_host(doc);
+  virtual_host.SetOption(VirtualHostname(true));
+  PolicyDocumentV4Request bucket_bound(doc);
+  bucket_bound.SetOption(BucketBoundHostname("mydomain.tld"));
+
+  EXPECT_THAT(path_style.Validate(), StatusIs(test_case.expected));
+  EXPECT_THAT(virtual_host.Validate(), StatusIs(test_case.expected));
+  EXPECT_THAT(bucket_bound.Validate(), StatusIs(test_case.expected));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    PolicyV4Buckets, PolicyDocumentV4ValidateTest,
+    ::testing::Values(
+        PolicyV4BucketCase{"Simple", "test-bucket", StatusCode::kOk},
+        PolicyV4BucketCase{"DotsAndUnderscores", "my.bucket_123",
+                           StatusCode::kOk},
+        PolicyV4BucketCase{"Empty", "", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"SingleDot", ".", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"DoubleDot", "..", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"Slash", "b/c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"QuestionMark", "b?c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"HashSign", "b#c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"AtSign", "b@c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"Colon", "b:c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"Backslash", "b\\c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"Space", "b c", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"CrLf", "b\r\n", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"NonAscii", "b\x80", StatusCode::kInvalidArgument},
+        PolicyV4BucketCase{"EmbeddedNul", std::string("b\0c", 3),
+                           StatusCode::kInvalidArgument}),
+    PolicyV4BucketCaseLabel);
 
 }  // namespace
 }  // namespace internal

@@ -152,7 +152,7 @@ void AsyncBulkApplier::OnFinish(Status const& status) {
   operation_context_->PostCall(*client_context, status);
   Status const effective_status =
       cancelled && status.ok() ? MakeCancelledStatus() : status;
-  state_.OnFinish(effective_status);
+  state_.OnFinish(effective_status, enable_server_retries_);
 
   if (!state_.HasPendingMutations() || cancelled) {
     operation_context_->OnDone(effective_status);

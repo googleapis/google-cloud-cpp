@@ -201,6 +201,70 @@ class BackupDRConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency ListBindingMatchingResources(
       google::cloud::backupdr::v1::ListBindingMatchingResourcesRequest request);
 
+  virtual google::cloud::Idempotency CreateRestoreTemplate(
+      google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request);
+
+  virtual google::cloud::Idempotency GetRestoreTemplate(
+      google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request);
+
+  virtual google::cloud::Idempotency ListRestoreTemplates(
+      google::cloud::backupdr::v1::ListRestoreTemplatesRequest request);
+
+  virtual google::cloud::Idempotency UpdateRestoreTemplate(
+      google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request);
+
+  virtual google::cloud::Idempotency DeleteRestoreTemplate(
+      google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request);
+
+  virtual google::cloud::Idempotency RunRestoreTemplate(
+      google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request);
+
+  virtual google::cloud::Idempotency GetRestoreTemplateExecution(
+      google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ListRestoreTemplateExecutions(
+      google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest
+          request);
+
+  virtual google::cloud::Idempotency TriggerRestoreCleanup(
+      google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request);
+
+  virtual google::cloud::Idempotency CreateRestoreVerificationPlan(
+      google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+          request);
+
+  virtual google::cloud::Idempotency CreateRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          CreateRestoreVerificationPlanAssociationRequest const& request);
+
+  virtual google::cloud::Idempotency GetRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          GetRestoreVerificationPlanAssociationRequest const& request);
+
+  virtual google::cloud::Idempotency ListRestoreVerificationPlanAssociations(
+      google::cloud::backupdr::v1::
+          ListRestoreVerificationPlanAssociationsRequest request);
+
+  virtual google::cloud::Idempotency DeleteRestoreVerificationPlanAssociation(
+      google::cloud::backupdr::v1::
+          DeleteRestoreVerificationPlanAssociationRequest const& request);
+
+  virtual google::cloud::Idempotency TriggerRestoreVerification(
+      google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+          request);
+
+  virtual google::cloud::Idempotency GetRestoreVerificationPlan(
+      google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ListRestoreVerificationPlans(
+      google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest request);
+
+  virtual google::cloud::Idempotency DeleteRestoreVerificationPlan(
+      google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+          request);
+
   virtual google::cloud::Idempotency ListLocations(
       google::cloud::location::ListLocationsRequest request);
 

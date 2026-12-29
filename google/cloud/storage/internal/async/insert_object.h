@@ -17,6 +17,7 @@
 
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/hash_function.h"
+#include "google/cloud/storage/internal/hash_values.h"
 #include "google/cloud/future.h"
 #include "google/cloud/internal/async_streaming_write_rpc.h"
 #include "google/cloud/options.h"
@@ -48,6 +49,17 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *     google::cloud::internal::ImmutableOptions options) {
  *   auto constexpr kMax = static_cast<std::size_t>(
  *       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+ *   storage::internal::HashValues caller_checksums;
+ *   if (request.has_object_checksums()) {
+ *     auto const& checksums = request.object_checksums();
+ *     if (checksums.has_crc32c()) {
+ *       caller_checksums.crc32c = Crc32cFromProto(checksums.crc32c());
+ *     }
+ *     if (!checksums.md5_hash().empty()) {
+ *       caller_checksums.md5 = MD5FromProto(checksums.md5_hash());
+ *     }
+ *     request.clear_object_checksums();
+ *   }
  *   auto rpc_ok = co_await rpc->Start();
  *   while (rpc_ok) {
  *     auto const n = std::min(data.size(), kMax);
@@ -63,7 +75,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  *     request.set_finish_write(last_message);
  *     if (last_message) {
  *       // This is the last block, compute full checksums and set flags.
- *       auto status = Finalize(request, wopt, *hash_function);
+ *       auto status = Finalize(request, wopt, *hash_function,
+ *                              std::move(caller_checksums));
  *       if (!status.ok()) {
  *         rpc->Cancel();
  *         (void)co_await rpc->Finish();
@@ -106,12 +119,7 @@ class InsertObject : public std::enable_shared_from_this<InsertObject> {
   InsertObject(std::unique_ptr<StreamingWriteRpc> rpc,
                std::unique_ptr<storage::internal::HashFunction> hash_function,
                google::storage::v2::WriteObjectRequest request, absl::Cord data,
-               google::cloud::internal::ImmutableOptions options)
-      : rpc_(std::move(rpc)),
-        hash_function_(std::move(hash_function)),
-        request_(std::move(request)),
-        data_(std::move(data)),
-        options_(std::move(options)) {}
+               google::cloud::internal::ImmutableOptions options);
 
   void OnStart(bool ok);
   void Write();
@@ -124,6 +132,7 @@ class InsertObject : public std::enable_shared_from_this<InsertObject> {
   std::unique_ptr<StreamingWriteRpc> rpc_;
   std::unique_ptr<storage::internal::HashFunction> hash_function_;
   google::storage::v2::WriteObjectRequest request_;
+  storage::internal::HashValues caller_checksums_;
   absl::Cord data_;
   google::cloud::internal::ImmutableOptions options_;
   promise<StatusOr<google::storage::v2::Object>> result_;

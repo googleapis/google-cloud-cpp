@@ -19,12 +19,15 @@
 #include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/version.h"
+#include "google/cloud/storage/well_known_parameters.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/rest_context.h"
 #include "google/storage/v2/storage.pb.h"
 #include <grpcpp/client_context.h>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -77,15 +80,18 @@ struct IsStreamingRequest<storage::internal::UploadChunkRequest>
     : std::true_type {};
 
 /// Applies the unary RPC deadline from `TransferStallTimeoutOption` to @p ctx
-/// if a deadline has not already been set on @p ctx.
-inline void ApplyUnaryRpcDeadline(grpc::ClientContext& ctx,
-                                  Options const& options) {
+/// if a deadline has not already been set on @p ctx. Returns the applied
+/// timeout, or `0s` if no deadline was applied.
+inline std::chrono::seconds ApplyUnaryRpcDeadline(grpc::ClientContext& ctx,
+                                                  Options const& options) {
   std::chrono::seconds const timeout =
       options.get<storage::TransferStallTimeoutOption>();
   if (timeout > std::chrono::seconds::zero() &&
       ctx.deadline() == std::chrono::system_clock::time_point::max()) {
     ctx.set_deadline(std::chrono::system_clock::now() + timeout);
+    return timeout;
   }
+  return std::chrono::seconds::zero();
 }
 
 template <typename Request>
@@ -116,23 +122,74 @@ template <typename Request>
 void ApplyQuotaUserAndFieldMask(grpc::ClientContext&, Request const&,
                                 std::false_type) {}
 
+template <typename Request>
+bool HasUserProject(Request const& request, std::true_type) {
+  return request.template HasOption<storage::UserProject>();
+}
+
+template <typename Request>
+bool HasUserProject(Request const&, std::false_type) {
+  return false;
+}
+
+template <typename Request>
+void ApplyUserProject(grpc::ClientContext& ctx, Request const& request,
+                      std::true_type) {
+  if (request.template HasOption<storage::UserProject>()) {
+    ctx.AddMetadata("x-goog-user-project",
+                    request.template GetOption<storage::UserProject>().value());
+  }
+}
+
+template <typename Request>
+void ApplyUserProject(grpc::ClientContext&, Request const&, std::false_type) {}
+
+/**
+ * Returns a copy of @p options with `UserProjectOption` unset when @p request
+ * explicitly sets `storage::UserProject`.
+ *
+ * Returns `std::nullopt` when either option is absent so callers can avoid
+ * copying @p options on the common path.
+ */
+template <typename Request>
+std::optional<Options> OptionsWithoutOverriddenUserProject(
+    Options const& options, Request const& request) {
+  if (!options.has<UserProjectOption>() ||
+      !HasUserProject(request, typename storage::internal::SupportsOption<
+                                   Request, storage::UserProject>::type{})) {
+    return std::nullopt;
+  }
+  Options copy = options;
+  copy.unset<UserProjectOption>();
+  return copy;
+}
+
 /**
  * Configure a grpc::ClientContext for a storage request.
  *
  * Inject the request query parameters into the context. The REST API has a
  * number of "standard" query parameters that are not part of the gRPC request
- * body, instead they are sent via metadata headers in the gRPC request.
+ * body, instead they are sent via metadata headers in the gRPC request. This
+ * also maps per-request `storage::UserProject` to `x-goog-user-project`;
+ * callers forwarding @p options to `StorageMetadata` should drop an overridden
+ * `UserProjectOption` via `OptionsWithoutOverriddenUserProject()` to avoid
+ * emitting duplicate headers.
  *
  * For non-streaming requests this also sets a per-attempt deadline from
  * `storage::TransferStallTimeoutOption` (see `ApplyUnaryRpcDeadline()`).
  * Finally, for all requests, it applies any `GrpcSetupOption`; this runs last
  * so applications can override the deadline.
  *
+ * Returns the applied `storage::TransferStallTimeoutOption` duration if it set
+ * the deadline on @p ctx and `GrpcSetupOption` left it unchanged, or `0s`
+ * otherwise.
+ *
  * @see https://cloud.google.com/apis/docs/system-parameters
  */
 template <typename Request>
-void ApplyQueryParameters(grpc::ClientContext& ctx, Options const& options,
-                          Request const& request) {
+std::chrono::seconds ApplyQueryParameters(grpc::ClientContext& ctx,
+                                          Options const& options,
+                                          Request const& request) {
   using HasStandardParameters =
       std::integral_constant<bool,
                              storage::internal::SupportsOption<
@@ -142,10 +199,23 @@ void ApplyQueryParameters(grpc::ClientContext& ctx, Options const& options,
                                  storage::internal::SupportsOption<
                                      Request, storage::Fields>::type::value>;
   ApplyQuotaUserAndFieldMask(ctx, request, HasStandardParameters{});
+  // Keep `UserProject` separate from `HasStandardParameters`: requests such as
+  // `MoveObjectRequest` support standard parameters without supporting
+  // `storage::UserProject`.
+  ApplyUserProject(
+      ctx, request,
+      typename storage::internal::SupportsOption<Request,
+                                                 storage::UserProject>::type{});
   if (!IsStreamingRequest<Request>::value) {
-    ApplyUnaryRpcDeadline(ctx, options);
+    std::chrono::seconds const applied = ApplyUnaryRpcDeadline(ctx, options);
+    std::chrono::system_clock::time_point const after = ctx.deadline();
+    internal::ConfigureContext(ctx, options);
+    return applied > std::chrono::seconds::zero() && ctx.deadline() == after
+               ? applied
+               : std::chrono::seconds::zero();
   }
   internal::ConfigureContext(ctx, options);
+  return std::chrono::seconds::zero();
 }
 
 /**

@@ -18,6 +18,10 @@
 #include "google/cloud/storage/mocks/mock_async_reader_connection.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -27,7 +31,9 @@ namespace {
 
 using ::google::cloud::storage_mocks::MockAsyncObjectDescriptorConnection;
 using ::google::cloud::storage_mocks::MockAsyncReaderConnection;
+using ::google::cloud::testing_util::StatusIs;
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 using ::testing::Return;
 using ReadParams = ObjectDescriptorConnection::ReadParams;
 using ReadResponse = AsyncReaderConnection::ReadResponse;
@@ -144,6 +150,59 @@ TEST(ObjectDescriptor, ReadLast) {
   ASSERT_STATUS_OK(r2);
   std::tie(payload, token) = *std::move(r2);
   EXPECT_FALSE(token.valid());
+}
+
+TEST(ObjectDescriptor, ReadLastRejectsNonPositive) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -15, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  auto mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
+  EXPECT_CALL(*mock, Read).Times(0);
+  ObjectDescriptor tested(mock);
+  for (std::int64_t const limit : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(limit) + ")");
+    AsyncReader reader;
+    AsyncToken token;
+    std::tie(reader, token) = tested.ReadLast(limit);
+    ASSERT_TRUE(token.valid());
+    future<StatusOr<std::pair<ReadPayload, AsyncToken>>> f =
+        reader.Read(std::move(token));
+    ASSERT_TRUE(f.is_ready());
+    EXPECT_THAT(f.get(),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(limit) + ")")));
+  }
+}
+
+TEST(ObjectDescriptor, ReadLastPositiveBoundaries) {
+  std::array<std::int64_t, 2> constexpr kPositiveValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const limit : kPositiveValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(limit) + ")");
+    auto mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
+    EXPECT_CALL(*mock, Read)
+        .WillOnce(
+            [limit](ReadParams p) -> std::unique_ptr<AsyncReaderConnection> {
+              EXPECT_EQ(p.start, -limit);
+              EXPECT_EQ(p.length, 0);
+              auto reader = std::make_unique<MockAsyncReaderConnection>();
+              EXPECT_CALL(*reader, Read).WillOnce([] {
+                return make_ready_future(ReadResponse(Status{}));
+              });
+              return reader;
+            });
+    ObjectDescriptor tested(mock);
+    AsyncReader reader;
+    AsyncToken token;
+    std::tie(reader, token) = tested.ReadLast(limit);
+    ASSERT_TRUE(token.valid());
+    future<StatusOr<std::pair<ReadPayload, AsyncToken>>> f =
+        reader.Read(std::move(token));
+    ASSERT_TRUE(f.is_ready());
+    StatusOr<std::pair<ReadPayload, AsyncToken>> r = f.get();
+    ASSERT_STATUS_OK(r);
+    EXPECT_FALSE(r->second.valid());
+  }
 }
 
 TEST(ObjectDescriptor, ReadExceedsMaxRange) {

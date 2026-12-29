@@ -13,6 +13,9 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_access_token_credentials.h"
+#include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_universe_domain.h"
+#include "google/cloud/universe_domain_options.h"
 
 namespace google {
 namespace cloud {
@@ -21,11 +24,34 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 AccessTokenCredentials::AccessTokenCredentials(
     google::cloud::AccessToken access_token)
-    : access_token_(std::move(access_token)) {}
+    : AccessTokenCredentials(std::move(access_token), Options{}) {}
+
+AccessTokenCredentials::AccessTokenCredentials(
+    google::cloud::AccessToken access_token, Options options)
+    : access_token_(std::move(access_token)), options_(std::move(options)) {}
 
 StatusOr<AccessToken> AccessTokenCredentials::GetToken(
     std::chrono::system_clock::time_point /*tp*/) {
   return access_token_;
+}
+
+StatusOr<std::string> AccessTokenCredentials::universe_domain() const {
+  if (options_.has<internal::UniverseDomainOption>()) {
+    std::string const& ud = options_.get<internal::UniverseDomainOption>();
+    if (ud.empty()) {
+      return internal::InvalidArgumentError(
+          "universe_domain option in AccessTokenCredentials cannot be empty",
+          GCP_ERROR_INFO());
+    }
+    return ud;
+  }
+  return GoogleDefaultUniverseDomain();
+}
+
+StatusOr<std::string> AccessTokenCredentials::universe_domain(
+    Options const&) const {
+  // universe_domain is stored locally, so any retry options are unnecessary.
+  return universe_domain();
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

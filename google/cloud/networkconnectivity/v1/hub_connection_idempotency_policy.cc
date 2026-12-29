@@ -149,6 +149,36 @@ Idempotency HubServiceConnectionIdempotencyPolicy::UpdateGroup(
   return Idempotency::kNonIdempotent;
 }
 
+Idempotency HubServiceConnectionIdempotencyPolicy::CreateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency HubServiceConnectionIdempotencyPolicy::GetGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency HubServiceConnectionIdempotencyPolicy::ListGatewayAdvertisedRoutes(
+    google::cloud::networkconnectivity::v1::
+        ListGatewayAdvertisedRoutesRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency HubServiceConnectionIdempotencyPolicy::UpdateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency HubServiceConnectionIdempotencyPolicy::DeleteGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency HubServiceConnectionIdempotencyPolicy::ListLocations(
     google::cloud::location::ListLocationsRequest) {  // NOLINT
   return Idempotency::kIdempotent;

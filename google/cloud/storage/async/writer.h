@@ -49,6 +49,17 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * This API does not support resuming uploading data from streaming data
  * sources. If the upload is interrupted you must be able to start sending data
  * from an arbitrary point.
+ *
+ * For unbuffered uploads, wait for each `Write()` or `Flush()` future before
+ * calling `Write()`, `Flush()`, `Finalize()`, or `Close()`. The connection
+ * rejects overlapping operations and operations on a finished stream with
+ * `StatusCode::kFailedPrecondition`. A rejected `Write()` or `Finalize()` does
+ * not return the token passed to it. A rejected `Flush()` does not consume a
+ * token.
+ *
+ * Buffered and appendable uploads can queue flushes while earlier operations
+ * are pending. For all uploads, issue at most one terminal call (`Finalize()`
+ * or `Close()`) and do not write or flush after starting it.
  */
 class AsyncWriter {
  public:
@@ -79,9 +90,9 @@ class AsyncWriter {
   /**
    * The state of the current upload.
    *
-   * This returns the last "known" state of the upload. The values are updated
-   * (1) when the `AsyncWriter` object is created, and (2) on calls to `Query()`
-   * and `Finalize()`.
+   * Returns the last known state of the upload. The writer initializes this
+   * state when it opens the upload and updates it as it processes `Flush()`
+   * and `Finalize()` responses.
    *
    * Applications may finalize an upload, and then try to resume the upload. In
    * this case this function returns `google::storage::v2::Object`.
@@ -132,16 +143,17 @@ class AsyncWriter {
    * only be in ephemeral storage. To query the amount of persisted data use
    * `PersistedState()` after the flush completes.
    *
-   * @note This is not a terminal operation. The `AsyncWriter` can be used for
-   *     further `Write()` or `Finalize()` operations.
+   * @note This is not a terminal operation. For unbuffered uploads, wait for
+   *     this future before starting another operation, even if you still hold
+   *     a valid `AsyncToken`.
    */
   future<Status> Flush();
 
   /**
    * Close the upload by flushing the remaining data in buffer.
    *
-   * @warning This is a terminal operation. The `AsyncWriter` object is not
-   *     usable after this call.
+   * @warning This is a terminal operation. The `AsyncWriter` is no longer
+   *     usable after this call, even if `Close()` fails or is rejected.
    */
   future<Status> Close();
 

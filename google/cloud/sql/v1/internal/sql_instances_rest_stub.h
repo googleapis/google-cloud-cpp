@@ -159,6 +159,16 @@ class SqlInstancesServiceRestStub {
       Options const& options,
       google::cloud::sql::v1::SqlInstancesRestartRequest const& request) = 0;
 
+  virtual StatusOr<google::cloud::sql::v1::Operation> Start(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::SqlInstancesStartRequest const& request) = 0;
+
+  virtual StatusOr<google::cloud::sql::v1::Operation> Stop(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::SqlInstancesStopRequest const& request) = 0;
+
   virtual StatusOr<google::cloud::sql::v1::Operation> RestoreBackup(
       google::cloud::rest_internal::RestContext& rest_context,
       Options const& options,
@@ -260,6 +270,14 @@ class SqlInstancesServiceRestStub {
       google::cloud::sql::v1::SqlInstancesGetLatestRecoveryTimeRequest const&
           request) = 0;
 
+  virtual StatusOr<
+      google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+  ExecuteSqlReadOnly(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+          request) = 0;
+
   virtual StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>
   ExecuteSql(
       google::cloud::rest_internal::RestContext& rest_context,
@@ -291,6 +309,12 @@ class SqlInstancesServiceRestStub {
       google::cloud::rest_internal::RestContext& rest_context,
       Options const& options,
       google::cloud::sql::v1::SqlInstancesPointInTimeRestoreRequest const&
+          request) = 0;
+
+  virtual StatusOr<google::cloud::sql::v1::Operation> ReconcileNetworking(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
           request) = 0;
 };
 
@@ -432,6 +456,16 @@ class DefaultSqlInstancesServiceRestStub : public SqlInstancesServiceRestStub {
       google::cloud::sql::v1::SqlInstancesRestartRequest const& request)
       override;
 
+  StatusOr<google::cloud::sql::v1::Operation> Start(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::SqlInstancesStartRequest const& request) override;
+
+  StatusOr<google::cloud::sql::v1::Operation> Stop(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::SqlInstancesStopRequest const& request) override;
+
   StatusOr<google::cloud::sql::v1::Operation> RestoreBackup(
       google::cloud::rest_internal::RestContext& rest_context,
       Options const& options,
@@ -533,6 +567,13 @@ class DefaultSqlInstancesServiceRestStub : public SqlInstancesServiceRestStub {
       google::cloud::sql::v1::SqlInstancesGetLatestRecoveryTimeRequest const&
           request) override;
 
+  StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+  ExecuteSqlReadOnly(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+          request) override;
+
   StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse> ExecuteSql(
       google::cloud::rest_internal::RestContext& rest_context,
       Options const& options,
@@ -564,6 +605,12 @@ class DefaultSqlInstancesServiceRestStub : public SqlInstancesServiceRestStub {
       google::cloud::rest_internal::RestContext& rest_context,
       Options const& options,
       google::cloud::sql::v1::SqlInstancesPointInTimeRestoreRequest const&
+          request) override;
+
+  StatusOr<google::cloud::sql::v1::Operation> ReconcileNetworking(
+      google::cloud::rest_internal::RestContext& rest_context,
+      Options const& options,
+      google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
           request) override;
 
  private:

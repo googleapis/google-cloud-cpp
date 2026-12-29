@@ -923,6 +923,384 @@ BackupDRAuth::ListBindingMatchingResources(
   return child_->ListBindingMatchingResources(context, options, request);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncCreateRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncCreateRestoreTemplate(cq, *std::move(context),
+                                                 std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> BackupDRAuth::CreateRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->CreateRestoreTemplate(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRAuth::GetRestoreTemplate(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetRestoreTemplate(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreTemplatesResponse>
+BackupDRAuth::ListRestoreTemplates(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreTemplatesRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListRestoreTemplates(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncUpdateRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncUpdateRestoreTemplate(cq, *std::move(context),
+                                                 std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> BackupDRAuth::UpdateRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->UpdateRestoreTemplate(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncDeleteRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncDeleteRestoreTemplate(cq, *std::move(context),
+                                                 std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> BackupDRAuth::DeleteRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->DeleteRestoreTemplate(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncRunRestoreTemplate(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncRunRestoreTemplate(cq, *std::move(context),
+                                              std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> BackupDRAuth::RunRestoreTemplate(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->RunRestoreTemplate(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRAuth::GetRestoreTemplateExecution(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetRestoreTemplateExecution(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreTemplateExecutionsResponse>
+BackupDRAuth::ListRestoreTemplateExecutions(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListRestoreTemplateExecutions(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncTriggerRestoreCleanup(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncTriggerRestoreCleanup(cq, *std::move(context),
+                                                 std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation> BackupDRAuth::TriggerRestoreCleanup(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->TriggerRestoreCleanup(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncCreateRestoreVerificationPlan(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncCreateRestoreVerificationPlan(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRAuth::CreateRestoreVerificationPlan(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->CreateRestoreVerificationPlan(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncCreateRestoreVerificationPlanAssociation(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncCreateRestoreVerificationPlanAssociation(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRAuth::CreateRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->CreateRestoreVerificationPlanAssociation(context, options,
+                                                          request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRAuth::GetRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::
+        GetRestoreVerificationPlanAssociationRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetRestoreVerificationPlanAssociation(context, options,
+                                                       request);
+}
+
+StatusOr<google::cloud::backupdr::v1::
+             ListRestoreVerificationPlanAssociationsResponse>
+BackupDRAuth::ListRestoreVerificationPlanAssociations(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::
+        ListRestoreVerificationPlanAssociationsRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListRestoreVerificationPlanAssociations(context, options,
+                                                         request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncDeleteRestoreVerificationPlanAssociation(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncDeleteRestoreVerificationPlanAssociation(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRAuth::DeleteRestoreVerificationPlanAssociation(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->DeleteRestoreVerificationPlanAssociation(context, options,
+                                                          request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncTriggerRestoreVerification(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncTriggerRestoreVerification(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRAuth::TriggerRestoreVerification(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->TriggerRestoreVerification(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRAuth::GetRestoreVerificationPlan(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->GetRestoreVerificationPlan(context, options, request);
+}
+
+StatusOr<google::cloud::backupdr::v1::ListRestoreVerificationPlansResponse>
+BackupDRAuth::ListRestoreVerificationPlans(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->ListRestoreVerificationPlans(context, options, request);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+BackupDRAuth::AsyncDeleteRestoreVerificationPlan(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  using ReturnType = StatusOr<google::longrunning::Operation>;
+  return auth_->AsyncConfigureContext(std::move(context))
+      .then([cq, child = child_, options = std::move(options),
+             request](future<StatusOr<std::shared_ptr<grpc::ClientContext>>>
+                          f) mutable {
+        auto context = f.get();
+        if (!context) {
+          return make_ready_future(ReturnType(std::move(context).status()));
+        }
+        return child->AsyncDeleteRestoreVerificationPlan(
+            cq, *std::move(context), std::move(options), request);
+      });
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRAuth::DeleteRestoreVerificationPlan(
+    grpc::ClientContext& context, Options options,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  auto status = auth_->ConfigureContext(context);
+  if (!status.ok()) return status;
+  return child_->DeleteRestoreVerificationPlan(context, options, request);
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 BackupDRAuth::ListLocations(
     grpc::ClientContext& context, Options const& options,

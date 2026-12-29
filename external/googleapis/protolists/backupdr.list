@@ -16,3 +16,8 @@
 @googleapis//google/cloud/backupdr/v1:bindingmatchingresource.proto
 @googleapis//google/cloud/backupdr/v1:datasourcereference.proto
 @googleapis//google/cloud/backupdr/v1:protection_summary.proto
+@googleapis//google/cloud/backupdr/v1:restore_template.proto
+@googleapis//google/cloud/backupdr/v1:restore_template_common.proto
+@googleapis//google/cloud/backupdr/v1:restore_template_execution.proto
+@googleapis//google/cloud/backupdr/v1:restore_verification_plan.proto
+@googleapis//google/cloud/backupdr/v1:restore_verification_plan_association.proto

@@ -209,6 +209,20 @@ class DataformConnectionImpl : public dataform_v1::DataformConnection {
       google::cloud::dataform::v1::CreateWorkspaceRequest const& request)
       override;
 
+  future<StatusOr<google::cloud::dataform::v1::Workspace>>
+  CreateWorkspaceLongRunning(
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> CreateWorkspaceLongRunning(
+      NoAwaitTag,
+      google::cloud::dataform::v1::CreateWorkspaceRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::dataform::v1::Workspace>>
+  CreateWorkspaceLongRunning(
+      google::longrunning::Operation const& operation) override;
+
   Status DeleteWorkspace(
       google::cloud::dataform::v1::DeleteWorkspaceRequest const& request)
       override;

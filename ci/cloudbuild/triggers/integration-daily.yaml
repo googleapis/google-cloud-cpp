@@ -26,6 +26,7 @@ sourceToBuild:
 substitutions:
   _BUILD_NAME: integration-daily
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: daily
 tags:
 - gcs

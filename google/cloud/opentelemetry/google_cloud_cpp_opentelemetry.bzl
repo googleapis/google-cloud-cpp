@@ -18,6 +18,8 @@
 
 google_cloud_cpp_opentelemetry_hdrs = [
     "configure_basic_tracing.h",
+    "internal/metrics_exporter_options.h",
+    "internal/metrics_meter_provider.h",
     "internal/monitored_resource.h",
     "internal/monitoring_exporter.h",
     "internal/recordable.h",
@@ -30,6 +32,8 @@ google_cloud_cpp_opentelemetry_hdrs = [
 
 google_cloud_cpp_opentelemetry_srcs = [
     "configure_basic_tracing.cc",
+    "internal/metrics_exporter_options.cc",
+    "internal/metrics_meter_provider.cc",
     "internal/monitored_resource.cc",
     "internal/monitoring_exporter.cc",
     "internal/recordable.cc",

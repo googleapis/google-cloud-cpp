@@ -15,6 +15,7 @@
 #include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
@@ -22,6 +23,10 @@
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <cstdint>
+#include <initializer_list>
+#include <type_traits>
+#include <utility>
 
 // Must be included last.
 #include "google/cloud/ports_def.inc"
@@ -36,10 +41,14 @@ namespace v2 = ::google::storage::v2;
 using ::google::cloud::storage::BucketAccessControl;
 using ::google::cloud::storage::BucketAccessControlPatchBuilder;
 using ::google::cloud::storage::Fields;
+using ::google::cloud::storage::Generation;
 using ::google::cloud::storage::ObjectAccessControl;
 using ::google::cloud::storage::ObjectAccessControlPatchBuilder;
 using ::google::cloud::storage::QuotaUser;
 using ::google::cloud::storage::UserProject;
+using ::google::cloud::storage::internal::PatchBucketAclRequest;
+using ::google::cloud::storage::internal::PatchDefaultObjectAclRequest;
+using ::google::cloud::storage::internal::PatchObjectAclRequest;
 using ::google::cloud::storage::testing::MockStorageStub;
 using ::google::cloud::testing_util::IsProtoEqual;
 using ::google::cloud::testing_util::StatusIs;
@@ -48,6 +57,7 @@ using ::google::protobuf::TextFormat;
 using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 using ::testing::Pair;
 using ::testing::ResultOf;
 using ::testing::UnorderedElementsAre;
@@ -171,11 +181,271 @@ auto constexpr kObjectProtoText = R"pb(
 
 auto constexpr kIdempotencyTokenHeader = "x-goog-gcs-idempotency-token";
 
+Status PermanentError();
+google::cloud::Options TestOptions();
+rest_internal::RestContext TestContext();
+std::shared_ptr<GrpcStub> CreateTestClient(
+    std::shared_ptr<storage_internal::StorageStub> stub);
+
+template <typename Request>
+using PatchBuilderFor =
+    std::conditional_t<std::is_same_v<Request, PatchBucketAclRequest>,
+                       BucketAccessControlPatchBuilder,
+                       ObjectAccessControlPatchBuilder>;
+
+template <typename Request>
+using AclFor =
+    std::conditional_t<std::is_same_v<Request, PatchBucketAclRequest>,
+                       BucketAccessControl, ObjectAccessControl>;
+
+template <typename Request>
+using PatchAclResponse = StatusOr<AclFor<Request>>;
+
+template <typename Request>
+PatchAclResponse<Request> RunPatchAcl(std::shared_ptr<MockStorageStub> mock,
+                                      Options const& options,
+                                      Request const& req) {
+  std::shared_ptr<GrpcStub> client = CreateTestClient(std::move(mock));
+  rest_internal::RestContext context = TestContext();
+  if constexpr (std::is_same_v<Request, PatchBucketAclRequest>) {
+    return client->PatchBucketAcl(context, options, req);
+  } else if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
+    return client->PatchObjectAcl(context, options, req);
+  } else {
+    return client->PatchDefaultObjectAcl(context, options, req);
+  }
+}
+
+template <typename Request, typename... Args>
+Request MakePatchAclRequest(char const* entity, Args&&... args) {
+  if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
+    return Request("test-bucket-id", "test-object-id", entity,
+                   std::forward<Args>(args)...);
+  } else {
+    return Request("test-bucket-id", entity, std::forward<Args>(args)...);
+  }
+}
+
+template <typename Proto>
+Proto ParseProto(char const* text) {
+  Proto proto;
+  EXPECT_TRUE(TextFormat::ParseFromString(text, &proto));
+  return proto;
+}
+
+template <typename AccessControl>
+AccessControl MakeAclEntry(std::string const& entity, std::string const& role) {
+  AccessControl entry;
+  entry.set_entity(entity);
+  entry.set_role(role);
+  return entry;
+}
+
+template <typename AccessControl>
+void CheckEmptyRoleAclUpdate(
+    google::protobuf::RepeatedPtrField<AccessControl> const& actual,
+    char const* entity1, char const* entity2, char const* role2,
+    google::protobuf::RepeatedPtrField<AccessControl>* response_acl) {
+  EXPECT_THAT(actual,
+              UnorderedElementsAre(
+                  IsProtoEqual(MakeAclEntry<AccessControl>(entity1, "")),
+                  IsProtoEqual(MakeAclEntry<AccessControl>(entity2, role2))));
+  for (AccessControl& a : *response_acl) {
+    if (a.entity() == entity1) a.set_role("");
+  }
+}
+
 class GrpcClientAclTest : public ::testing::Test {
  protected:
   std::multimap<std::string, std::string> GetMetadata(
       grpc::ClientContext& context) {
     return validate_metadata_fixture_.GetMetadata(context);
+  }
+
+  void ExpectStrippedFieldMasks(grpc::ClientContext& context,
+                                Options const& options) {
+    EXPECT_FALSE(options.has<FieldMaskOption>());
+    EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
+    EXPECT_THAT(
+        GetMetadata(context),
+        UnorderedElementsAre(Pair(kIdempotencyTokenHeader, "test-token-1234"),
+                             Pair("x-goog-quota-user", "test-quota-user")));
+  }
+
+  template <typename Request>
+  void ExpectGetMetadata(MockStorageStub& mock, bool check_stripped_fields,
+                         std::int64_t expected_generation, bool fail_get) {
+    if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
+      EXPECT_CALL(mock, GetObject)
+          .WillOnce([this, check_stripped_fields, expected_generation,
+                     fail_get](grpc::ClientContext& ctx, Options const& opts,
+                               v2::GetObjectRequest const& req) {
+            if (check_stripped_fields) ExpectStrippedFieldMasks(ctx, opts);
+            EXPECT_EQ(req.generation(), expected_generation);
+            EXPECT_TRUE(req.has_read_mask());
+            EXPECT_THAT(req.read_mask().paths(), ElementsAre("*"));
+            if (fail_get) return StatusOr<v2::Object>(PermanentError());
+            return StatusOr<v2::Object>(
+                ParseProto<v2::Object>(kObjectProtoText));
+          });
+    } else {
+      EXPECT_CALL(mock, GetBucket)
+          .WillOnce([this, check_stripped_fields, fail_get](
+                        grpc::ClientContext& ctx, Options const& opts,
+                        v2::GetBucketRequest const& req) {
+            if (check_stripped_fields) ExpectStrippedFieldMasks(ctx, opts);
+            EXPECT_TRUE(req.has_read_mask());
+            EXPECT_THAT(req.read_mask().paths(), ElementsAre("*"));
+            if (fail_get) return StatusOr<v2::Bucket>(PermanentError());
+            return StatusOr<v2::Bucket>(
+                ParseProto<v2::Bucket>(kBucketProtoText));
+          });
+    }
+  }
+
+  template <typename Request>
+  void ExpectPatchAclInvalidArgument(Request const& req,
+                                     char const* expected_substr) {
+    auto mock = std::make_shared<MockStorageStub>();
+    if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
+      EXPECT_CALL(*mock, GetObject).Times(0);
+      EXPECT_CALL(*mock, UpdateObject).Times(0);
+    } else {
+      EXPECT_CALL(*mock, GetBucket).Times(0);
+      EXPECT_CALL(*mock, UpdateBucket).Times(0);
+    }
+    EXPECT_THAT(
+        RunPatchAcl(std::move(mock), TestOptions(), req),
+        StatusIs(StatusCode::kInvalidArgument, HasSubstr(expected_substr)));
+  }
+
+  template <typename Request>
+  void ExpectInvalidRequestFails(char const* entity) {
+    using Patch = PatchBuilderFor<Request>;
+    ExpectPatchAclInvalidArgument(
+        MakePatchAclRequest<Request>(entity, Patch().delete_role()),
+        "cannot remove 'role'");
+    ExpectPatchAclInvalidArgument(MakePatchAclRequest<Request>("", Patch{}),
+                                  "entity must not be empty");
+    ExpectPatchAclInvalidArgument(
+        MakePatchAclRequest<Request>("", Patch().set_role("updated-role")),
+        "entity must not be empty");
+  }
+
+  template <typename Request>
+  void ExpectPatchAclReadOnly(Options const& options,
+                              bool check_stripped_fields,
+                              char const* expected_entity,
+                              char const* expected_role,
+                              std::initializer_list<Request> requests) {
+    for (Request const& req : requests) {
+      auto mock = std::make_shared<MockStorageStub>();
+      std::int64_t generation = 0;
+      if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
+        generation = req.template GetOption<Generation>().value_or(0);
+        EXPECT_CALL(*mock, UpdateObject).Times(0);
+      } else {
+        EXPECT_CALL(*mock, UpdateBucket).Times(0);
+      }
+      ExpectGetMetadata<Request>(*mock, check_stripped_fields, generation,
+                                 expected_entity == nullptr);
+      PatchAclResponse<Request> response =
+          RunPatchAcl(std::move(mock), options, req);
+      if (expected_entity == nullptr) {
+        EXPECT_EQ(response.status(), PermanentError());
+        continue;
+      }
+      if (expected_role == nullptr) {
+        EXPECT_THAT(response, StatusIs(StatusCode::kNotFound,
+                                       HasSubstr(expected_entity)));
+        continue;
+      }
+      ASSERT_STATUS_OK(response);
+      EXPECT_EQ(response->entity(), expected_entity);
+      EXPECT_EQ(response->role(), expected_role);
+    }
+  }
+
+  template <typename Request>
+  void ExpectWithoutRoleCases(char const* entity, char const* alt,
+                              char const* role) {
+    using Patch = PatchBuilderFor<Request>;
+    using Acl = AclFor<Request>;
+    ExpectPatchAclReadOnly<Request>(
+        TestOptions(), false, entity, role,
+        {MakePatchAclRequest<Request>(entity, Patch{}),
+         MakePatchAclRequest<Request>(alt, Patch{}),
+         MakePatchAclRequest<Request>(entity, Patch().set_entity(entity)),
+         MakePatchAclRequest<Request>(
+             entity, MakeAclEntry<Acl>(entity, role),
+             MakeAclEntry<Acl>("other-entity", role))});
+  }
+
+  template <typename Request>
+  void ExpectWithoutRoleFailureCases(char const* entity) {
+    using Patch = PatchBuilderFor<Request>;
+    ExpectPatchAclReadOnly<Request>(
+        TestOptions(), false, "missing-entity", nullptr,
+        {MakePatchAclRequest<Request>("missing-entity",
+                                      Patch().set_entity("missing-entity")),
+         MakePatchAclRequest<Request>("missing-entity", Patch{})});
+    ExpectPatchAclReadOnly<Request>(
+        TestOptions(), false, nullptr, nullptr,
+        {MakePatchAclRequest<Request>(entity, Patch{})});
+  }
+
+  template <typename Request>
+  void ExpectEmptyRoleUpdate(char const* entity) {
+    auto mock = std::make_shared<MockStorageStub>();
+    ExpectGetMetadata<Request>(*mock, false, 0, false);
+    if constexpr (std::is_same_v<Request, PatchObjectAclRequest>) {
+      EXPECT_CALL(*mock, UpdateObject)
+          .WillOnce([](grpc::ClientContext&, Options const&,
+                       v2::UpdateObjectRequest const& ureq) {
+            auto resp = ParseProto<v2::Object>(kObjectProtoText);
+            EXPECT_EQ(ureq.object().bucket(),
+                      "projects/_/buckets/test-bucket-id");
+            EXPECT_EQ(ureq.object().name(), "test-object-id");
+            EXPECT_THAT(ureq.update_mask().paths(), ElementsAre("acl"));
+            CheckEmptyRoleAclUpdate(ureq.object().acl(), "test-entity1",
+                                    "test-entity2", "test-role2",
+                                    resp.mutable_acl());
+            return resp;
+          });
+    } else {
+      EXPECT_CALL(*mock, UpdateBucket)
+          .WillOnce([](grpc::ClientContext&, Options const&,
+                       v2::UpdateBucketRequest const& ureq) {
+            bool constexpr kIsDefault =
+                std::is_same_v<Request, PatchDefaultObjectAclRequest>;
+            auto resp = ParseProto<v2::Bucket>(kBucketProtoText);
+            EXPECT_EQ(ureq.bucket().name(),
+                      "projects/_/buckets/test-bucket-id");
+            EXPECT_EQ(ureq.if_metageneration_match(), resp.metageneration());
+            if constexpr (kIsDefault) {
+              EXPECT_THAT(ureq.update_mask().paths(),
+                          ElementsAre("default_object_acl"));
+              CheckEmptyRoleAclUpdate(ureq.bucket().default_object_acl(),
+                                      "test-entity3", "test-entity4",
+                                      "test-role4",
+                                      resp.mutable_default_object_acl());
+            } else {
+              EXPECT_THAT(ureq.update_mask().paths(), ElementsAre("acl"));
+              CheckEmptyRoleAclUpdate(ureq.bucket().acl(), "test-entity1",
+                                      "test-entity2", "test-role2",
+                                      resp.mutable_acl());
+            }
+            resp.set_metageneration(resp.metageneration() + 1);
+            return resp;
+          });
+    }
+    PatchAclResponse<Request> response =
+        RunPatchAcl(std::move(mock), TestOptions(),
+                    MakePatchAclRequest<Request>(
+                        entity, PatchBuilderFor<Request>().set_role("")));
+    ASSERT_STATUS_OK(response);
+    EXPECT_EQ(response->entity(), entity);
+    EXPECT_EQ(response->role(), "");
   }
 
  private:
@@ -212,7 +482,8 @@ TEST_F(GrpcClientAclTest, ListBucketAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -307,7 +578,8 @@ TEST_F(GrpcClientAclTest, GetBucketAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -394,8 +666,10 @@ TEST_F(GrpcClientAclTest, CreateBucketAclFailure) {
         auto metadata = GetMetadata(context);
         // The `Field()` option is ignored, as the implementation only works
         // correctly if key fields are present.
-        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
-                                                        "test-quota-user")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -495,8 +769,10 @@ TEST_F(GrpcClientAclTest, DeleteBucketAclFailure) {
         auto metadata = GetMetadata(context);
         // The `Field()` option is ignored, as the implementation only works
         // correctly if key fields are present.
-        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
-                                                        "test-quota-user")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -627,8 +903,10 @@ TEST_F(GrpcClientAclTest, UpdateBucketAclFailure) {
         auto metadata = GetMetadata(context);
         // The `Field()` option is ignored, as the implementation only works
         // correctly if key fields are present.
-        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
-                                                        "test-quota-user")));
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -735,9 +1013,12 @@ TEST_F(GrpcClientAclTest, PatchBucketAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -790,6 +1071,69 @@ TEST_F(GrpcClientAclTest, PatchBucketAclPatchFails) {
   EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
 }
 
+TEST_F(GrpcClientAclTest, PatchBucketAclIgnoresFieldsOnUpdate) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, GetBucket)
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
+                       v2::GetBucketRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
+        std::multimap<std::string, std::string> const metadata =
+            GetMetadata(context);
+        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
+                                                        "test-quota-user")));
+        EXPECT_TRUE(request.has_read_mask());
+        EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
+        v2::Bucket response;
+        EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &response));
+        return response;
+      });
+  EXPECT_CALL(*mock, UpdateBucket)
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
+                       v2::UpdateBucketRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
+        std::multimap<std::string, std::string> const metadata =
+            GetMetadata(context);
+        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
+                                                        "test-quota-user")));
+        EXPECT_EQ(request.bucket().name(), "projects/_/buckets/test-bucket-id");
+        EXPECT_EQ(request.if_metageneration_match(), 1234567);
+        EXPECT_THAT(request.update_mask().paths(), ElementsAre("acl"));
+        v2::BucketAccessControl expected1;
+        expected1.set_entity("test-entity1");
+        expected1.set_role("updated-role");
+        v2::BucketAccessControl expected2;
+        expected2.set_entity("test-entity2");
+        expected2.set_role("test-role2");
+        EXPECT_THAT(request.bucket().acl(),
+                    UnorderedElementsAre(IsProtoEqual(expected1),
+                                         IsProtoEqual(expected2)));
+        v2::Bucket response;
+        EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &response));
+        *response.mutable_acl() = request.bucket().acl();
+        response.set_metageneration(response.metageneration() + 1);
+        return response;
+      });
+
+  auto client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  Options const options = TestOptions()
+                              .set<FieldMaskOption>("metageneration")
+                              .set<UserProjectOption>("test-user-project");
+  StatusOr<BucketAccessControl> response = client->PatchBucketAcl(
+      context, options,
+      storage::internal::PatchBucketAclRequest(
+          "test-bucket-id", "test-entity1",
+          BucketAccessControlPatchBuilder().set_role("updated-role"))
+          .set_multiple_options(Fields("metageneration"),
+                                QuotaUser("test-quota-user")));
+  ASSERT_STATUS_OK(response);
+  EXPECT_EQ(response->bucket(), "test-bucket-id");
+  EXPECT_EQ(response->entity(), "test-entity1");
+  EXPECT_EQ(response->role(), "updated-role");
+}
+
 TEST_F(GrpcClientAclTest, ListObjectAclFailure) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, GetObject)
@@ -800,7 +1144,8 @@ TEST_F(GrpcClientAclTest, ListObjectAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-name");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -904,7 +1249,8 @@ TEST_F(GrpcClientAclTest, GetObjectAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-id");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -995,9 +1341,12 @@ TEST_F(GrpcClientAclTest, CreateObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetObjectRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-name");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1052,6 +1401,79 @@ TEST_F(GrpcClientAclTest, CreateObjectAclPatchFails) {
   EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
 }
 
+TEST_F(GrpcClientAclTest, CreateObjectAclIgnoresFieldsOnUpdate) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, GetObject)
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
+                       v2::GetObjectRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
+        std::multimap<std::string, std::string> const metadata =
+            GetMetadata(context);
+        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
+                                                        "test-quota-user")));
+        EXPECT_TRUE(request.has_read_mask());
+        EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
+        EXPECT_EQ(request.generation(), 2345);
+        v2::Object response;
+        EXPECT_TRUE(TextFormat::ParseFromString(kObjectProtoText, &response));
+        return response;
+      });
+  EXPECT_CALL(*mock, UpdateObject)
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
+                       v2::UpdateObjectRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
+        std::multimap<std::string, std::string> const metadata =
+            GetMetadata(context);
+        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
+                                                        "test-quota-user")));
+        EXPECT_EQ(request.object().bucket(),
+                  "projects/_/buckets/test-bucket-id");
+        EXPECT_EQ(request.object().name(), "test-object-id");
+        EXPECT_EQ(request.object().generation(), 2345);
+        EXPECT_EQ(request.if_metageneration_match(), 42);
+        EXPECT_THAT(request.update_mask().paths(), ElementsAre("acl"));
+        v2::ObjectAccessControl expected1;
+        expected1.set_entity("test-entity1");
+        expected1.set_role("test-role1");
+        v2::ObjectAccessControl expected2;
+        expected2.set_entity("test-entity2");
+        expected2.set_role("test-role2");
+        v2::ObjectAccessControl expected_new;
+        expected_new.set_entity("test-new-entity");
+        expected_new.set_role("test-new-role");
+        EXPECT_THAT(request.object().acl(),
+                    UnorderedElementsAre(IsProtoEqual(expected1),
+                                         IsProtoEqual(expected2),
+                                         IsProtoEqual(expected_new)));
+        v2::Object response;
+        EXPECT_TRUE(TextFormat::ParseFromString(kObjectProtoText, &response));
+        *response.mutable_acl() = request.object().acl();
+        response.set_metageneration(response.metageneration() + 1);
+        return response;
+      });
+
+  auto client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  Options const options = TestOptions()
+                              .set<FieldMaskOption>("metageneration")
+                              .set<UserProjectOption>("test-user-project");
+  StatusOr<ObjectAccessControl> response = client->CreateObjectAcl(
+      context, options,
+      storage::internal::CreateObjectAclRequest(
+          "test-bucket-id", "test-object-id", "test-new-entity",
+          "test-new-role")
+          .set_multiple_options(storage::Generation(2345),
+                                Fields("metageneration"),
+                                QuotaUser("test-quota-user")));
+  ASSERT_STATUS_OK(response);
+  EXPECT_EQ(response->bucket(), "test-bucket-id");
+  EXPECT_EQ(response->object(), "test-object-id");
+  EXPECT_EQ(response->entity(), "test-new-entity");
+  EXPECT_EQ(response->role(), "test-new-role");
+}
+
 TEST_F(GrpcClientAclTest, DeleteObjectAclSuccess) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, GetObject)
@@ -1101,9 +1523,12 @@ TEST_F(GrpcClientAclTest, DeleteObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetObjectRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-id");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1236,9 +1661,12 @@ TEST_F(GrpcClientAclTest, UpdateObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetObjectRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-id");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1349,9 +1777,12 @@ TEST_F(GrpcClientAclTest, PatchObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetObjectRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.bucket(), "projects/_/buckets/test-bucket-id");
         EXPECT_THAT(request.object(), "test-object-id");
         return PermanentError();
@@ -1417,7 +1848,8 @@ TEST_F(GrpcClientAclTest, ListDefaultObjectAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1514,7 +1946,8 @@ TEST_F(GrpcClientAclTest, GetDefaultObjectAclFailure) {
                     UnorderedElementsAre(
                         Pair(kIdempotencyTokenHeader, "test-token-1234"),
                         Pair("x-goog-quota-user", "test-quota-user"),
-                        Pair("x-goog-fieldmask", "field1,field2")));
+                        Pair("x-goog-fieldmask", "field1,field2"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1598,9 +2031,12 @@ TEST_F(GrpcClientAclTest, CreateDefaultObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1653,6 +2089,74 @@ TEST_F(GrpcClientAclTest, CreateDefaultObjectAclPatchFails) {
   EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
 }
 
+TEST_F(GrpcClientAclTest, CreateDefaultObjectAclIgnoresFieldsOnUpdate) {
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, GetBucket)
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
+                       v2::GetBucketRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
+        std::multimap<std::string, std::string> const metadata =
+            GetMetadata(context);
+        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
+                                                        "test-quota-user")));
+        EXPECT_TRUE(request.has_read_mask());
+        EXPECT_THAT(request.read_mask().paths(), ElementsAre("*"));
+        v2::Bucket response;
+        EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &response));
+        return response;
+      });
+  EXPECT_CALL(*mock, UpdateBucket)
+      .WillOnce([this](grpc::ClientContext& context, Options const& options,
+                       v2::UpdateBucketRequest const& request) {
+        EXPECT_FALSE(options.has<FieldMaskOption>());
+        EXPECT_EQ(options.get<UserProjectOption>(), "test-user-project");
+        std::multimap<std::string, std::string> const metadata =
+            GetMetadata(context);
+        EXPECT_THAT(metadata, UnorderedElementsAre(Pair("x-goog-quota-user",
+                                                        "test-quota-user")));
+        EXPECT_EQ(request.bucket().name(), "projects/_/buckets/test-bucket-id");
+        EXPECT_EQ(request.if_metageneration_match(), 1234567);
+        EXPECT_THAT(request.update_mask().paths(),
+                    ElementsAre("default_object_acl"));
+        v2::ObjectAccessControl expected3;
+        expected3.set_entity("test-entity3");
+        expected3.set_role("test-role3");
+        v2::ObjectAccessControl expected4;
+        expected4.set_entity("test-entity4");
+        expected4.set_role("test-role4");
+        v2::ObjectAccessControl expected_new;
+        expected_new.set_entity("test-new-entity");
+        expected_new.set_role("test-new-role");
+        EXPECT_THAT(request.bucket().default_object_acl(),
+                    UnorderedElementsAre(IsProtoEqual(expected3),
+                                         IsProtoEqual(expected4),
+                                         IsProtoEqual(expected_new)));
+        v2::Bucket response;
+        EXPECT_TRUE(TextFormat::ParseFromString(kBucketProtoText, &response));
+        *response.mutable_default_object_acl() =
+            request.bucket().default_object_acl();
+        response.set_metageneration(response.metageneration() + 1);
+        return response;
+      });
+
+  auto client = CreateTestClient(mock);
+  rest_internal::RestContext context = TestContext();
+  Options const options = TestOptions()
+                              .set<FieldMaskOption>("acl,metageneration")
+                              .set<UserProjectOption>("test-user-project");
+  StatusOr<ObjectAccessControl> response = client->CreateDefaultObjectAcl(
+      context, options,
+      storage::internal::CreateDefaultObjectAclRequest(
+          "test-bucket-id", "test-new-entity", "test-new-role")
+          .set_multiple_options(Fields("acl,metageneration"),
+                                QuotaUser("test-quota-user")));
+  ASSERT_STATUS_OK(response);
+  EXPECT_EQ(response->bucket(), "test-bucket-id");
+  EXPECT_EQ(response->entity(), "test-new-entity");
+  EXPECT_EQ(response->role(), "test-new-role");
+}
+
 TEST_F(GrpcClientAclTest, DeleteDefaultObjectAclSuccess) {
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, GetBucket)
@@ -1702,9 +2206,12 @@ TEST_F(GrpcClientAclTest, DeleteDefaultObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1833,9 +2340,12 @@ TEST_F(GrpcClientAclTest, UpdateDefaultObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -1945,9 +2455,12 @@ TEST_F(GrpcClientAclTest, PatchDefaultObjectAclFailure) {
       .WillOnce([this](grpc::ClientContext& context, Options const&,
                        v2::GetBucketRequest const& request) {
         auto metadata = GetMetadata(context);
-        EXPECT_THAT(metadata, UnorderedElementsAre(
-                                  Pair("x-goog-quota-user", "test-quota-user"),
-                                  Pair("x-goog-fieldmask", "field1,field2")));
+        // The `Fields()` option is ignored, as the implementation only works
+        // correctly if key fields are present.
+        EXPECT_THAT(metadata,
+                    UnorderedElementsAre(
+                        Pair("x-goog-quota-user", "test-quota-user"),
+                        Pair("x-goog-user-project", "test-user-project")));
         EXPECT_THAT(request.name(), "projects/_/buckets/test-bucket-name");
         return PermanentError();
       });
@@ -2000,6 +2513,60 @@ TEST_F(GrpcClientAclTest, PatchDefaultObjectAclPatchFails) {
           "test-bucket-id", "test-entity3",
           ObjectAccessControlPatchBuilder().set_role("updated-role")));
   EXPECT_THAT(response, StatusIs(StatusCode::kUnavailable));
+}
+
+TEST_F(GrpcClientAclTest, PatchAclWithoutRolePreservesExistingRole) {
+  ExpectWithoutRoleCases<PatchBucketAclRequest>("test-entity1", "test-alt1",
+                                                "test-role1");
+  ExpectWithoutRoleCases<PatchObjectAclRequest>("test-entity1", "test-alt1",
+                                                "test-role1");
+  ExpectWithoutRoleCases<PatchDefaultObjectAclRequest>(
+      "test-entity3", "test-alt3", "test-role3");
+}
+
+TEST_F(GrpcClientAclTest, PatchAclEmptyRoleUpdatesAcl) {
+  ExpectEmptyRoleUpdate<PatchBucketAclRequest>("test-entity1");
+  ExpectEmptyRoleUpdate<PatchObjectAclRequest>("test-entity1");
+  ExpectEmptyRoleUpdate<PatchDefaultObjectAclRequest>("test-entity3");
+}
+
+TEST_F(GrpcClientAclTest, PatchAclWithoutRoleFailures) {
+  ExpectWithoutRoleFailureCases<PatchBucketAclRequest>("test-entity1");
+  ExpectWithoutRoleFailureCases<PatchObjectAclRequest>("test-entity1");
+  ExpectWithoutRoleFailureCases<PatchDefaultObjectAclRequest>("test-entity3");
+}
+
+TEST_F(GrpcClientAclTest, PatchAclInvalidRequestFails) {
+  ExpectInvalidRequestFails<PatchBucketAclRequest>("test-entity1");
+  ExpectInvalidRequestFails<PatchObjectAclRequest>("test-entity1");
+  ExpectInvalidRequestFails<PatchDefaultObjectAclRequest>("test-entity3");
+}
+
+TEST_F(GrpcClientAclTest, PatchAclWithoutRoleIgnoresFieldMasks) {
+  Options const options = TestOptions()
+                              .set<FieldMaskOption>("metageneration")
+                              .set<UserProjectOption>("test-user-project");
+  for (Options const& o :
+       {options, TestOptions().set<UserProjectOption>("test-user-project")}) {
+    ExpectPatchAclReadOnly<PatchBucketAclRequest>(
+        o, true, "test-entity1", "test-role1",
+        {MakePatchAclRequest<PatchBucketAclRequest>(
+             "test-entity1", BucketAccessControlPatchBuilder{})
+             .set_multiple_options(Fields("role"),
+                                   QuotaUser("test-quota-user"))});
+  }
+  ExpectPatchAclReadOnly<PatchObjectAclRequest>(
+      options, true, "test-entity1", "test-role1",
+      {MakePatchAclRequest<PatchObjectAclRequest>(
+           "test-entity1", ObjectAccessControlPatchBuilder{})
+           .set_multiple_options(Fields("role"), Generation(2345),
+                                 QuotaUser("test-quota-user"))});
+  ExpectPatchAclReadOnly<PatchDefaultObjectAclRequest>(
+      options, true, "test-entity3", "test-role3",
+      {MakePatchAclRequest<PatchDefaultObjectAclRequest>(
+           "test-entity3", ObjectAccessControlPatchBuilder{})
+           .set_multiple_options(Fields("metageneration"),
+                                 QuotaUser("test-quota-user"))});
 }
 
 }  // namespace

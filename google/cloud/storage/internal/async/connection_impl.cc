@@ -21,8 +21,10 @@
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/async/checksum_helpers.h"
+#include "google/cloud/storage/internal/async/connection_metrics.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/async/handle_redirect_error.h"
+#include "google/cloud/storage/internal/async/hedged_open_stream.h"
 #include "google/cloud/storage/internal/async/insert_object.h"
 #include "google/cloud/storage/internal/async/object_descriptor_impl.h"
 #include "google/cloud/storage/internal/async/open_object.h"
@@ -39,6 +41,7 @@
 #include "google/cloud/storage/internal/async/writer_connection_finalized.h"
 #include "google/cloud/storage/internal/async/writer_connection_impl.h"
 #include "google/cloud/storage/internal/async/writer_connection_resumed.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/crc32c.h"
 #include "google/cloud/storage/internal/grpc/channel_refresh.h"
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
@@ -51,6 +54,8 @@
 #include "google/cloud/storage/internal/hash_function_impl.h"
 #include "google/cloud/storage/internal/hash_validator.h"
 #include "google/cloud/storage/internal/hash_validator_impl.h"
+#include "google/cloud/storage/internal/hedge_limiter.h"
+#include "google/cloud/storage/internal/hedged_read_metrics.h"
 #include "google/cloud/storage/internal/retry_logging.h"
 #include "google/cloud/storage/internal/storage_stub.h"
 #include "google/cloud/storage/internal/storage_stub_factory.h"
@@ -62,8 +67,11 @@
 #include "google/cloud/internal/async_streaming_write_rpc_timeout.h"
 #include "google/cloud/internal/make_status.h"
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/metrics/provider.h>
+#include <chrono>
 #include <cstdint>
 #include <memory>
+#include <ratio>
 #include <set>
 #include <utility>
 
@@ -150,6 +158,46 @@ std::unique_ptr<storage::internal::HashValidator> CreateHashValidator(
 /// Whether the retry loop opening a bidi read stream reports its retries.
 enum class OpenLogging { kEnabled, kDisabled };
 
+// Cap retries on subsequent multi-stream opens so a range parked on an
+// `opening` placeholder fails over to an existing established stream after at
+// most three attempts instead of waiting through the default 15-minute retry
+// budget. When each attempt fails fast, failover happens within seconds; an
+// attempt that hangs is still bounded per attempt by the watchdogs set in
+// `OpenObject::CreateStream()` (`DownloadStallTimeoutOption`, 120 seconds by
+// default). Two retries (three attempts total) leave room for a
+// `BidiReadObjectRedirectedError` redirect plus one transient failure.
+int constexpr kMaxSubsequentOpenRetries = 2;
+
+class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
+ public:
+  BoundedAsyncRetryPolicy(std::unique_ptr<storage::AsyncRetryPolicy> primary,
+                          int max_retries)
+      : primary_(std::move(primary)), max_retries_(max_retries) {}
+
+  bool OnFailure(Status const& status) override {
+    if (!primary_->OnFailure(status)) return false;
+    ++failure_count_;
+    return !IsExhausted();
+  }
+
+  bool IsExhausted() const override {
+    return failure_count_ > max_retries_ || primary_->IsExhausted();
+  }
+
+  bool IsPermanentFailure(Status const& status) const override {
+    return primary_->IsPermanentFailure(status);
+  }
+
+  std::unique_ptr<storage::AsyncRetryPolicy> clone() const override {
+    return std::make_unique<BoundedAsyncRetryPolicy>(primary_->clone(),
+                                                     max_retries_);
+  }
+
+ private:
+  std::unique_ptr<storage::AsyncRetryPolicy> primary_;
+  int max_retries_;
+  int failure_count_ = 0;
+};
 /**
  * Creates the factory that opens a bidi read stream.
  *
@@ -162,25 +210,27 @@ enum class OpenLogging { kEnabled, kDisabled };
  * `ObjectDescriptorImpl::MakeSubsequentStream()` opens. A silent retry in any
  * of those is exactly the stall worth reporting.
  *
- * The `OpenLogging::kDisabled` factory is used for one case:
- * `ObjectDescriptorImpl` re-opening a stream that ended *cleanly*. It does that
- * because `ResumePolicy::OnFinish()` returns `kContinue` for an OK status, and
- * that re-open routinely races with descriptor teardown and fails with an
- * internal "stream closed successfully" error, which this policy counts as
- * transient. Reporting it would put a warning on a download that in fact
- * succeeded, and there is no failure behind it to report.
+ * The `OpenLogging::kDisabled` factory is used for idle re-opens (carrying
+ * no live ranges) when `ObjectDescriptorImpl` re-opens a stream that ended
+ * *cleanly* or was self-cancelled to stop draining abandoned ranges. A clean
+ * close re-opens because `ResumePolicy::OnFinish()` returns `kContinue` for an
+ * OK status, and that re-open routinely races with descriptor teardown and
+ * fails with an internal "stream closed successfully" error, which this policy
+ * counts as transient. Reporting it would put a warning on a download that in
+ * fact succeeded, and there is no failure behind it (or behind an idle
+ * self-cancelled draining stream) to report.
  */
 OpenStreamFactory MakeOpenStreamFactory(
     std::shared_ptr<StorageStub> stub, CompletionQueue cq,
     std::shared_ptr<storage::AsyncRetryPolicy> retry,
     std::shared_ptr<storage::BackoffPolicy> backoff,
     google::cloud::internal::ImmutableOptions current,
-    char const* function_name, OpenLogging logging) {
+    char const* function_name, OpenLogging logging, std::uint32_t features) {
   return OpenStreamFactory(
       [stub = std::move(stub), cq = std::move(cq), retry = std::move(retry),
        backoff = std::move(backoff), current = std::move(current),
-       function_name,
-       logging](google::storage::v2::BidiReadObjectRequest request) {
+       function_name, logging,
+       features](google::storage::v2::BidiReadObjectRequest request) {
         struct DummyRequest {};
 
         std::string resource =
@@ -188,7 +238,7 @@ OpenStreamFactory MakeOpenStreamFactory(
                 ? RetryLogResource(request.read_object_spec().bucket(),
                                    request.read_object_spec().object())
                 : std::string{};
-        auto call = [stub, request = std::move(request)](
+        auto call = [stub, request = std::move(request), features](
                         CompletionQueue& cq,
                         std::shared_ptr<grpc::ClientContext> context,
                         google::cloud::internal::ImmutableOptions options,
@@ -196,11 +246,9 @@ OpenStreamFactory MakeOpenStreamFactory(
           // Every stream the descriptor opens (the first one, resumes, and
           // the extra streams of the multi-stream optimization) goes through
           // this factory, so this is where the service learns which client
-          // features are in play for the read.
-          std::uint32_t features = 0;
-          if (options->get<storage::EnableMultiStreamOptimizationOption>()) {
-            features |= FeatureBit(TrackedFeature::kMultistreamInMrd);
-          }
+          // features are in play for the read. `features` is precomputed from
+          // the `Open()` call's options, with `kReadHedging` set only on the
+          // initial hedged `Open()` attempts.
           AddFeaturesHeader(*context, features);
           auto open = std::make_shared<OpenObject>(
               *stub, cq, std::move(context), std::move(options), request);
@@ -231,6 +279,48 @@ OpenStreamFactory MakeOpenStreamFactory(
       });
 }
 
+// Returns true if `CompletionQueue::MakeRelativeTimer(delay)` can form a
+// representable `system_clock` deadline without overflowing signed 64-bit
+// arithmetic (first converting to nanoseconds, then adding to `now()`).
+bool CanFormHedgeDeadline(std::chrono::milliseconds delay) {
+  // Negative delays are clamped to 0ms in `HedgedOpenStream`.
+  if (delay <= std::chrono::milliseconds{0}) return true;
+  auto constexpr kMaxNanosecondDelay =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::nanoseconds::max());
+  if (delay > kMaxNanosecondDelay) return false;
+  using std::chrono::system_clock;
+  static_assert(std::ratio_less_equal<std::nano, system_clock::period>::value,
+                "system_clock::duration must not be finer than nanoseconds");
+  auto const d = std::chrono::duration_cast<system_clock::duration>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(delay));
+  // Leave headroom so `system_clock::now() + d` cannot overflow between this
+  // check and `ArmTimer()`.
+  auto constexpr kLimit = system_clock::duration::max() -
+                          std::chrono::duration_cast<system_clock::duration>(
+                              std::chrono::hours{24});
+  return system_clock::now().time_since_epoch() <= kLimit - d;
+}
+
+int MaxOpenHedges(Options const& current,
+                  storage::internal::HedgeLimiter const* limiter) {
+  // Hedging requires client-level enablement (`limiter != nullptr`); enabling
+  // it only per call has no effect.
+  if (limiter == nullptr) return 0;
+  if (!current.get<storage_experimental::EnableReadHedgingOption>()) return 0;
+  int const max_hedges =
+      current.get<storage_experimental::MaxReadHedgesOption>();
+  if (max_hedges <= 0) return 0;
+  if (!CanFormHedgeDeadline(
+          current.get<storage_experimental::ReadHedgeDelayOption>())) {
+    return 0;
+  }
+  // Once the connection-wide total hedge budget is spent, no hedge can be
+  // dispatched; open unhedged and omit the `kReadHedging` feature header.
+  if (limiter->IsTotalBudgetSpent()) return 0;
+  return max_hedges;
+}
+
 }  // namespace
 
 AsyncConnectionImpl::AsyncConnectionImpl(
@@ -239,7 +329,22 @@ AsyncConnectionImpl::AsyncConnectionImpl(
     : cq_(std::move(cq)),
       refresh_(std::move(refresh)),
       stub_(std::move(stub)),
-      options_(std::move(options)) {}
+      options_(std::move(options)) {
+  if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
+    double const rate_limit =
+        options_.get<storage_experimental::ReadHedgeRateLimitOption>();
+    std::int64_t const max_concurrent =
+        options_.get<storage_experimental::MaxConcurrentHedgesOption>();
+    std::int64_t const max_total =
+        options_.get<storage_experimental::MaxTotalHedgesOption>();
+    // Allow bursts of up to one second worth of hedges.
+    hedge_limiter_ = std::make_shared<storage::internal::HedgeLimiter>(
+        rate_limit, rate_limit, max_concurrent, max_total);
+    hedged_read_metrics_ =
+        std::make_shared<storage::internal::HedgedReadMetrics>(
+            opentelemetry::metrics::Provider::GetMeterProvider());
+  }
+}
 
 future<StatusOr<google::storage::v2::Bucket>> AsyncConnectionImpl::GetBucket(
     GetBucketParams p) {
@@ -327,25 +432,59 @@ AsyncConnectionImpl::Open(OpenParams p) {
   // Get the policy factory and immediately create a policy.
   auto resume_policy = current->get<storage::ResumePolicyOption>()();
 
-  auto retry =
-      std::shared_ptr<storage::AsyncRetryPolicy>(retry_policy(*current));
-  auto backoff =
-      std::shared_ptr<storage::BackoffPolicy>(backoff_policy(*current));
-  auto const* function_name = __func__;
-  // The application is waiting on this open, so its retries are reported. So
-  // are the descriptor's, with one exception below.
-  auto factory = MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
-                                       function_name, OpenLogging::kEnabled);
-  // Used only when the descriptor re-opens a stream that ended cleanly: see
-  // `MakeOpenStreamFactory()` and `ObjectDescriptorImpl`.
-  auto clean_resume_factory = MakeOpenStreamFactory(
-      stub_, cq_, std::move(retry), std::move(backoff), std::move(current),
-      function_name, OpenLogging::kDisabled);
+  std::shared_ptr<storage::AsyncRetryPolicy> retry = retry_policy(*current);
+  std::shared_ptr<storage::BackoffPolicy> backoff = backoff_policy(*current);
+  char const* function_name = __func__;
+  std::uint32_t const base_features =
+      current->get<storage::EnableMultiStreamOptimizationOption>()
+          ? FeatureBit(TrackedFeature::kMultistreamInMrd)
+          : 0;
+  auto make_factory = [&](OpenLogging logging, std::uint32_t features) {
+    return MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
+                                 function_name, logging, features);
+  };
+  // The application is waiting on this open, so its retries are reported. This
+  // unhedged factory is also passed to `ObjectDescriptorImpl` for error
+  // resumes.
+  OpenStreamFactory factory =
+      make_factory(OpenLogging::kEnabled, base_features);
+  // Subsequent multi-stream opens intersect the user's retry policy with a
+  // small error-count cap so a range parked on an opening placeholder fails
+  // over to an established stream promptly on transient open errors.
+  auto subsequent_retry = std::make_shared<BoundedAsyncRetryPolicy>(
+      retry->clone(), kMaxSubsequentOpenRetries);
+  OpenStreamFactory subsequent_factory = MakeOpenStreamFactory(
+      stub_, cq_, std::move(subsequent_retry), backoff, current, function_name,
+      OpenLogging::kEnabled, base_features);
 
-  auto pending = factory(std::move(initial_request));
+  int const max_hedges = MaxOpenHedges(*current, hedge_limiter_.get());
+  future<StatusOr<OpenStreamResult>> pending;
+  if (max_hedges > 0) {
+    HedgedOpenParams const params{
+        current->get<storage_experimental::ReadHedgeDelayOption>(), max_hedges};
+    OpenStreamFactory hedged_factory =
+        make_factory(OpenLogging::kEnabled,
+                     base_features | FeatureBit(TrackedFeature::kReadHedging));
+    pending = HedgedOpenStream(cq_, std::move(hedged_factory),
+                               std::move(initial_request), retry, params,
+                               hedge_limiter_, hedged_read_metrics_, current);
+  } else {
+    pending = factory(std::move(initial_request));
+  }
+
+  // Used only for idle re-opens (no live ranges) of a stream that ended
+  // cleanly or was self-cancelled: see `MakeOpenStreamFactory()` and
+  // `ObjectDescriptorImpl`.
+  OpenStreamFactory clean_resume_factory =
+      make_factory(OpenLogging::kDisabled, base_features);
+
+  OpenStreamFactories factories;
+  factories.make_stream = std::move(factory);
+  factories.make_clean_resume_stream = std::move(clean_resume_factory);
+  factories.make_subsequent_stream = std::move(subsequent_factory);
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
-  return pending.then([rp = std::move(resume_policy), fa = std::move(factory),
-                       qfa = std::move(clean_resume_factory),
+  return pending.then([cq = cq_, rp = std::move(resume_policy),
+                       factories = std::move(factories),
                        rs = std::move(p.read_spec),
                        options = std::move(p.options), refresh = refresh_](
                           auto f) mutable -> StatusOr<ReturnType> {
@@ -367,7 +506,7 @@ AsyncConnectionImpl::Open(OpenParams p) {
           });
     };
     auto impl = std::make_shared<ObjectDescriptorImpl>(
-        std::move(rp), std::move(fa), std::move(qfa), std::move(rs),
+        std::move(cq), std::move(rp), std::move(factories), std::move(rs),
         std::move(result->stream), std::move(options), std::move(transport_ok));
     impl->Start(std::move(result->first_response));
     return ReturnType(impl);
@@ -606,9 +745,10 @@ AsyncConnectionImpl::ResumeBufferedUpload(ResumeUploadParams p) {
   // it and wrap its result with a BufferedWriterConnection. Cleverly (too
   // cleverly?) this wrapper calls the factory again if it needs to resume an
   // upload.
-  auto make_unbuffered = [c = current, query = p.request,
-                          w = WeakFromThis()]() mutable {
-    if (auto self = w.lock()) return self->ResumeUpload(c, std::move(query));
+  auto make_unbuffered = [c = current, query = std::move(p.request),
+                          w = WeakFromThis()]() {
+    // Do not move `query` here; this factory is called again on resumes.
+    if (auto self = w.lock()) return self->ResumeUpload(c, query);
     return make_ready_future(
         StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>{
             internal::CancelledError("Cannot lock self", GCP_ERROR_INFO())});
@@ -951,11 +1091,22 @@ AsyncConnectionImpl::UnbufferedUploadImpl(
 std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
     CompletionQueue cq, Options options) {
   options = DefaultOptionsAsync(std::move(options));
-  EnableGrpcMetrics(options);
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+      provider = EnableGrpcMetrics(options);
+  StandardOperationMetrics metrics =
+      AttachGrpcStandardOperationMetrics(options, std::move(provider));
   auto p = CreateStorageStub(cq, options);
-  return std::make_shared<AsyncConnectionImpl>(
-      std::move(cq), std::move(p.first), std::move(p.second),
-      std::move(options));
+  // Neither option is read after `CreateStorageStub()`; drop them so
+  // `AsyncClient` does not copy them onto every per-RPC `Options` snapshot.
+  options.unset<StandardOperationMetricsOption>();
+  options.unset<OTelMeterProviderOption>();
+  // `AsyncClient` wraps the returned connection in `AsyncConnectionTracing`,
+  // so metrics sit inside tracing and capture the active operation span.
+  return MakeMetricsAsyncConnection(
+      std::make_shared<AsyncConnectionImpl>(std::move(cq), std::move(p.first),
+                                            std::move(p.second),
+                                            std::move(options)),
+      std::move(metrics.operation_metrics), std::move(metrics.payload_metrics));
 }
 
 std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
