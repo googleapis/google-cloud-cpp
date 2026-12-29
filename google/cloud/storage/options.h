@@ -275,7 +275,8 @@ struct HttpConnectTimeoutOption {
  * REST client uses the global OpenTelemetry `MeterProvider`
  * (`opentelemetry::metrics::Provider::GetMeterProvider()`), whereas the gRPC
  * and async clients currently use only the exporter registered for the client's
- * authority (skipping metrics export when ineligible or when no monitoring
+ * authority (skipping metrics export when the library is built without the
+ * Cloud Monitoring metrics exporter, when ineligible, or when no monitoring
  * project is available, without falling back to the global `MeterProvider`).
  *
  * The default is `false`. The `GCP_STORAGE_CPP_ENABLE_OTEL_METRICS`

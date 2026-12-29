@@ -1766,13 +1766,25 @@ TEST_F(GrpcMetricsExporterConfigTest,
   EXPECT_EQ(EnableGrpcMetrics(enabled, detect_full).get(), registered.get());
 
   // Missing monitoring project returns null even when an exporter exists for
-  // the same authority.
+  // the same authority, and attaching that null result keeps the provider null
+  // without attaching recorders.
   {
     ScopedEnvironment const no_project("GOOGLE_CLOUD_PROJECT", std::nullopt);
     Options no_project_opts = Options(enabled).set<UnifiedCredentialsOption>(
         AccessTokenCredentials());
     no_project_opts.unset<storage::ProjectIdOption>();
-    EXPECT_EQ(EnableGrpcMetrics(no_project_opts, detect_empty).get(), nullptr);
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+        missing_project_provider =
+            EnableGrpcMetrics(no_project_opts, detect_empty);
+    EXPECT_EQ(missing_project_provider.get(), nullptr);
+    StandardOperationMetrics const no_project_metrics =
+        AttachGrpcStandardOperationMetrics(no_project_opts,
+                                           std::move(missing_project_provider));
+    ASSERT_TRUE(no_project_opts.has<OTelMeterProviderOption>());
+    EXPECT_EQ(no_project_opts.get<OTelMeterProviderOption>().get(), nullptr);
+    EXPECT_FALSE(no_project_opts.has<StandardOperationMetricsOption>());
+    EXPECT_EQ(no_project_metrics.operation_metrics, nullptr);
+    EXPECT_EQ(no_project_metrics.payload_metrics, nullptr);
   }
 
   // Export-ineligible clients (e.g. non-googleapis endpoint or insecure creds)
