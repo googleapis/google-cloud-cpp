@@ -46,7 +46,6 @@ namespace internal {
  */
 class RestStub : public storage_internal::GenericStub {
  public:
-  explicit RestStub(Options options);
   explicit RestStub(Options options,
                     std::shared_ptr<google::cloud::rest_internal::RestClient>
                         storage_rest_client,

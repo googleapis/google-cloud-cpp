@@ -22,7 +22,9 @@
 #include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
+#include <opentelemetry/metrics/meter.h>
 #include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/metrics/provider.h>
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/string_view.h>
@@ -254,6 +256,83 @@ class ScopedMeterProviderShutdown {
  private:
   std::shared_ptr<opentelemetry::metrics::MeterProvider> provider_;
 };
+
+/// Installs a global OpenTelemetry `MeterProvider` for the lifetime of this
+/// object and restores the previous provider on destruction.
+class ScopedGlobalMeterProvider {
+ public:
+  explicit ScopedGlobalMeterProvider(
+      opentelemetry::nostd::shared_ptr<
+          opentelemetry::metrics::MeterProvider> const& next)
+      : prev_(opentelemetry::metrics::Provider::GetMeterProvider()) {
+    opentelemetry::metrics::Provider::SetMeterProvider(next);
+  }
+  ~ScopedGlobalMeterProvider() {
+    opentelemetry::metrics::Provider::SetMeterProvider(prev_);
+  }
+  ScopedGlobalMeterProvider(ScopedGlobalMeterProvider const&) = delete;
+  ScopedGlobalMeterProvider& operator=(ScopedGlobalMeterProvider const&) =
+      delete;
+
+ private:
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> prev_;
+};
+
+/// Builds a `MeterProvider` whose meter wires @p auth_hist to
+/// `gcp.storage.client.auth.credential_refresh.duration` and returns null
+/// instruments for other metrics.
+inline opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+MakeProviderWithAuthHistogram(
+    std::unique_ptr<::testing::StrictMock<testing_util::MockHistogram<double>>>
+        auth_hist) {
+  using DoubleHistPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::Histogram<double>>;
+  using UInt64HistPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::Histogram<std::uint64_t>>;
+  using UInt64CounterPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::Counter<std::uint64_t>>;
+  using Int64UpDownPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::UpDownCounter<std::int64_t>>;
+
+  auto meter = std::make_shared<::testing::NiceMock<testing_util::MockMeter>>();
+  ON_CALL(*meter, CreateUInt64Counter)
+      .WillByDefault(
+          [](opentelemetry::nostd::string_view,
+             opentelemetry::nostd::string_view,
+             opentelemetry::nostd::string_view) { return UInt64CounterPtr{}; });
+  ON_CALL(*meter, CreateInt64UpDownCounter)
+      .WillByDefault(
+          [](opentelemetry::nostd::string_view,
+             opentelemetry::nostd::string_view,
+             opentelemetry::nostd::string_view) { return Int64UpDownPtr{}; });
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(::testing::_, ::testing::_, ::testing::_))
+      .WillRepeatedly(
+          [](opentelemetry::nostd::string_view,
+             opentelemetry::nostd::string_view,
+             opentelemetry::nostd::string_view) { return DoubleHistPtr{}; });
+  ON_CALL(*meter, CreateUInt64Histogram)
+      .WillByDefault(
+          [](opentelemetry::nostd::string_view,
+             opentelemetry::nostd::string_view,
+             opentelemetry::nostd::string_view) { return UInt64HistPtr{}; });
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(
+                  opentelemetry::nostd::string_view(
+                      "gcp.storage.client.auth.credential_refresh.duration"),
+                  ::testing::_, ::testing::_))
+      .WillOnce(::testing::Return(
+          ::testing::ByMove(DoubleHistPtr(auth_hist.release()))));
+
+  auto provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillRepeatedly(::testing::Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  return opentelemetry::nostd::shared_ptr<
+      opentelemetry::metrics::MeterProvider>(provider);
+}
+
 }  // namespace testing
 }  // namespace storage
 }  // namespace cloud

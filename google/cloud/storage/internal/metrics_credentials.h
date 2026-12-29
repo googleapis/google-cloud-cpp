@@ -95,6 +95,20 @@ std::shared_ptr<oauth2_internal::Credentials> MakeMetricsCredentials(
     std::shared_ptr<DebugRequestMetrics> metrics,
     std::shared_ptr<google::cloud::internal::SteadyClock> clock);
 
+/// Sets `oauth2_internal::RefreshCredentialsDecoratorOption` on @p options to
+/// wrap refreshing credentials in `MakeMetricsCredentials(..., metrics)` using
+/// a real `SteadyClock` when @p metrics is non-null; otherwise returns
+/// @p options unchanged.
+Options WithAuthRefreshMetrics(Options options,
+                               std::shared_ptr<DebugRequestMetrics> metrics);
+
+/// Sets `oauth2_internal::RefreshCredentialsDecoratorOption` on @p options to
+/// wrap refreshing credentials in `MakeMetricsCredentials(..., metrics, clock)`
+/// when @p metrics is non-null; otherwise returns @p options unchanged.
+Options WithAuthRefreshMetrics(
+    Options options, std::shared_ptr<DebugRequestMetrics> metrics,
+    std::shared_ptr<google::cloud::internal::SteadyClock> clock);
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
 }  // namespace cloud

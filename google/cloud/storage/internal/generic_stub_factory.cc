@@ -20,12 +20,14 @@
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/logging_stub.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/metrics_credentials.h"
 #include "google/cloud/storage/internal/network_metrics.h"
 #include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/rest/stub.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/internal/algorithm.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/rest_client.h"
 #include <opentelemetry/metrics/meter_provider.h>
 #include <opentelemetry/metrics/provider.h>
@@ -79,49 +81,55 @@ std::unique_ptr<GenericStub> MakeDefaultStorageStub(Options opts) {
   }
   opts.unset<OTelMeterProviderOption>();
   opts.unset<StandardOperationMetricsOption>();
-  if (!provider) {
-    return DecorateStub(logging, std::make_unique<storage::internal::RestStub>(
-                                     std::move(opts)));
-  }
+  // Drop any caller-supplied refresh-credentials decorator before building
+  // REST client options or storing `RestStub::options_`.
+  opts.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
   using storage::internal::RestStub;
   std::string const endpoint = RestStub::ResolveRestEndpoint(opts);
-  std::string const server_address = NormalizeServerAddress(endpoint);
   RestAttemptMetricsConfig config;
-  if (standard_enabled) {
-    config.attempt_metrics =
-        std::make_shared<AttemptMetrics>(provider, server_address);
-    config.attempt_timing_metrics =
-        std::make_shared<AttemptTimingMetrics>(provider, server_address);
-    config.http_attempt_timing_metrics =
-        std::make_shared<HttpAttemptTimingMetrics>(provider, server_address);
-    config.server_unreached_metrics =
-        std::make_shared<ServerUnreachedMetrics>(provider, server_address);
-  }
   std::shared_ptr<DebugRequestMetrics> debug_metrics;
-  if (debug_enabled) {
-    // REST debug wiring currently emits HTTP network timings (`NetworkMetrics`)
-    // and HTTP stall durations (`DebugRequestMetrics` on `RestStub`).
-    // `request.active` and `auth.credential_refresh.duration` are wired in
-    // follow-ups; `network.io` and `server.duration` have no REST emitters yet.
-    config.network_metrics =
-        std::make_shared<NetworkMetrics>(provider, server_address);
-    debug_metrics =
-        std::make_shared<DebugRequestMetrics>(provider, server_address);
+  if (provider) {
+    std::string const server_address = NormalizeServerAddress(endpoint);
+    if (standard_enabled) {
+      config.attempt_metrics =
+          std::make_shared<AttemptMetrics>(provider, server_address);
+      config.attempt_timing_metrics =
+          std::make_shared<AttemptTimingMetrics>(provider, server_address);
+      config.http_attempt_timing_metrics =
+          std::make_shared<HttpAttemptTimingMetrics>(provider, server_address);
+      config.server_unreached_metrics =
+          std::make_shared<ServerUnreachedMetrics>(provider, server_address);
+    }
+    if (debug_enabled) {
+      // REST debug wiring emits HTTP network timings (`NetworkMetrics`), HTTP
+      // stall durations (`DebugRequestMetrics` on `RestStub`), and REST auth
+      // credential refresh durations (`WithAuthRefreshMetrics`).
+      // `request.active` is wired in a follow-up; `network.io` and
+      // `server.duration` have no REST emitters yet.
+      config.network_metrics =
+          std::make_shared<NetworkMetrics>(provider, server_address);
+      debug_metrics =
+          std::make_shared<DebugRequestMetrics>(provider, server_address);
+    }
   }
-  // Wrap the pooled RestClient directly (note: `TracingRestClient` lives
-  // inside `MakePooledRestClient()`, so HTTP attempt exemplars attach to the
-  // enclosing operation span unless `MakePooledRestClient()` exposes an inner
-  // hook or this function builds `CurlRestClient` and `MakeTracingRestClient`
-  // directly).
+  Options storage_opts = WithAuthRefreshMetrics(
+      RestStub::ResolveStorageAuthority(opts), debug_metrics);
+  Options iam_opts = WithAuthRefreshMetrics(
+      RestStub::MakeIamRestClientOptions(opts), debug_metrics);
   std::shared_ptr<rest_internal::RestClient> storage_client =
-      MakeMetricsRestClient(
-          rest_internal::MakePooledRestClient(
-              endpoint, RestStub::ResolveStorageAuthority(opts)),
-          std::move(config));
+      rest_internal::MakePooledRestClient(endpoint, std::move(storage_opts));
+  if (provider) {
+    // Wrap the pooled RestClient directly (note: `TracingRestClient` lives
+    // inside `MakePooledRestClient()`, so HTTP attempt exemplars attach to the
+    // enclosing operation span unless `MakePooledRestClient()` exposes an inner
+    // hook or this function builds `CurlRestClient` and `MakeTracingRestClient`
+    // directly).
+    storage_client =
+        MakeMetricsRestClient(std::move(storage_client), std::move(config));
+  }
   std::shared_ptr<rest_internal::RestClient> iam_client =
-      rest_internal::MakePooledRestClient(
-          RestStub::ResolveIamEndpoint(opts),
-          RestStub::MakeIamRestClientOptions(opts));
+      rest_internal::MakePooledRestClient(RestStub::ResolveIamEndpoint(opts),
+                                          std::move(iam_opts));
   return DecorateStub(logging,
                       std::make_unique<RestStub>(
                           std::move(opts), std::move(storage_client),

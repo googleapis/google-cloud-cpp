@@ -21,6 +21,7 @@
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/tracked_features.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
@@ -1485,25 +1486,6 @@ TEST(AsyncConnectionImplTest, SubsequentOpenHonorsCustomRetryableCode) {
   }
 }
 
-// Installs a global meter provider for the lifetime of this object, and
-// restores the previous one when it goes out of scope.
-class ScopedMeterProvider {
- public:
-  explicit ScopedMeterProvider(
-      opentelemetry::nostd::shared_ptr<
-          opentelemetry::metrics::MeterProvider> const& provider)
-      : previous_(opentelemetry::metrics::Provider::GetMeterProvider()) {
-    opentelemetry::metrics::Provider::SetMeterProvider(provider);
-  }
-  ~ScopedMeterProvider() {
-    opentelemetry::metrics::Provider::SetMeterProvider(previous_);
-  }
-
- private:
-  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-      previous_;
-};
-
 struct ParkedReadState {
   using Response = google::storage::v2::BidiReadObjectResponse;
   std::mutex mu;
@@ -2290,7 +2272,8 @@ TEST_F(OpenHedgingWiringTest, HedgedOpenRecordsMetricsOnGlobalMeterProvider) {
   // `hedged_read_metrics_` is initialized in `AsyncConnectionImpl`'s
   // constructor.
   std::shared_ptr<AsyncConnectionImpl> conn = [&] {
-    ScopedMeterProvider const scoped_provider{global_provider};
+    storage::testing::ScopedGlobalMeterProvider const scoped_provider{
+        global_provider};
     return MakeConnection(
         Options{}
             .set<storage_experimental::EnableReadHedgingOption>(true)

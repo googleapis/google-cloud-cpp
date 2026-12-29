@@ -17,6 +17,7 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/internal/oauth2_api_key_credentials.h"
 #include "google/cloud/internal/oauth2_cached_credentials.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/testing_util/fake_clock.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/status_matchers.h"
@@ -54,11 +55,8 @@ using ::google::cloud::storage::testing::ExtractStringMetricAttrs;
 using ::google::cloud::testing_util::FakeSteadyClock;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MockHistogram;
-using ::google::cloud::testing_util::MockMeter;
-using ::google::cloud::testing_util::MockMeterProvider;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
-using ::testing::ByMove;
 using ::testing::DoubleNear;
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
@@ -68,9 +66,6 @@ using ::testing::ResultOf;
 using ::testing::Return;
 using ::testing::StrictMock;
 using ::testing::UnorderedElementsAre;
-
-using DoubleHistPtr =
-    opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>>;
 
 class MockCredentials : public oauth2_internal::Credentials {
  public:
@@ -108,34 +103,8 @@ std::int64_t ExtractMarker(opentelemetry::context::Context const& ctx) {
 
 std::shared_ptr<DebugRequestMetrics> MakeRecorderWithAuthHistogram(
     std::unique_ptr<StrictMock<MockHistogram<double>>> auth_hist) {
-  auto meter = std::make_shared<MockMeter>();
-  EXPECT_CALL(*meter,
-              CreateInt64UpDownCounter(opentelemetry::nostd::string_view(
-                                           "gcp.storage.client.request.active"),
-                                       _, _))
-      .WillOnce(Return(
-          ByMove(opentelemetry::nostd::unique_ptr<
-                 opentelemetry::metrics::UpDownCounter<std::int64_t>>{})));
-  EXPECT_CALL(*meter,
-              CreateDoubleHistogram(opentelemetry::nostd::string_view(
-                                        "gcp.storage.client.stall.duration"),
-                                    _, _))
-      .WillOnce(Return(ByMove(DoubleHistPtr{})));
-  EXPECT_CALL(*meter,
-              CreateDoubleHistogram(
-                  opentelemetry::nostd::string_view(
-                      "gcp.storage.client.auth.credential_refresh.duration"),
-                  _, _))
-      .WillOnce(Return(ByMove(DoubleHistPtr(auth_hist.release()))));
-
-  auto provider = std::make_shared<MockMeterProvider>();
-  EXPECT_CALL(*provider, GetMeter)
-      .WillOnce(Return(
-          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
-              meter)));
   return std::make_shared<DebugRequestMetrics>(
-      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
-          provider),
+      storage::testing::MakeProviderWithAuthHistogram(std::move(auth_hist)),
       "storage.googleapis.com");
 }
 
@@ -577,6 +546,102 @@ TEST(MetricsCredentialsTest, PreservesCustomAuthorizationHeader) {
       creds->AuthenticationHeaders(now, "https://storage.googleapis.com"),
       IsOkAndHolds(ElementsAre(
           rest_internal::HttpHeader{"x-goog-api-key", "test-api-key"})));
+}
+
+TEST(MetricsCredentialsTest, WithAuthRefreshMetricsDecoratesBelowCache) {
+  int existing_decorator_calls = 0;
+  Options const existing_opts =
+      Options{}
+          .set<UserProjectOption>("keep-proj")
+          .set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+              [&](std::shared_ptr<oauth2_internal::Credentials> impl) {
+                ++existing_decorator_calls;
+                return impl;
+              });
+  Options const unchanged = WithAuthRefreshMetrics(existing_opts, nullptr);
+  EXPECT_EQ(unchanged.get<UserProjectOption>(), "keep-proj");
+  ASSERT_TRUE(
+      unchanged.has<oauth2_internal::RefreshCredentialsDecoratorOption>());
+  auto passthrough_mock = std::make_shared<StrictMock<MockCredentials>>();
+  EXPECT_CALL(*passthrough_mock, AllowedLocationsRequest)
+      .WillRepeatedly(
+          Return(oauth2_internal::Credentials::AllowedLocationsRequestType{}));
+  (void)oauth2_internal::Decorate(
+      passthrough_mock, oauth2_internal::HttpClientFactory{}, unchanged);
+  EXPECT_EQ(existing_decorator_calls, 1);
+
+  auto auth_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  std::vector<double> recorded_durations;
+  std::vector<std::map<std::string, std::string>> recorded_attrs;
+  EXPECT_CALL(*auth_hist, Record(_, _, _))
+      .Times(2)
+      .WillRepeatedly([&](double value,
+                          opentelemetry::common::KeyValueIterable const& kv,
+                          opentelemetry::context::Context const&) {
+        recorded_durations.push_back(value);
+        recorded_attrs.push_back(ExtractStringMetricAttrs(kv));
+      });
+  std::shared_ptr<DebugRequestMetrics> const metrics =
+      MakeRecorderWithAuthHistogram(std::move(auth_hist));
+  auto clock = std::make_shared<FakeSteadyClock>();
+
+  auto mock = std::make_shared<StrictMock<MockCredentials>>();
+  EXPECT_CALL(*mock, AllowedLocationsRequest)
+      .WillRepeatedly(
+          Return(oauth2_internal::Credentials::AllowedLocationsRequestType{}));
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  AccessToken const token1{"tok-1", now + std::chrono::hours(1)};
+  AccessToken const token2{"tok-2", now + std::chrono::hours(3)};
+  EXPECT_CALL(*mock, GetToken(now)).WillOnce([&](auto) {
+    clock->AdvanceTime(std::chrono::milliseconds(15));
+    return StatusOr<AccessToken>(token1);
+  });
+  EXPECT_CALL(*mock, GetToken(now + std::chrono::hours(2))).WillOnce([&](auto) {
+    clock->AdvanceTime(std::chrono::milliseconds(25));
+    return StatusOr<AccessToken>(token2);
+  });
+
+  Options const opts = WithAuthRefreshMetrics(Options{}, metrics, clock);
+  ASSERT_TRUE(opts.has<oauth2_internal::RefreshCredentialsDecoratorOption>());
+  std::shared_ptr<oauth2_internal::Credentials> const decorated =
+      oauth2_internal::Decorate(mock, oauth2_internal::HttpClientFactory{},
+                                opts);
+
+  EXPECT_THAT(decorated->GetToken(now), IsOkAndHolds(token1));
+  // Cached hit must not invoke MetricsCredentials or record another sample.
+  EXPECT_THAT(decorated->GetToken(now + std::chrono::minutes(1)),
+              IsOkAndHolds(token1));
+  // Post-expiry refresh records a second sample.
+  EXPECT_THAT(decorated->GetToken(now + std::chrono::hours(2)),
+              IsOkAndHolds(token2));
+
+  ASSERT_EQ(recorded_durations.size(), 2U);
+  EXPECT_THAT(recorded_durations[0], DoubleNear(0.015, 1e-9));
+  EXPECT_THAT(recorded_durations[1], DoubleNear(0.025, 1e-9));
+  EXPECT_EQ(recorded_attrs[0]["error.type"], "OK");
+  EXPECT_EQ(recorded_attrs[1]["error.type"], "OK");
+
+  // Exercise the 2-arg WithAuthRefreshMetrics(Options, metrics) overload.
+  auto real_clock_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
+  EXPECT_CALL(*real_clock_hist, Record(Ge(0.0), _, _)).Times(1);
+  std::shared_ptr<DebugRequestMetrics> const real_clock_metrics =
+      MakeRecorderWithAuthHistogram(std::move(real_clock_hist));
+  auto err_mock = std::make_shared<StrictMock<MockCredentials>>();
+  EXPECT_CALL(*err_mock, AllowedLocationsRequest)
+      .WillRepeatedly(
+          Return(oauth2_internal::Credentials::AllowedLocationsRequestType{}));
+  EXPECT_CALL(*err_mock, GetToken(now))
+      .WillOnce(Return(Status(StatusCode::kUnauthenticated, "invalid")));
+  Options const two_arg_opts =
+      WithAuthRefreshMetrics(Options{}, real_clock_metrics);
+  ASSERT_TRUE(
+      two_arg_opts.has<oauth2_internal::RefreshCredentialsDecoratorOption>());
+  std::shared_ptr<oauth2_internal::Credentials> const two_arg_decorated =
+      oauth2_internal::Decorate(err_mock, oauth2_internal::HttpClientFactory{},
+                                two_arg_opts);
+  EXPECT_THAT(two_arg_decorated->GetToken(now),
+              StatusIs(StatusCode::kUnauthenticated));
 }
 
 }  // namespace
