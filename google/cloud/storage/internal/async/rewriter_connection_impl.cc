@@ -40,9 +40,12 @@ RewriterConnectionImpl::RewriterConnectionImpl(
     CompletionQueue cq, std::shared_ptr<StorageStub> stub,
     google::cloud::internal::ImmutableOptions current,
     google::storage::v2::RewriteObjectRequest request)
-    : RewriterConnectionImpl(
-          std::move(cq), std::move(stub), current, std::move(request),
-          current->get<storage_experimental::EnableOTelMetricsOption>()) {}
+    : cq_(std::move(cq)),
+      stub_(std::move(stub)),
+      current_(std::move(current)),
+      request_(std::move(request)),
+      otel_metrics_enabled_(
+          current_->get<storage_experimental::EnableOTelMetricsOption>()) {}
 
 RewriterConnectionImpl::RewriterConnectionImpl(
     CompletionQueue cq, std::shared_ptr<StorageStub> stub,
