@@ -26,6 +26,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 class AttemptMetrics;
 class AttemptTimingMetrics;
+class DebugRequestMetrics;
 class HttpAttemptTimingMetrics;
 class NetworkMetrics;
 class ServerUnreachedMetrics;
@@ -37,20 +38,24 @@ class ServerUnreachedMetrics;
 /// `gcp.storage.client.server.unreached`, and, when `network_metrics` is
 /// non-null, `gcp.storage.client.network.dns.lookup.duration`,
 /// `gcp.storage.client.network.tcp.connect.duration`, and
-/// `gcp.storage.client.network.tls.handshake.duration` from `RestContext`).
+/// `gcp.storage.client.network.tls.handshake.duration` from `RestContext`, and,
+/// when `debug_request_metrics` is non-null,
+/// `gcp.storage.client.request.active`).
 struct RestAttemptMetricsConfig {
   std::shared_ptr<AttemptMetrics> attempt_metrics;
   std::shared_ptr<AttemptTimingMetrics> attempt_timing_metrics;
   std::shared_ptr<HttpAttemptTimingMetrics> http_attempt_timing_metrics;
   std::shared_ptr<ServerUnreachedMetrics> server_unreached_metrics;
   std::shared_ptr<NetworkMetrics> network_metrics;
+  std::shared_ptr<DebugRequestMetrics> debug_request_metrics;
 };
 
 /// Wraps @p child in a `RestClient` decorator that emits per-attempt HTTP
 /// OpenTelemetry metrics (and HTTP DNS/TCP/TLS timing debug metrics when
 /// `config.network_metrics` is non-null; `network.io` is omitted because
-/// `RestContext` does not expose socket-layer wire bytes below TLS) for all
-/// Storage REST requests.
+/// `RestContext` does not expose socket-layer wire bytes below TLS, plus
+/// `gcp.storage.client.request.active` when `config.debug_request_metrics` is
+/// non-null) for all Storage REST requests.
 ///
 /// When `config.network_metrics` is non-null, pre-existing `namelookup_time`,
 /// `connect_time`, and `appconnect_time` values on `RestContext` are reset

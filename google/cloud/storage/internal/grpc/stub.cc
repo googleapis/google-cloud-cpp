@@ -67,6 +67,25 @@ std::optional<Options> StripFieldMaskOption(Options const& options) {
   return filtered;
 }
 
+// Strip caller field masks and request full projection so ACL lookups receive
+// the full ACL entries.
+template <typename GetRequest>
+std::optional<Options> PrepareAclGetOptions(GetRequest& get_request,
+                                            Options const& options) {
+  get_request.set_multiple_options(storage::Projection("full"),
+                                   storage::Fields());
+  return StripFieldMaskOption(options);
+}
+
+template <typename Request>
+StatusOr<std::optional<std::string>> PatchAclRole(Request const& request) {
+  if (request.entity().empty()) {
+    return google::cloud::internal::InvalidArgumentError(
+        "entity must not be empty", GCP_ERROR_INFO());
+  }
+  return Role(request.patch());
+}
+
 template <typename AccessControl>
 StatusOr<google::protobuf::RepeatedPtrField<AccessControl>> UpsertAcl(
     google::protobuf::RepeatedPtrField<AccessControl> acl,
@@ -948,16 +967,26 @@ StatusOr<storage::BucketAccessControl> GrpcStub::UpdateBucketAcl(
 }
 
 StatusOr<storage::BucketAccessControl> GrpcStub::PatchBucketAcl(
-    rest_internal::RestContext&, Options const& options,
+    rest_internal::RestContext& context, Options const& options,
     storage::internal::PatchBucketAclRequest const& request) {
+  StatusOr<std::optional<std::string>> role = PatchAclRole(request);
+  if (!role) return std::move(role).status();
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  auto updater = [&request](BucketAccessControlList acl) {
-    return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
-  };
   auto const bucket_self_link =
       SyntheticSelfLinkBucket(options, request.bucket_name());
+  if (!role->has_value()) {
+    std::optional<Options> const filtered =
+        PrepareAclGetOptions(get_request, options);
+    return FindBucketAccessControl(
+        GetBucketMetadataImpl(context, filtered ? *filtered : options,
+                              get_request),
+        request.entity(), bucket_self_link);
+  }
+  auto updater = [&request, &role](BucketAccessControlList acl) {
+    return UpsertAcl(std::move(acl), request.entity(), **role);
+  };
   return FindBucketAccessControl(
       ModifyBucketAccessControl(options, std::move(get_request), updater),
       request.entity(), bucket_self_link);
@@ -1052,16 +1081,26 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::UpdateObjectAcl(
 }
 
 StatusOr<storage::ObjectAccessControl> GrpcStub::PatchObjectAcl(
-    rest_internal::RestContext&, Options const& options,
+    rest_internal::RestContext& context, Options const& options,
     storage::internal::PatchObjectAclRequest const& request) {
+  StatusOr<std::optional<std::string>> role = PatchAclRole(request);
+  if (!role) return std::move(role).status();
   auto get_request = storage::internal::GetObjectMetadataRequest(
       request.bucket_name(), request.object_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  auto updater = [&request](ObjectAccessControlList acl) {
-    return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
-  };
   auto const object_self_link = SyntheticSelfLinkObject(
       options, request.bucket_name(), request.object_name());
+  if (!role->has_value()) {
+    std::optional<Options> const filtered =
+        PrepareAclGetOptions(get_request, options);
+    return FindObjectAccessControl(
+        GetObjectMetadataImpl(context, filtered ? *filtered : options,
+                              get_request),
+        request.entity(), object_self_link);
+  }
+  auto updater = [&request, &role](ObjectAccessControlList acl) {
+    return UpsertAcl(std::move(acl), request.entity(), **role);
+  };
   return FindObjectAccessControl(
       ModifyObjectAccessControl(options, std::move(get_request), updater),
       request.entity(), object_self_link);
@@ -1150,13 +1189,23 @@ StatusOr<storage::ObjectAccessControl> GrpcStub::UpdateDefaultObjectAcl(
 }
 
 StatusOr<storage::ObjectAccessControl> GrpcStub::PatchDefaultObjectAcl(
-    rest_internal::RestContext&, Options const& options,
+    rest_internal::RestContext& context, Options const& options,
     storage::internal::PatchDefaultObjectAclRequest const& request) {
+  StatusOr<std::optional<std::string>> role = PatchAclRole(request);
+  if (!role) return std::move(role).status();
   auto get_request =
       storage::internal::GetBucketMetadataRequest(request.bucket_name());
   request.ForEachOption(CopyCommonOptions(get_request));
-  auto updater = [&request](ObjectAccessControlList acl) {
-    return UpsertAcl(std::move(acl), request.entity(), Role(request.patch()));
+  if (!role->has_value()) {
+    std::optional<Options> const filtered =
+        PrepareAclGetOptions(get_request, options);
+    return FindDefaultObjectAccessControl(
+        GetBucketMetadataImpl(context, filtered ? *filtered : options,
+                              get_request),
+        request.entity());
+  }
+  auto updater = [&request, &role](ObjectAccessControlList acl) {
+    return UpsertAcl(std::move(acl), request.entity(), **role);
   };
   return FindDefaultObjectAccessControl(
       ModifyDefaultAccessControl(options, std::move(get_request), updater),
@@ -1295,8 +1344,8 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyBucketAccessControl(
     BucketAclUpdater const& updater) {
   // Read-modify-write needs the full ACL and metageneration, so ignore any
   // caller field mask on the internal Get/Update RPCs.
-  request.set_multiple_options(storage::Projection("full"), storage::Fields());
-  std::optional<Options> const filtered = StripFieldMaskOption(options);
+  std::optional<Options> const filtered =
+      PrepareAclGetOptions(request, options);
   Options const& rpc_options = filtered ? *filtered : options;
   auto context = rest_internal::RestContext{};
   auto response = GetBucketMetadataImpl(context, rpc_options, request);
@@ -1333,8 +1382,8 @@ StatusOr<google::storage::v2::Object> GrpcStub::ModifyObjectAccessControl(
     ObjectAclUpdater const& updater) {
   // Read-modify-write needs the full ACL, generation, and metageneration, so
   // ignore any caller field mask on the internal Get/Update RPCs.
-  request.set_multiple_options(storage::Projection("full"), storage::Fields());
-  std::optional<Options> const filtered = StripFieldMaskOption(options);
+  std::optional<Options> const filtered =
+      PrepareAclGetOptions(request, options);
   Options const& rpc_options = filtered ? *filtered : options;
   auto context = rest_internal::RestContext{};
   auto response = GetObjectMetadataImpl(context, rpc_options, request);
@@ -1372,8 +1421,8 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyDefaultAccessControl(
     DefaultObjectAclUpdater const& updater) {
   // Read-modify-write needs the full default ACL and metageneration, so ignore
   // any caller field mask on the internal Get/Update RPCs.
-  request.set_multiple_options(storage::Projection("full"), storage::Fields());
-  std::optional<Options> const filtered = StripFieldMaskOption(options);
+  std::optional<Options> const filtered =
+      PrepareAclGetOptions(request, options);
   Options const& rpc_options = filtered ? *filtered : options;
   auto context = rest_internal::RestContext{};
   auto response = GetBucketMetadataImpl(context, rpc_options, request);
