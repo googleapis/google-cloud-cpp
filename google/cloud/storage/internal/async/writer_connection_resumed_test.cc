@@ -3862,7 +3862,7 @@ TEST(WriterConnectionResumedTest,
 
 TEST(WriterConnectionResumedTest,
      MultiChunkFlushCompletesWithoutWaitingForExtra) {
-  auto constexpr kMaxChunk = static_cast<std::size_t>(
+  static auto constexpr kMaxChunk = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
   AsyncSequencer<bool> sequencer;
   auto persisted = std::make_shared<std::int64_t>(0);
@@ -3918,9 +3918,9 @@ TEST(WriterConnectionResumedTest,
 }
 
 TEST(WriterConnectionResumedTest, RejectsLiveFlushFastForwardAfterReplay) {
-  auto constexpr kMaxChunk = static_cast<std::size_t>(
+  static auto constexpr kMaxChunk = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
-  std::size_t constexpr kHalfChunk = kMaxChunk / 2;
+  static std::size_t constexpr kHalfChunk = kMaxChunk / 2;
   AsyncSequencer<bool> sequencer;
   std::unique_ptr<MockAsyncWriterConnection> mock = MakeOffsetMock(0);
   EXPECT_CALL(*mock, Write).WillOnce([&](storage::WritePayload const& p) {
