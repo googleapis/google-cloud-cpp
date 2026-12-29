@@ -263,6 +263,60 @@ TEST(SessionCreationBudgetTest, DefaultClockWrappersAndMaxTimePoint) {
   EXPECT_TRUE(min_time.TryReserve((TimePoint::min)() + seconds(10)));
 }
 
+void UpdateAtomicMax(std::atomic<int>& target, int value) {
+  int prev = target.load(std::memory_order_relaxed);
+  while (value > prev && !target.compare_exchange_weak(
+                             prev, value, std::memory_order_relaxed)) {
+  }
+}
+
+void RunBoundedWorker(SessionCreationBudget& budget, int thread_id,
+                      int iterations, std::atomic<int>& in_flight,
+                      std::atomic<int>& max_observed) {
+  for (int i = 0; i < iterations; ++i) {
+    if (!budget.TryReserve()) {
+      (void)budget.NextAvailableTime();
+      continue;
+    }
+    int const cur = in_flight.fetch_add(1, std::memory_order_relaxed) + 1;
+    UpdateAtomicMax(max_observed, cur);
+    in_flight.fetch_sub(1, std::memory_order_relaxed);
+    if ((i + thread_id) % 3 == 0) {
+      budget.OnFailure();
+    } else {
+      budget.OnSuccess();
+    }
+  }
+}
+
+void RunMixedWorker(SessionCreationBudget& budget, int thread_id,
+                    int iterations) {
+  for (int i = 0; i < iterations; ++i) {
+    TimePoint const now = kBaseTime + nanoseconds(i * 1000);
+    if (i % 5 == 0) {
+      budget.ForceReserve();
+      budget.OnFailure(now);
+    } else if (budget.TryReserve(now)) {
+      if ((i + thread_id) % 2 == 0) {
+        budget.OnSuccess();
+      } else {
+        budget.OnFailure(now);
+      }
+    }
+    if (i % 7 == 0) budget.OnSuccess();
+    if (i % 11 == 0) {
+      google::bigtable::v2::SessionClientConfiguration::SessionPoolConfiguration
+          cfg;
+      cfg.set_new_session_creation_budget(1 + ((i + thread_id) % 4));
+      cfg.mutable_new_session_creation_penalty()->set_nanos(
+          1000 * (1 + (thread_id % 3)));
+      budget.UpdateConfig(cfg);
+    }
+    (void)budget.NextAvailableTime(now);
+    EXPECT_GE(budget.max_concurrent_requests(), 1);
+  }
+}
+
 TEST(SessionCreationBudgetTest, ConcurrentAccessRespectsBudget) {
   constexpr int kLimit = 4;
   constexpr int kThreads = 8;
@@ -275,58 +329,23 @@ TEST(SessionCreationBudgetTest, ConcurrentAccessRespectsBudget) {
   threads.reserve(kThreads);
   for (int t = 0; t < kThreads; ++t) {
     threads.emplace_back([&, t] {
-      for (int i = 0; i < kIterations; ++i) {
-        if (bounded.TryReserve()) {
-          int const cur = in_flight.fetch_add(1, std::memory_order_relaxed) + 1;
-          int prev = max_observed.load(std::memory_order_relaxed);
-          while (cur > prev && !max_observed.compare_exchange_weak(
-                                   prev, cur, std::memory_order_relaxed)) {
-          }
-          in_flight.fetch_sub(1, std::memory_order_relaxed);
-          if ((i + t) % 3 == 0) {
-            bounded.OnFailure();
-          } else {
-            bounded.OnSuccess();
-          }
-        } else {
-          (void)bounded.NextAvailableTime();
-        }
-      }
+      RunBoundedWorker(bounded, t, kIterations, in_flight, max_observed);
     });
   }
   for (std::thread& thread : threads) thread.join();
   EXPECT_LE(max_observed.load(std::memory_order_relaxed), kLimit);
+}
+
+TEST(SessionCreationBudgetTest, ConcurrentMixedOperations) {
+  constexpr int kThreads = 8;
+  constexpr int kIterations = 500;
 
   // Exercise all mutating and read-only methods concurrently under TSan.
   SessionCreationBudget mixed(2, milliseconds(1));
-  threads.clear();
+  std::vector<std::thread> threads;
+  threads.reserve(kThreads);
   for (int t = 0; t < kThreads; ++t) {
-    threads.emplace_back([&, t] {
-      for (int i = 0; i < kIterations; ++i) {
-        TimePoint const now = kBaseTime + nanoseconds(i * 1000);
-        if (i % 5 == 0) {
-          mixed.ForceReserve();
-          mixed.OnFailure(now);
-        } else if (mixed.TryReserve(now)) {
-          if ((i + t) % 2 == 0) {
-            mixed.OnSuccess();
-          } else {
-            mixed.OnFailure(now);
-          }
-        }
-        if (i % 7 == 0) mixed.OnSuccess();
-        if (i % 11 == 0) {
-          google::bigtable::v2::SessionClientConfiguration::
-              SessionPoolConfiguration cfg;
-          cfg.set_new_session_creation_budget(1 + ((i + t) % 4));
-          cfg.mutable_new_session_creation_penalty()->set_nanos(1000 *
-                                                                (1 + (t % 3)));
-          mixed.UpdateConfig(cfg);
-        }
-        (void)mixed.NextAvailableTime(now);
-        EXPECT_GE(mixed.max_concurrent_requests(), 1);
-      }
-    });
+    threads.emplace_back([&, t] { RunMixedWorker(mixed, t, kIterations); });
   }
   for (std::thread& thread : threads) thread.join();
 }
