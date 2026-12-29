@@ -87,6 +87,7 @@ class WriteObject : public std::enable_shared_from_this<WriteObject> {
               google::storage::v2::BidiWriteObjectRequest request);
 
   struct WriteResult {
+    WriteResult() = default;
     WriteResult(std::unique_ptr<StreamingRpc> s,
                 google::storage::v2::BidiWriteObjectResponse r)
         : stream(std::move(s)), first_response(std::move(r)) {}
