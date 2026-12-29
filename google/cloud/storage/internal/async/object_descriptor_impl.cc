@@ -203,6 +203,47 @@ bool MatchReadRangeErrors(
                               notify);
 }
 
+bool ExtractReadRangeErrors(
+    std::unordered_map<std::int64_t,
+                       MultiStreamManager<ReadStream, ReadRange>::ActiveRange>&
+        ranges,
+    std::unordered_set<std::int64_t>& cancelled_read_ids,
+    google::rpc::Status const& proto_status,
+    std::vector<RangeErrorNotification>& range_errors) {
+  bool matched = false;
+  for (auto const& any : proto_status.details()) {
+    auto error = google::storage::v2::BidiReadObjectError{};
+    if (!any.UnpackTo(&error)) continue;
+    if (MatchReadRangeErrors(ranges, cancelled_read_ids, error, range_errors)) {
+      matched = true;
+    }
+  }
+  for (RangeErrorNotification const& n : range_errors) {
+    ranges.erase(n.id);
+  }
+  return matched;
+}
+
+void NotifyRangeErrors(
+    std::vector<RangeErrorNotification> const& range_errors) {
+  for (RangeErrorNotification const& n : range_errors) {
+    n.range->OnFinish(n.status);
+  }
+}
+
+template <typename RangeContainer>
+void AppendActiveRanges(
+    RangeContainer& source,
+    std::unordered_map<std::int64_t, MultiStreamManager<ReadStream, ReadRange>::
+                                         ActiveRange> const& active_ranges,
+    google::storage::v2::BidiReadObjectRequest& dest) {
+  for (google::storage::v2::ReadRange& rr : source) {
+    if (active_ranges.count(rr.read_id()) != 0) {
+      *dest.add_read_ranges() = std::move(rr);
+    }
+  }
+}
+
 bool IsOpening(ReadStream const& rs) {
   return rs.lifecycle == StreamLifecycle::kOpening;
 }
@@ -769,18 +810,8 @@ void ObjectDescriptorImpl::OnSubsequentStreamFailure(
   // piggybacked ranges onto a healthy sibling stream.
   google::rpc::Status const proto_status = ExtractGrpcStatus(status);
   std::vector<RangeErrorNotification> range_errors;
-  bool matched_range_error = false;
-  for (auto const& any : proto_status.details()) {
-    auto error = google::storage::v2::BidiReadObjectError{};
-    if (!any.UnpackTo(&error)) continue;
-    if (MatchReadRangeErrors(ranges, failed_stream->cancelled_read_ids, error,
-                             range_errors)) {
-      matched_range_error = true;
-    }
-  }
-  for (RangeErrorNotification const& n : range_errors) {
-    ranges.erase(n.id);
-  }
+  bool const matched_range_error = ExtractReadRangeErrors(
+      ranges, failed_stream->cancelled_read_ids, proto_status, range_errors);
 
   // Per-range errors (e.g. OUT_OF_RANGE on a piggybacked range) say nothing
   // about whether the service can open a new stream, so neither advance nor
@@ -800,17 +831,13 @@ void ObjectDescriptorImpl::OnSubsequentStreamFailure(
   }
   if (pending.empty()) {
     lk.unlock();
-    for (RangeErrorNotification const& n : range_errors) {
-      n.range->OnFinish(n.status);
-    }
+    NotifyRangeErrors(range_errors);
     return;
   }
 
   if (NonClosingStreamCountLocked(lk) == 0) {
     lk.unlock();
-    for (RangeErrorNotification const& n : range_errors) {
-      n.range->OnFinish(n.status);
-    }
+    NotifyRangeErrors(range_errors);
     for (auto& [id, entry] : pending) {
       entry.range->OnFinish(status);
     }
@@ -823,18 +850,10 @@ void ObjectDescriptorImpl::OnSubsequentStreamFailure(
     stream_manager_->AddRange(target, id, std::move(entry.range),
                               entry.unread_bytes);
   }
-  for (google::storage::v2::ReadRange& rr :
-       failed_stream->opening_initial_ranges) {
-    if (target->active_ranges.count(rr.read_id()) != 0) {
-      *target_stream->next_request.add_read_ranges() = std::move(rr);
-    }
-  }
-  for (google::storage::v2::ReadRange& rr :
-       *failed_stream->next_request.mutable_read_ranges()) {
-    if (target->active_ranges.count(rr.read_id()) != 0) {
-      *target_stream->next_request.add_read_ranges() = std::move(rr);
-    }
-  }
+  AppendActiveRanges(failed_stream->opening_initial_ranges,
+                     target->active_ranges, target_stream->next_request);
+  AppendActiveRanges(*failed_stream->next_request.mutable_read_ranges(),
+                     target->active_ranges, target_stream->next_request);
   std::shared_ptr<OpenStream> current_stream = target_stream->stream;
   std::uint64_t const sequence =
       current_stream ? ++target_stream->read_active_sequence : 0;
@@ -842,9 +861,7 @@ void ObjectDescriptorImpl::OnSubsequentStreamFailure(
   // If `target_stream` is an established stream, its pending `Read()` now
   // waits for data; if it is still opening, `DoRead()` arms it on open.
   if (current_stream) current_stream->SetReadActive(true, sequence);
-  for (RangeErrorNotification const& n : range_errors) {
-    n.range->OnFinish(n.status);
-  }
+  NotifyRangeErrors(range_errors);
 }
 
 void ObjectDescriptorImpl::OnSubsequentStream(

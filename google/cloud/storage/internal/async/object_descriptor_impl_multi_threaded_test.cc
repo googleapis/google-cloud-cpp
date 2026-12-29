@@ -1326,6 +1326,7 @@ void RunConcurrentReadsAndCancel(
   // explicit `MakeSubsequentStream()` call while streams are held busy.
   std::vector<std::unique_ptr<AsyncReaderConnection>> seed_readers;
   if (multi_stream) {
+    seed_readers.reserve(6);
     service->SetHoldInitialStreamReads(true);
     for (int i = 0; i < 4; ++i) {
       seed_readers.push_back(descriptor->Read({0, kObjectSize}));

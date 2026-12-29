@@ -15287,6 +15287,7 @@ TEST(ObjectDescriptorImpl, BoundedScaleOutOnRangeCountPiggybacksInitialRange) {
 
   // First 4 reads stay on stream1.
   std::vector<std::unique_ptr<storage::AsyncReaderConnection>> readers;
+  readers.reserve(4);
   for (int i = 0; i < 4; ++i) readers.push_back(tested->Read({i * 100, 100}));
   EXPECT_EQ(writes1.size(), std::size_t{4});
   EXPECT_EQ(tested->StreamSize(), std::size_t{1});
@@ -15623,6 +15624,7 @@ TEST(ObjectDescriptorImpl,
   // Expected backoff sequence after each failure: 1, 2, 4, 8, 16, 32, 60, 60.
   std::vector<int> const expected_backoffs = {1, 2, 4, 8, 16, 32, 60, 60};
   std::vector<std::unique_ptr<storage::AsyncReaderConnection>> readers;
+  readers.reserve(expected_backoffs.size() * 2 + 3);
   for (std::size_t i = 0; i < expected_backoffs.size(); ++i) {
     int const before = open_attempts;
     readers.push_back(

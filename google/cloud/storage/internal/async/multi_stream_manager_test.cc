@@ -26,7 +26,6 @@ namespace {
 
 using ::testing::Eq;
 using ::testing::IsEmpty;
-using ::testing::Pair;
 using ::testing::UnorderedElementsAre;
 
 struct FakeRange {

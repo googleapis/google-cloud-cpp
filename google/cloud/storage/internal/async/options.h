@@ -96,9 +96,9 @@ inline std::size_t EffectiveMaxStreamsPerDescriptor(Options const& options) {
   if (!options.has<storage_experimental::MaxStreamsPerDescriptorOption>()) {
     return kDefaultMaxStreamsPerDescriptor;
   }
-  return (std::max)(std::size_t{1},
-                    options.get<
-                        storage_experimental::MaxStreamsPerDescriptorOption>());
+  return (std::max)(
+      std::size_t{1},
+      options.get<storage_experimental::MaxStreamsPerDescriptorOption>());
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
