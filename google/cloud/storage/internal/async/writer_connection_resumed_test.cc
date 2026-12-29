@@ -4505,12 +4505,11 @@ TEST_P(WriterConnectionResumedFlushBoundaryTest,
   });
 
   MockFactory mock_factory;
-  Options const opts =
-      WatermarkOptions()
-          .set<storage::BufferedUploadLwmOption>(explicit_flush ? 4 * kMax
-                                                                : kMax + 2048)
-          .set<storage::BufferedUploadHwmOption>(explicit_flush ? 8 * kMax
-                                                                : 2 * kMax);
+  Options const opts = WatermarkOptions()
+                           .set<storage::BufferedUploadLwmOption>(
+                               explicit_flush ? 4 * kMax : kMax + 2048)
+                           .set<storage::BufferedUploadHwmOption>(
+                               explicit_flush ? 8 * kMax : 2 * kMax);
   std::unique_ptr<storage::AsyncWriterConnection> connection =
       MakeWriterConnectionResumed(
           mock_factory.AsStdFunction(), std::move(mock),

@@ -784,7 +784,8 @@ class AsyncWriterConnectionResumedState
       *append_object_spec.mutable_write_handle() = *latest_write_handle_;
     }
     if (first_response_.has_resource()) {
-      append_object_spec.set_generation(first_response_.resource().generation());
+      append_object_spec.set_generation(
+          first_response_.resource().generation());
     } else if (initial_request_.has_append_object_spec()) {
       append_object_spec.set_generation(
           initial_request_.append_object_spec().generation());
