@@ -1324,12 +1324,11 @@ TEST(WriteConnectionBuffered, RejectsLiveFlushFastForwardAfterReplay) {
   EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("too high")));
   EXPECT_THAT(second.get(),
               StatusIs(StatusCode::kInternal, HasSubstr("too high")));
-  EXPECT_THAT(
-      status.error_info().metadata(),
-      IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
-                         std::to_string(kHalfChunk)),
-                    Pair("gcloud-cpp.storage.persisted_size",
-                         std::to_string(2 * kMaxChunk))}));
+  EXPECT_THAT(status.error_info().metadata(),
+              IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                                 std::to_string(kHalfChunk)),
+                            Pair("gcloud-cpp.storage.persisted_size",
+                                 std::to_string(2 * kMaxChunk))}));
 }
 
 TEST(WriteConnectionBuffered, Cancel) {
