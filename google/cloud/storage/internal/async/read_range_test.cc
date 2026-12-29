@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/async/read_range.h"
+#include "google/cloud/storage/internal/async/object_descriptor_reader.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/internal/hash_function_impl.h"
@@ -24,6 +25,7 @@
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "absl/strings/cord.h"
+#include "absl/strings/match.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -1364,6 +1366,71 @@ TEST(ReadRange, ApplyReadChunkRecordsChecksumErrorBeforeNotify) {
   ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
+TEST(ReadRange, OverrunLogBackendCanCancelReader) {
+  struct CallbackBackend : public LogBackend {
+    std::function<void(LogRecord const&)> fn;
+    void Process(LogRecord const& lr) override { fn(lr); }
+    void ProcessWithOwnership(LogRecord lr) override { fn(lr); }
+  };
+
+  for (bool const read_before_data : {true, false}) {
+    auto range = std::make_shared<ReadRange>(
+        0, 10, storage::internal::CreateNullHashFunction(),
+        storage::internal::CreateNullHashValidator(), "my-bucket", "my-object");
+    auto reader = std::make_unique<ObjectDescriptorReader>(range);
+    future<ReadRange::ReadResponse> pending;
+    if (read_before_data) pending = reader->Read();
+
+    int overrun_logs = 0;
+    auto backend = std::make_shared<CallbackBackend>();
+    backend->fn = [&](LogRecord const& lr) {
+      if (absl::StrContains(lr.message, "more bytes than requested")) {
+        ++overrun_logs;
+        if (read_before_data) {
+          EXPECT_FALSE(pending.is_ready());
+        }
+        reader->Cancel();
+        reader.reset();
+      }
+    };
+    LogSink::BackendId const id = LogSink::Instance().AddBackend(backend);
+    struct RemoveGuard {
+      LogSink::BackendId id;
+      ~RemoveGuard() { LogSink::Instance().RemoveBackend(id); }
+    } const guard{id};
+
+    google::storage::v2::ObjectRangeData data;
+    constexpr char const* kData = R"pb(
+      checksummed_data { content: "012345678901234" }
+      read_range { read_offset: 0 read_length: 10 read_id: 7 }
+      range_end: true
+    )pb";
+    ASSERT_TRUE(TextFormat::ParseFromString(kData, &data));
+    ReadRange::ReadChunkResult result = range->ApplyReadChunk(
+        std::move(data), /*is_transcoded=*/false, /*object_size=*/std::nullopt);
+    EXPECT_TRUE(result.buffered);
+    EXPECT_EQ(overrun_logs, 0);
+    if (read_before_data) {
+      EXPECT_FALSE(pending.is_ready());
+    }
+
+    result.Notify();
+    EXPECT_EQ(overrun_logs, 1);
+    EXPECT_EQ(reader, nullptr);
+    future<ReadRange::ReadResponse> payload =
+        read_before_data ? std::move(pending) : range->Read();
+    ASSERT_TRUE(payload.is_ready());
+    EXPECT_THAT(
+        payload.get(),
+        VariantWith<ReadPayload>(ResultOf(
+            "contents", [](ReadPayload const& p) { return p.contents(); },
+            ElementsAre("012345678901234"))));
+    future<ReadRange::ReadResponse> done = range->Read();
+    ASSERT_TRUE(done.is_ready());
+    EXPECT_THAT(done.get(), VariantWith<Status>(IsOk()));
+  }
 }
 
 }  // namespace
