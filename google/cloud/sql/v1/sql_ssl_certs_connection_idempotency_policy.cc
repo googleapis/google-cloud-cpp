@@ -54,6 +54,24 @@ Idempotency SqlSslCertsServiceConnectionIdempotencyPolicy::List(
   return Idempotency::kIdempotent;
 }
 
+Idempotency
+SqlSslCertsServiceConnectionIdempotencyPolicy::UpdateCustomerManagedCertificate(
+    google::cloud::sql::v1::UpdateCustomerManagedCertificateRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
+SqlSslCertsServiceConnectionIdempotencyPolicy::DeleteCustomerManagedCertificate(
+    google::cloud::sql::v1::DeleteCustomerManagedCertificateRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency
+SqlSslCertsServiceConnectionIdempotencyPolicy::ListCustomerManagedCertificates(
+    google::cloud::sql::v1::ListCustomerManagedCertificatesRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
 std::unique_ptr<SqlSslCertsServiceConnectionIdempotencyPolicy>
 MakeDefaultSqlSslCertsServiceConnectionIdempotencyPolicy() {
   return std::make_unique<SqlSslCertsServiceConnectionIdempotencyPolicy>();

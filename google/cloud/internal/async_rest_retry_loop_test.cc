@@ -523,6 +523,55 @@ TEST_F(AsyncRestRetryLoopCancelTest, CancelDuringTimer) {
               Contains(Pair("gcloud-cpp.retry.function", "test-location")));
 }
 
+TEST_F(AsyncRestRetryLoopCancelTest, CancelDuringInlineRetryTransition) {
+  auto const transient = Status(StatusCode::kUnavailable, "try-again");
+
+  auto mock = std::make_shared<testing_util::MockCompletionQueueImpl>();
+  future<StatusOr<int>> actual;
+  int timer_calls = 0;
+  EXPECT_CALL(*mock, MakeRelativeTimer)
+      .WillRepeatedly([&](std::chrono::nanoseconds d) {
+        if (++timer_calls == 1) {
+          // Complete the first backoff inline so the second attempt runs before
+          // the outer `SetPending()` unwinds.
+          return make_ready_future(TimerResult(
+              std::chrono::system_clock::now() +
+              std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                  d)));
+        }
+        // Cancel while no `pending_operation_` is stored yet and while outer
+        // `SetPending()` frames for prior operations are still on the stack.
+        actual.cancel();
+        return SimulateRelativeTimer(d);
+      });
+
+  CompletionQueue cq(mock);
+  int attempt_calls = 0;
+  actual = AsyncRestRetryLoop(
+      TestRetryPolicy(), TestBackoffPolicy(), Idempotency::kIdempotent, cq,
+      [&](CompletionQueue&, std::unique_ptr<RestContext>,
+          internal::ImmutableOptions const&, int x) {
+        if (++attempt_calls == 1) return SimulateRequest(x);
+        return make_ready_future(StatusOr<int>(transient));
+      },
+      MakeImmutableOptions(Options{}), 42, "test-location");
+
+  auto req = WaitForRequest();
+  req.set_value(transient);
+
+  EXPECT_EQ(1, TimerCancelCount());
+  auto timer = WaitForTimer();
+  timer.set_value(Status(StatusCode::kCancelled, "timer cancel"));
+
+  auto value = actual.get();
+  EXPECT_THAT(value,
+              StatusIs(StatusCode::kUnavailable, HasSubstr("try-again")));
+  auto const& metadata = value.status().error_info().metadata();
+  EXPECT_THAT(metadata, Contains(Pair("gcloud-cpp.retry.reason", "cancelled")));
+  EXPECT_THAT(metadata,
+              Contains(Pair("gcloud-cpp.retry.function", "test-location")));
+}
+
 TEST_F(AsyncRestRetryLoopCancelTest, ShutdownDuringTimer) {
   auto const transient = Status(StatusCode::kUnavailable, "try-again");
 

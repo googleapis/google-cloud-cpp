@@ -42,13 +42,12 @@ class AsyncReader {
   AsyncReader() = default;
 
   /// Initialize a reader from its implementation class.
-  explicit AsyncReader(std::unique_ptr<AsyncReaderConnection> impl)
-      : impl_(std::move(impl)) {}
+  explicit AsyncReader(std::unique_ptr<AsyncReaderConnection> impl);
 
   ///@{
   /// @name Move-only.
   AsyncReader(AsyncReader&&) noexcept = default;
-  AsyncReader& operator=(AsyncReader&&) noexcept = default;
+  AsyncReader& operator=(AsyncReader&&) noexcept;
   AsyncReader(AsyncReader const&) = delete;
   AsyncReader& operator=(AsyncReader const&) = delete;
   ///@}
@@ -62,6 +61,10 @@ class AsyncReader {
    * The destructor returns as soon as this background task is scheduled. It
    * does **not** block waiting for the download to cancel. This may delay the
    * termination of the associated completion queue.
+   *
+   * It is safe to destroy the reader while a `Read()` is pending. The
+   * background task starts after that `Read()` completes. Assigning to a
+   * reader has the same effect on the download it had before.
    */
   ~AsyncReader();
 
@@ -95,8 +98,8 @@ class AsyncReader {
   RpcMetadata GetRequestMetadata();
 
  private:
-  std::unique_ptr<AsyncReaderConnection> impl_;
-  bool finished_ = false;
+  class State;
+  std::shared_ptr<State> state_;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

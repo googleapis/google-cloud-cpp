@@ -121,9 +121,27 @@ TEST(GrpcBucketAccessControlParser, MinimalFields) {
 }
 
 TEST(GrpcBucketAccessControlParser, Role) {
-  auto const patch =
-      storage::BucketAccessControlPatchBuilder().set_role("test-role");
-  EXPECT_EQ("test-role", Role(patch));
+  using ::google::cloud::testing_util::IsOkAndHolds;
+  using ::google::cloud::testing_util::StatusIs;
+  using ::testing::Eq;
+  using ::testing::HasSubstr;
+  using ::testing::Optional;
+
+  EXPECT_THAT(
+      Role(storage::BucketAccessControlPatchBuilder().set_role("test-role")),
+      IsOkAndHolds(Optional(std::string("test-role"))));
+  EXPECT_THAT(Role(storage::BucketAccessControlPatchBuilder().set_role("")),
+              IsOkAndHolds(Optional(std::string(""))));
+  EXPECT_THAT(Role(storage::BucketAccessControlPatchBuilder{}),
+              IsOkAndHolds(Eq(std::nullopt)));
+  EXPECT_THAT(
+      Role(storage::BucketAccessControlPatchBuilder().set_entity("other")),
+      IsOkAndHolds(Eq(std::nullopt)));
+  EXPECT_THAT(Role(storage::BucketAccessControlPatchBuilder().delete_entity()),
+              IsOkAndHolds(Eq(std::nullopt)));
+  EXPECT_THAT(Role(storage::BucketAccessControlPatchBuilder().delete_role()),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("cannot remove 'role'")));
 }
 
 }  // namespace

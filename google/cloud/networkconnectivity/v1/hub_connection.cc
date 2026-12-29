@@ -372,6 +372,96 @@ HubServiceConnection::UpdateGroup(google::longrunning::Operation const&) {
       Status(StatusCode::kUnimplemented, "not implemented"));
 }
 
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceConnection::CreateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        CreateGatewayAdvertisedRouteRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceConnection::CreateGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    CreateGatewayAdvertisedRouteRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceConnection::CreateGatewayAdvertisedRoute(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceConnection::GetGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        GetGatewayAdvertisedRouteRequest const&) {
+  return Status(StatusCode::kUnimplemented, "not implemented");
+}
+
+StreamRange<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+HubServiceConnection::ListGatewayAdvertisedRoutes(
+    google::cloud::networkconnectivity::v1::
+        ListGatewayAdvertisedRoutesRequest) {  // NOLINT(performance-unnecessary-value-param)
+  return google::cloud::internal::MakeUnimplementedPaginationRange<StreamRange<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>();
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceConnection::UpdateGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        UpdateGatewayAdvertisedRouteRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceConnection::UpdateGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    UpdateGatewayAdvertisedRouteRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>
+HubServiceConnection::UpdateGatewayAdvertisedRoute(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceConnection::DeleteGatewayAdvertisedRoute(
+    google::cloud::networkconnectivity::v1::
+        DeleteGatewayAdvertisedRouteRequest const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+StatusOr<google::longrunning::Operation>
+HubServiceConnection::DeleteGatewayAdvertisedRoute(
+    NoAwaitTag, google::cloud::networkconnectivity::v1::
+                    DeleteGatewayAdvertisedRouteRequest const&) {
+  return StatusOr<google::longrunning::Operation>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
+future<StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>
+HubServiceConnection::DeleteGatewayAdvertisedRoute(
+    google::longrunning::Operation const&) {
+  return google::cloud::make_ready_future<
+      StatusOr<google::cloud::networkconnectivity::v1::OperationMetadata>>(
+      Status(StatusCode::kUnimplemented, "not implemented"));
+}
+
 StreamRange<google::cloud::location::Location>
 HubServiceConnection::ListLocations(
     google::cloud::location::

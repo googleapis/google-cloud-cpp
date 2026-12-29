@@ -27,6 +27,7 @@ substitutions:
   _BUILD_NAME: rotate-keys
   _DISTRO: fedora-latest-bazel
   _LOGS_BUCKET: cloud-cpp-testing-resources_cloudbuild
+  _POOL_REGION: us-central1
   _TRIGGER_TYPE: daily
 tags:
 - rotate-keys

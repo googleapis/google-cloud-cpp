@@ -1002,6 +1002,432 @@ BackupDRTracingConnection::ListBindingMatchingResources(
                                                             std::move(sr));
 }
 
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRTracingConnection::CreateRestoreTemplate(
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::CreateRestoreTemplate");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateRestoreTemplate(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::CreateRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::CreateRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::CreateRestoreTemplate");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->CreateRestoreTemplate(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRTracingConnection::CreateRestoreTemplate(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::CreateRestoreTemplate");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateRestoreTemplate(operation));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRTracingConnection::GetRestoreTemplate(
+    google::cloud::backupdr::v1::GetRestoreTemplateRequest const& request) {
+  auto span =
+      internal::MakeSpan("backupdr_v1::BackupDRConnection::GetRestoreTemplate");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetRestoreTemplate(request));
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreTemplate>
+BackupDRTracingConnection::ListRestoreTemplates(
+    google::cloud::backupdr::v1::ListRestoreTemplatesRequest request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::ListRestoreTemplates");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListRestoreTemplates(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::backupdr::v1::RestoreTemplate>(std::move(span),
+                                                    std::move(sr));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRTracingConnection::UpdateRestoreTemplate(
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::UpdateRestoreTemplate");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateRestoreTemplate(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::UpdateRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::UpdateRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::UpdateRestoreTemplate");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->UpdateRestoreTemplate(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplate>>
+BackupDRTracingConnection::UpdateRestoreTemplate(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::UpdateRestoreTemplate");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->UpdateRestoreTemplate(operation));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRTracingConnection::DeleteRestoreTemplate(
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::DeleteRestoreTemplate");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteRestoreTemplate(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::DeleteRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::DeleteRestoreTemplateRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::DeleteRestoreTemplate");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->DeleteRestoreTemplate(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRTracingConnection::DeleteRestoreTemplate(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::DeleteRestoreTemplate");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteRestoreTemplate(operation));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+BackupDRTracingConnection::RunRestoreTemplate(
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  auto span =
+      internal::MakeSpan("backupdr_v1::BackupDRConnection::RunRestoreTemplate");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->RunRestoreTemplate(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::RunRestoreTemplate(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::RunRestoreTemplateRequest const& request) {
+  auto span =
+      internal::MakeSpan("backupdr_v1::BackupDRConnection::RunRestoreTemplate");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(*span,
+                           child_->RunRestoreTemplate(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RunRestoreTemplateResponse>>
+BackupDRTracingConnection::RunRestoreTemplate(
+    google::longrunning::Operation const& operation) {
+  auto span =
+      internal::MakeSpan("backupdr_v1::BackupDRConnection::RunRestoreTemplate");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->RunRestoreTemplate(operation));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRTracingConnection::GetRestoreTemplateExecution(
+    google::cloud::backupdr::v1::GetRestoreTemplateExecutionRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::GetRestoreTemplateExecution");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetRestoreTemplateExecution(request));
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreTemplateExecution>
+BackupDRTracingConnection::ListRestoreTemplateExecutions(
+    google::cloud::backupdr::v1::ListRestoreTemplateExecutionsRequest request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::ListRestoreTemplateExecutions");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListRestoreTemplateExecutions(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::backupdr::v1::RestoreTemplateExecution>(std::move(span),
+                                                             std::move(sr));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+BackupDRTracingConnection::TriggerRestoreCleanup(
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::TriggerRestoreCleanup");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->TriggerRestoreCleanup(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::TriggerRestoreCleanup(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::TriggerRestoreCleanupRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::TriggerRestoreCleanup");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->TriggerRestoreCleanup(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreTemplateExecution>>
+BackupDRTracingConnection::TriggerRestoreCleanup(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::TriggerRestoreCleanup");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->TriggerRestoreCleanup(operation));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+BackupDRTracingConnection::CreateRestoreVerificationPlan(
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::CreateRestoreVerificationPlan");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateRestoreVerificationPlan(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::CreateRestoreVerificationPlan(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::CreateRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::CreateRestoreVerificationPlan");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->CreateRestoreVerificationPlan(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>>
+BackupDRTracingConnection::CreateRestoreVerificationPlan(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::CreateRestoreVerificationPlan");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->CreateRestoreVerificationPlan(operation));
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+BackupDRTracingConnection::CreateRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::"
+      "CreateRestoreVerificationPlanAssociation");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span),
+      child_->CreateRestoreVerificationPlanAssociation(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::CreateRestoreVerificationPlanAssociation(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::
+        CreateRestoreVerificationPlanAssociationRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::"
+      "CreateRestoreVerificationPlanAssociation");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span,
+      child_->CreateRestoreVerificationPlanAssociation(NoAwaitTag{}, request));
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>>
+BackupDRTracingConnection::CreateRestoreVerificationPlanAssociation(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::"
+      "CreateRestoreVerificationPlanAssociation");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span),
+      child_->CreateRestoreVerificationPlanAssociation(operation));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRTracingConnection::GetRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        GetRestoreVerificationPlanAssociationRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::GetRestoreVerificationPlanAssociation");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(
+      *span, child_->GetRestoreVerificationPlanAssociation(request));
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>
+BackupDRTracingConnection::ListRestoreVerificationPlanAssociations(
+    google::cloud::backupdr::v1::ListRestoreVerificationPlanAssociationsRequest
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::"
+      "ListRestoreVerificationPlanAssociations");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListRestoreVerificationPlanAssociations(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::backupdr::v1::RestoreVerificationPlanAssociation>(
+      std::move(span), std::move(sr));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRTracingConnection::DeleteRestoreVerificationPlanAssociation(
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::"
+      "DeleteRestoreVerificationPlanAssociation");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span),
+      child_->DeleteRestoreVerificationPlanAssociation(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::DeleteRestoreVerificationPlanAssociation(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::
+        DeleteRestoreVerificationPlanAssociationRequest const& request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::"
+      "DeleteRestoreVerificationPlanAssociation");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span,
+      child_->DeleteRestoreVerificationPlanAssociation(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRTracingConnection::DeleteRestoreVerificationPlanAssociation(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::"
+      "DeleteRestoreVerificationPlanAssociation");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(
+      std::move(span),
+      child_->DeleteRestoreVerificationPlanAssociation(operation));
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+BackupDRTracingConnection::TriggerRestoreVerification(
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::TriggerRestoreVerification");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->TriggerRestoreVerification(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::TriggerRestoreVerification(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::TriggerRestoreVerificationRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::TriggerRestoreVerification");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->TriggerRestoreVerification(NoAwaitTag{}, request));
+}
+
+future<
+    StatusOr<google::cloud::backupdr::v1::TriggerRestoreVerificationResponse>>
+BackupDRTracingConnection::TriggerRestoreVerification(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::TriggerRestoreVerification");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->TriggerRestoreVerification(operation));
+}
+
+StatusOr<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRTracingConnection::GetRestoreVerificationPlan(
+    google::cloud::backupdr::v1::GetRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::GetRestoreVerificationPlan");
+  auto scope = opentelemetry::trace::Scope(span);
+  return internal::EndSpan(*span, child_->GetRestoreVerificationPlan(request));
+}
+
+StreamRange<google::cloud::backupdr::v1::RestoreVerificationPlan>
+BackupDRTracingConnection::ListRestoreVerificationPlans(
+    google::cloud::backupdr::v1::ListRestoreVerificationPlansRequest request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::ListRestoreVerificationPlans");
+  internal::OTelScope scope(span);
+  auto sr = child_->ListRestoreVerificationPlans(std::move(request));
+  return internal::MakeTracedStreamRange<
+      google::cloud::backupdr::v1::RestoreVerificationPlan>(std::move(span),
+                                                            std::move(sr));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRTracingConnection::DeleteRestoreVerificationPlan(
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::DeleteRestoreVerificationPlan");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteRestoreVerificationPlan(request));
+}
+
+StatusOr<google::longrunning::Operation>
+BackupDRTracingConnection::DeleteRestoreVerificationPlan(
+    NoAwaitTag,
+    google::cloud::backupdr::v1::DeleteRestoreVerificationPlanRequest const&
+        request) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::DeleteRestoreVerificationPlan");
+  opentelemetry::trace::Scope scope(span);
+  return internal::EndSpan(
+      *span, child_->DeleteRestoreVerificationPlan(NoAwaitTag{}, request));
+}
+
+future<StatusOr<google::cloud::backupdr::v1::OperationMetadata>>
+BackupDRTracingConnection::DeleteRestoreVerificationPlan(
+    google::longrunning::Operation const& operation) {
+  auto span = internal::MakeSpan(
+      "backupdr_v1::BackupDRConnection::DeleteRestoreVerificationPlan");
+  internal::OTelScope scope(span);
+  return internal::EndSpan(std::move(span),
+                           child_->DeleteRestoreVerificationPlan(operation));
+}
+
 StreamRange<google::cloud::location::Location>
 BackupDRTracingConnection::ListLocations(
     google::cloud::location::ListLocationsRequest request) {

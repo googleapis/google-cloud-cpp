@@ -163,6 +163,9 @@ TEST(MetricsErrorTypeTest, ClientTimeoutsAndCurlTransportErrors) {
        "PerformWork() - CURL error [56]=Failure when receiving data",
        "CONNECTION_ERROR"},
       {StatusCode::kUnavailable,
+       "PerformWork() - CURL error [89]=No connection available",
+       "CONNECTION_ERROR"},
+      {StatusCode::kUnavailable,
        "PerformWork() - CURL error [96]=QUIC connect error",
        "CONNECTION_ERROR"},
       {StatusCode::kUnknown, "PerformWork() - CURL error [6]=Unknown option",
@@ -205,6 +208,19 @@ TEST(MetricsErrorTypeTest, ClientTimeoutsAndCurlTransportErrors) {
                    {53, 54, 58, 59, 60, 64, 77, 80, 82, 83}, "TLS_FAILURE");
   check_curl_codes(StatusCode::kUnavailable, {7, 18, 52, 55, 56, 65, 89, 96},
                    "CONNECTION_ERROR");
+
+  for (int curl_code : {7, 89, 96}) {
+    EXPECT_TRUE(IsConnectPhaseCurlError(Status(
+        StatusCode::kUnavailable,
+        "PerformWork() - CURL error [" + std::to_string(curl_code) + "]=err")));
+  }
+  for (int curl_code : {6, 18, 35, 52, 55, 56, 65}) {
+    EXPECT_FALSE(IsConnectPhaseCurlError(Status(
+        StatusCode::kUnavailable,
+        "PerformWork() - CURL error [" + std::to_string(curl_code) + "]=err")));
+  }
+  EXPECT_FALSE(IsConnectPhaseCurlError(
+      Status(StatusCode::kUnknown, "PerformWork() - CURL error [7]=err")));
 }
 
 }  // namespace

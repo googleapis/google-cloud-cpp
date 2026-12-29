@@ -27,6 +27,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// Classifies @p status into a low-cardinality `error.type` label value.
 std::string ComputeErrorType(Status const& status);
 
+/// Returns true if @p status represents a connect-phase libcurl error that is
+/// proven to have failed before sending a request (curl codes 7, 89, 96).
+bool IsConnectPhaseCurlError(Status const& status);
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
 }  // namespace cloud

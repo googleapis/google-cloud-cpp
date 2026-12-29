@@ -48,8 +48,16 @@ struct HttpAttemptLabels {
   std::string_view network_path;
 };
 
+/// Labels for recording a client-initiated retry attempt
+/// (`gcp.storage.client.retries`).
+struct RetryLabels {
+  std::string_view operation;
+  std::string_view error_type;
+  std::string_view network_path;
+};
+
 /// Thread-safe recorder for attempt-scoped OpenTelemetry Storage counters
-/// (`attempts` and `errors`). No-op when `provider` is null.
+/// (`attempts`, `errors`, and `retries`). No-op when `provider` is null.
 class AttemptMetrics {
  public:
   AttemptMetrics(opentelemetry::nostd::shared_ptr<
@@ -62,6 +70,23 @@ class AttemptMetrics {
   void RecordHttpAttempt(HttpAttemptLabels const& labels,
                          opentelemetry::context::Context const& ctx) const;
 
+  /// Records a client-initiated gRPC retry (`rpc.system.name = "grpc"`).
+  /// Callers should invoke this only for actual retries (`attempt > 1`) or
+  /// proactive write stream rotations, setting `labels.error_type` to the
+  /// prior failed attempt's error type (or `"SLOW_STREAM"`) and
+  /// `labels.network_path` to the retry attempt's observed network path (for
+  /// example, `"cloudpath"` after a DirectPath-to-CloudPath fallback, or
+  /// `"unknown"` if no peer was selected).
+  void RecordGrpcRetry(RetryLabels const& labels,
+                       opentelemetry::context::Context const& ctx) const;
+
+  /// Records a client-initiated HTTP retry (`rpc.system.name = "http"`).
+  /// Callers should invoke this only for actual retries (`attempt > 1`),
+  /// setting `labels.error_type` to the prior failed attempt's error type and
+  /// `labels.network_path` to the retry attempt's network path (`"cloudpath"`).
+  void RecordHttpRetry(RetryLabels const& labels,
+                       opentelemetry::context::Context const& ctx) const;
+
  private:
   void RecordAttemptImpl(std::string_view rpc_system,
                          std::string_view operation,
@@ -69,6 +94,9 @@ class AttemptMetrics {
                          std::string_view network_path, char const* status_key,
                          opentelemetry::common::AttributeValue status_value,
                          opentelemetry::context::Context const& ctx) const;
+
+  void RecordRetryImpl(std::string_view rpc_system, RetryLabels const& labels,
+                       opentelemetry::context::Context const& ctx) const;
 
   std::string client_version_;
   std::string server_address_;
@@ -79,6 +107,9 @@ class AttemptMetrics {
   opentelemetry::nostd::unique_ptr<
       opentelemetry::metrics::Counter<std::uint64_t>>
       errors_;
+  opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::Counter<std::uint64_t>>
+      retries_;
 };
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

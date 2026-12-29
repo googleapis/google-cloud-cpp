@@ -130,6 +130,131 @@ Idempotency AgentRegistryConnectionIdempotencyPolicy::FetchAvailableBindings(
   return Idempotency::kIdempotent;
 }
 
+Idempotency AgentRegistryConnectionIdempotencyPolicy::CreateSkill(
+    google::cloud::agentregistry::v1::CreateSkillRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetSkill(
+    google::cloud::agentregistry::v1::GetSkillRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::UpdateSkill(
+    google::cloud::agentregistry::v1::UpdateSkillRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::DeleteSkill(
+    google::cloud::agentregistry::v1::DeleteSkillRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::ListSkills(
+    google::cloud::agentregistry::v1::ListSkillsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::SearchSkills(
+    google::cloud::agentregistry::v1::SearchSkillsRequest) {  // NOLINT
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::CreateSkillRevision(
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetSkillRevision(
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::DeleteSkillRevision(
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::ListSkillRevisions(
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetPublisher(
+    google::cloud::agentregistry::v1::GetPublisherRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::ListPublishers(
+    google::cloud::agentregistry::v1::ListPublishersRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetAiApplication(
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::ListAiApplications(
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetAiApplicationAgent(
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::ListAiApplicationAgents(
+    google::cloud::agentregistry::v1::
+        ListAiApplicationAgentsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetAiApplicationMcpServer(
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency
+AgentRegistryConnectionIdempotencyPolicy::ListAiApplicationMcpServers(
+    google::cloud::agentregistry::v1::
+        ListAiApplicationMcpServersRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetFinding(
+    google::cloud::agentregistry::v1::GetFindingRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::ListFindings(
+    google::cloud::agentregistry::v1::ListFindingsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetAiApplicationEndpoint(
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency
+AgentRegistryConnectionIdempotencyPolicy::ListAiApplicationEndpoints(
+    google::cloud::agentregistry::v1::
+        ListAiApplicationEndpointsRequest) {  // NOLINT
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::GetSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&) {
+  return Idempotency::kIdempotent;
+}
+
+Idempotency AgentRegistryConnectionIdempotencyPolicy::UpdateSkillEncryptionSpec(
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&) {
+  return Idempotency::kNonIdempotent;
+}
+
 Idempotency AgentRegistryConnectionIdempotencyPolicy::ListLocations(
     google::cloud::location::ListLocationsRequest) {  // NOLINT
   return Idempotency::kIdempotent;

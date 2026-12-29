@@ -36,6 +36,7 @@
 @googleapis//google/cloud/aiplatform/v1/schema/trainingjob/definition:automl_video_object_tracking.proto
 @googleapis//google/cloud/aiplatform/v1/schema/trainingjob/definition:export_evaluated_data_items_config.proto
 @googleapis//google/cloud/aiplatform/v1:accelerator_type.proto
+@googleapis//google/cloud/aiplatform/v1:agent_anomaly_detection_service.proto
 @googleapis//google/cloud/aiplatform/v1:annotation.proto
 @googleapis//google/cloud/aiplatform/v1:annotation_spec.proto
 @googleapis//google/cloud/aiplatform/v1:api_auth.proto

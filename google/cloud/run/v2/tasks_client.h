@@ -104,8 +104,8 @@ class TasksClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.run.v2.GetTaskRequest]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L59}
-  /// [google.cloud.run.v2.Task]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L102}
+  /// [google.cloud.run.v2.GetTaskRequest]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L62}
+  /// [google.cloud.run.v2.Task]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L105}
   ///
   // clang-format on
   StatusOr<google::cloud::run::v2::Task> GetTask(std::string const& name,
@@ -134,8 +134,8 @@ class TasksClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.run.v2.GetTaskRequest]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L59}
-  /// [google.cloud.run.v2.Task]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L102}
+  /// [google.cloud.run.v2.GetTaskRequest]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L62}
+  /// [google.cloud.run.v2.Task]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L105}
   ///
   // clang-format on
   StatusOr<google::cloud::run::v2::Task> GetTask(
@@ -171,8 +171,8 @@ class TasksClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.run.v2.ListTasksRequest]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L70}
-  /// [google.cloud.run.v2.Task]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L102}
+  /// [google.cloud.run.v2.ListTasksRequest]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L73}
+  /// [google.cloud.run.v2.Task]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L105}
   ///
   // clang-format on
   StreamRange<google::cloud::run::v2::Task> ListTasks(std::string const& parent,
@@ -210,8 +210,8 @@ class TasksClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.run.v2.ListTasksRequest]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L70}
-  /// [google.cloud.run.v2.Task]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L102}
+  /// [google.cloud.run.v2.ListTasksRequest]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L73}
+  /// [google.cloud.run.v2.Task]: @googleapis_reference_link{google/cloud/run/v2/task.proto#L105}
   ///
   // clang-format on
   StreamRange<google::cloud::run::v2::Task> ListTasks(

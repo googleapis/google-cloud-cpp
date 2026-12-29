@@ -418,6 +418,112 @@ TEST(GrpcObjectReadSource, ChecksumWithNonZeroOffset) {
   EXPECT_EQ(contents1.size() + contents2.size(), response->bytes_received);
 }
 
+TEST(GrpcObjectReadSource, ClearsOnStallCallbackOnEofErrorAndClose) {
+  auto make_source = [](std::unique_ptr<MockObjectMediaStream> stream,
+                        std::weak_ptr<int>& sentinel, int& calls) {
+    auto token = std::make_shared<int>(1);
+    sentinel = token;
+    return GrpcObjectReadSource(
+        MakeSimpleTimerSource(), std::move(stream),
+        storage::internal::CreateNullHashFunction(),
+        [token = std::move(token), &calls] { ++calls; });
+  };
+
+  int calls = 0;
+  std::vector<char> buffer(64);
+  // 1. EOF clears on_stall_ without calling it.
+  {
+    auto mock = std::make_unique<MockObjectMediaStream>();
+    EXPECT_CALL(*mock, Read).WillOnce(Return(Status{}));
+    EXPECT_CALL(*mock, GetRequestMetadata).WillOnce(Return(RpcMetadata{}));
+    std::weak_ptr<int> sentinel;
+    auto src = make_source(std::move(mock), sentinel, calls);
+    ASSERT_STATUS_OK(src.Read(buffer.data(), buffer.size()));
+    EXPECT_TRUE(sentinel.expired());
+  }
+  // 2. Non-stall stream error clears on_stall_ without calling it.
+  {
+    auto mock = std::make_unique<MockObjectMediaStream>();
+    EXPECT_CALL(*mock, Read)
+        .WillOnce(Return(Status(StatusCode::kUnavailable, "reset")));
+    EXPECT_CALL(*mock, GetRequestMetadata).WillOnce(Return(RpcMetadata{}));
+    std::weak_ptr<int> sentinel;
+    auto src = make_source(std::move(mock), sentinel, calls);
+    EXPECT_THAT(src.Read(buffer.data(), buffer.size()),
+                StatusIs(StatusCode::kUnavailable));
+    EXPECT_TRUE(sentinel.expired());
+  }
+  // 3. Close() clears on_stall_ without calling it.
+  {
+    auto mock = std::make_unique<MockObjectMediaStream>();
+    std::weak_ptr<int> sentinel;
+    auto src = make_source(std::move(mock), sentinel, calls);
+    ASSERT_STATUS_OK(src.Close());
+    EXPECT_TRUE(sentinel.expired());
+  }
+  // 4. Checksum error (handle_status error) clears on_stall_ without firing.
+  {
+    auto mock = std::make_unique<MockObjectMediaStream>();
+    EXPECT_CALL(*mock, Read).WillOnce([](storage_proto::ReadObjectResponse* r) {
+      SetContent(*r, "0123456789");
+      r->mutable_checksummed_data()->set_crc32c(123);
+      return std::nullopt;
+    });
+    auto token = std::make_shared<int>(1);
+    std::weak_ptr<int> sentinel = token;
+    GrpcObjectReadSource src(
+        MakeSimpleTimerSource(), std::move(mock),
+        std::make_shared<storage::internal::Crc32cMessageHashFunction>(
+            storage::internal::CreateNullHashFunction()),
+        [token = std::move(token), &calls] { ++calls; });
+    EXPECT_THAT(src.Read(buffer.data(), buffer.size()),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_TRUE(sentinel.expired());
+  }
+  EXPECT_EQ(calls, 0);
+  // 5. Watchdog abort invokes and clears on_stall_ once.
+  {
+    auto mock = std::make_unique<MockObjectMediaStream>();
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Read).WillOnce(Return(Status{}));
+    auto token = std::make_shared<int>(1);
+    std::weak_ptr<int> sentinel = token;
+    GrpcObjectReadSource src([] { return make_ready_future(true); },
+                             std::move(mock),
+                             storage::internal::CreateNullHashFunction(),
+                             [token = std::move(token), &calls] { ++calls; });
+    EXPECT_THAT(src.Read(buffer.data(), buffer.size()),
+                StatusIs(StatusCode::kDeadlineExceeded));
+    EXPECT_TRUE(sentinel.expired());
+    EXPECT_EQ(calls, 1);
+  }
+  // 6. Successful Read() preserves on_stall_ so a later stalled Read() fires.
+  {
+    auto mock = std::make_unique<MockObjectMediaStream>();
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, Read)
+        .WillOnce([](storage_proto::ReadObjectResponse* r) {
+          SetContent(*r, "chunk");
+          return std::nullopt;
+        })
+        .WillOnce(Return(Status{}));
+    auto token = std::make_shared<int>(1);
+    std::weak_ptr<int> sentinel = token;
+    int read_num = 0;
+    GrpcObjectReadSource src(
+        [&read_num] { return make_ready_future(++read_num > 1); },
+        std::move(mock), storage::internal::CreateNullHashFunction(),
+        [token = std::move(token), &calls] { ++calls; });
+    ASSERT_STATUS_OK(src.Read(buffer.data(), 5));
+    EXPECT_FALSE(sentinel.expired());
+    EXPECT_EQ(calls, 1);
+    EXPECT_THAT(src.Read(buffer.data(), 5),
+                StatusIs(StatusCode::kDeadlineExceeded));
+    EXPECT_TRUE(sentinel.expired());
+    EXPECT_EQ(calls, 2);
+  }
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

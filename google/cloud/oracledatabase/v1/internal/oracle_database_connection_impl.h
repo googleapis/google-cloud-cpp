@@ -78,6 +78,22 @@ class OracleDatabaseConnectionImpl
   CreateCloudExadataInfrastructure(
       google::longrunning::Operation const& operation) override;
 
+  future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+  UpdateCloudExadataInfrastructure(
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateCloudExadataInfrastructure(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateCloudExadataInfrastructureRequest const& request) override;
+
+  future<
+      StatusOr<google::cloud::oracledatabase::v1::CloudExadataInfrastructure>>
+  UpdateCloudExadataInfrastructure(
+      google::longrunning::Operation const& operation) override;
+
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
   DeleteCloudExadataInfrastructure(
       google::cloud::oracledatabase::v1::
@@ -134,6 +150,20 @@ class OracleDatabaseConnectionImpl
   CreateCloudVmCluster(
       google::longrunning::Operation const& operation) override;
 
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  UpdateCloudVmCluster(
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateCloudVmCluster(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+          request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  UpdateCloudVmCluster(
+      google::longrunning::Operation const& operation) override;
+
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
   DeleteCloudVmCluster(
       google::cloud::oracledatabase::v1::DeleteCloudVmClusterRequest const&
@@ -148,8 +178,77 @@ class OracleDatabaseConnectionImpl
   DeleteCloudVmCluster(
       google::longrunning::Operation const& operation) override;
 
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  EnableCloudVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation>
+  EnableCloudVmClusterIdentityConnector(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          EnableCloudVmClusterIdentityConnectorRequest const& request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  EnableCloudVmClusterIdentityConnector(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  DisableCloudVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation>
+  DisableCloudVmClusterIdentityConnector(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          DisableCloudVmClusterIdentityConnectorRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::CloudVmCluster>>
+  DisableCloudVmClusterIdentityConnector(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  EnableExadbVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation>
+  EnableExadbVmClusterIdentityConnector(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          EnableExadbVmClusterIdentityConnectorRequest const& request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  EnableExadbVmClusterIdentityConnector(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  DisableExadbVmClusterIdentityConnector(
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation>
+  DisableExadbVmClusterIdentityConnector(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          DisableExadbVmClusterIdentityConnectorRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::ExadbVmCluster>>
+  DisableExadbVmClusterIdentityConnector(
+      google::longrunning::Operation const& operation) override;
+
   StreamRange<google::cloud::oracledatabase::v1::Entitlement> ListEntitlements(
       google::cloud::oracledatabase::v1::ListEntitlementsRequest request)
+      override;
+
+  StreamRange<google::cloud::oracledatabase::v1::FlexComponent>
+  ListFlexComponents(
+      google::cloud::oracledatabase::v1::ListFlexComponentsRequest request)
       override;
 
   StreamRange<google::cloud::oracledatabase::v1::DbServer> ListDbServers(
@@ -370,6 +469,19 @@ class OracleDatabaseConnectionImpl
   future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
   CreateOdbNetwork(google::longrunning::Operation const& operation) override;
 
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+  UpdateOdbNetwork(
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateOdbNetwork(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbNetwork>>
+  UpdateOdbNetwork(google::longrunning::Operation const& operation) override;
+
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
   DeleteOdbNetwork(
       google::cloud::oracledatabase::v1::DeleteOdbNetworkRequest const& request)
@@ -404,6 +516,19 @@ class OracleDatabaseConnectionImpl
   future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
   CreateOdbSubnet(google::longrunning::Operation const& operation) override;
 
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+  UpdateOdbSubnet(
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateOdbSubnet(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbSubnet>>
+  UpdateOdbSubnet(google::longrunning::Operation const& operation) override;
+
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
   DeleteOdbSubnet(
       google::cloud::oracledatabase::v1::DeleteOdbSubnetRequest const& request)
@@ -437,6 +562,19 @@ class OracleDatabaseConnectionImpl
 
   future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
   CreateOdbDnsZone(google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+  UpdateOdbDnsZone(
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateOdbDnsZone(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::OdbDnsZone>>
+  UpdateOdbDnsZone(google::longrunning::Operation const& operation) override;
 
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
   DeleteOdbDnsZone(
@@ -540,6 +678,20 @@ class OracleDatabaseConnectionImpl
   CreateExascaleDbStorageVault(
       google::longrunning::Operation const& operation) override;
 
+  future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+  UpdateExascaleDbStorageVault(
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateExascaleDbStorageVault(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateExascaleDbStorageVaultRequest const& request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::ExascaleDbStorageVault>>
+  UpdateExascaleDbStorageVault(
+      google::longrunning::Operation const& operation) override;
+
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
   DeleteExascaleDbStorageVault(
       google::cloud::oracledatabase::v1::
@@ -557,6 +709,11 @@ class OracleDatabaseConnectionImpl
   StreamRange<google::cloud::oracledatabase::v1::DbSystemInitialStorageSize>
   ListDbSystemInitialStorageSizes(
       google::cloud::oracledatabase::v1::ListDbSystemInitialStorageSizesRequest
+          request) override;
+
+  StreamRange<google::cloud::oracledatabase::v1::DbSystemComputePerformance>
+  ListDbSystemComputePerformances(
+      google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesRequest
           request) override;
 
   StreamRange<google::cloud::oracledatabase::v1::Database> ListDatabases(
@@ -595,6 +752,18 @@ class OracleDatabaseConnectionImpl
   future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>> CreateDbSystem(
       google::longrunning::Operation const& operation) override;
 
+  future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>> UpdateDbSystem(
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request)
+      override;
+
+  StatusOr<google::longrunning::Operation> UpdateDbSystem(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request)
+      override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::DbSystem>> UpdateDbSystem(
+      google::longrunning::Operation const& operation) override;
+
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
   DeleteDbSystem(google::cloud::oracledatabase::v1::DeleteDbSystemRequest const&
                      request) override;
@@ -629,6 +798,20 @@ class OracleDatabaseConnectionImpl
 
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
   CreateGoldengateDeployment(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+  UpdateGoldengateDeployment(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateGoldengateDeployment(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateDeploymentRequest const& request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateDeployment>>
+  UpdateGoldengateDeployment(
       google::longrunning::Operation const& operation) override;
 
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -695,6 +878,20 @@ class OracleDatabaseConnectionImpl
 
   future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
   CreateGoldengateConnection(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+  UpdateGoldengateConnection(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateGoldengateConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionRequest const& request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::GoldengateConnection>>
+  UpdateGoldengateConnection(
       google::longrunning::Operation const& operation) override;
 
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
@@ -767,6 +964,22 @@ class OracleDatabaseConnectionImpl
   CreateGoldengateConnectionAssignment(
       google::longrunning::Operation const& operation) override;
 
+  future<StatusOr<
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+  UpdateGoldengateConnectionAssignment(
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateGoldengateConnectionAssignment(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::
+          UpdateGoldengateConnectionAssignmentRequest const& request) override;
+
+  future<StatusOr<
+      google::cloud::oracledatabase::v1::GoldengateConnectionAssignment>>
+  UpdateGoldengateConnectionAssignment(
+      google::longrunning::Operation const& operation) override;
+
   future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
   DeleteGoldengateConnectionAssignment(
       google::cloud::oracledatabase::v1::
@@ -786,6 +999,67 @@ class OracleDatabaseConnectionImpl
   TestGoldengateConnectionAssignment(
       google::cloud::oracledatabase::v1::
           TestGoldengateConnectionAssignmentRequest const& request) override;
+
+  StreamRange<google::cloud::oracledatabase::v1::DatabaseConnection>
+  ListDatabaseConnections(
+      google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest request)
+      override;
+
+  StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+  GetDatabaseConnection(
+      google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+          request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  CreateDatabaseConnection(
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> CreateDatabaseConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+          request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  CreateDatabaseConnection(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  UpdateDatabaseConnection(
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateDatabaseConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+          request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>>
+  UpdateDatabaseConnection(
+      google::longrunning::Operation const& operation) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+  DeleteDatabaseConnection(
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::longrunning::Operation> DeleteDatabaseConnection(
+      NoAwaitTag,
+      google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+          request) override;
+
+  future<StatusOr<google::cloud::oracledatabase::v1::OperationMetadata>>
+  DeleteDatabaseConnection(
+      google::longrunning::Operation const& operation) override;
+
+  StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+  TestDatabaseConnection(
+      google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+          request) override;
+
+  StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse> ExecuteSql(
+      google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request)
+      override;
 
   StreamRange<google::cloud::location::Location> ListLocations(
       google::cloud::location::ListLocationsRequest request) override;

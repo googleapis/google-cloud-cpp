@@ -125,8 +125,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1113}
-  /// [google.cloud.memorystore.v1.ListAclPoliciesRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1999}
+  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1125}
+  /// [google.cloud.memorystore.v1.ListAclPoliciesRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2018}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::AclPolicy> ListAclPolicies(
@@ -172,8 +172,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1113}
-  /// [google.cloud.memorystore.v1.ListAclPoliciesRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1999}
+  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1125}
+  /// [google.cloud.memorystore.v1.ListAclPoliciesRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2018}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::AclPolicy> ListAclPolicies(
@@ -208,8 +208,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
-  /// [google.cloud.memorystore.v1.ListInstancesRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2078}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
+  /// [google.cloud.memorystore.v1.ListInstancesRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2097}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::Instance> ListInstances(
@@ -247,8 +247,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
-  /// [google.cloud.memorystore.v1.ListInstancesRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2078}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
+  /// [google.cloud.memorystore.v1.ListInstancesRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2097}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::Instance> ListInstances(
@@ -275,8 +275,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1113}
-  /// [google.cloud.memorystore.v1.GetAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2119}
+  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1125}
+  /// [google.cloud.memorystore.v1.GetAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2138}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::AclPolicy> GetAclPolicy(
@@ -305,8 +305,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1113}
-  /// [google.cloud.memorystore.v1.GetAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2119}
+  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1125}
+  /// [google.cloud.memorystore.v1.GetAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2138}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::AclPolicy> GetAclPolicy(
@@ -332,8 +332,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.GetInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2145}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.GetInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2164}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::Instance> GetInstance(
@@ -362,8 +362,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.GetInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2145}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.GetInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2164}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::Instance> GetInstance(
@@ -401,8 +401,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1113}
-  /// [google.cloud.memorystore.v1.CreateAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2157}
+  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1125}
+  /// [google.cloud.memorystore.v1.CreateAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2176}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::AclPolicy> CreateAclPolicy(
@@ -435,8 +435,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1113}
-  /// [google.cloud.memorystore.v1.CreateAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2157}
+  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1125}
+  /// [google.cloud.memorystore.v1.CreateAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2176}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::AclPolicy> CreateAclPolicy(
@@ -480,8 +480,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.CreateInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2190}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.CreateInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2209}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> CreateInstance(
@@ -535,8 +535,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.CreateInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2190}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.CreateInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2209}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> CreateInstance(
@@ -610,8 +610,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1113}
-  /// [google.cloud.memorystore.v1.UpdateAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2235}
+  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1125}
+  /// [google.cloud.memorystore.v1.UpdateAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2254}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::AclPolicy>> UpdateAclPolicy(
@@ -672,8 +672,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1113}
-  /// [google.cloud.memorystore.v1.UpdateAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2235}
+  /// [google.cloud.memorystore.v1.AclPolicy]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1125}
+  /// [google.cloud.memorystore.v1.UpdateAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2254}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::AclPolicy>> UpdateAclPolicy(
@@ -735,8 +735,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
-  /// [google.cloud.memorystore.v1.UpdateInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2255}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
+  /// [google.cloud.memorystore.v1.UpdateInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2274}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> UpdateInstance(
@@ -788,8 +788,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
-  /// [google.cloud.memorystore.v1.UpdateInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2255}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
+  /// [google.cloud.memorystore.v1.UpdateInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2274}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> UpdateInstance(
@@ -853,8 +853,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2284}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2303}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -906,8 +906,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2284}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteAclPolicyRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2303}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -964,8 +964,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicyRevision]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1162}
-  /// [google.cloud.memorystore.v1.GetAclPolicyRevisionRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2132}
+  /// [google.cloud.memorystore.v1.AclPolicyRevision]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1174}
+  /// [google.cloud.memorystore.v1.GetAclPolicyRevisionRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2151}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::AclPolicyRevision>
@@ -994,8 +994,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicyRevision]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1162}
-  /// [google.cloud.memorystore.v1.GetAclPolicyRevisionRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2132}
+  /// [google.cloud.memorystore.v1.AclPolicyRevision]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1174}
+  /// [google.cloud.memorystore.v1.GetAclPolicyRevisionRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2151}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::AclPolicyRevision>
@@ -1032,8 +1032,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicyRevision]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1162}
-  /// [google.cloud.memorystore.v1.ListAclPolicyRevisionsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2045}
+  /// [google.cloud.memorystore.v1.AclPolicyRevision]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1174}
+  /// [google.cloud.memorystore.v1.ListAclPolicyRevisionsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2064}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::AclPolicyRevision>
@@ -1071,8 +1071,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AclPolicyRevision]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1162}
-  /// [google.cloud.memorystore.v1.ListAclPolicyRevisionsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2045}
+  /// [google.cloud.memorystore.v1.AclPolicyRevision]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1174}
+  /// [google.cloud.memorystore.v1.ListAclPolicyRevisionsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2064}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::AclPolicyRevision>
@@ -1106,8 +1106,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2307}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2326}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -1157,8 +1157,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2307}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2326}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -1215,8 +1215,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.CertificateAuthority]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2715}
-  /// [google.cloud.memorystore.v1.GetCertificateAuthorityRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2506}
+  /// [google.cloud.memorystore.v1.CertificateAuthority]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2734}
+  /// [google.cloud.memorystore.v1.GetCertificateAuthorityRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2525}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::CertificateAuthority>
@@ -1245,8 +1245,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.CertificateAuthority]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2715}
-  /// [google.cloud.memorystore.v1.GetCertificateAuthorityRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2506}
+  /// [google.cloud.memorystore.v1.CertificateAuthority]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2734}
+  /// [google.cloud.memorystore.v1.GetCertificateAuthorityRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2525}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::CertificateAuthority>
@@ -1276,8 +1276,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.GetSharedRegionalCertificateAuthorityRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2782}
-  /// [google.cloud.memorystore.v1.SharedRegionalCertificateAuthority]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2748}
+  /// [google.cloud.memorystore.v1.GetSharedRegionalCertificateAuthorityRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2801}
+  /// [google.cloud.memorystore.v1.SharedRegionalCertificateAuthority]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2767}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::SharedRegionalCertificateAuthority>
@@ -1308,8 +1308,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.GetSharedRegionalCertificateAuthorityRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2782}
-  /// [google.cloud.memorystore.v1.SharedRegionalCertificateAuthority]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2748}
+  /// [google.cloud.memorystore.v1.GetSharedRegionalCertificateAuthorityRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2801}
+  /// [google.cloud.memorystore.v1.SharedRegionalCertificateAuthority]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2767}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::SharedRegionalCertificateAuthority>
@@ -1348,8 +1348,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
-  /// [google.cloud.memorystore.v1.RescheduleMaintenanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1966}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
+  /// [google.cloud.memorystore.v1.RescheduleMaintenanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1985}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>>
@@ -1406,8 +1406,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
-  /// [google.cloud.memorystore.v1.RescheduleMaintenanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1966}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
+  /// [google.cloud.memorystore.v1.RescheduleMaintenanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1985}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>>
@@ -1480,8 +1480,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.BackupCollection]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1311}
-  /// [google.cloud.memorystore.v1.ListBackupCollectionsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2337}
+  /// [google.cloud.memorystore.v1.BackupCollection]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1323}
+  /// [google.cloud.memorystore.v1.ListBackupCollectionsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2356}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::BackupCollection>
@@ -1523,8 +1523,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.BackupCollection]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1311}
-  /// [google.cloud.memorystore.v1.ListBackupCollectionsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2337}
+  /// [google.cloud.memorystore.v1.BackupCollection]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1323}
+  /// [google.cloud.memorystore.v1.ListBackupCollectionsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2356}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::BackupCollection>
@@ -1552,8 +1552,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.BackupCollection]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1311}
-  /// [google.cloud.memorystore.v1.GetBackupCollectionRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2386}
+  /// [google.cloud.memorystore.v1.BackupCollection]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1323}
+  /// [google.cloud.memorystore.v1.GetBackupCollectionRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2405}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::BackupCollection>
@@ -1582,8 +1582,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.BackupCollection]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1311}
-  /// [google.cloud.memorystore.v1.GetBackupCollectionRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2386}
+  /// [google.cloud.memorystore.v1.BackupCollection]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1323}
+  /// [google.cloud.memorystore.v1.GetBackupCollectionRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2405}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::BackupCollection>
@@ -1619,8 +1619,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1369}
-  /// [google.cloud.memorystore.v1.ListBackupsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2399}
+  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1381}
+  /// [google.cloud.memorystore.v1.ListBackupsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2418}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::Backup> ListBackups(
@@ -1658,8 +1658,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1369}
-  /// [google.cloud.memorystore.v1.ListBackupsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2399}
+  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1381}
+  /// [google.cloud.memorystore.v1.ListBackupsRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2418}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::Backup> ListBackups(
@@ -1685,8 +1685,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1369}
-  /// [google.cloud.memorystore.v1.GetBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2437}
+  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1381}
+  /// [google.cloud.memorystore.v1.GetBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2456}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::Backup> GetBackup(
@@ -1715,8 +1715,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1369}
-  /// [google.cloud.memorystore.v1.GetBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2437}
+  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1381}
+  /// [google.cloud.memorystore.v1.GetBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2456}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::Backup> GetBackup(
@@ -1749,8 +1749,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2449}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2468}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -1801,8 +1801,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2449}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2468}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -1869,8 +1869,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1369}
-  /// [google.cloud.memorystore.v1.ExportBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2467}
+  /// [google.cloud.memorystore.v1.Backup]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1381}
+  /// [google.cloud.memorystore.v1.ExportBackupRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2486}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Backup>> ExportBackup(
@@ -1943,8 +1943,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.BackupInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2485}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.BackupInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2504}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> BackupInstance(
@@ -2005,8 +2005,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.BackupInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2485}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.BackupInstanceRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2504}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> BackupInstance(
@@ -2078,8 +2078,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
-  /// [google.cloud.memorystore.v1.StartMigrationRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L998}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
+  /// [google.cloud.memorystore.v1.StartMigrationRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1010}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> StartMigration(
@@ -2148,8 +2148,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.FinishMigrationRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1018}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.FinishMigrationRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1030}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> FinishMigration(
@@ -2204,8 +2204,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.FinishMigrationRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1018}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.FinishMigrationRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1030}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> FinishMigration(
@@ -2268,8 +2268,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.ListTokenAuthUsersRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2519}
-  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1575}
+  /// [google.cloud.memorystore.v1.ListTokenAuthUsersRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2538}
+  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1587}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::TokenAuthUser> ListTokenAuthUsers(
@@ -2307,8 +2307,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.ListTokenAuthUsersRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2519}
-  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1575}
+  /// [google.cloud.memorystore.v1.ListTokenAuthUsersRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2538}
+  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1587}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::TokenAuthUser> ListTokenAuthUsers(
@@ -2335,8 +2335,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.GetTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2563}
-  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1575}
+  /// [google.cloud.memorystore.v1.GetTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2582}
+  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1587}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::TokenAuthUser> GetTokenAuthUser(
@@ -2365,8 +2365,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.GetTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2563}
-  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1575}
+  /// [google.cloud.memorystore.v1.GetTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2582}
+  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1587}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::TokenAuthUser> GetTokenAuthUser(
@@ -2402,8 +2402,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AuthToken]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1610}
-  /// [google.cloud.memorystore.v1.ListAuthTokensRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2576}
+  /// [google.cloud.memorystore.v1.AuthToken]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1622}
+  /// [google.cloud.memorystore.v1.ListAuthTokensRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2595}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::AuthToken> ListAuthTokens(
@@ -2441,8 +2441,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AuthToken]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1610}
-  /// [google.cloud.memorystore.v1.ListAuthTokensRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2576}
+  /// [google.cloud.memorystore.v1.AuthToken]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1622}
+  /// [google.cloud.memorystore.v1.ListAuthTokensRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2595}
   ///
   // clang-format on
   StreamRange<google::cloud::memorystore::v1::AuthToken> ListAuthTokens(
@@ -2469,8 +2469,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AuthToken]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1610}
-  /// [google.cloud.memorystore.v1.GetAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2623}
+  /// [google.cloud.memorystore.v1.AuthToken]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1622}
+  /// [google.cloud.memorystore.v1.GetAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2642}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::AuthToken> GetAuthToken(
@@ -2499,8 +2499,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AuthToken]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1610}
-  /// [google.cloud.memorystore.v1.GetAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2623}
+  /// [google.cloud.memorystore.v1.AuthToken]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1622}
+  /// [google.cloud.memorystore.v1.GetAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2642}
   ///
   // clang-format on
   StatusOr<google::cloud::memorystore::v1::AuthToken> GetAuthToken(
@@ -2534,8 +2534,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AddTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2636}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.AddTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2655}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> AddTokenAuthUser(
@@ -2587,8 +2587,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AddTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2636}
-  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L500}
+  /// [google.cloud.memorystore.v1.AddTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2655}
+  /// [google.cloud.memorystore.v1.Instance]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L512}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::Instance>> AddTokenAuthUser(
@@ -2650,8 +2650,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2651}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2670}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -2701,8 +2701,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2651}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteTokenAuthUserRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2670}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -2766,8 +2766,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AddAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2687}
-  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1575}
+  /// [google.cloud.memorystore.v1.AddAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2706}
+  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1587}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::TokenAuthUser>> AddAuthToken(
@@ -2821,8 +2821,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.AddAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2687}
-  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1575}
+  /// [google.cloud.memorystore.v1.AddAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2706}
+  /// [google.cloud.memorystore.v1.TokenAuthUser]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L1587}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::TokenAuthUser>> AddAuthToken(
@@ -2884,8 +2884,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2702}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2721}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>
@@ -2935,8 +2935,8 @@ class MemorystoreClient {
   /// [`future`]: @ref google::cloud::future
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
-  /// [google.cloud.memorystore.v1.DeleteAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2702}
-  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2795}
+  /// [google.cloud.memorystore.v1.DeleteAuthTokenRequest]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2721}
+  /// [google.cloud.memorystore.v1.OperationMetadata]: @googleapis_reference_link{google/cloud/memorystore/v1/memorystore.proto#L2814}
   ///
   // clang-format on
   future<StatusOr<google::cloud::memorystore::v1::OperationMetadata>>

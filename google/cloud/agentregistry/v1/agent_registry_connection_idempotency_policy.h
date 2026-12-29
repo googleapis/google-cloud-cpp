@@ -96,6 +96,87 @@ class AgentRegistryConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency FetchAvailableBindings(
       google::cloud::agentregistry::v1::FetchAvailableBindingsRequest request);
 
+  virtual google::cloud::Idempotency CreateSkill(
+      google::cloud::agentregistry::v1::CreateSkillRequest const& request);
+
+  virtual google::cloud::Idempotency GetSkill(
+      google::cloud::agentregistry::v1::GetSkillRequest const& request);
+
+  virtual google::cloud::Idempotency UpdateSkill(
+      google::cloud::agentregistry::v1::UpdateSkillRequest const& request);
+
+  virtual google::cloud::Idempotency DeleteSkill(
+      google::cloud::agentregistry::v1::DeleteSkillRequest const& request);
+
+  virtual google::cloud::Idempotency ListSkills(
+      google::cloud::agentregistry::v1::ListSkillsRequest request);
+
+  virtual google::cloud::Idempotency SearchSkills(
+      google::cloud::agentregistry::v1::SearchSkillsRequest request);
+
+  virtual google::cloud::Idempotency CreateSkillRevision(
+      google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+          request);
+
+  virtual google::cloud::Idempotency GetSkillRevision(
+      google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request);
+
+  virtual google::cloud::Idempotency DeleteSkillRevision(
+      google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ListSkillRevisions(
+      google::cloud::agentregistry::v1::ListSkillRevisionsRequest request);
+
+  virtual google::cloud::Idempotency GetPublisher(
+      google::cloud::agentregistry::v1::GetPublisherRequest const& request);
+
+  virtual google::cloud::Idempotency ListPublishers(
+      google::cloud::agentregistry::v1::ListPublishersRequest request);
+
+  virtual google::cloud::Idempotency GetAiApplication(
+      google::cloud::agentregistry::v1::GetAiApplicationRequest const& request);
+
+  virtual google::cloud::Idempotency ListAiApplications(
+      google::cloud::agentregistry::v1::ListAiApplicationsRequest request);
+
+  virtual google::cloud::Idempotency GetAiApplicationAgent(
+      google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ListAiApplicationAgents(
+      google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest request);
+
+  virtual google::cloud::Idempotency GetAiApplicationMcpServer(
+      google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ListAiApplicationMcpServers(
+      google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest
+          request);
+
+  virtual google::cloud::Idempotency GetFinding(
+      google::cloud::agentregistry::v1::GetFindingRequest const& request);
+
+  virtual google::cloud::Idempotency ListFindings(
+      google::cloud::agentregistry::v1::ListFindingsRequest request);
+
+  virtual google::cloud::Idempotency GetAiApplicationEndpoint(
+      google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ListAiApplicationEndpoints(
+      google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest
+          request);
+
+  virtual google::cloud::Idempotency GetSkillEncryptionSpec(
+      google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+          request);
+
+  virtual google::cloud::Idempotency UpdateSkillEncryptionSpec(
+      google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+          request);
+
   virtual google::cloud::Idempotency ListLocations(
       google::cloud::location::ListLocationsRequest request);
 

@@ -26,6 +26,7 @@ sourceToBuild:
 substitutions:
   _BUILD_NAME: protobuf-at-head
   _DISTRO: fedora-latest-bazel
+  _POOL_REGION: us-central1
   _TAG1: friends
   _TRIGGER_TYPE: daily
 tags:

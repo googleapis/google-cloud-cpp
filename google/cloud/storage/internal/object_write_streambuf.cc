@@ -13,10 +13,18 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/object_write_streambuf.h"
+#include "google/cloud/storage/internal/metrics_error_type.h"
 #include "google/cloud/storage/internal/object_requests.h"
+#include "google/cloud/storage/internal/operation_metrics.h"
+#include "google/cloud/storage/internal/payload_metrics.h"
 #include "google/cloud/storage/version.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/status.h"
+#include <opentelemetry/context/context.h>
+#include <opentelemetry/context/runtime_context.h>
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -30,6 +38,16 @@ namespace internal {
 
 using ::google::cloud::internal::CurrentOptions;
 using ::google::cloud::internal::OptionsSpan;
+
+struct ObjectWriteStreambuf::MetricsState {
+  UploadMetricsConfig config;
+  std::chrono::steady_clock::time_point start_time;
+  opentelemetry::context::Context ctx;
+  std::uint64_t bytes_uploaded = 0;
+  bool recorded = false;
+};
+
+ObjectWriteStreambuf::ObjectWriteStreambuf() = default;
 
 ObjectWriteStreambuf::ObjectWriteStreambuf(Status status)
     : last_status_(std::move(status)),
@@ -46,6 +64,19 @@ ObjectWriteStreambuf::ObjectWriteStreambuf(
     std::size_t max_buffer_size, std::unique_ptr<HashFunction> hash_function,
     HashValues known_hashes, std::unique_ptr<HashValidator> hash_validator,
     AutoFinalizeConfig auto_finalize)
+    : ObjectWriteStreambuf(
+          std::move(connection), std::move(request), std::move(upload_id),
+          committed_size, std::move(metadata), max_buffer_size,
+          std::move(hash_function), std::move(known_hashes),
+          std::move(hash_validator), auto_finalize, UploadMetricsConfig{}) {}
+
+ObjectWriteStreambuf::ObjectWriteStreambuf(
+    std::shared_ptr<StorageConnection> connection,
+    ResumableUploadRequest request, std::string upload_id,
+    std::uint64_t committed_size, std::optional<ObjectMetadata> metadata,
+    std::size_t max_buffer_size, std::unique_ptr<HashFunction> hash_function,
+    HashValues known_hashes, std::unique_ptr<HashValidator> hash_validator,
+    AutoFinalizeConfig auto_finalize, UploadMetricsConfig metrics)
     : connection_(std::move(connection)),
       request_(std::move(request)),
       upload_id_(std::move(upload_id)),
@@ -57,8 +88,27 @@ ObjectWriteStreambuf::ObjectWriteStreambuf(
       hash_validator_(std::move(hash_validator)),
       auto_finalize_(auto_finalize),
       span_options_(CurrentOptions()) {
+  if (metrics.operation_metrics || metrics.payload_metrics) {
+    auto const start_time =
+        metrics.start_time.value_or(std::chrono::steady_clock::now());
+    metrics_state_ = std::make_unique<MetricsState>(MetricsState{
+        std::move(metrics),
+        start_time,
+        opentelemetry::context::RuntimeContext::GetCurrent(),
+        /*bytes_uploaded=*/0,
+        /*recorded=*/false,
+    });
+  }
   current_ios_buffer_.reserve(UploadChunkRequest::kChunkSizeQuantum);
   UpdatePutArea();
+}
+
+ObjectWriteStreambuf::~ObjectWriteStreambuf() {
+  if (metrics_state_ && !metrics_state_->recorded) {
+    RecordMetricsOnce(ObjectWriteStreambuf::IsOpen()
+                          ? Status(StatusCode::kCancelled, "upload abandoned")
+                          : last_status_);
+  }
 }
 
 void ObjectWriteStreambuf::AutoFlushFinal() {
@@ -68,6 +118,7 @@ void ObjectWriteStreambuf::AutoFlushFinal() {
 
 StatusOr<QueryResumableUploadResponse> ObjectWriteStreambuf::Close() {
   FlushFinal();
+  RecordMetricsOnce(last_status_);
   if (!last_status_.ok()) return last_status_;
   return QueryResumableUploadResponse{committed_size_, metadata_, headers_};
 }
@@ -165,6 +216,7 @@ void ObjectWriteStreambuf::FlushFinal() {
   }
   hash_values_ = final_hashes;
 
+  if (metrics_state_) metrics_state_->bytes_uploaded += actual_size;
   committed_size_ = response->committed_size.value_or(0);
   metadata_ = std::move(response->payload);
   headers_ = std::move(response->request_metadata);
@@ -203,6 +255,7 @@ void ObjectWriteStreambuf::FlushRoundChunk(ConstBufferSequence buffers) {
   // GCS upload returns an updated range header that sets the next expected
   // byte. Check to make sure it remains consistent with the bytes stored in the
   // buffer.
+  std::uint64_t const prev_committed_size = committed_size_;
   auto const expected_committed_size = committed_size_ + actual_size;
   auto upload_request =
       UploadChunkRequest(upload_id_, committed_size_, payload, hash_function_);
@@ -215,6 +268,7 @@ void ObjectWriteStreambuf::FlushRoundChunk(ConstBufferSequence buffers) {
     // next.  Replace it with a SessionError so next_expected_byte and
     // resumable_session_id can still be retrieved.
     last_status_ = std::move(response).status();
+    RecordMetricsOnce(last_status_);
     return;
   }
 
@@ -234,16 +288,26 @@ void ObjectWriteStreambuf::FlushRoundChunk(ConstBufferSequence buffers) {
   // no need to verify anything else.
   if (metadata_.has_value()) {
     committed_size_ = expected_committed_size;
+    if (metrics_state_) metrics_state_->bytes_uploaded += actual_size;
+    RecordMetricsOnce(Status{});
     return;
   }
 
   if (committed_size_ != expected_committed_size) {
+    if (metrics_state_ && committed_size_ > prev_committed_size) {
+      metrics_state_->bytes_uploaded +=
+          (std::min)(committed_size_ - prev_committed_size,
+                     static_cast<std::uint64_t>(actual_size));
+    }
     std::ostringstream os;
     os << "Could not continue upload stream. GCS reports " << committed_size_
        << " as committed, but we expected " << expected_committed_size;
     last_status_ = google::cloud::internal::AbortedError(std::move(os).str(),
                                                          GCP_ERROR_INFO());
+    RecordMetricsOnce(last_status_);
+    return;
   }
+  if (metrics_state_) metrics_state_->bytes_uploaded += actual_size;
 }
 
 void ObjectWriteStreambuf::UpdatePutArea() {
@@ -251,6 +315,28 @@ void ObjectWriteStreambuf::UpdatePutArea() {
   auto const n = current_ios_buffer_.size();
   setp(pbeg, pbeg + n);
   if (!current_ios_buffer_.empty()) pbump(static_cast<int>(n));
+}
+
+void ObjectWriteStreambuf::RecordMetricsOnce(Status const& status) {
+  if (!metrics_state_ || metrics_state_->recorded) return;
+  metrics_state_->recorded = true;
+  if (metrics_state_->config.operation_metrics) {
+    std::chrono::steady_clock::duration const elapsed =
+        std::chrono::steady_clock::now() - metrics_state_->start_time;
+    std::string const error_type = storage_internal::ComputeErrorType(status);
+    metrics_state_->config.operation_metrics->RecordOperation(
+        {"WriteObject", metrics_state_->config.client_method,
+         "google.storage.v2.Storage/WriteObject", error_type},
+        elapsed, metrics_state_->ctx);
+  }
+  // Record `0`-byte successful uploads, but omit `0`-byte failed or abandoned
+  // uploads so they do not skew the payload size distribution.
+  if (metrics_state_->config.payload_metrics &&
+      (metrics_state_->bytes_uploaded > 0 || status.ok())) {
+    metrics_state_->config.payload_metrics->RecordRequestBodySize(
+        {"WriteObject", metrics_state_->config.client_method},
+        metrics_state_->bytes_uploaded, metrics_state_->ctx);
+  }
 }
 
 }  // namespace internal

@@ -89,6 +89,7 @@ readonly COMPUTE_DISCOVERY_JSON_RELATIVE_PATH="generator/discovery/compute_publi
 readonly GENERATOR_CONFIG_RELATIVE_PATH="generator/generator_config.textproto"
 readonly COMPUTE_SERVICE_DIRS_CMAKE_RELATIVE_PATH="google/cloud/compute/service_dirs.cmake"
 readonly COMPUTE_SERVICE_DIRS_BZL_RELATIVE_PATH="google/cloud/compute/service_dirs.bzl"
+readonly LIBRARIES_BZL_RELATIVE_PATH="libraries.bzl"
 
 CURRENT_REVISION=$(sed -En 's/  \"revision\": \"([[:digit:]]+)\",/\1/p' "${PROJECT_ROOT}/${COMPUTE_DISCOVERY_JSON_RELATIVE_PATH}" 2>/dev/null || echo "")
 
@@ -193,13 +194,85 @@ EOF
     cmake -P "${CMAKE_SCRIPT}"
   )
 
-  git commit -m"chore(compute): update generator_config.textproto and service_dirs files" \
+  io::log_yellow "Updating ${LIBRARIES_BZL_RELATIVE_PATH}"
+  (
+    cd "${PROJECT_ROOT}"
+    CMAKE_SCRIPT=$(mktemp)
+    trap 'rm -f "${CMAKE_SCRIPT}"' EXIT
+    cat <<EOF >"${CMAKE_SCRIPT}"
+cmake_minimum_required(VERSION 3.16)
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_ROOT}/cmake")
+include(GoogleCloudCppFeatures)
+EOF
+    cmake -P "${CMAKE_SCRIPT}"
+  )
+
+  git commit -m"chore(compute): update generator_config.textproto, service_dirs, and libraries.bzl" \
     "${PROJECT_ROOT}/${GENERATOR_CONFIG_RELATIVE_PATH}" \
     "${PROJECT_ROOT}/${COMPUTE_SERVICE_DIRS_CMAKE_RELATIVE_PATH}" \
-    "${PROJECT_ROOT}/${COMPUTE_SERVICE_DIRS_BZL_RELATIVE_PATH}"
+    "${PROJECT_ROOT}/${COMPUTE_SERVICE_DIRS_BZL_RELATIVE_PATH}" \
+    "${PROJECT_ROOT}/${LIBRARIES_BZL_RELATIVE_PATH}"
 fi
 
 git add -A -- ':!.github'
 if ! git diff --cached --quiet; then
   git commit -m"chore(compute): update generated code"
+fi
+
+if [[ -n "${NEW_FILES}" ]]; then
+  new_compute_libs=()
+  for i in "${proto_array[@]}"; do
+    compute_proto_path="${i#protos/google/cloud/compute/}"
+    service_dir="${compute_proto_path%/*.proto}/"
+    service_name="${service_dir%/v1/}"
+    new_compute_libs+=("compute_${service_name}")
+  done
+  mapfile -t new_compute_libs < <(printf "%s\n" "${new_compute_libs[@]}" | sort -u)
+  new_compute_libs_csv=$(
+    IFS=,
+    echo "${new_compute_libs[*]}"
+  )
+
+  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    if [[ -d "${PROJECT_ROOT}/build-out/checkers/generate-libraries" ]]; then
+      io::log_h2 "Cleaning generate-libraries build cache to free disk space"
+      chmod -R u+w "${PROJECT_ROOT}/build-out/checkers/generate-libraries" || true
+      rm -rf "${PROJECT_ROOT}/build-out/checkers/generate-libraries"
+    fi
+    io::log_h2 "Pruning Docker build cache to free disk space"
+    docker builder prune -af || true
+  fi
+
+  io::log_h2 "Generating ABI dumps for new compute libraries: ${new_compute_libs_csv}"
+  # The first run is expected to exit non-zero because there is no prior
+  # baseline ABI dump to compare against for the newly added libraries.
+  GOOGLE_CLOUD_CPP_CHECK_API="${new_compute_libs_csv}" \
+    ci/cloudbuild/build.sh -t check-api-pr || true
+
+  for lib in "${new_compute_libs[@]}"; do
+    dump_file="${PROJECT_ROOT}/ci/abi-dumps/google_cloud_cpp_${lib}.expected.abi.dump.gz"
+    if [[ ! -s "${dump_file}" ]]; then
+      io::log_red "Failed to generate ABI dump: ${dump_file}"
+      exit 1
+    fi
+  done
+
+  io::log_h2 "Verifying ABI dumps for new compute libraries: ${new_compute_libs_csv}"
+  GOOGLE_CLOUD_CPP_CHECK_API="${new_compute_libs_csv}" \
+    ci/cloudbuild/build.sh -t check-api-pr
+
+  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    io::log_h2 "Cleaning check-api build cache and image to free disk space"
+    if [[ -d "${PROJECT_ROOT}/build-out/fedora-latest-cmake" ]]; then
+      chmod -R u+w "${PROJECT_ROOT}/build-out/fedora-latest-cmake" || true
+      rm -rf "${PROJECT_ROOT}/build-out/fedora-latest-cmake"
+    fi
+    docker rmi -f gcb-fedora-latest-cmake:latest || true
+    docker builder prune -af || true
+  fi
+
+  git add "${PROJECT_ROOT}/ci/abi-dumps"
+  if ! git diff --cached --quiet; then
+    git commit -m"chore(compute): add ABI dumps for new services"
+  fi
 fi

@@ -104,6 +104,41 @@ OracleDatabaseLogging::CreateCloudExadataInfrastructure(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateCloudExadataInfrastructure(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 UpdateCloudExadataInfrastructureRequest const& request) {
+        return child_->AsyncUpdateCloudExadataInfrastructure(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateCloudExadataInfrastructure(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateCloudExadataInfrastructureRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 UpdateCloudExadataInfrastructureRequest const& request) {
+        return child_->UpdateCloudExadataInfrastructure(context, options,
+                                                        request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseLogging::AsyncDeleteCloudExadataInfrastructure(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -241,6 +276,42 @@ OracleDatabaseLogging::CreateCloudVmCluster(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateCloudVmCluster(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          google::cloud::CompletionQueue& cq,
+          std::shared_ptr<grpc::ClientContext> context,
+          google::cloud::internal::ImmutableOptions options,
+          google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+              request) {
+        return child_->AsyncUpdateCloudVmCluster(cq, std::move(context),
+                                                 std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateCloudVmCluster(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::oracledatabase::v1::UpdateCloudVmClusterRequest const&
+              request) {
+        return child_->UpdateCloudVmCluster(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseLogging::AsyncDeleteCloudVmCluster(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -276,6 +347,146 @@ OracleDatabaseLogging::DeleteCloudVmCluster(
       context, options, request, __func__, tracing_options_);
 }
 
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncEnableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 EnableCloudVmClusterIdentityConnectorRequest const& request) {
+        return child_->AsyncEnableCloudVmClusterIdentityConnector(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::EnableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        EnableCloudVmClusterIdentityConnectorRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 EnableCloudVmClusterIdentityConnectorRequest const& request) {
+        return child_->EnableCloudVmClusterIdentityConnector(context, options,
+                                                             request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncDisableCloudVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 DisableCloudVmClusterIdentityConnectorRequest const& request) {
+        return child_->AsyncDisableCloudVmClusterIdentityConnector(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::DisableCloudVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        DisableCloudVmClusterIdentityConnectorRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 DisableCloudVmClusterIdentityConnectorRequest const& request) {
+        return child_->DisableCloudVmClusterIdentityConnector(context, options,
+                                                              request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncEnableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 EnableExadbVmClusterIdentityConnectorRequest const& request) {
+        return child_->AsyncEnableExadbVmClusterIdentityConnector(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::EnableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        EnableExadbVmClusterIdentityConnectorRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 EnableExadbVmClusterIdentityConnectorRequest const& request) {
+        return child_->EnableExadbVmClusterIdentityConnector(context, options,
+                                                             request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncDisableExadbVmClusterIdentityConnector(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 DisableExadbVmClusterIdentityConnectorRequest const& request) {
+        return child_->AsyncDisableExadbVmClusterIdentityConnector(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::DisableExadbVmClusterIdentityConnector(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        DisableExadbVmClusterIdentityConnectorRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 DisableExadbVmClusterIdentityConnectorRequest const& request) {
+        return child_->DisableExadbVmClusterIdentityConnector(context, options,
+                                                              request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
 StatusOr<google::cloud::oracledatabase::v1::ListEntitlementsResponse>
 OracleDatabaseLogging::ListEntitlements(
     grpc::ClientContext& context, Options const& options,
@@ -285,6 +496,20 @@ OracleDatabaseLogging::ListEntitlements(
              google::cloud::oracledatabase::v1::ListEntitlementsRequest const&
                  request) {
         return child_->ListEntitlements(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListFlexComponentsResponse>
+OracleDatabaseLogging::ListFlexComponents(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ListFlexComponentsRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::ListFlexComponentsRequest const&
+                 request) {
+        return child_->ListFlexComponents(context, options, request);
       },
       context, options, request, __func__, tracing_options_);
 }
@@ -860,6 +1085,38 @@ OracleDatabaseLogging::CreateOdbNetwork(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateOdbNetwork(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&
+                 request) {
+        return child_->AsyncUpdateOdbNetwork(cq, std::move(context),
+                                             std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateOdbNetwork(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::UpdateOdbNetworkRequest const&
+                 request) {
+        return child_->UpdateOdbNetwork(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseLogging::AsyncDeleteOdbNetwork(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -949,6 +1206,37 @@ StatusOr<google::longrunning::Operation> OracleDatabaseLogging::CreateOdbSubnet(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateOdbSubnet(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&
+                 request) {
+        return child_->AsyncUpdateOdbSubnet(cq, std::move(context),
+                                            std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseLogging::UpdateOdbSubnet(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::UpdateOdbSubnetRequest const&
+                 request) {
+        return child_->UpdateOdbSubnet(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseLogging::AsyncDeleteOdbSubnet(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1033,6 +1321,38 @@ OracleDatabaseLogging::CreateOdbDnsZone(
              google::cloud::oracledatabase::v1::CreateOdbDnsZoneRequest const&
                  request) {
         return child_->CreateOdbDnsZone(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateOdbDnsZone(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&
+                 request) {
+        return child_->AsyncUpdateOdbDnsZone(cq, std::move(context),
+                                             std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateOdbDnsZone(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::UpdateOdbDnsZoneRequest const&
+                 request) {
+        return child_->UpdateOdbDnsZone(context, options, request);
       },
       context, options, request, __func__, tracing_options_);
 }
@@ -1304,6 +1624,40 @@ OracleDatabaseLogging::CreateExascaleDbStorageVault(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateExascaleDbStorageVault(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 UpdateExascaleDbStorageVaultRequest const& request) {
+        return child_->AsyncUpdateExascaleDbStorageVault(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateExascaleDbStorageVault(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateExascaleDbStorageVaultRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 UpdateExascaleDbStorageVaultRequest const& request) {
+        return child_->UpdateExascaleDbStorageVault(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseLogging::AsyncDeleteExascaleDbStorageVault(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1348,6 +1702,22 @@ OracleDatabaseLogging::ListDbSystemInitialStorageSizes(
              google::cloud::oracledatabase::v1::
                  ListDbSystemInitialStorageSizesRequest const& request) {
         return child_->ListDbSystemInitialStorageSizes(context, options,
+                                                       request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<
+    google::cloud::oracledatabase::v1::ListDbSystemComputePerformancesResponse>
+OracleDatabaseLogging::ListDbSystemComputePerformances(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::
+        ListDbSystemComputePerformancesRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 ListDbSystemComputePerformancesRequest const& request) {
+        return child_->ListDbSystemComputePerformances(context, options,
                                                        request);
       },
       context, options, request, __func__, tracing_options_);
@@ -1466,6 +1836,37 @@ StatusOr<google::longrunning::Operation> OracleDatabaseLogging::CreateDbSystem(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateDbSystem(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::UpdateDbSystemRequest const&
+                 request) {
+        return child_->AsyncUpdateDbSystem(cq, std::move(context),
+                                           std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation> OracleDatabaseLogging::UpdateDbSystem(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateDbSystemRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::UpdateDbSystemRequest const&
+                 request) {
+        return child_->UpdateDbSystem(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseLogging::AsyncDeleteDbSystem(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1554,6 +1955,40 @@ OracleDatabaseLogging::CreateGoldengateDeployment(
              google::cloud::oracledatabase::v1::
                  CreateGoldengateDeploymentRequest const& request) {
         return child_->CreateGoldengateDeployment(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateGoldengateDeployment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateDeploymentRequest const& request) {
+        return child_->AsyncUpdateGoldengateDeployment(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateGoldengateDeployment(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateDeploymentRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateDeploymentRequest const& request) {
+        return child_->UpdateGoldengateDeployment(context, options, request);
       },
       context, options, request, __func__, tracing_options_);
 }
@@ -1718,6 +2153,40 @@ OracleDatabaseLogging::CreateGoldengateConnection(
              google::cloud::oracledatabase::v1::
                  CreateGoldengateConnectionRequest const& request) {
         return child_->CreateGoldengateConnection(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateGoldengateConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateConnectionRequest const& request) {
+        return child_->AsyncUpdateGoldengateConnection(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateGoldengateConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateGoldengateConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateConnectionRequest const& request) {
+        return child_->UpdateGoldengateConnection(context, options, request);
       },
       context, options, request, __func__, tracing_options_);
 }
@@ -1912,6 +2381,41 @@ OracleDatabaseLogging::CreateGoldengateConnectionAssignment(
 }
 
 future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateGoldengateConnectionAssignment(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateConnectionAssignmentRequest const& request) {
+        return child_->AsyncUpdateGoldengateConnectionAssignment(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateGoldengateConnectionAssignment(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::
+        UpdateGoldengateConnectionAssignmentRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 UpdateGoldengateConnectionAssignmentRequest const& request) {
+        return child_->UpdateGoldengateConnectionAssignment(context, options,
+                                                            request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
 OracleDatabaseLogging::AsyncDeleteGoldengateConnectionAssignment(
     google::cloud::CompletionQueue& cq,
     std::shared_ptr<grpc::ClientContext> context,
@@ -1958,6 +2462,164 @@ OracleDatabaseLogging::TestGoldengateConnectionAssignment(
                  TestGoldengateConnectionAssignmentRequest const& request) {
         return child_->TestGoldengateConnectionAssignment(context, options,
                                                           request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ListDatabaseConnectionsResponse>
+OracleDatabaseLogging::ListDatabaseConnections(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ListDatabaseConnectionsRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 ListDatabaseConnectionsRequest const& request) {
+        return child_->ListDatabaseConnections(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::DatabaseConnection>
+OracleDatabaseLogging::GetDatabaseConnection(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::oracledatabase::v1::GetDatabaseConnectionRequest const&
+              request) {
+        return child_->GetDatabaseConnection(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncCreateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 CreateDatabaseConnectionRequest const& request) {
+        return child_->AsyncCreateDatabaseConnection(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::CreateDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::CreateDatabaseConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 CreateDatabaseConnectionRequest const& request) {
+        return child_->CreateDatabaseConnection(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncUpdateDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 UpdateDatabaseConnectionRequest const& request) {
+        return child_->AsyncUpdateDatabaseConnection(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::UpdateDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::UpdateDatabaseConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 UpdateDatabaseConnectionRequest const& request) {
+        return child_->UpdateDatabaseConnection(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+future<StatusOr<google::longrunning::Operation>>
+OracleDatabaseLogging::AsyncDeleteDatabaseConnection(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](google::cloud::CompletionQueue& cq,
+             std::shared_ptr<grpc::ClientContext> context,
+             google::cloud::internal::ImmutableOptions options,
+             google::cloud::oracledatabase::v1::
+                 DeleteDatabaseConnectionRequest const& request) {
+        return child_->AsyncDeleteDatabaseConnection(
+            cq, std::move(context), std::move(options), request);
+      },
+      cq, std::move(context), std::move(options), request, __func__,
+      tracing_options_);
+}
+
+StatusOr<google::longrunning::Operation>
+OracleDatabaseLogging::DeleteDatabaseConnection(
+    grpc::ClientContext& context, Options options,
+    google::cloud::oracledatabase::v1::DeleteDatabaseConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 DeleteDatabaseConnectionRequest const& request) {
+        return child_->DeleteDatabaseConnection(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::TestDatabaseConnectionResponse>
+OracleDatabaseLogging::TestDatabaseConnection(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::TestDatabaseConnectionRequest const&
+        request) {
+  return google::cloud::internal::LogWrapper(
+      [this](grpc::ClientContext& context, Options const& options,
+             google::cloud::oracledatabase::v1::
+                 TestDatabaseConnectionRequest const& request) {
+        return child_->TestDatabaseConnection(context, options, request);
+      },
+      context, options, request, __func__, tracing_options_);
+}
+
+StatusOr<google::cloud::oracledatabase::v1::ExecuteSqlResponse>
+OracleDatabaseLogging::ExecuteSql(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request) {
+  return google::cloud::internal::LogWrapper(
+      [this](
+          grpc::ClientContext& context, Options const& options,
+          google::cloud::oracledatabase::v1::ExecuteSqlRequest const& request) {
+        return child_->ExecuteSql(context, options, request);
       },
       context, options, request, __func__, tracing_options_);
 }

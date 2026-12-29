@@ -18,10 +18,12 @@
 #include "google/cloud/opentelemetry/internal/monitoring_exporter.h"
 #include "google/cloud/opentelemetry/monitoring_exporter.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/grpc/default_options.h"
 #include "google/cloud/storage/internal/grpc/enable_metrics.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/constants.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/temp_file.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/credentials.h"
@@ -32,6 +34,7 @@
 #include "google/cloud/internal/unified_grpc_credentials.h"
 #include "google/cloud/status.h"
 #include "google/cloud/testing_util/chrono_output.h"
+#include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/universe_domain_options.h"
@@ -39,6 +42,8 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 #include <nlohmann/json.hpp>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/sdk/metrics/meter_provider.h>
 #include <atomic>
 #include <chrono>
@@ -81,6 +86,15 @@ std::shared_ptr<Credentials> AccessTokenCredentials() {
   return MakeAccessTokenCredentials(
       "test-only-invalid",
       std::chrono::system_clock::now() + std::chrono::minutes(15));
+}
+
+std::shared_ptr<Credentials> AccessTokenCredentialsFor(
+    std::string universe_domain) {
+  return MakeAccessTokenCredentials(
+      "test-only-invalid",
+      std::chrono::system_clock::now() + std::chrono::minutes(15),
+      Options{}.set<internal::UniverseDomainOption>(
+          std::move(universe_domain)));
 }
 
 auto TestOptions(Options opts = {}) {
@@ -564,10 +578,10 @@ class GrpcMetricsExporterConfigTest : public ::testing::Test {
   ScopedEnvironment interconnect_{
       "GOOGLE_CLOUD_ENABLE_DIRECT_PATH_XDS_OVER_INTERCONNECT", std::nullopt};
   // Unless a test sets one, there is no Application Default Credentials file:
-  // the variable is unset and the gcloud location names a missing file.
+  // the variable and home directories are unset.
   ScopedEnvironment adc_{"GOOGLE_APPLICATION_CREDENTIALS", std::nullopt};
-  ScopedEnvironment gcloud_adc_{"GOOGLE_GCLOUD_ADC_PATH_OVERRIDE",
-                                MissingFile()};
+  ScopedEnvironment home_{"HOME", std::nullopt};
+  ScopedEnvironment appdata_{"APPDATA", std::nullopt};
   std::optional<storage::testing::TempFile> adc_file_;
   std::optional<ScopedEnvironment> adc_override_;
 };
@@ -814,7 +828,7 @@ TEST_P(GrpcMetricsExporterEndpointTest, ExportsOnlyWithinUniverseDomain) {
   EndpointTestCase const& test_case = GetParam();
   Options client_options =
       EnabledOptionsWithProject().set<UnifiedCredentialsOption>(
-          AccessTokenCredentials());
+          MakeComputeEngineCredentials());
   if (test_case.endpoint) {
     client_options.set<EndpointOption>(*test_case.endpoint);
   }
@@ -1004,7 +1018,7 @@ struct HostResourceTestCase {
   std::optional<std::string> project_option;
   // The monitoring project. When unset, no exporter is expected.
   std::optional<std::string> expected_project;
-  // Whether the monitored resource names the host's zone, platform and id.
+  // Whether the monitored resource names the host's region, platform and id.
   bool expected_host_labels;
 };
 
@@ -1012,7 +1026,7 @@ class GrpcMetricsExporterHostResourceTest
     : public GrpcMetricsExporterConfigTest,
       public ::testing::WithParamInterface<HostResourceTestCase> {};
 
-/// @test Verify host resource attributes (project, zone, platform, and host
+/// @test Verify host resource attributes (project, region, platform, and host
 /// id) are used only when the client authenticates via the host's metadata
 /// server; otherwise the project comes from `storage::ProjectIdOption` or the
 /// credentials with default resource labels.
@@ -1036,7 +1050,7 @@ TEST_P(GrpcMetricsExporterHostResourceTest,
   EXPECT_THAT(
       MonitoredResourceLabels(*config),
       AllOf(Contains(Pair("project_id", *test_case.expected_project)),
-            Contains(Pair("location", host ? "us-central1-c" : "global")),
+            Contains(Pair("location", host ? "us-central1" : "global")),
             Contains(Pair("cloud_platform",
                           host ? "gcp_compute_engine" : "unknown")),
             Contains(Pair("host_id", host ? "test-host-id" : "unknown"))));
@@ -1184,15 +1198,31 @@ INSTANTIATE_TEST_SUITE_P(
         CredentialsUniverseTestCase{"ImpersonationWithoutBaseCredentials",
                                     ImpersonationFrom(nullptr), std::nullopt,
                                     false},
-        // Credentials that carry no universe are not compared.
+        // Access token credentials check their configured universe domain
+        // (defaulting to `googleapis.com`).
         CredentialsUniverseTestCase{"AccessTokenInOtherUniverse",
-                                    AccessTokenCredentials(), "ud.net", true},
+                                    AccessTokenCredentialsFor("ud.net"),
+                                    "ud.net", true},
+        CredentialsUniverseTestCase{"AccessTokenDefaultInOtherUniverse",
+                                    AccessTokenCredentials(), "ud.net", false},
+        CredentialsUniverseTestCase{
+            "AccessTokenForOtherUniverseInDefaultUniverse",
+            AccessTokenCredentialsFor("ud.net"), std::nullopt, false},
+        CredentialsUniverseTestCase{"AccessTokenEmptyUniverse",
+                                    AccessTokenCredentialsFor(""), std::nullopt,
+                                    false},
+        CredentialsUniverseTestCase{
+            "ImpersonationFromAccessTokenInOtherUniverse",
+            ImpersonationFrom(AccessTokenCredentialsFor("ud.net")), "ud.net",
+            true},
+        CredentialsUniverseTestCase{
+            "ImpersonationFromDefaultAccessTokenInOtherUniverse",
+            ImpersonationFrom(AccessTokenCredentials()), "ud.net", false},
+        // Metadata-server credentials without a `UniverseDomainOption` are not
+        // compared.
         CredentialsUniverseTestCase{"ComputeEngineInOtherUniverse",
                                     MakeComputeEngineCredentials(), "ud.net",
                                     true},
-        CredentialsUniverseTestCase{
-            "ImpersonationFromAccessTokenInOtherUniverse",
-            ImpersonationFrom(AccessTokenCredentials()), "ud.net", true},
         // Credentials not supported for Cloud Monitoring export.
         CredentialsUniverseTestCase{"ApiKeyInDefaultUniverse",
                                     MakeApiKeyCredentials("test-only-api-key"),
@@ -1210,13 +1240,16 @@ INSTANTIATE_TEST_SUITE_P(
             MakeGDCHServiceAccountCredentials(
                 "{}", "https://test-only-audience.example.com"),
             "ud.net", false},
-        // Credentials that failed to load are passed on like any other. Each
-        // export then fails with the stored error.
+        CredentialsUniverseTestCase{
+            "ErrorCredentialsInDefaultUniverse",
+            internal::MakeErrorCredentials(Status(StatusCode::kPermissionDenied,
+                                                  "test-only")),
+            std::nullopt, false},
         CredentialsUniverseTestCase{
             "ErrorCredentialsInOtherUniverse",
             internal::MakeErrorCredentials(Status(StatusCode::kPermissionDenied,
                                                   "test-only")),
-            "ud.net", true}),
+            "ud.net", false}),
     [](::testing::TestParamInfo<CredentialsUniverseTestCase> const& info) {
       return info.param.test_name;
     });
@@ -1416,12 +1449,14 @@ TEST_F(GrpcMetricsExporterConfigTest, LogsUnknownCredentialsUniverseDomain) {
 }
 
 /// @test Verify the log line reports unsupported credentials when export is
-/// disabled for API key or GDCH credentials.
+/// disabled for API key, GDCH, or error credentials.
 TEST_F(GrpcMetricsExporterConfigTest, LogsUnsupportedCredentials) {
   for (std::shared_ptr<Credentials> const& credentials : {
            MakeApiKeyCredentials("test-only-api-key"),
            MakeGDCHServiceAccountCredentials(
                "{}", "https://test-only-audience.example.com"),
+           internal::MakeErrorCredentials(
+               Status(StatusCode::kPermissionDenied, "test-only")),
        }) {
     ScopedLog log;
     std::optional<ExporterConfig> const config = MakeMeterProviderConfig(
@@ -1687,7 +1722,7 @@ TEST_F(GrpcMetricsExporterConfigTest,
   EXPECT_EQ(with_host->project, Project("project-id-resource"));
   EXPECT_THAT(MonitoredResourceLabels(*with_host),
               AllOf(Contains(Pair("project_id", "project-id-resource")),
-                    Contains(Pair("location", "us-central1-c")),
+                    Contains(Pair("location", "us-central1")),
                     Contains(Pair("cloud_platform", "gcp_compute_engine")),
                     Contains(Pair("host_id", "test-host-id"))));
 
@@ -1703,6 +1738,168 @@ TEST_F(GrpcMetricsExporterConfigTest,
   EXPECT_FALSE(MakeMeterProviderConfig(HostResource(), disabled_options,
                                        MetricsExportMode::kWithHostResource)
                    .has_value());
+}
+
+TEST_F(GrpcMetricsExporterConfigTest,
+       EnableGrpcMetricsReturnsProviderAndAttachHonorsNullAndDisabled) {
+  std::string const authority = "test-only-resolve-std-provider.example.com";
+  std::optional<ExporterConfig> config = MakeMeterProviderConfig(
+      FullResource(), TestOptions().set<AuthorityOption>(authority));
+  ASSERT_TRUE(config.has_value());
+  EnableGrpcMetricsImpl(*config);
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> const registered =
+      FindMeterProvider(authority);
+  ScopedProviderShutdown const provider_shutdown(registered);
+  ASSERT_THAT(registered, NotNull());
+
+  auto detect_full = [] { return FullResource(); };
+  auto detect_empty = [] {
+    return opentelemetry::sdk::resource::Resource::GetEmpty();
+  };
+
+  // Looks up by `AuthorityOption` when export-eligible and project resolves.
+  Options const enabled =
+      TestOptions()
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<AuthorityOption>(authority)
+          .set<EndpointOption>("private.googleapis.com");
+  EXPECT_EQ(EnableGrpcMetrics(enabled, detect_full).get(), registered.get());
+
+  // Missing monitoring project returns null even when an exporter exists for
+  // the same authority, and attaching that null result keeps the provider null
+  // without attaching recorders.
+  {
+    ScopedEnvironment const no_project("GOOGLE_CLOUD_PROJECT", std::nullopt);
+    Options no_project_opts = Options(enabled).set<UnifiedCredentialsOption>(
+        AccessTokenCredentials());
+    no_project_opts.unset<storage::ProjectIdOption>();
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+        missing_project_provider =
+            EnableGrpcMetrics(no_project_opts, detect_empty);
+    EXPECT_EQ(missing_project_provider.get(), nullptr);
+    StandardOperationMetrics const no_project_metrics =
+        AttachGrpcStandardOperationMetrics(no_project_opts,
+                                           std::move(missing_project_provider));
+    ASSERT_TRUE(no_project_opts.has<OTelMeterProviderOption>());
+    EXPECT_EQ(no_project_opts.get<OTelMeterProviderOption>().get(), nullptr);
+    EXPECT_FALSE(no_project_opts.has<StandardOperationMetricsOption>());
+    EXPECT_EQ(no_project_metrics.operation_metrics, nullptr);
+    EXPECT_EQ(no_project_metrics.payload_metrics, nullptr);
+  }
+
+  // Export-ineligible clients (e.g. non-googleapis endpoint or insecure creds)
+  // return null instead of reusing another client's exporter.
+  EXPECT_EQ(EnableGrpcMetrics(Options(enabled).set<EndpointOption>(
+                                  "test-only-other-endpoint.example.com"),
+                              detect_full)
+                .get(),
+            nullptr);
+  EXPECT_EQ(EnableGrpcMetrics(Options(enabled).set<UnifiedCredentialsOption>(
+                                  MakeInsecureCredentials()),
+                              detect_full)
+                .get(),
+            nullptr);
+
+  // `AttachGrpcStandardOperationMetrics` snapshots the returned provider and
+  // constructs both operation and payload recorders.
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> const
+      nostd_registered(registered);
+  Options attach_enabled = enabled;
+  StandardOperationMetrics const attached =
+      AttachGrpcStandardOperationMetrics(attach_enabled, nostd_registered);
+  ASSERT_TRUE(attach_enabled.has<OTelMeterProviderOption>());
+  EXPECT_EQ(attach_enabled.get<OTelMeterProviderOption>().get(),
+            registered.get());
+  EXPECT_THAT(attached.operation_metrics, NotNull());
+  EXPECT_THAT(attached.payload_metrics, NotNull());
+
+  // Explicit null `OTelMeterProviderOption` suppresses `registered_provider`
+  // and clears any pre-set `StandardOperationMetricsOption`.
+  Options explicit_null = Options(enabled)
+                              .set<OTelMeterProviderOption>(
+                                  opentelemetry::nostd::shared_ptr<
+                                      opentelemetry::metrics::MeterProvider>{})
+                              .set<StandardOperationMetricsOption>(attached);
+  StandardOperationMetrics const null_attached =
+      AttachGrpcStandardOperationMetrics(explicit_null, nostd_registered);
+  EXPECT_THAT(null_attached.operation_metrics, IsNull());
+  EXPECT_FALSE(explicit_null.has<StandardOperationMetricsOption>());
+
+  // Disabled `EnableOTelMetricsOption` unsets both options and returns empty.
+  Options disabled =
+      Options(enabled)
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<OTelMeterProviderOption>(nostd_registered)
+          .set<StandardOperationMetricsOption>(attached);
+  StandardOperationMetrics const disabled_attached =
+      AttachGrpcStandardOperationMetrics(disabled, nostd_registered);
+  EXPECT_THAT(disabled_attached.operation_metrics, IsNull());
+  EXPECT_FALSE(disabled.has<OTelMeterProviderOption>());
+  EXPECT_FALSE(disabled.has<StandardOperationMetricsOption>());
+}
+
+TEST_F(GrpcMetricsExporterConfigTest,
+       EnableGrpcMetricsRespectsInjectedProvider) {
+  std::string const authority =
+      storage::testing::UniqueMetricsTestAuthority("test-only-injected-guard");
+  Options const base =
+      Options{}
+          .set<EndpointOption>("storage.googleapis.com")
+          .set<AuthorityOption>(authority)
+          .set<storage::ProjectIdOption>("project-id-option")
+          .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<storage_experimental::EnableGrpcMetricsOption>(false)
+          .set<storage_experimental::EnableOTelDebugMetricsOption>(false)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>{});
+  int detect_calls = 0;
+  auto detect = [&] {
+    ++detect_calls;
+    return opentelemetry::sdk::resource::Resource::GetEmpty();
+  };
+
+  // Only Standard OTel metrics enabled with an explicitly null provider: skip.
+  EXPECT_THAT(EnableGrpcMetrics(base, detect).get(), IsNull());
+  EXPECT_EQ(detect_calls, 0);
+  EXPECT_THAT(FindMeterProvider(authority), IsNull());
+
+  // Same with a non-null injected provider on this eligible endpoint.
+  auto mock_provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*mock_provider, GetMeter).Times(0);
+  Options const with_non_null = Options(base).set<OTelMeterProviderOption>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          mock_provider));
+  EXPECT_THAT(EnableGrpcMetrics(with_non_null, detect).get(), IsNull());
+  EXPECT_EQ(detect_calls, 0);
+  EXPECT_THAT(FindMeterProvider(authority), IsNull());
+
+  // Without an injected provider, Standard OTel metrics alone still run setup.
+  Options without_provider = base;
+  without_provider.unset<OTelMeterProviderOption>();
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> const
+      returned = EnableGrpcMetrics(without_provider, detect);
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> const created =
+      FindMeterProvider(authority);
+  ASSERT_THAT(created, NotNull());
+  EXPECT_EQ(returned.get(), created.get());
+  storage::testing::ScopedMeterProviderShutdown<
+      opentelemetry::sdk::metrics::MeterProvider> const shutdown(created);
+  EXPECT_EQ(detect_calls, 1);
+
+  // When `EnableGrpcMetricsOption` is also enabled, exporter setup still runs.
+  EnableGrpcMetrics(
+      Options(base).set<storage_experimental::EnableGrpcMetricsOption>(true),
+      detect);
+  EXPECT_EQ(detect_calls, 2);
+
+  // Same when `EnableOTelDebugMetricsOption` is also enabled.
+  EnableGrpcMetrics(
+      Options(base).set<storage_experimental::EnableOTelDebugMetricsOption>(
+          true),
+      detect);
+  EXPECT_EQ(detect_calls, 3);
 }
 
 }  // namespace

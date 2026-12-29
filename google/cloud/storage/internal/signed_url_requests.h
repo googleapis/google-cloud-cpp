@@ -27,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,6 +36,16 @@ namespace cloud {
 namespace storage {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace internal {
+
+/**
+ * Validates @p bucket_name for signed URL and V4 POST policy requests.
+ *
+ * Accepts non-empty names consisting of `[A-Za-z0-9._-]` other than `.` and
+ * `..`. This helper checks the character set only; full bucket naming rules are
+ * enforced by the service.
+ */
+Status ValidateSigningBucketName(std::string_view bucket_name);
+
 /// The common data for SignUrlRequests.
 class SignUrlRequestCommon {
  public:
@@ -94,6 +105,10 @@ class SignUrlRequestCommon {
    */
   std::vector<std::string> ObjectNameParts() const;
 
+  /// Validates object name, and validates bucket name when @p validate_bucket
+  /// is true.
+  Status Validate(bool validate_bucket) const;
+
  private:
   std::string verb_;
   std::string bucket_name_;
@@ -147,6 +162,9 @@ class V2SignUrlRequest {
 
   /// Creates the string to be signed.
   std::string StringToSign() const;
+
+  /// Validates bucket and object names for a V2 signed URL request.
+  Status Validate() const;
 
   template <typename H, typename... T>
   V2SignUrlRequest& set_multiple_options(H&& h, T&&... tail) {

@@ -124,7 +124,7 @@ class ProjectServiceClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.discoveryengine.v1.Project]: @googleapis_reference_link{google/cloud/discoveryengine/v1/project.proto#L34}
-  /// [google.cloud.discoveryengine.v1.ProvisionProjectRequest]: @googleapis_reference_link{google/cloud/discoveryengine/v1/project_service.proto#L71}
+  /// [google.cloud.discoveryengine.v1.ProvisionProjectRequest]: @googleapis_reference_link{google/cloud/discoveryengine/v1/project_service.proto#L72}
   ///
   // clang-format on
   future<StatusOr<google::cloud::discoveryengine::v1::Project>>
@@ -180,7 +180,7 @@ class ProjectServiceClient {
   /// [`StatusOr`]: @ref google::cloud::StatusOr
   /// [`Status`]: @ref google::cloud::Status
   /// [google.cloud.discoveryengine.v1.Project]: @googleapis_reference_link{google/cloud/discoveryengine/v1/project.proto#L34}
-  /// [google.cloud.discoveryengine.v1.ProvisionProjectRequest]: @googleapis_reference_link{google/cloud/discoveryengine/v1/project_service.proto#L71}
+  /// [google.cloud.discoveryengine.v1.ProvisionProjectRequest]: @googleapis_reference_link{google/cloud/discoveryengine/v1/project_service.proto#L72}
   ///
   // clang-format on
   future<StatusOr<google::cloud::discoveryengine::v1::Project>>

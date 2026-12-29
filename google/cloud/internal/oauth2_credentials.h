@@ -104,17 +104,29 @@ class Credentials {
   /// Return the account's key_id associated with these credentials, if any.
   virtual std::string KeyId() const { return std::string{}; }
 
-  /// Return the universe domain from the credentials. If no explicit value is
-  /// present, it is assumed to be "googleapis.com". If additional rpc calls are
-  /// required, the default retry policy is used.
-  virtual StatusOr<std::string> universe_domain() const;
+  /**
+   * Return the universe domain from the credentials.
+   *
+   * Implementations whose credential format supports a universe domain return
+   * the configured value (defaulting to "googleapis.com" when omitted in
+   * formats where GDU is the default). Implementations that do not carry a
+   * universe domain return a non-OK `Status`. If additional RPC calls are
+   * required, the default retry policy is used.
+   */
+  virtual StatusOr<std::string> universe_domain() const = 0;
 
-  /// Return the universe domain from the credentials. If no explicit value is
-  /// present, it is assumed to be "googleapis.com". If additional rpc calls are
-  /// required, the `UniverseDomainRetryPolicyOption`, if present in the
-  /// `Options`, is used. Otherwise the default retry policy is used.
+  /**
+   * Return the universe domain from the credentials.
+   *
+   * Implementations whose credential format supports a universe domain return
+   * the configured value (defaulting to "googleapis.com" when omitted in
+   * formats where GDU is the default). Implementations that do not carry a
+   * universe domain return a non-OK `Status`. If additional RPC calls are
+   * required, the `UniverseDomainRetryPolicyOption`, if present in the
+   * `Options`, is used. Otherwise the default retry policy is used.
+   */
   virtual StatusOr<std::string> universe_domain(
-      google::cloud::Options const& options) const;
+      google::cloud::Options const& options) const = 0;
 
   /**
    * Return the project associated with the credentials.

@@ -139,7 +139,6 @@ jobs:
           trace
           vision
           workflows
-          beyondcorp
           billing
           binaryauthorization
           gkemulticloud

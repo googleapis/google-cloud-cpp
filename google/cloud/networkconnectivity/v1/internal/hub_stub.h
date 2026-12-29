@@ -244,6 +244,59 @@ class HubServiceStub {
       google::cloud::networkconnectivity::v1::UpdateGroupRequest const&
           request) = 0;
 
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateGatewayAdvertisedRoute(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::networkconnectivity::v1::
+          CreateGatewayAdvertisedRouteRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> CreateGatewayAdvertisedRoute(
+      grpc::ClientContext& context, Options options,
+      google::cloud::networkconnectivity::v1::
+          CreateGatewayAdvertisedRouteRequest const& request) = 0;
+
+  virtual StatusOr<
+      google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+  GetGatewayAdvertisedRoute(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::networkconnectivity::v1::
+          GetGatewayAdvertisedRouteRequest const& request) = 0;
+
+  virtual StatusOr<google::cloud::networkconnectivity::v1::
+                       ListGatewayAdvertisedRoutesResponse>
+  ListGatewayAdvertisedRoutes(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::networkconnectivity::v1::
+          ListGatewayAdvertisedRoutesRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateGatewayAdvertisedRoute(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::networkconnectivity::v1::
+          UpdateGatewayAdvertisedRouteRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> UpdateGatewayAdvertisedRoute(
+      grpc::ClientContext& context, Options options,
+      google::cloud::networkconnectivity::v1::
+          UpdateGatewayAdvertisedRouteRequest const& request) = 0;
+
+  virtual future<StatusOr<google::longrunning::Operation>>
+  AsyncDeleteGatewayAdvertisedRoute(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::networkconnectivity::v1::
+          DeleteGatewayAdvertisedRouteRequest const& request) = 0;
+
+  virtual StatusOr<google::longrunning::Operation> DeleteGatewayAdvertisedRoute(
+      grpc::ClientContext& context, Options options,
+      google::cloud::networkconnectivity::v1::
+          DeleteGatewayAdvertisedRouteRequest const& request) = 0;
+
   virtual StatusOr<google::cloud::location::ListLocationsResponse>
   ListLocations(
       grpc::ClientContext& context, Options const& options,
@@ -505,6 +558,58 @@ class DefaultHubServiceStub : public HubServiceStub {
       grpc::ClientContext& context, Options options,
       google::cloud::networkconnectivity::v1::UpdateGroupRequest const& request)
       override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncCreateGatewayAdvertisedRoute(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::networkconnectivity::v1::
+          CreateGatewayAdvertisedRouteRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> CreateGatewayAdvertisedRoute(
+      grpc::ClientContext& context, Options options,
+      google::cloud::networkconnectivity::v1::
+          CreateGatewayAdvertisedRouteRequest const& request) override;
+
+  StatusOr<google::cloud::networkconnectivity::v1::GatewayAdvertisedRoute>
+  GetGatewayAdvertisedRoute(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::networkconnectivity::v1::
+          GetGatewayAdvertisedRouteRequest const& request) override;
+
+  StatusOr<google::cloud::networkconnectivity::v1::
+               ListGatewayAdvertisedRoutesResponse>
+  ListGatewayAdvertisedRoutes(
+      grpc::ClientContext& context, Options const& options,
+      google::cloud::networkconnectivity::v1::
+          ListGatewayAdvertisedRoutesRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncUpdateGatewayAdvertisedRoute(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::networkconnectivity::v1::
+          UpdateGatewayAdvertisedRouteRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> UpdateGatewayAdvertisedRoute(
+      grpc::ClientContext& context, Options options,
+      google::cloud::networkconnectivity::v1::
+          UpdateGatewayAdvertisedRouteRequest const& request) override;
+
+  future<StatusOr<google::longrunning::Operation>>
+  AsyncDeleteGatewayAdvertisedRoute(
+      google::cloud::CompletionQueue& cq,
+      std::shared_ptr<grpc::ClientContext> context,
+      google::cloud::internal::ImmutableOptions options,
+      google::cloud::networkconnectivity::v1::
+          DeleteGatewayAdvertisedRouteRequest const& request) override;
+
+  StatusOr<google::longrunning::Operation> DeleteGatewayAdvertisedRoute(
+      grpc::ClientContext& context, Options options,
+      google::cloud::networkconnectivity::v1::
+          DeleteGatewayAdvertisedRouteRequest const& request) override;
 
   StatusOr<google::cloud::location::ListLocationsResponse> ListLocations(
       grpc::ClientContext& context, Options const& options,

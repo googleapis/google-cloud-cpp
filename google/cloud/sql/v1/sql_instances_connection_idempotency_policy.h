@@ -107,6 +107,12 @@ class SqlInstancesServiceConnectionIdempotencyPolicy {
   virtual google::cloud::Idempotency Restart(
       google::cloud::sql::v1::SqlInstancesRestartRequest const& request);
 
+  virtual google::cloud::Idempotency Start(
+      google::cloud::sql::v1::SqlInstancesStartRequest const& request);
+
+  virtual google::cloud::Idempotency Stop(
+      google::cloud::sql::v1::SqlInstancesStopRequest const& request);
+
   virtual google::cloud::Idempotency RestoreBackup(
       google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const& request);
 
@@ -165,6 +171,10 @@ class SqlInstancesServiceConnectionIdempotencyPolicy {
       google::cloud::sql::v1::SqlInstancesGetLatestRecoveryTimeRequest const&
           request);
 
+  virtual google::cloud::Idempotency ExecuteSqlReadOnly(
+      google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+          request);
+
   virtual google::cloud::Idempotency ExecuteSql(
       google::cloud::sql::v1::SqlInstancesExecuteSqlRequest const& request);
 
@@ -182,6 +192,10 @@ class SqlInstancesServiceConnectionIdempotencyPolicy {
 
   virtual google::cloud::Idempotency PointInTimeRestore(
       google::cloud::sql::v1::SqlInstancesPointInTimeRestoreRequest const&
+          request);
+
+  virtual google::cloud::Idempotency ReconcileNetworking(
+      google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
           request);
 };
 

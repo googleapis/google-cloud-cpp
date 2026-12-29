@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_compute_engine_credentials.h"
+#include "google/cloud/credentials.h"
 #include "google/cloud/internal/compute_engine_util.h"
 #include "google/cloud/internal/curl_options.h"
 #include "google/cloud/internal/make_status.h"
@@ -22,12 +23,15 @@
 #include "google/cloud/internal/rest_response.h"
 #include "google/cloud/internal/rest_retry_loop.h"
 #include "google/cloud/internal/retry_policy_impl.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include <nlohmann/json.hpp>
 #include <array>
+#include <optional>
 #include <set>
+#include <string>
 
 namespace google {
 namespace cloud {
@@ -194,7 +198,9 @@ ComputeEngineCredentials::ComputeEngineCredentials(
     HttpClientFactory client_factory)
     : options_(std::move(options)),
       client_factory_(std::move(client_factory)),
-      service_account_email_(std::move(service_account_email)) {}
+      service_account_email_(std::move(service_account_email)) {
+  options_.unset<UnifiedCredentialsOption>();
+}
 
 StatusOr<AccessToken> ComputeEngineCredentials::GetToken(
     std::chrono::system_clock::time_point tp) {
@@ -256,12 +262,27 @@ ComputeEngineCredentials::AllowedLocationsRequest() const {
 
 StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
     std::lock_guard<std::mutex> const&, Options const& options) const {
+  StatusOr<std::optional<std::string>> configured_ud =
+      internal::ResolveExplicitConfiguredUniverseDomain(options_, options);
+  if (!configured_ud) return std::move(configured_ud).status();
+
+  auto validate = [&](std::string ud) -> StatusOr<std::string> {
+    if (configured_ud->has_value()) {
+      Status match = internal::CheckUniverseDomainMatch(
+          ud, "metadata server universe_domain", **configured_ud,
+          "configured universe_domain");
+      if (!match.ok()) return match;
+    }
+    return ud;
+  };
+
   // Fetch the universe domain only once.
-  if (universe_domain_.has_value()) return *universe_domain_;
+  if (universe_domain_.has_value()) return validate(*universe_domain_);
 
   Options merged_options = internal::MergeOptions(
       options, internal::MergeOptions(
                    options_, UniverseDomainDefaultPolicyOptions(options_)));
+  merged_options.unset<UnifiedCredentialsOption>();
   auto client = client_factory_(merged_options);
   rest_internal::RestRequest request;
   request.SetPath(absl::StrCat(internal::GceMetadataScheme(), "://",
@@ -288,7 +309,7 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
   if (IsHttpError(**response)) {
     // MDS could be an older version that does not support universe_domain.
     if ((*response)->StatusCode() == rest_internal::HttpStatusCode::kNotFound) {
-      return GoogleDefaultUniverseDomain();
+      return validate(GoogleDefaultUniverseDomain());
     }
     return AsStatus(std::move(**response));
   }
@@ -296,8 +317,13 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
   auto payload =
       rest_internal::ReadAll((std::move(**response)).ExtractPayload());
   if (!payload.ok()) return payload.status();
+  if (payload->empty()) {
+    return internal::InvalidArgumentError(
+        "universe_domain returned by metadata server cannot be empty",
+        GCP_ERROR_INFO());
+  }
   universe_domain_ = *std::move(payload);
-  return *universe_domain_;
+  return validate(*universe_domain_);
 }
 
 std::string ComputeEngineCredentials::service_account_email() const {
@@ -339,7 +365,9 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveProjectId(
     std::lock_guard<std::mutex> const&, Options const& options) const {
   if (project_id_.has_value()) return *project_id_;
 
-  auto client = client_factory_(internal::MergeOptions(options, options_));
+  Options merged_options = internal::MergeOptions(options, options_);
+  merged_options.unset<UnifiedCredentialsOption>();
+  auto client = client_factory_(merged_options);
   auto request =
       rest_internal::RestRequest{}
           .SetPath(absl::StrCat(internal::GceMetadataScheme(), "://",

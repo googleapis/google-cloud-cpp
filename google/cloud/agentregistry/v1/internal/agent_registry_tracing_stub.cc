@@ -347,6 +347,406 @@ AgentRegistryTracingStub::FetchAvailableBindings(
       child_->FetchAvailableBindings(context, options, request));
 }
 
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryTracingStub::AsyncCreateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "CreateSkill");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncCreateSkill(cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryTracingStub::CreateSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::CreateSkillRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "CreateSkill");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->CreateSkill(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Skill>
+AgentRegistryTracingStub::GetSkill(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "GetSkill");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->GetSkill(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryTracingStub::AsyncUpdateSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "UpdateSkill");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateSkill(cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryTracingStub::UpdateSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::UpdateSkillRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "UpdateSkill");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->UpdateSkill(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryTracingStub::AsyncDeleteSkill(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "DeleteSkill");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDeleteSkill(cq, context, std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation> AgentRegistryTracingStub::DeleteSkill(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::DeleteSkillRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "DeleteSkill");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->DeleteSkill(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillsResponse>
+AgentRegistryTracingStub::ListSkills(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListSkillsRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "ListSkills");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->ListSkills(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::SearchSkillsResponse>
+AgentRegistryTracingStub::SearchSkills(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::SearchSkillsRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "SearchSkills");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->SearchSkills(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryTracingStub::AsyncCreateSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "CreateSkillRevision");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncCreateSkillRevision(cq, context, std::move(options),
+                                            request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingStub::CreateSkillRevision(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::CreateSkillRevisionRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "CreateSkillRevision");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->CreateSkillRevision(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillRevision>
+AgentRegistryTracingStub::GetSkillRevision(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillRevisionRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "GetSkillRevision");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->GetSkillRevision(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryTracingStub::AsyncDeleteSkillRevision(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "DeleteSkillRevision");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncDeleteSkillRevision(cq, context, std::move(options),
+                                            request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingStub::DeleteSkillRevision(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::DeleteSkillRevisionRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "DeleteSkillRevision");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->DeleteSkillRevision(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListSkillRevisionsResponse>
+AgentRegistryTracingStub::ListSkillRevisions(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListSkillRevisionsRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "ListSkillRevisions");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->ListSkillRevisions(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Publisher>
+AgentRegistryTracingStub::GetPublisher(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetPublisherRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "GetPublisher");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->GetPublisher(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListPublishersResponse>
+AgentRegistryTracingStub::ListPublishers(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListPublishersRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "ListPublishers");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->ListPublishers(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::AiApplication>
+AgentRegistryTracingStub::GetAiApplication(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "GetAiApplication");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->GetAiApplication(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationsResponse>
+AgentRegistryTracingStub::ListAiApplications(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationsRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "ListAiApplications");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->ListAiApplications(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Agent>
+AgentRegistryTracingStub::GetAiApplicationAgent(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationAgentRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "GetAiApplicationAgent");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span, child_->GetAiApplicationAgent(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationAgentsResponse>
+AgentRegistryTracingStub::ListAiApplicationAgents(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationAgentsRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "ListAiApplicationAgents");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->ListAiApplicationAgents(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::McpServer>
+AgentRegistryTracingStub::GetAiApplicationMcpServer(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationMcpServerRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.agentregistry.v1.AgentRegistry",
+                             "GetAiApplicationMcpServer");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->GetAiApplicationMcpServer(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationMcpServersResponse>
+AgentRegistryTracingStub::ListAiApplicationMcpServers(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationMcpServersRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.agentregistry.v1.AgentRegistry",
+                             "ListAiApplicationMcpServers");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->ListAiApplicationMcpServers(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Finding>
+AgentRegistryTracingStub::GetFinding(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetFindingRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "GetFinding");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->GetFinding(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListFindingsResponse>
+AgentRegistryTracingStub::ListFindings(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListFindingsRequest const& request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "ListFindings");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(context, *span,
+                           child_->ListFindings(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::Endpoint>
+AgentRegistryTracingStub::GetAiApplicationEndpoint(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetAiApplicationEndpointRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.agentregistry.v1.AgentRegistry",
+                             "GetAiApplicationEndpoint");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->GetAiApplicationEndpoint(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::ListAiApplicationEndpointsResponse>
+AgentRegistryTracingStub::ListAiApplicationEndpoints(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::ListAiApplicationEndpointsRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.agentregistry.v1.AgentRegistry",
+                             "ListAiApplicationEndpoints");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->ListAiApplicationEndpoints(context, options, request));
+}
+
+StatusOr<google::cloud::agentregistry::v1::SkillEncryptionSpec>
+AgentRegistryTracingStub::GetSkillEncryptionSpec(
+    grpc::ClientContext& context, Options const& options,
+    google::cloud::agentregistry::v1::GetSkillEncryptionSpecRequest const&
+        request) {
+  auto span = internal::MakeSpanGrpc(
+      "google.cloud.agentregistry.v1.AgentRegistry", "GetSkillEncryptionSpec");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->GetSkillEncryptionSpec(context, options, request));
+}
+
+future<StatusOr<google::longrunning::Operation>>
+AgentRegistryTracingStub::AsyncUpdateSkillEncryptionSpec(
+    google::cloud::CompletionQueue& cq,
+    std::shared_ptr<grpc::ClientContext> context,
+    google::cloud::internal::ImmutableOptions options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.agentregistry.v1.AgentRegistry",
+                             "UpdateSkillEncryptionSpec");
+  internal::OTelScope scope(span);
+  internal::InjectTraceContext(*context, *propagator_);
+  auto f = child_->AsyncUpdateSkillEncryptionSpec(cq, context,
+                                                  std::move(options), request);
+  return internal::EndSpan(std::move(context), std::move(span), std::move(f));
+}
+
+StatusOr<google::longrunning::Operation>
+AgentRegistryTracingStub::UpdateSkillEncryptionSpec(
+    grpc::ClientContext& context, Options options,
+    google::cloud::agentregistry::v1::UpdateSkillEncryptionSpecRequest const&
+        request) {
+  auto span =
+      internal::MakeSpanGrpc("google.cloud.agentregistry.v1.AgentRegistry",
+                             "UpdateSkillEncryptionSpec");
+  auto scope = opentelemetry::trace::Scope(span);
+  internal::InjectTraceContext(context, *propagator_);
+  return internal::EndSpan(
+      context, *span,
+      child_->UpdateSkillEncryptionSpec(context, options, request));
+}
+
 StatusOr<google::cloud::location::ListLocationsResponse>
 AgentRegistryTracingStub::ListLocations(
     grpc::ClientContext& context, Options const& options,

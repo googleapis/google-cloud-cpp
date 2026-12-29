@@ -184,6 +184,35 @@ TEST(TableStubTest, ListTablesRestResponseError) {
   EXPECT_THAT(response, StatusIs(StatusCode::kInvalidArgument));
 }
 
+TEST(TableStubTest, GetTableInvalidPathSegment) {
+  auto mock_rest_client = std::make_unique<MockRestClient>();
+  EXPECT_CALL(*mock_rest_client, Get(_, An<rest::RestRequest const&>()))
+      .Times(0);
+
+  rest_internal::RestContext context;
+  DefaultTableRestStub rest_stub(std::move(mock_rest_client));
+
+  EXPECT_THAT(rest_stub.GetTable(context, GetTableRequest("p123", "..", "t1")),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(rest_stub.GetTable(context, GetTableRequest("", "d123", "t1")),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
+TEST(TableStubTest, ListTablesInvalidPathSegment) {
+  auto mock_rest_client = std::make_unique<MockRestClient>();
+  EXPECT_CALL(*mock_rest_client, Get(_, An<rest::RestRequest const&>()))
+      .Times(0);
+
+  rest_internal::RestContext context;
+  DefaultTableRestStub rest_stub(std::move(mock_rest_client));
+
+  EXPECT_THAT(rest_stub.ListTables(
+                  context, ListTablesRequest("p123", "../../other/datasets/d")),
+              StatusIs(StatusCode::kInvalidArgument));
+  EXPECT_THAT(rest_stub.ListTables(context, ListTablesRequest("p123", "")),
+              StatusIs(StatusCode::kInvalidArgument));
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigquery_v2_minimal_internal
 }  // namespace cloud

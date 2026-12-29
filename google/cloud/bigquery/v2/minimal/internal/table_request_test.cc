@@ -25,6 +25,10 @@ namespace cloud {
 namespace bigquery_v2_minimal_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
+using ::google::cloud::testing_util::StatusIs;
+using ::testing::Eq;
+using ::testing::HasSubstr;
+
 TEST(GetTableRequestTest, SingleSelectedField) {
   std::vector<std::string> fields;
   fields.emplace_back("f1");
@@ -135,6 +139,84 @@ TEST(ListTablesRequestTest, Success) {
   expected.AddQueryParameter("pageToken", page_token);
 
   EXPECT_EQ(expected, *actual);
+}
+
+TEST(GetTableRequestTest, EncodesPathSegments) {
+  GetTableRequest request("example.com:my-project", "my_dataset?foo=bar#frag",
+                          "my table%20$20260101");
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  StatusOr<rest_internal::RestRequest> actual = BuildRestRequest(request);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(
+      actual->path(),
+      Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+         "example.com%3Amy-project/datasets/my_dataset%3Ffoo%3Dbar%23frag/"
+         "tables/my%20table%2520%2420260101"));
+}
+
+TEST(GetTableRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(BuildRestRequest(GetTableRequest("", "ds", "tbl")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects//datasets/ds/tables/tbl")));
+  EXPECT_THAT(BuildRestRequest(GetTableRequest("proj", "", "tbl")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects/proj/datasets//tables/tbl")));
+  EXPECT_THAT(BuildRestRequest(GetTableRequest("proj", "ds", "")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects/proj/datasets/ds/tables/")));
+
+  for (char const* bad : {".", "..", "a/b", "../../tenant-b/datasets/secret"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    EXPECT_THAT(BuildRestRequest(GetTableRequest(bad, "ds", "tbl")),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_THAT(BuildRestRequest(GetTableRequest("proj", bad, "tbl")),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_THAT(BuildRestRequest(GetTableRequest("proj", "ds", bad)),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
+}
+
+TEST(ListTablesRequestTest, EncodesPathSegments) {
+  ListTablesRequest request("example.com:my-project", "ds?maxResults=1#frag");
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  StatusOr<rest_internal::RestRequest> actual = BuildRestRequest(request);
+  ASSERT_STATUS_OK(actual);
+  EXPECT_THAT(actual->path(),
+              Eq("https://bigquery.googleapis.com/bigquery/v2/projects/"
+                 "example.com%3Amy-project/datasets/"
+                 "ds%3FmaxResults%3D1%23frag/tables"));
+}
+
+TEST(ListTablesRequestTest, RejectsInvalidPathSegments) {
+  Options opts;
+  opts.set<EndpointOption>("bigquery.googleapis.com");
+  internal::OptionsSpan span(opts);
+
+  EXPECT_THAT(BuildRestRequest(ListTablesRequest("", "ds")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects//datasets/ds/tables")));
+  EXPECT_THAT(BuildRestRequest(ListTablesRequest("proj", "")),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("/projects/proj/datasets//tables")));
+
+  for (char const* bad :
+       {".", "..", "a/b", "../../tenant-b-proj/datasets/secret_ds"}) {
+    SCOPED_TRACE(absl::StrCat("bad segment: ", bad));
+    EXPECT_THAT(BuildRestRequest(ListTablesRequest(bad, "ds")),
+                StatusIs(StatusCode::kInvalidArgument));
+    EXPECT_THAT(BuildRestRequest(ListTablesRequest("proj", bad)),
+                StatusIs(StatusCode::kInvalidArgument));
+  }
 }
 
 TEST(GetTableRequest, DebugString) {

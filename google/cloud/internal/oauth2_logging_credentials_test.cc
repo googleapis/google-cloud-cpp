@@ -18,6 +18,8 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -33,6 +35,7 @@ using ::testing::_;
 using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::HasSubstr;
+using ::testing::Not;
 using ::testing::Return;
 
 class MockCredentials : public Credentials {
@@ -60,7 +63,7 @@ TEST(LoggingCredentials, GetTokenSuccess) {
   auto const tp = now + std::chrono::seconds(123);
   EXPECT_CALL(*mock, GetToken(tp)).WillOnce(Return(expected));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   auto actual = tested.GetToken(tp);
   ASSERT_STATUS_OK(actual);
   EXPECT_EQ(*actual, expected);
@@ -78,7 +81,7 @@ TEST(LoggingCredentials, GetTokenExpired) {
   auto const tp = now + std::chrono::hours(1) + std::chrono::minutes(1);
   EXPECT_CALL(*mock, GetToken(tp)).WillOnce(Return(expected));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   auto actual = tested.GetToken(tp);
   ASSERT_STATUS_OK(actual);
   EXPECT_EQ(*actual, expected);
@@ -95,7 +98,7 @@ TEST(LoggingCredentials, GetTokenError) {
   EXPECT_CALL(*mock, GetToken(tp))
       .WillOnce(Return(UnavailableError("try-again")));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   auto actual = tested.GetToken(tp);
   EXPECT_THAT(actual, StatusIs(StatusCode::kUnavailable));
   EXPECT_THAT(log.ExtractLines(),
@@ -111,13 +114,17 @@ TEST(LoggingCredentials, SignBlob) {
                               "test-blob"))
       .WillOnce(Return(expected));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   auto actual = tested.SignBlob("test-account", "test-blob");
   ASSERT_STATUS_OK(actual);
-  EXPECT_THAT(log.ExtractLines(),
+  EXPECT_EQ(*actual, expected);
+  std::vector<std::string> const lines = log.ExtractLines();
+  EXPECT_THAT(lines,
               Contains(AllOf(HasSubstr("SignBlob(testing)"),
-                             HasSubstr("signing_service_account=test-account")))
+                             HasSubstr("signing_service_account=test-account"),
+                             HasSubstr("string_to_sign=[censored]")))
                   .Times(1));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("test-blob"))));
 }
 
 TEST(LoggingCredentials, SignBlobOptional) {
@@ -126,20 +133,24 @@ TEST(LoggingCredentials, SignBlobOptional) {
   EXPECT_CALL(*mock, SignBlob(std::optional<std::string>{}, "test-blob"))
       .WillOnce(Return(expected));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   auto actual = tested.SignBlob(std::nullopt, "test-blob");
   ASSERT_STATUS_OK(actual);
-  EXPECT_THAT(log.ExtractLines(),
+  EXPECT_EQ(*actual, expected);
+  std::vector<std::string> const lines = log.ExtractLines();
+  EXPECT_THAT(lines,
               Contains(AllOf(HasSubstr("SignBlob(testing)"),
-                             HasSubstr("signing_service_account=<not set>")))
+                             HasSubstr("signing_service_account=<not set>"),
+                             HasSubstr("string_to_sign=[censored]")))
                   .Times(1));
+  EXPECT_THAT(lines, Not(Contains(HasSubstr("test-blob"))));
 }
 
 TEST(LoggingCredentials, AccountEmail) {
   auto mock = std::make_shared<MockCredentials>();
   EXPECT_CALL(*mock, AccountEmail).WillOnce(Return("test-account-email"));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   auto const actual = tested.AccountEmail();
   EXPECT_EQ(actual, "test-account-email");
   EXPECT_THAT(log.ExtractLines(),
@@ -150,7 +161,7 @@ TEST(LoggingCredentials, KeyId) {
   auto mock = std::make_shared<MockCredentials>();
   EXPECT_CALL(*mock, KeyId).WillOnce(Return("test-key-id"));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   auto const actual = tested.KeyId();
   EXPECT_EQ(actual, "test-key-id");
   EXPECT_THAT(log.ExtractLines(),
@@ -162,7 +173,7 @@ TEST(LoggingCredentials, UniverseDomain) {
   EXPECT_CALL(*mock, universe_domain())
       .WillOnce(Return(StatusOr<std::string>("test-ud.net")));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   EXPECT_THAT(tested.universe_domain(), IsOkAndHolds("test-ud.net"));
   EXPECT_THAT(log.ExtractLines(),
               Contains(HasSubstr("universe_domain(testing)")).Times(1));
@@ -173,7 +184,7 @@ TEST(LoggingCredentials, UniverseDomainWithOptions) {
   EXPECT_CALL(*mock, universe_domain(_))
       .WillOnce(Return(StatusOr<std::string>("test-ud.net")));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   EXPECT_THAT(tested.universe_domain(Options{}), IsOkAndHolds("test-ud.net"));
   EXPECT_THAT(log.ExtractLines(),
               Contains(HasSubstr("universe_domain(testing)")).Times(1));
@@ -184,7 +195,7 @@ TEST(LoggingCredentials, ProjectId) {
   EXPECT_CALL(*mock, project_id())
       .WillOnce(Return(StatusOr<std::string>("test-project-id")));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   EXPECT_THAT(tested.project_id(), IsOkAndHolds("test-project-id"));
   EXPECT_THAT(log.ExtractLines(),
               Contains(HasSubstr("project_id(testing)")).Times(1));
@@ -195,7 +206,7 @@ TEST(LoggingCredentials, ProjectIdWithOptions) {
   EXPECT_CALL(*mock, project_id(_))
       .WillOnce(Return(StatusOr<std::string>("test-project-id")));
   ScopedLog log;
-  LoggingCredentials tested("testing", TracingOptions(), mock);
+  LoggingCredentials tested("testing", mock);
   EXPECT_THAT(tested.project_id(Options{}), IsOkAndHolds("test-project-id"));
   EXPECT_THAT(log.ExtractLines(),
               Contains(HasSubstr("project_id(testing)")).Times(1));

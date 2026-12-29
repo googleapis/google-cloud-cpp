@@ -19,12 +19,16 @@
 #include "google/cloud/internal/curl_impl.h"
 #include "google/cloud/internal/curl_options.h"
 #include "google/cloud/internal/curl_rest_response.h"
+#include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_error_credentials.h"
 #include "google/cloud/internal/oauth2_google_credentials.h"
 #include "google/cloud/internal/opentelemetry.h"
+#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/ssl_ec_curves.h"
 #include "google/cloud/internal/tracing_rest_client.h"
 #include "google/cloud/internal/unified_rest_credentials.h"
 #include "google/cloud/log.h"
+#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
@@ -38,6 +42,18 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
 std::size_t constexpr kDefaultPooledCurlHandleFactorySize = 10;
+
+Status ValidateHeaders(HttpHeaders const& headers) {
+  for (auto const& [name, header] : headers) {
+    if (!IsValidHttpHeaderName(name.name())) {
+      return internal::InvalidArgumentError("Invalid HTTP header name",
+                                            GCP_ERROR_INFO());
+    }
+    Status status = ValidateHttpHeader(header);
+    if (!status.ok()) return status;
+  }
+  return {};
+}
 
 Status MakeRequestWithPayload(
     CurlImpl::HttpMethod http_method, RestContext& context,
@@ -116,7 +132,17 @@ CurlRestClient::CurlRestClient(std::string endpoint_address,
       handle_factory_(std::move(factory)),
       options_(std::move(options)) {
   if (options_.has<UnifiedCredentialsOption>()) {
-    credentials_ = MapCredentials(*options_.get<UnifiedCredentialsOption>());
+    StatusOr<std::string> client_ud =
+        internal::ResolveConfiguredUniverseDomain(options_);
+    if (!client_ud) {
+      credentials_ = std::make_shared<oauth2_internal::ErrorCredentials>(
+          std::move(client_ud).status());
+    } else {
+      Options cred_options = options_;
+      cred_options.set<internal::UniverseDomainOption>(*std::move(client_ud));
+      credentials_ = MapCredentials(*options_.get<UnifiedCredentialsOption>(),
+                                    cred_options);
+    }
   }
   auto pqc_curves = GetPqcEcCurves();
   if (pqc_curves.ok()) {
@@ -131,6 +157,22 @@ CurlRestClient::CurlRestClient(std::string endpoint_address,
 StatusOr<std::unique_ptr<CurlImpl>> CurlRestClient::CreateCurlImpl(
     RestContext const& context, RestRequest const& request,
     Options const& options) {
+  HttpHeader host_header = HostHeader(options, endpoint_address_);
+  if (!host_header.empty()) {
+    Status status = ValidateHttpHeader(host_header);
+    if (!status.ok()) return status;
+  }
+  Status status = ValidateHeaders(context.headers());
+  if (!status.ok()) return status;
+  status = ValidateHeaders(request.headers());
+  if (!status.ok()) return status;
+  for (std::string const& product : options.get<UserAgentProductsOption>()) {
+    if (!IsValidHttpHeaderValue(product)) {
+      return internal::InvalidArgumentError(
+          "Invalid HTTP header value for 'user-agent'", GCP_ERROR_INFO());
+    }
+  }
+
   auto handle = CurlHandle::MakeFromPool(*handle_factory_);
   auto impl = std::make_unique<CurlImpl>(std::move(handle), handle_factory_,
                                          options, pqc_ec_curves_);
@@ -142,7 +184,7 @@ StatusOr<std::unique_ptr<CurlImpl>> CurlRestClient::CreateCurlImpl(
       impl->SetHeader(std::move(header));
     }
   }
-  impl->SetHeader(HostHeader(options, endpoint_address_));
+  impl->SetHeader(std::move(host_header));
   impl->SetHeaders(context.headers());
   impl->SetHeaders(request.headers());
 

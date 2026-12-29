@@ -20,6 +20,7 @@
 #include "google/cloud/bigtable/internal/metrics.h"
 #include "google/cloud/bigtable/internal/operation_context.h"
 #include "google/cloud/bigtable/version.h"
+#include "google/cloud/internal/builtin_metrics.h"
 #include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/bigtable/v2/peer_info.pb.h"
@@ -114,9 +115,7 @@ class OperationLatency : public TableSchemaMetric {
  private:
   TableResourceLabels resource_labels_;
   TableDataLabels data_labels_;
-  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Histogram<double>>
-      operation_latencies_;
-  OperationContext::Clock::time_point operation_start_;
+  google::cloud::internal::OperationLatencyHelper latency_helper_;
 };
 
 class AttemptLatency : public TableSchemaMetric {
@@ -136,9 +135,7 @@ class AttemptLatency : public TableSchemaMetric {
  private:
   TableResourceLabels resource_labels_;
   TableDataLabels data_labels_;
-  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Histogram<double>>
-      attempt_latencies_;
-  OperationContext::Clock::time_point attempt_start_;
+  google::cloud::internal::AttemptLatencyHelper latency_helper_;
 };
 
 // Similar to AttemptLatency and also populates the peer info.
@@ -160,9 +157,7 @@ class AttemptLatency2 : public TableSchemaMetric {
   TableResourceLabels resource_labels_;
   TableDataLabels data_labels_;
   PeerInfoLabels peer_info_labels_;
-  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Histogram<double>>
-      attempt_latencies2_;
-  OperationContext::Clock::time_point attempt_start_;
+  google::cloud::internal::AttemptLatencyHelper latency_helper_;
 };
 
 class RetryCount : public TableSchemaMetric {

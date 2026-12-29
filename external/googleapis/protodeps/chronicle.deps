@@ -1,3 +1,4 @@
+@googleapis//backstory:backstory_proto
 @googleapis//google/api:annotations_proto
 @googleapis//google/api:client_proto
 @googleapis//google/api:field_behavior_proto
@@ -10,3 +11,4 @@
 @googleapis//google/rpc:status_proto
 @googleapis//google/type:date_proto
 @googleapis//google/type:interval_proto
+@googleapis//google/type:latlng_proto

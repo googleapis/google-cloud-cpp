@@ -56,6 +56,11 @@ class GrpcObjectReadSource : public storage::internal::ObjectReadSource {
       std::shared_ptr<storage::internal::HashFunction> hash_function =
           storage::internal::CreateNullHashFunction());
 
+  GrpcObjectReadSource(
+      TimerSource timer_source, std::unique_ptr<StreamingRpc> stream,
+      std::shared_ptr<storage::internal::HashFunction> hash_function,
+      std::function<void()> on_stall);
+
   ~GrpcObjectReadSource() override = default;
 
   bool IsOpen() const override { return static_cast<bool>(stream_); }
@@ -76,6 +81,7 @@ class GrpcObjectReadSource : public storage::internal::ObjectReadSource {
   TimerSource timer_source_;
   std::unique_ptr<StreamingRpc> stream_;
   std::shared_ptr<storage::internal::HashFunction> hash_function_;
+  std::function<void()> on_stall_;
   std::optional<std::int64_t> offset_;
 
   // In some cases the gRPC response may contain more data than the buffer

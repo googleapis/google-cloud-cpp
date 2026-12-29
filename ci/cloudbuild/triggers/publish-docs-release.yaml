@@ -17,11 +17,12 @@ github:
   name: google-cloud-cpp
   owner: googleapis
   push:
-    branch: main
+    branch: ^v2.*.x$
 name: publish-docs-release
 substitutions:
   _BUILD_NAME: publish-docs
   _DISTRO: fedora-latest-publish-docs
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: ci
 tags:
 - release

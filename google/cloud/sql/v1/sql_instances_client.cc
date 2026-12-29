@@ -202,6 +202,20 @@ StatusOr<google::cloud::sql::v1::Operation> SqlInstancesServiceClient::Restart(
   return connection_->Restart(request);
 }
 
+StatusOr<google::cloud::sql::v1::Operation> SqlInstancesServiceClient::Start(
+    google::cloud::sql::v1::SqlInstancesStartRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->Start(request);
+}
+
+StatusOr<google::cloud::sql::v1::Operation> SqlInstancesServiceClient::Stop(
+    google::cloud::sql::v1::SqlInstancesStopRequest const& request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->Stop(request);
+}
+
 StatusOr<google::cloud::sql::v1::Operation>
 SqlInstancesServiceClient::RestoreBackup(
     google::cloud::sql::v1::SqlInstancesRestoreBackupRequest const& request,
@@ -336,6 +350,15 @@ SqlInstancesServiceClient::GetLatestRecoveryTime(
   return connection_->GetLatestRecoveryTime(request);
 }
 
+StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyResponse>
+SqlInstancesServiceClient::ExecuteSqlReadOnly(
+    google::cloud::sql::v1::SqlInstancesExecuteSqlReadOnlyRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ExecuteSqlReadOnly(request);
+}
+
 StatusOr<google::cloud::sql::v1::SqlInstancesExecuteSqlResponse>
 SqlInstancesServiceClient::ExecuteSql(
     google::cloud::sql::v1::SqlInstancesExecuteSqlRequest const& request,
@@ -376,6 +399,15 @@ SqlInstancesServiceClient::PointInTimeRestore(
     Options opts) {
   internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
   return connection_->PointInTimeRestore(request);
+}
+
+StatusOr<google::cloud::sql::v1::Operation>
+SqlInstancesServiceClient::ReconcileNetworking(
+    google::cloud::sql::v1::SqlInstancesReconcileNetworkingRequest const&
+        request,
+    Options opts) {
+  internal::OptionsSpan span(internal::MergeOptions(std::move(opts), options_));
+  return connection_->ReconcileNetworking(request);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

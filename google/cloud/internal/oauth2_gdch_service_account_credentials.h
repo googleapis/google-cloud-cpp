@@ -120,6 +120,9 @@ class GDCHServiceAccountCredentials : public Credentials {
 
   std::string KeyId() const override { return info_.private_key_id; }
 
+  StatusOr<std::string> universe_domain() const override;
+  StatusOr<std::string> universe_domain(Options const&) const override;
+
   StatusOr<std::string> project_id() const override;
   StatusOr<std::string> project_id(Options const&) const override;
 
