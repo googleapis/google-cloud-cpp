@@ -15,7 +15,10 @@
 #include "google/cloud/bigtable/table.h"
 #include "google/cloud/bigtable/mocks/mock_data_connection.h"
 #include "google/cloud/bigtable/mocks/mock_row_reader.h"
+#include "google/cloud/bigtable/options.h"
+#include "google/cloud/grpc_options.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include <grpcpp/grpcpp.h>
 #include <chrono>
 
 namespace google {
@@ -28,9 +31,12 @@ namespace v2 = ::google::bigtable::v2;
 using ms = std::chrono::milliseconds;
 using ::google::cloud::bigtable_mocks::MockDataConnection;
 using ::google::cloud::testing_util::StatusIs;
+using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
 using ::testing::Eq;
+using ::testing::Ge;
+using ::testing::Le;
 using ::testing::Matcher;
 using ::testing::MockFunction;
 using ::testing::Property;
@@ -747,6 +753,110 @@ TEST(TableTest, AsyncReadRow) {
   auto table = TestTable(std::move(mock));
   auto resp = table.AsyncReadRow("row", TestFilter(), CallOptions()).get();
   EXPECT_THAT(resp, StatusIs(StatusCode::kPermissionDenied));
+}
+
+void ExpectConfiguredDeadline(std::chrono::milliseconds expected_deadline) {
+  Options const& options = google::cloud::internal::CurrentOptions();
+  ASSERT_TRUE(options.has<DeadlineOption>());
+  EXPECT_THAT(options.get<DeadlineOption>(), Eq(expected_deadline));
+  ASSERT_TRUE(options.has<google::cloud::internal::GrpcSetupOption>());
+  grpc::ClientContext context;
+  std::chrono::system_clock::time_point const before =
+      std::chrono::system_clock::now();
+  google::cloud::internal::ConfigureContext(context, options);
+  std::chrono::system_clock::time_point const after =
+      std::chrono::system_clock::now();
+  EXPECT_THAT(context.deadline(), AllOf(Ge(before + expected_deadline),
+                                        Le(after + expected_deadline)));
+}
+
+TEST(TableTest, DeadlineOptionFromTableOptions) {
+  std::chrono::seconds const table_deadline(10);
+  auto mock = std::make_shared<MockDataConnection>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(Options{}));
+  EXPECT_CALL(*mock, Apply).WillOnce([&](Unused, Unused) {
+    ExpectConfiguredDeadline(table_deadline);
+    return PermanentError();
+  });
+  EXPECT_CALL(*mock, AsyncReadRows)
+      .WillOnce([&](Unused, Unused, Unused, Unused, Unused, Unused) {
+        ExpectConfiguredDeadline(table_deadline);
+      });
+
+  Table table(std::move(mock), TableResource(kProjectId, kInstanceId, kTableId),
+              Options{}.set<DeadlineOption>(table_deadline));
+  EXPECT_THAT(table.Apply(IdempotentMutation()),
+              StatusIs(StatusCode::kPermissionDenied));
+  table.AsyncReadRows([](Row const&) { return make_ready_future(false); },
+                      [](Status const&) {}, TestRowSet(), TestFilter());
+}
+
+TEST(TableTest, DeadlineOptionFromCallOptions) {
+  std::chrono::seconds const apply_deadline(20);
+  std::chrono::seconds const read_deadline(30);
+  auto mock = std::make_shared<MockDataConnection>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(Options{}));
+  EXPECT_CALL(*mock, Apply).WillOnce([&](Unused, Unused) {
+    ExpectConfiguredDeadline(apply_deadline);
+    return PermanentError();
+  });
+  EXPECT_CALL(*mock, AsyncReadRows)
+      .WillOnce([&](Unused, Unused, Unused, Unused, Unused, Unused) {
+        ExpectConfiguredDeadline(read_deadline);
+      });
+
+  Table table(std::move(mock),
+              TableResource(kProjectId, kInstanceId, kTableId));
+  EXPECT_THAT(table.Apply(IdempotentMutation(),
+                          Options{}.set<DeadlineOption>(apply_deadline)),
+              StatusIs(StatusCode::kPermissionDenied));
+  table.AsyncReadRows([](Row const&) { return make_ready_future(false); },
+                      [](Status const&) {}, TestRowSet(), TestFilter(),
+                      Options{}.set<DeadlineOption>(read_deadline));
+}
+
+TEST(TableTest, DeadlineOptionOverridesConnectionAndTable) {
+  std::chrono::seconds const connection_deadline(10);
+  std::chrono::seconds const table_deadline(30);
+  std::chrono::seconds const call_deadline(60);
+  std::chrono::seconds const shorter_call_deadline(5);
+  Options const connection_options = bigtable_internal::MergeOptions(
+      Options{}.set<DeadlineOption>(connection_deadline), Options{});
+
+  auto mock = std::make_shared<MockDataConnection>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(connection_options));
+  EXPECT_CALL(*mock, Apply)
+      .WillOnce([&](Unused, Unused) {
+        ExpectConfiguredDeadline(connection_deadline);
+        return PermanentError();
+      })
+      .WillOnce([&](Unused, Unused) {
+        ExpectConfiguredDeadline(table_deadline);
+        return PermanentError();
+      })
+      .WillOnce([&](Unused, Unused) {
+        ExpectConfiguredDeadline(call_deadline);
+        return PermanentError();
+      });
+  EXPECT_CALL(*mock, AsyncReadRows)
+      .WillOnce([&](Unused, Unused, Unused, Unused, Unused, Unused) {
+        ExpectConfiguredDeadline(shorter_call_deadline);
+      });
+
+  Table default_table(mock, TableResource(kProjectId, kInstanceId, kTableId));
+  EXPECT_THAT(default_table.Apply(IdempotentMutation()),
+              StatusIs(StatusCode::kPermissionDenied));
+
+  Table table(std::move(mock), TableResource(kProjectId, kInstanceId, kTableId),
+              Options{}.set<DeadlineOption>(table_deadline));
+  EXPECT_THAT(table.Apply(IdempotentMutation()),
+              StatusIs(StatusCode::kPermissionDenied));
+  EXPECT_THAT(table.Apply(IdempotentMutation(),
+                          Options{}.set<DeadlineOption>(call_deadline)),
+              StatusIs(StatusCode::kPermissionDenied));
+  table.AsyncReadRows([](Row const&) { return make_ready_future(false); },
+                      [](Status const&) {}, TestRowSet(), TestFilter(),
+                      Options{}.set<DeadlineOption>(shorter_call_deadline));
 }
 
 }  // namespace
