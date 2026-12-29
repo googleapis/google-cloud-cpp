@@ -4072,9 +4072,9 @@ TEST(WriterConnectionResumedTest, SecondResumeKeepsMaxSubmittedOffset) {
           google::storage::v2::BidiWriteObjectResponse{}, WatermarkOptions());
   future<Status> first = connection->Flush(TestPayload(kMaxChunk + kHalfChunk));
   future<Status> second = connection->Flush(TestPayload(kHalfChunk));
-  ReleaseSteps(sequencer, {"Write1", "Flush1", "Resume1", "Stream1Write",
-                           "Stream1Finish", "Resume2", "Stream2Write",
-                           "Stream2Read"});
+  ReleaseSteps(sequencer,
+               {"Write1", "Flush1", "Resume1", "Stream1Write", "Stream1Finish",
+                "Resume2", "Stream2Write", "Stream2Read"});
 
   ASSERT_TRUE(first.is_ready());
   EXPECT_STATUS_OK(first.get());
