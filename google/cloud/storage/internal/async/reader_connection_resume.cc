@@ -59,7 +59,8 @@ class AsyncReaderConnectionResume::State
 
  private:
   future<ReadResponse> ReadFromImpl(
-      std::shared_ptr<AsyncReaderConnection> const& impl);
+      std::shared_ptr<AsyncReaderConnection> const& impl)
+      ABSL_LOCKS_EXCLUDED(mu_);
   future<ReadResponse> OnRead(ReadResponse r);
   future<ReadResponse> Reconnect();
   future<ReadResponse> OnResume(

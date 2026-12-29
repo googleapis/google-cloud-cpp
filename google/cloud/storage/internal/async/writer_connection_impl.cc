@@ -500,7 +500,7 @@ class AsyncWriterConnectionImpl::State
     return shutdown_ && in_flight_ == 0 && ClaimFinishLocked();
   }
 
-  future<Status> FinishOnShutdown(bool call_finish) {
+  future<Status> FinishOnShutdown(bool call_finish) ABSL_LOCKS_EXCLUDED(mu_) {
     if (!call_finish) {
       return make_ready_future(
           internal::CancelledError("already finished", GCP_ERROR_INFO()));
@@ -527,7 +527,7 @@ class AsyncWriterConnectionImpl::State
     return Finish();
   }
 
-  future<Status> Finish() {
+  future<Status> Finish() ABSL_LOCKS_EXCLUDED(mu_) {
     // Extend the lifetime of `*this` (and therefore `impl_`) until
     // `impl_->Finish()` completes.
     return impl_->Finish().then(

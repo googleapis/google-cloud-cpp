@@ -1500,17 +1500,17 @@ TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
   metadata_entered_fut.get();
 
   // Install the replacement reader while `v1`'s `GetRequestMetadata()` is still
-  // running on `metadata_thread`.
+  // running on `metadata_thread`, and cancel `v2` before unblocking `v1`.
   open.set_value(true);
   RpcMetadata fresh_meta = tested.GetRequestMetadata();
+  EXPECT_FALSE(pending.is_ready());
+  tested.Cancel();
   release_metadata.set_value();
   metadata_thread.join();
 
   EXPECT_THAT(paused_meta.headers, UnorderedElementsAre(Pair("hk", "v1")));
   EXPECT_THAT(fresh_meta.headers, UnorderedElementsAre(Pair("hk", "v2")));
 
-  EXPECT_FALSE(pending.is_ready());
-  tested.Cancel();
   ASSERT_TRUE(pending.is_ready());
   EXPECT_THAT(pending.get(),
               VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
