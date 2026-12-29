@@ -179,6 +179,9 @@ class AsyncClientAppendableIntegrationTest : public AsyncClientIntegrationTest {
   std::string const& appendable_bucket_name() const {
     return appendable_bucket_name_;
   }
+  BucketName appendable_bucket() const {
+    return BucketName(appendable_bucket_name_);
+  }
 
  private:
   std::string appendable_bucket_name_;
@@ -1069,9 +1072,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto async = AsyncClient(TestOptions());
   std::string const object_name = MakeRandomObjectName();
 
-  auto w = async
-               .StartAppendableObjectUpload(
-                   BucketName(appendable_bucket_name()), object_name)
+  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
                .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1082,8 +1083,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(),
-            BucketName(appendable_bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), 0);
 }
@@ -1097,9 +1097,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kBlockCount = 16;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async
-               .StartAppendableObjectUpload(
-                   BucketName(appendable_bucket_name()), object_name)
+  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
                .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1115,8 +1113,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(),
-            BucketName(appendable_bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kBlockCount * kBlockSize);
 }
@@ -1136,9 +1133,7 @@ TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
   auto constexpr kDesiredSize = kBlockSize * kTotalBlockCount;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async
-               .StartAppendableObjectUpload(
-                   BucketName(appendable_bucket_name()), object_name)
+  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
                .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1164,8 +1159,8 @@ TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
   auto generation = m.generation();
 
   w = async
-          .ResumeAppendableObjectUpload(BucketName(appendable_bucket_name()),
-                                        object_name, generation)
+          .ResumeAppendableObjectUpload(appendable_bucket(), object_name,
+                                        generation)
           .get();
   ASSERT_STATUS_OK(w);
   std::tie(writer, token) = *std::move(w);
@@ -1195,8 +1190,7 @@ TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
 
-  EXPECT_EQ(metadata->bucket(),
-            BucketName(appendable_bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kDesiredSize);
 }
@@ -1214,9 +1208,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kBlockSize = static_cast<std::int64_t>(256 * 1024);
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async
-               .StartAppendableObjectUpload(
-                   BucketName(appendable_bucket_name()), object_name)
+  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
                .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1227,8 +1219,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(),
-            BucketName(appendable_bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kBlockSize);
 
@@ -1239,8 +1230,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto generation = m.generation();
 
   w = async
-          .ResumeAppendableObjectUpload(BucketName(appendable_bucket_name()),
-                                        object_name, generation)
+          .ResumeAppendableObjectUpload(appendable_bucket(), object_name,
+                                        generation)
           .get();
   ASSERT_STATUS_OK(w);
   std::tie(writer, token) = *std::move(w);
@@ -1257,9 +1248,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kBlockSize = static_cast<std::int64_t>(256 * 1024);
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async
-               .StartAppendableObjectUpload(
-                   BucketName(appendable_bucket_name()), object_name)
+  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
                .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1278,8 +1267,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(),
-            BucketName(appendable_bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kBlockSize);
 }
@@ -1295,9 +1283,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kIterations = 10;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async
-               .StartAppendableObjectUpload(
-                   BucketName(appendable_bucket_name()), object_name)
+  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
                .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
@@ -1325,8 +1311,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   ASSERT_STATUS_OK(metadata);
   ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(),
-            BucketName(appendable_bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), total_written);
 }
@@ -1340,9 +1325,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   auto constexpr kBurstCount = 5;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto w = async
-               .StartAppendableObjectUpload(
-                   BucketName(appendable_bucket_name()), object_name)
+  auto w = async.StartAppendableObjectUpload(appendable_bucket(), object_name)
                .get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
