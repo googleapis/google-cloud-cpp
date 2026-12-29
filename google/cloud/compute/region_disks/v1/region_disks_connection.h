@@ -174,7 +174,7 @@ class RegionDisksLimitedTimeRetryPolicy : public RegionDisksRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `RegionDisksClient`.
  *
- * To create a concrete instance, see `MakeRegionDisksConnection()`.
+ * To create a concrete instance, see `MakeRegionDisksConnectionRest()`.
  *
  * For mocking, see `compute_region_disks_v1_mocks::MockRegionDisksConnection`.
  */

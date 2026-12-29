@@ -191,7 +191,7 @@ class GlobalVmExtensionPoliciesLimitedTimeRetryPolicy
  * objects of type `GlobalVmExtensionPoliciesClient`.
  *
  * To create a concrete instance, see
- * `MakeGlobalVmExtensionPoliciesConnection()`.
+ * `MakeGlobalVmExtensionPoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_global_vm_extension_policies_v1_mocks::MockGlobalVmExtensionPoliciesConnection`.

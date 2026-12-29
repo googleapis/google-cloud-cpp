@@ -176,7 +176,7 @@ class HttpHealthChecksLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `HttpHealthChecksClient`.
  *
- * To create a concrete instance, see `MakeHttpHealthChecksConnection()`.
+ * To create a concrete instance, see `MakeHttpHealthChecksConnectionRest()`.
  *
  * For mocking, see
  * `compute_http_health_checks_v1_mocks::MockHttpHealthChecksConnection`.

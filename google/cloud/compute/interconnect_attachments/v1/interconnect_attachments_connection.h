@@ -185,7 +185,8 @@ class InterconnectAttachmentsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `InterconnectAttachmentsClient`.
  *
- * To create a concrete instance, see `MakeInterconnectAttachmentsConnection()`.
+ * To create a concrete instance, see
+ * `MakeInterconnectAttachmentsConnectionRest()`.
  *
  * For mocking, see
  * `compute_interconnect_attachments_v1_mocks::MockInterconnectAttachmentsConnection`.

@@ -175,7 +175,7 @@ class HealthChecksLimitedTimeRetryPolicy : public HealthChecksRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `HealthChecksClient`.
  *
- * To create a concrete instance, see `MakeHealthChecksConnection()`.
+ * To create a concrete instance, see `MakeHealthChecksConnectionRest()`.
  *
  * For mocking, see
  * `compute_health_checks_v1_mocks::MockHealthChecksConnection`.

@@ -185,7 +185,8 @@ class RegionInstanceTemplatesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionInstanceTemplatesClient`.
  *
- * To create a concrete instance, see `MakeRegionInstanceTemplatesConnection()`.
+ * To create a concrete instance, see
+ * `MakeRegionInstanceTemplatesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_instance_templates_v1_mocks::MockRegionInstanceTemplatesConnection`.

@@ -171,7 +171,7 @@ class HostsLimitedTimeRetryPolicy : public HostsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `HostsClient`.
  *
- * To create a concrete instance, see `MakeHostsConnection()`.
+ * To create a concrete instance, see `MakeHostsConnectionRest()`.
  *
  * For mocking, see `compute_hosts_v1_mocks::MockHostsConnection`.
  */

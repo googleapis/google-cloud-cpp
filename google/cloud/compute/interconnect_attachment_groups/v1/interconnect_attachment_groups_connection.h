@@ -194,7 +194,7 @@ class InterconnectAttachmentGroupsLimitedTimeRetryPolicy
  * objects of type `InterconnectAttachmentGroupsClient`.
  *
  * To create a concrete instance, see
- * `MakeInterconnectAttachmentGroupsConnection()`.
+ * `MakeInterconnectAttachmentGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_interconnect_attachment_groups_v1_mocks::MockInterconnectAttachmentGroupsConnection`.
