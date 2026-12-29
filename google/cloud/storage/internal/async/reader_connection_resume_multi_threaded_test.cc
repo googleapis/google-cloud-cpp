@@ -228,6 +228,15 @@ ObjectFixture const& GetObjectFixture() {
   return kFixture;
 }
 
+std::string ExpectedPrefix(int chunk_count) {
+  if (chunk_count <= 0) return {};
+  ObjectFixture const& fixture = GetObjectFixture();
+  if (chunk_count >= kChunkCount) return fixture.contents;
+  return fixture.contents.substr(
+      0, static_cast<std::size_t>(
+             fixture.offsets[static_cast<std::size_t>(chunk_count)]));
+}
+
 google::storage::v2::Object MakeObjectMetadata() {
   google::storage::v2::Object metadata;
   metadata.set_bucket(std::string(kBucketName));
@@ -872,15 +881,28 @@ void CheckObservedMetadata(RpcMetadata const& metadata,
 MetadataObservation ObserveRequestMetadata(
     AsyncReaderConnectionResume& connection,
     std::atomic<bool>& observer_started, std::atomic<bool> const& stop,
+    std::atomic<int>& max_observed_connection_id,
     int max_expected_connections) {
   MetadataObservation obs;
-  observer_started.store(true, std::memory_order_release);
+  bool notified_started = false;
+  int last_published_id = 0;
   for (;;) {
     // Read `stop` before polling so a final snapshot is always taken after the
     // download finishes, even if the observer was descheduled during `kInline`.
     bool const stopping = stop.load(std::memory_order_acquire);
     CheckObservedMetadata(connection.GetRequestMetadata(),
                           max_expected_connections, obs);
+    if (obs.max_connection_id > last_published_id) {
+      last_published_id = obs.max_connection_id;
+      max_observed_connection_id.store(last_published_id,
+                                       std::memory_order_release);
+    }
+    if (!notified_started) {
+      // Signal only after the first poll completes so `WaitUntilStarted()`
+      // proves the observer has entered `GetRequestMetadata()`.
+      notified_started = true;
+      observer_started.store(true, std::memory_order_release);
+    }
     if (stopping) break;
     std::this_thread::yield();
   }
@@ -893,6 +915,7 @@ class MetadataObserverGuard {
                         int max_expected_connections)
       : thread_([this, &connection, max_expected_connections] {
           obs_ = ObserveRequestMetadata(connection, started_, stop_,
+                                        max_observed_connection_id_,
                                         max_expected_connections);
         }) {}
 
@@ -905,6 +928,21 @@ class MetadataObserverGuard {
     return WaitUntilTrue(started_, timeout);
   }
 
+  bool WaitForConnectionId(int expected_id, std::atomic<bool> const& stop,
+                           std::chrono::milliseconds timeout) const {
+    auto const deadline = std::chrono::steady_clock::now() + timeout;
+    while (max_observed_connection_id_.load(std::memory_order_acquire) <
+           expected_id) {
+      if (stop.load(std::memory_order_acquire) ||
+          stop_.load(std::memory_order_acquire)) {
+        return false;
+      }
+      if (std::chrono::steady_clock::now() >= deadline) return false;
+      std::this_thread::yield();
+    }
+    return true;
+  }
+
   MetadataObservation const& StopAndJoin() {
     stop_.store(true, std::memory_order_release);
     if (thread_.joinable()) thread_.join();
@@ -914,6 +952,7 @@ class MetadataObserverGuard {
  private:
   std::atomic<bool> started_{false};
   std::atomic<bool> stop_{false};
+  std::atomic<int> max_observed_connection_id_{0};
   MetadataObservation obs_;
   std::thread thread_;
 };
@@ -934,6 +973,9 @@ void AppendPayload(ReadPayload const& payload, std::string& out) {
 struct DrainHooks {
   std::function<void(int payload_index)> on_payload;
   std::atomic<bool>* first_read_returned = nullptr;
+  // Invoked once on the caller thread right after the first `Read()`
+  // continuation is attached in `ConsumerMode::kChained`.
+  std::function<void()> after_first_then;
 };
 
 DrainOutcome DrainBlocking(
@@ -967,6 +1009,7 @@ struct ChainedDrainState {
   std::thread::id caller_thread;
   std::function<void(int payload_index)> on_payload;
   std::atomic<bool>* first_read_returned = nullptr;
+  std::function<void()> after_first_then;
   bool notified_first_read = false;
   DrainOutcome outcome;
   promise<void> done;
@@ -984,6 +1027,8 @@ void DrainChainedStep(std::shared_ptr<ChainedDrainState> state) {
     state->notified_first_read = true;
     state->first_read_returned->store(true, std::memory_order_release);
   }
+  std::function<void()> after_first_then =
+      std::exchange(state->after_first_then, {});
   next.then([state = std::move(state)](future<ReadResponse> f) mutable {
     // Check lifetime before `f.get()` so an abandoned promise during watchdog
     // teardown does not invoke `ThrowDelegate()` under `-fno-exceptions`.
@@ -1005,6 +1050,7 @@ void DrainChainedStep(std::shared_ptr<ChainedDrainState> state) {
     if (state->on_payload) state->on_payload(idx);
     DrainChainedStep(std::move(state));
   });
+  if (after_first_then) after_first_then();
 }
 
 DrainOutcome DrainChained(
@@ -1015,6 +1061,7 @@ DrainOutcome DrainChained(
   state->caller_thread = std::this_thread::get_id();
   state->on_payload = std::move(hooks.on_payload);
   state->first_read_returned = hooks.first_read_returned;
+  state->after_first_then = std::move(hooks.after_first_then);
   future<void> done = state->done.get_future();
   DrainChainedStep(state);
   if (done.wait_for(kWatchdog) != std::future_status::ready) {
@@ -1088,14 +1135,29 @@ TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
   bool saw_off_caller_callback = false;
 
   for (int iter = 0; iter != kSteadyIterations; ++iter) {
-    ResumeHarness harness(bg.cq(), completion_mode, FaultPlan{},
+    bool const controlled_chained_open =
+        iter == 0 && consumer_mode == ConsumerMode::kChained;
+    FaultPlan plan;
+    if (controlled_chained_open) plan.hold_open = 1;
+    ResumeHarness harness(bg.cq(), completion_mode, std::move(plan),
                           storage::LimitedErrorCountResumePolicy(3)());
 
     MetadataObserverGuard observer(*harness.connection,
                                    /*max_expected_connections=*/1);
     ASSERT_TRUE(observer.WaitUntilStarted(kWatchdog));
 
-    DrainOutcome outcome = Drain(consumer_mode, harness.connection, {});
+    DrainHooks hooks;
+    if (controlled_chained_open) {
+      // Release open 1 on the caller thread only after `.then()` attaches so
+      // `kCompletionQueue` deterministically runs the continuation on a
+      // background thread instead of inline from an already-ready future, while
+      // `kInline` stays on the caller thread.
+      hooks.after_first_then = [service = harness.service] {
+        service->ReleaseHeldOpen();
+      };
+    }
+    DrainOutcome outcome =
+        Drain(consumer_mode, harness.connection, std::move(hooks));
     MetadataObservation const& obs = observer.StopAndJoin();
 
     if (!outcome.status.has_value()) harness.connection->Cancel();
@@ -1117,6 +1179,10 @@ TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
     EXPECT_THAT(final_meta.trailers,
                 UnorderedElementsAre(Pair(std::string(kGenerationTrailer),
                                           std::to_string(kObjectGeneration))));
+    if (controlled_chained_open) {
+      EXPECT_EQ(outcome.ran_off_caller_thread,
+                completion_mode == CompletionMode::kCompletionQueue);
+    }
     saw_off_caller_callback =
         saw_off_caller_callback || outcome.ran_off_caller_thread;
   }
@@ -1179,6 +1245,58 @@ TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
                                           std::to_string(expected_opens))));
   }
   bg.Shutdown();
+}
+
+/// @test Verify `GetRequestMetadata()` observes connection 1 before a reconnect
+/// open completes and connection 2 while connection 2 is actively reading.
+TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
+       MetadataObserverSeesConnectionTransitionAcrossReconnect) {
+  auto const [completion_mode, consumer_mode] = GetParam();
+  ObjectFixture const& fixture = GetObjectFixture();
+  FaultPlan plan;
+  plan.read_failures = {{1, 3}};
+  plan.hold_open = 2;
+  plan.hold_read = std::make_pair(2, 4);
+
+  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  ResumeHarness harness(bg.cq(), completion_mode, std::move(plan),
+                        storage::LimitedErrorCountResumePolicy(3)());
+  MetadataObserverGuard observer(*harness.connection,
+                                 /*max_expected_connections=*/2);
+  ASSERT_TRUE(observer.WaitUntilStarted(kWatchdog));
+
+  std::atomic<bool> stop_coordinator{false};
+  bool saw_conn1_before_reconnect = false;
+  bool saw_conn2_during_read = false;
+  std::thread coordinator([&] {
+    if (!harness.service->WaitForHeldOpen(stop_coordinator, kWatchdog)) return;
+    saw_conn1_before_reconnect =
+        observer.WaitForConnectionId(1, stop_coordinator, kWatchdog);
+    if (!saw_conn1_before_reconnect) return;
+    harness.service->ReleaseHeldOpen();
+    if (!harness.service->WaitForHeldRead(stop_coordinator, kWatchdog)) return;
+    saw_conn2_during_read =
+        observer.WaitForConnectionId(2, stop_coordinator, kWatchdog);
+    if (!saw_conn2_during_read) return;
+    harness.service->ReleaseHeldRead();
+  });
+
+  DrainOutcome outcome = Drain(consumer_mode, harness.connection, {});
+  stop_coordinator.store(true, std::memory_order_release);
+  coordinator.join();
+  MetadataObservation const& obs = observer.StopAndJoin();
+  if (!outcome.status.has_value()) harness.connection->Cancel();
+  harness.FinishAndVerifyClean();
+  bg.Shutdown();
+
+  EXPECT_TRUE(saw_conn1_before_reconnect);
+  EXPECT_TRUE(saw_conn2_during_read);
+  ASSERT_THAT(outcome.status, Optional(IsOk()));
+  EXPECT_EQ(outcome.contents, fixture.contents);
+  EXPECT_EQ(outcome.payloads, kChunkCount);
+  EXPECT_EQ(harness.service->OpenCount(), 2);
+  EXPECT_EQ(obs.max_connection_id, 2);
+  EXPECT_THAT(obs.violation, IsEmpty());
 }
 
 /// @test Verify a resumed download delivers all bytes and fails at EOF with
@@ -1296,8 +1414,6 @@ void VerifyHeldOpenCancelOutcome(DrainOutcome const& outcome,
                                  bool cancel_returns_connection) {
   ObjectFixture const& fixture = GetObjectFixture();
   ASSERT_TRUE(outcome.status.has_value());
-  EXPECT_EQ(fixture.contents.substr(0, outcome.contents.size()),
-            outcome.contents);
   EXPECT_EQ(service.OpenCount(), target_open);
   if (outcome.status->ok()) {
     EXPECT_TRUE(race_release);
@@ -1306,6 +1422,9 @@ void VerifyHeldOpenCancelOutcome(DrainOutcome const& outcome,
     EXPECT_THAT(*outcome.status, StatusIs(StatusCode::kCancelled));
   }
   if (!race_release) {
+    int const expected_payloads = target_open == 2 ? 3 : 0;
+    EXPECT_EQ(outcome.payloads, expected_payloads);
+    EXPECT_EQ(outcome.contents, ExpectedPrefix(expected_payloads));
     EXPECT_EQ(service.OpenCancelCount(), 1);
     if (cancel_returns_connection) {
       EXPECT_THAT(service.ConnectionsDrainedAfterCancel(),
@@ -1313,6 +1432,9 @@ void VerifyHeldOpenCancelOutcome(DrainOutcome const& outcome,
     } else {
       EXPECT_THAT(service.ConnectionsDrainedAfterCancel(), IsEmpty());
     }
+  } else {
+    EXPECT_EQ(fixture.contents.substr(0, outcome.contents.size()),
+              outcome.contents);
   }
   EXPECT_GT(obs.polls, 0);
   EXPECT_THAT(obs.violation, IsEmpty());
@@ -1377,7 +1499,8 @@ void RunHeldOpenCancel(CompletionQueue const& cq,
   DrainOutcome outcome =
       Drain(consumer_mode, harness.connection,
             DrainHooks{/*on_payload=*/{},
-                       wait_for_tracked_open ? &first_read_returned : nullptr});
+                       wait_for_tracked_open ? &first_read_returned : nullptr,
+                       /*after_first_then=*/{}});
   stop_helpers.store(true, std::memory_order_release);
   canceller.join();
   if (releaser.joinable()) releaser.join();
@@ -1437,9 +1560,6 @@ void RunActiveReadCancel(CompletionQueue const& cq,
   harness.FinishAndVerifyClean();
 
   ASSERT_TRUE(outcome.status.has_value()) << "iteration " << iter;
-  EXPECT_EQ(fixture.contents.substr(0, outcome.contents.size()),
-            outcome.contents)
-      << "iteration " << iter;
   EXPECT_EQ(harness.service->OpenCount(), 1) << "iteration " << iter;
   if (outcome.status->ok()) {
     EXPECT_TRUE(race_release) << "iteration " << iter;
@@ -1449,6 +1569,11 @@ void RunActiveReadCancel(CompletionQueue const& cq,
         << "iteration " << iter;
     if (!race_release) {
       EXPECT_EQ(outcome.payloads, 4) << "iteration " << iter;
+      EXPECT_EQ(outcome.contents, ExpectedPrefix(4)) << "iteration " << iter;
+    } else {
+      EXPECT_EQ(fixture.contents.substr(0, outcome.contents.size()),
+                outcome.contents)
+          << "iteration " << iter;
     }
   }
   EXPECT_GT(obs.polls, 0);
@@ -1464,21 +1589,22 @@ void VerifyTransientErrorCancelOutcome(DrainOutcome const& outcome,
                                        int iter) {
   ObjectFixture const& fixture = GetObjectFixture();
   ASSERT_TRUE(outcome.status.has_value()) << "iteration " << iter;
-  EXPECT_EQ(fixture.contents.substr(0, outcome.contents.size()),
-            outcome.contents)
-      << "iteration " << iter;
   if (deterministic_post_cancel_error) {
     // `Cancel()` completed before `TransientError()` arrived, so `OnRead()`
     // must observe `IsCancelled()` and stop without opening connection 2.
     EXPECT_THAT(*outcome.status, StatusIs(TransientError().code()))
         << "iteration " << iter;
     EXPECT_EQ(outcome.payloads, 4) << "iteration " << iter;
+    EXPECT_EQ(outcome.contents, ExpectedPrefix(4)) << "iteration " << iter;
     EXPECT_EQ(service.OpenCount(), 1) << "iteration " << iter;
   } else {
     EXPECT_LE(service.OpenCount(), 2) << "iteration " << iter;
     if (outcome.status->ok()) {
       EXPECT_EQ(outcome.contents, fixture.contents) << "iteration " << iter;
     } else {
+      EXPECT_EQ(fixture.contents.substr(0, outcome.contents.size()),
+                outcome.contents)
+          << "iteration " << iter;
       EXPECT_THAT(*outcome.status, AnyOf(StatusIs(StatusCode::kCancelled),
                                          StatusIs(TransientError().code())))
           << "iteration " << iter;
@@ -1630,7 +1756,6 @@ class AsyncReaderConnectionResumeFailureTest
 TEST_P(AsyncReaderConnectionResumeFailureTest,
        StopsOnPermanentFailureAndExhaustedResumePolicy) {
   auto const [completion_mode, consumer_mode, failure_mode] = GetParam();
-  ObjectFixture const& fixture = GetObjectFixture();
   internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
 
   for (int iter = 0; iter != kSteadyIterations; ++iter) {
@@ -1680,8 +1805,7 @@ TEST_P(AsyncReaderConnectionResumeFailureTest,
     ASSERT_THAT(outcome.status, Optional(StatusIs(expected_code)))
         << "iteration " << iter;
     EXPECT_EQ(outcome.payloads, expected_payloads) << "iteration " << iter;
-    EXPECT_EQ(fixture.contents.substr(0, outcome.contents.size()),
-              outcome.contents)
+    EXPECT_EQ(outcome.contents, ExpectedPrefix(expected_payloads))
         << "iteration " << iter;
     EXPECT_EQ(harness.service->OpenCount(), expected_opens)
         << "iteration " << iter;
@@ -1828,7 +1952,6 @@ class AsyncReaderConnectionResumeCompletionModeTest
 TEST_P(AsyncReaderConnectionResumeCompletionModeTest,
        CancelFromReadPayloadContinuation) {
   CompletionMode const completion_mode = GetParam();
-  ObjectFixture const& fixture = GetObjectFixture();
   internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
 
   for (int iter = 0; iter != kCancelIterations; ++iter) {
@@ -1845,15 +1968,15 @@ TEST_P(AsyncReaderConnectionResumeCompletionModeTest,
                        conn->Cancel();
                      }
                    },
-                   /*first_read_returned=*/nullptr});
+                   /*first_read_returned=*/nullptr,
+                   /*after_first_then=*/{}});
     if (!outcome.status.has_value()) harness.connection->Cancel();
     harness.FinishAndVerifyClean();
 
     ASSERT_THAT(outcome.status, Optional(StatusIs(StatusCode::kCancelled)))
         << "iteration " << iter;
     EXPECT_EQ(outcome.payloads, 1) << "iteration " << iter;
-    EXPECT_EQ(outcome.contents, fixture.contents.substr(0, kChunkSizes[0]))
-        << "iteration " << iter;
+    EXPECT_EQ(outcome.contents, ExpectedPrefix(1)) << "iteration " << iter;
     EXPECT_EQ(harness.service->OpenCount(), 1) << "iteration " << iter;
   }
   bg.Shutdown();
