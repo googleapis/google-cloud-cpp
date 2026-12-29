@@ -20,6 +20,7 @@
 #include "google/cloud/internal/curl_options.h"
 #include "google/cloud/internal/curl_rest_response.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/oauth2_error_credentials.h"
 #include "google/cloud/internal/oauth2_google_credentials.h"
 #include "google/cloud/internal/opentelemetry.h"
@@ -144,6 +145,7 @@ CurlRestClient::CurlRestClient(std::string endpoint_address,
                                     cred_options);
     }
   }
+  options_.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
   auto pqc_curves = GetPqcEcCurves();
   if (pqc_curves.ok()) {
     pqc_ec_curves_ = *std::move(pqc_curves);

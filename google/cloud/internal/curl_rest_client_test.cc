@@ -19,6 +19,7 @@
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/curl_handle_factory.h"
 #include "google/cloud/internal/filesystem.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/random.h"
@@ -744,6 +745,109 @@ TEST(CurlRestClientTest, WireLevelBlocksHeaderInjectionAndAllowsValidHeaders) {
                     Not(HasSubstr("Transfer-Encoding"))));
 }
 #endif
+
+TEST(CurlRestClientTest, AppliesAndReleasesRefreshCredentialsDecoratorOption) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  // CurlRestClient must unset RefreshCredentialsDecoratorOption across all
+  // credential paths (non-refreshing credentials, no credentials, and invalid
+  // universe domain) so the closure is released immediately.
+  auto verify_releases_decorator = [](std::string const& label,
+                                      Options base_opts) {
+    SCOPED_TRACE(label);
+    std::weak_ptr<int> weak_sentinel;
+    std::unique_ptr<RestClient> client;
+    {
+      auto sentinel = std::make_shared<int>(42);
+      weak_sentinel = sentinel;
+      base_opts.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+          [s = std::move(sentinel)](
+              std::shared_ptr<oauth2_internal::Credentials> impl) {
+            (void)s;
+            return impl;
+          });
+      client = MakeDefaultRestClient("https://storage.googleapis.com",
+                                     std::move(base_opts));
+    }
+    EXPECT_NE(client, nullptr);
+    EXPECT_TRUE(weak_sentinel.expired());
+  };
+  verify_releases_decorator(
+      "non_refreshing_credentials",
+      Options{}.set<UnifiedCredentialsOption>(MakeInsecureCredentials()));
+  verify_releases_decorator("no_credentials", Options{});
+  verify_releases_decorator(
+      "invalid_universe_domain",
+      Options{}
+          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+          .set<internal::UniverseDomainOption>(""));
+
+  // For refreshing credentials, CurlRestClient forwards
+  // RefreshCredentialsDecoratorOption to MapCredentials() and invokes the
+  // wrapped credentials on token refresh.
+  {
+    class InterceptCredentials : public oauth2_internal::Credentials {
+     public:
+      InterceptCredentials(std::shared_ptr<oauth2_internal::Credentials> impl,
+                           int* refresh_calls)
+          : impl_(std::move(impl)), refresh_calls_(refresh_calls) {}
+
+      StatusOr<AccessToken> GetToken(
+          std::chrono::system_clock::time_point tp) override {
+        ++(*refresh_calls_);
+        return impl_->GetToken(tp);
+      }
+
+      StatusOr<std::string> universe_domain() const override {
+        return impl_->universe_domain();
+      }
+
+      StatusOr<std::string> universe_domain(
+          Options const& options) const override {
+        return impl_->universe_domain(options);
+      }
+
+      AllowedLocationsRequestType AllowedLocationsRequest() const override {
+        return impl_->AllowedLocationsRequest();
+      }
+
+     private:
+      std::shared_ptr<oauth2_internal::Credentials> impl_;
+      int* refresh_calls_;
+    };
+
+    int decorate_calls = 0;
+    int refresh_calls = 0;
+    nlohmann::json const au_json = {
+        {"client_id", "a-client-id.example.com"},
+        {"client_secret", "a-123456ABCDEF"},
+        {"refresh_token", "1/THETOKEN"},
+        {"token_uri", "not-a-valid-url"},
+        {"type", "authorized_user"},
+    };
+    Options const opts =
+        Options{}
+            .set<UnifiedCredentialsOption>(
+                internal::MakeUserAccountCredentials(au_json.dump()))
+            .set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+                [&](std::shared_ptr<oauth2_internal::Credentials> impl) {
+                  ++decorate_calls;
+                  return std::shared_ptr<oauth2_internal::Credentials>(
+                      std::make_shared<InterceptCredentials>(std::move(impl),
+                                                             &refresh_calls));
+                });
+    std::unique_ptr<RestClient> client =
+        MakeDefaultRestClient("https://storage.googleapis.com", opts);
+    EXPECT_EQ(decorate_calls, 1);
+    EXPECT_EQ(refresh_calls, 0);
+
+    RestContext context;
+    StatusOr<std::unique_ptr<RestResponse>> response =
+        client->Get(context, RestRequest("/test"));
+    EXPECT_THAT(response, StatusIs(StatusCode::kUnknown));
+    EXPECT_EQ(refresh_calls, 1);
+  }
+}
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
