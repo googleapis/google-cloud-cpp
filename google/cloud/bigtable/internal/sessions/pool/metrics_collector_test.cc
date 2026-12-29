@@ -413,6 +413,60 @@ TEST(MetricsCollectorTest, ReservoirSamplerConcurrentAccess) {
   for (std::thread& thread : threads) thread.join();
 }
 
+void RecordSampleRequest(MetricsCollector& collector, int iteration) {
+  collector.OnRequestStart();
+  if (iteration % 3 == 0) {
+    collector.OnRequestComplete(std::chrono::milliseconds(1 + (iteration % 10)),
+                                std::chrono::milliseconds(5 + (iteration % 20)),
+                                google::cloud::Status());
+  } else if (iteration % 3 == 1) {
+    collector.OnRequestComplete(std::chrono::milliseconds(5 + (iteration % 20)),
+                                google::cloud::Status());
+  } else {
+    collector.OnRequestComplete(
+        std::chrono::milliseconds(5),
+        google::cloud::internal::UnavailableError("transient"),
+        /*is_server_cancelled=*/(iteration % 2 == 0));
+  }
+}
+
+void RunOnePendingTask(std::mutex& tasks_mu,
+                       std::vector<std::function<void()>>& tasks) {
+  std::function<void()> task;
+  {
+    std::lock_guard<std::mutex> lock(tasks_mu);
+    if (!tasks.empty()) {
+      task = std::move(tasks.back());
+      tasks.pop_back();
+    }
+  }
+  if (task) task();
+}
+
+void RunCollectorWorker(MetricsCollector& collector, int thread_id,
+                        int iterations, std::mutex& tasks_mu,
+                        std::vector<std::function<void()>>& tasks) {
+  for (int i = 0; i < iterations; ++i) {
+    RecordSampleRequest(collector, i);
+    if ((i + thread_id) % 2 == 0) {
+      collector.OnSessionCreated();
+    } else {
+      collector.OnSessionClosed();
+    }
+    collector.SetPendingQueueSize(i % 5);
+    collector.SetActiveCalls(i % 7);
+    if (i % 25 == 0) {
+      (void)collector.GetQueuePercentiles();
+      (void)collector.GetStreamPercentiles();
+    }
+    if (i % 50 == 0 && thread_id == 0) {
+      collector.Stop();
+      collector.Start();
+    }
+    if (i % 20 == 0) RunOnePendingTask(tasks_mu, tasks);
+  }
+}
+
 TEST(MetricsCollectorTest, ConcurrentRecordingAndExportLifecycle) {
   constexpr int kThreads = 6;
   constexpr int kIterations = 300;
@@ -435,48 +489,7 @@ TEST(MetricsCollectorTest, ConcurrentRecordingAndExportLifecycle) {
   threads.reserve(kThreads);
   for (int t = 0; t < kThreads; ++t) {
     threads.emplace_back([&, t] {
-      for (int i = 0; i < kIterations; ++i) {
-        collector->OnRequestStart();
-        if (i % 3 == 0) {
-          collector->OnRequestComplete(std::chrono::milliseconds(1 + (i % 10)),
-                                       std::chrono::milliseconds(5 + (i % 20)),
-                                       google::cloud::Status());
-        } else if (i % 3 == 1) {
-          collector->OnRequestComplete(std::chrono::milliseconds(5 + (i % 20)),
-                                       google::cloud::Status());
-        } else {
-          collector->OnRequestComplete(
-              std::chrono::milliseconds(5),
-              google::cloud::internal::UnavailableError("transient"),
-              /*is_server_cancelled=*/(i % 2 == 0));
-        }
-        if ((i + t) % 2 == 0) {
-          collector->OnSessionCreated();
-        } else {
-          collector->OnSessionClosed();
-        }
-        collector->SetPendingQueueSize(i % 5);
-        collector->SetActiveCalls(i % 7);
-        if (i % 25 == 0) {
-          (void)collector->GetQueuePercentiles();
-          (void)collector->GetStreamPercentiles();
-        }
-        if (i % 50 == 0 && t == 0) {
-          collector->Stop();
-          collector->Start();
-        }
-        if (i % 20 == 0) {
-          std::function<void()> task;
-          {
-            std::lock_guard<std::mutex> lock(tasks_mu);
-            if (!tasks.empty()) {
-              task = std::move(tasks.back());
-              tasks.pop_back();
-            }
-          }
-          if (task) task();
-        }
-      }
+      RunCollectorWorker(*collector, t, kIterations, tasks_mu, tasks);
     });
   }
   for (std::thread& thread : threads) thread.join();
