@@ -254,22 +254,22 @@ struct FakeStreamServer {
     cv_.notify_one();
     return f;
   }
+  bool ShouldDropBeforePersist(int call, bool term) {
+    bool const drop = mode_ == DropMode::kTerm
+                          ? term
+                          : !term && (mode_ != DropMode::kMid || call >= 2);
+    if (drops_ <= (mode_ == DropMode::kMid ? 1 : 0) || !drop) return false;
+    --drops_;
+    if (mode_ == DropMode::kCancelDrop) dropped = true;
+    return true;
+  }
   bool HandleWrite(StreamState& st, Request const& req, bool last) {
     std::lock_guard<std::mutex> lk(st.mu);
     st.write_in_flight = false;
     if (st.closed) return false;
-    int const call = ++writes;
     bool const term = req.finish_write() || last;
-    bool drop = !term && call >= 2;
-    if (mode_ == DropMode::kTerm) drop = term;
-    if (mode_ == DropMode::kCancelDrop || mode_ == DropMode::kFirst)
-      drop = !term;
-    int const pre_persist_floor = mode_ == DropMode::kMid ? 1 : 0;
-    if (drops_ > pre_persist_floor && drop) {
-      --drops_;
-      if (mode_ == DropMode::kCancelDrop) dropped = true;
+    if (ShouldDropBeforePersist(++writes, term))
       return st.Fail(TransientError().code());
-    }
     if (req.write_offset() != st.next_offset)
       return st.Fail(StatusCode::kInvalidArgument);
     google::storage::v2::ChecksummedData const& cd = req.checksummed_data();
@@ -298,12 +298,12 @@ struct FakeStreamServer {
     Response& r = st.responses.emplace_back();
     if (req.finish_write()) {
       *r.mutable_resource() = MakeObject(persisted);
-    } else {
-      r.set_persisted_size(persisted);
-      if (!term) {
-        st.pending_hseq = ++hseq;
-        r.mutable_write_handle()->set_handle(FmtHandle(st.pending_hseq));
-      }
+      return true;
+    }
+    r.set_persisted_size(persisted);
+    if (!term) {
+      st.pending_hseq = ++hseq;
+      r.mutable_write_handle()->set_handle(FmtHandle(st.pending_hseq));
     }
     return true;
   }
@@ -739,8 +739,8 @@ void RunStressIteration(Param param, ExpectedStatuses const& matchers,
   ASSERT_THAT(st, matchers.term);
   if (st.ok()) VerifySuccessRun(*w, server, sz, res, hits);
   EXPECT_THAT(server.reconnects.load(), ExpectedReconnects(fault));
-  if (fault == Fault::kMidDrop)
-    EXPECT_EQ(server.partial_persist_drops.load(), 1);
+  EXPECT_EQ(server.partial_persist_drops.load(),
+            fault == Fault::kMidDrop ? 1 : 0);
   for (std::size_t idx = 0; idx != futs.size(); ++idx) {
     std::size_t const op_idx = idx % kWrites;
     Matcher<Status> const& m =
