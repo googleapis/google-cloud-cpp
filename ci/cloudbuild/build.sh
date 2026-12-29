@@ -310,6 +310,9 @@ if [[ -n "${CLOUD_FLAG}" ]]; then
   if [[ -n "${LOGS_BUCKET_FLAG}" ]]; then
     subs+=("_LOGS_BUCKET=${LOGS_BUCKET_FLAG}")
   fi
+  if [[ -n "${GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME:-}" ]]; then
+    subs+=("_STORAGE_TEST_ZONAL_BUCKET_NAME=${GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME}")
+  fi
   subs+=("BRANCH_NAME=${BRANCH_NAME}")
   subs+=("COMMIT_SHA=${COMMIT_SHA}")
   subs+=("_LIBRARIES=${LIBRARIES}")

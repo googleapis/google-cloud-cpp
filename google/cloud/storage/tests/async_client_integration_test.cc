@@ -36,6 +36,7 @@
 #include <iterator>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -153,8 +154,6 @@ auto TestOptions() {
 class AsyncClientAppendableIntegrationTest : public AsyncClientIntegrationTest {
  protected:
   void SetUp() override {
-    AsyncClientIntegrationTest::SetUp();
-    if (HasFatalFailure()) return;
     if (!UsingEmulator()) {
       appendable_bucket_name_ =
           GetEnv("GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME")
@@ -165,6 +164,8 @@ class AsyncClientAppendableIntegrationTest : public AsyncClientIntegrationTest {
       }
       return;
     }
+    AsyncClientIntegrationTest::SetUp();
+    if (HasFatalFailure()) return;
     storage::Client client = MakeIntegrationTestClient(true, TestOptions());
     StatusOr<storage::BucketMetadata> create =
         client.CreateBucket(bucket_name(), storage::BucketMetadata{}
@@ -174,6 +175,28 @@ class AsyncClientAppendableIntegrationTest : public AsyncClientIntegrationTest {
       ASSERT_STATUS_OK(create);
     }
     appendable_bucket_name_ = bucket_name();
+  }
+
+  std::optional<std::int64_t> ScheduleAppendableForDelete(
+      AsyncWriter const& writer, std::string const& object_name) {
+    std::variant<std::int64_t, google::storage::v2::Object> const persisted =
+        writer.PersistedState();
+    if (std::holds_alternative<google::storage::v2::Object>(persisted) &&
+        std::get<google::storage::v2::Object>(persisted).generation() != 0) {
+      std::int64_t const generation =
+          std::get<google::storage::v2::Object>(persisted).generation();
+      ScheduleForDelete(storage::ObjectMetadata{}
+                            .set_bucket(appendable_bucket_name_)
+                            .set_name(object_name)
+                            .set_generation(generation));
+      return generation;
+    }
+    storage::Client client = MakeIntegrationTestClient(true, TestOptions());
+    StatusOr<storage::ObjectMetadata> obj =
+        client.GetObjectMetadata(appendable_bucket_name_, object_name);
+    if (!obj) return std::nullopt;
+    ScheduleForDelete(*obj);
+    return obj->generation();
   }
 
   std::string const& appendable_bucket_name() const {
@@ -1077,10 +1100,12 @@ TEST_F(AsyncClientAppendableIntegrationTest, StartAppendableObjectUploadEmpty) {
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
   EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
@@ -1102,6 +1127,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
   for (int i = 0; i != kBlockCount; ++i) {
     auto p = writer.Write(std::move(token), WritePayload(block)).get();
     ASSERT_STATUS_OK(p);
@@ -1110,7 +1137,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
 
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
   EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
@@ -1138,6 +1165,8 @@ TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  std::optional<std::int64_t> scheduled_generation =
+      ScheduleAppendableForDelete(writer, object_name);
 
   for (int i = 0; i != kInitialBlockCount - 1; ++i) {
     auto p = writer.Write(std::move(token), WritePayload(block)).get();
@@ -1150,12 +1179,16 @@ TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
   // Reset the existing writer and resume the upload.
   writer = AsyncWriter();
 
-  auto object_metadata =
-      client.GetObjectMetadata(appendable_bucket_name(), object_name);
-  ASSERT_STATUS_OK(object_metadata);
-  ScheduleForDelete(*object_metadata);
-  auto m = *object_metadata;
-  auto generation = m.generation();
+  std::int64_t generation = 0;
+  if (scheduled_generation.has_value()) {
+    generation = *scheduled_generation;
+  } else {
+    auto object_metadata =
+        client.GetObjectMetadata(appendable_bucket_name(), object_name);
+    ASSERT_STATUS_OK(object_metadata);
+    ScheduleForDelete(*object_metadata);
+    generation = object_metadata->generation();
+  }
 
   w = async
           .ResumeAppendableObjectUpload(appendable_bucket(), object_name,
@@ -1213,10 +1246,12 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   auto metadata = writer.Finalize(std::move(token), WritePayload(block)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
   EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
@@ -1253,6 +1288,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   auto p = writer.Write(std::move(token), WritePayload(block)).get();
   ASSERT_STATUS_OK(p);
@@ -1264,7 +1301,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
 
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
   EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
@@ -1288,6 +1325,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   // Sequentially write blocks and issue an explicit Flush() after each write.
   std::int64_t total_written = 0;
@@ -1308,7 +1347,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   // Finalize the object upload and verify the total object size.
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
   EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
@@ -1330,6 +1369,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   // Queue a burst of multiple writes without flushing between them.
   std::int64_t total_written = 0;
@@ -1350,7 +1391,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   // Finalize the object upload and verify the total object size.
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
   EXPECT_EQ(metadata->size(), total_written);
 }
@@ -1362,7 +1403,6 @@ TEST_F(AsyncClientAppendableIntegrationTest,
                     "support";
   }
   AsyncClient async(TestOptions());
-  storage::Client client = MakeIntegrationTestClient(true, TestOptions());
   BucketName const bucket(appendable_bucket_name());
   std::string const object_name = MakeRandomObjectName();
   std::int64_t constexpr kInitialSize = 64 * 1024;
@@ -1378,6 +1418,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(start);
+  std::optional<std::int64_t> scheduled_generation =
+      ScheduleAppendableForDelete(writer, object_name);
 
   StatusOr<AsyncToken> write_token =
       writer.Write(std::move(token), WritePayload(initial_data)).get();
@@ -1387,24 +1429,11 @@ TEST_F(AsyncClientAppendableIntegrationTest,
   ASSERT_STATUS_OK(writer.Flush().get());
   EXPECT_EQ(PersistedOffset(writer.PersistedState()), kInitialSize);
 
-  // Register cleanup before reading so a failed open or tail read still
-  // deletes the object.
-  std::int64_t generation = 0;
-  std::variant<std::int64_t, google::storage::v2::Object> const persisted =
-      writer.PersistedState();
-  if (std::holds_alternative<google::storage::v2::Object>(persisted) &&
-      std::get<google::storage::v2::Object>(persisted).generation() != 0) {
-    generation = std::get<google::storage::v2::Object>(persisted).generation();
-  } else {
-    StatusOr<storage::ObjectMetadata> obj =
-        client.GetObjectMetadata(appendable_bucket_name(), object_name);
-    ASSERT_STATUS_OK(obj);
-    generation = obj->generation();
+  if (!scheduled_generation.has_value()) {
+    scheduled_generation = ScheduleAppendableForDelete(writer, object_name);
   }
-  ScheduleForDelete(storage::ObjectMetadata{}
-                        .set_bucket(appendable_bucket_name())
-                        .set_name(object_name)
-                        .set_generation(generation));
+  ASSERT_TRUE(scheduled_generation.has_value());
+  std::int64_t const generation = *scheduled_generation;
 
   // Read the flushed tail of the unfinalized object via ObjectDescriptor.
   StatusOr<ObjectDescriptor> descriptor = async.Open(bucket, object_name).get();

@@ -71,6 +71,7 @@
 #include <memory>
 #include <ratio>
 #include <set>
+#include <string>
 #include <utility>
 
 namespace google {
@@ -82,6 +83,20 @@ namespace {
 inline std::unique_ptr<storage::AsyncRetryPolicy> retry_policy(
     Options const& options) {
   return options.get<storage::AsyncRetryPolicyOption>()->clone();
+}
+
+future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+CloseAppendableStream(
+    std::unique_ptr<AsyncWriterConnectionImpl::StreamingRpc> stream,
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> result) {
+  stream->Cancel();
+  future<Status> finish = stream->Finish();
+  return finish.then([stream = std::move(stream),
+                      result = std::move(result)](future<Status>) mutable {
+    // Extend the lifetime until Finish() completes, but not any longer.
+    stream.reset();
+    return std::move(result);
+  });
 }
 
 inline std::unique_ptr<BackoffPolicy> backoff_policy(Options const& options) {
@@ -669,26 +684,26 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
         if (!rpc) {
           return make_ready_future(WriterStatus(std::move(rpc).status()));
         }
-        if (rpc->first_response.has_resource() &&
-            rpc->first_response.resource().has_finalize_time()) {
-          std::unique_ptr<AsyncWriterConnectionImpl::StreamingRpc> stream =
-              std::move(rpc->stream);
-          google::storage::v2::Object object =
-              std::move(*rpc->first_response.mutable_resource());
-          std::string upload_id = std::move(*request.mutable_upload_id());
-          stream->Cancel();
-          future<Status> finish = stream->Finish();
-          return finish.then(
-              [stream = std::move(stream), upload_id = std::move(upload_id),
-               object =
-                   std::move(object)](future<Status>) mutable -> WriterStatus {
-                return std::unique_ptr<storage::AsyncWriterConnection>(
-                    std::make_unique<AsyncWriterConnectionFinalized>(
-                        std::move(upload_id), std::move(object)));
-              });
-        }
         std::unique_ptr<AsyncWriterConnectionImpl> impl;
         if (rpc->first_response.has_resource()) {
+          std::int64_t const size = rpc->first_response.resource().size();
+          if (size < 0) {
+            return CloseAppendableStream(
+                std::move(rpc->stream),
+                internal::InternalError(
+                    "server returned negative object size",
+                    GCP_ERROR_INFO().WithMetadata(
+                        "gcloud-cpp.storage.persisted_size",
+                        std::to_string(size))));
+          }
+          if (rpc->first_response.resource().has_finalize_time()) {
+            return CloseAppendableStream(
+                std::move(rpc->stream),
+                std::unique_ptr<storage::AsyncWriterConnection>(
+                    std::make_unique<AsyncWriterConnectionFinalized>(
+                        std::move(*request.mutable_upload_id()),
+                        std::move(*rpc->first_response.mutable_resource()))));
+          }
           impl = std::make_unique<AsyncWriterConnectionImpl>(
               current, request, std::move(rpc->stream), hash,
               rpc->first_response.resource(), false);
