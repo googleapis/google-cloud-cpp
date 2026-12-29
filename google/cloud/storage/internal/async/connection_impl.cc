@@ -690,11 +690,10 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
           if (size < 0) {
             return CloseAppendableStream(
                 std::move(rpc->stream),
-                internal::InternalError(
-                    "server returned negative object size",
-                    GCP_ERROR_INFO().WithMetadata(
-                        "gcloud-cpp.storage.persisted_size",
-                        std::to_string(size))));
+                internal::InternalError("server returned negative object size",
+                                        GCP_ERROR_INFO().WithMetadata(
+                                            "gcloud-cpp.storage.persisted_size",
+                                            std::to_string(size))));
           }
           if (rpc->first_response.resource().has_finalize_time()) {
             return CloseAppendableStream(
