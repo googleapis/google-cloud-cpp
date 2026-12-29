@@ -1418,7 +1418,8 @@ TEST_F(ClientTest, OTelRewriteObjectRecordsSingleEndToEndOperation) {
   EXPECT_THAT(durs[0].seconds, Ge(0.0));
   EXPECT_EQ(durs[0].marker, 77);
 
-  // Two-step rewrite that completes on step 2 records one `OK` operation.
+  // Two-step rewrite driven via explicit `Iterate()` calls preserves step 1's
+  // context across step 2 and records one `OK` operation on completion.
   EXPECT_CALL(*mock, RewriteObject)
       .WillOnce([&](internal::RewriteObjectRequest const&) {
         return StatusOr<internal::RewriteObjectResponse>(
@@ -1431,23 +1432,43 @@ TEST_F(ClientTest, OTelRewriteObjectRecordsSingleEndToEndOperation) {
             internal::RewriteObjectResponse{10, 10, true, "",
                                             ObjectMetadata{}});
       });
-  ASSERT_STATUS_OK(
-      client.RewriteObjectBlocking("src-b", "src-o", "dst-b", "dst-o"));
+  {
+    ObjectRewriter rewriter =
+        client.RewriteObject("src-b", "src-o", "dst-b", "dst-o");
+    {
+      opentelemetry::context::Context const step1_ctx(
+          "trace_marker", static_cast<std::int64_t>(88));
+      opentelemetry::nostd::unique_ptr<opentelemetry::context::Token> const
+          step1_token =
+              opentelemetry::context::RuntimeContext::Attach(step1_ctx);
+      StatusOr<RewriteProgress> step1 = rewriter.Iterate();
+      ASSERT_STATUS_OK(step1);
+      EXPECT_FALSE(step1->done);
+    }
+    StatusOr<RewriteProgress> step2 = rewriter.Iterate();
+    ASSERT_STATUS_OK(step2);
+    EXPECT_TRUE(step2->done);
+  }
   ASSERT_EQ(ops.size(), 2U);
   ASSERT_EQ(durs.size(), 2U);
   EXPECT_EQ(ops[1].attrs["error.type"], "OK");
+  EXPECT_EQ(ops[1].marker, 88);
   EXPECT_EQ(durs[1].attrs["error.type"], "OK");
+  EXPECT_EQ(durs[1].marker, 88);
 
   // An unused `ObjectRewriter` records nothing; dropping one after `done=false`
-  // records a single `CANCELLED` operation.
+  // records a single `CANCELLED` operation even if the connection retains a
+  // snapshot of `CurrentOptions()`.
   {
     ObjectRewriter unused =
         client.RewriteObject("src-b", "src-o", "dst-b", "dst-o");
     (void)unused;
   }
   EXPECT_EQ(ops.size(), 2U);
+  google::cloud::internal::ImmutableOptions retained_opts;
   EXPECT_CALL(*mock, RewriteObject)
-      .WillOnce([](internal::RewriteObjectRequest const&) {
+      .WillOnce([&retained_opts](internal::RewriteObjectRequest const&) {
+        retained_opts = google::cloud::internal::SaveCurrentOptions();
         return StatusOr<internal::RewriteObjectResponse>(
             internal::RewriteObjectResponse{5, 10, false, "tok-3", {}});
       });
@@ -1459,6 +1480,7 @@ TEST_F(ClientTest, OTelRewriteObjectRecordsSingleEndToEndOperation) {
     EXPECT_FALSE(step->done);
     EXPECT_EQ(ops.size(), 2U);
   }
+  EXPECT_NE(retained_opts, nullptr);
   ASSERT_EQ(ops.size(), 3U);
   ASSERT_EQ(durs.size(), 3U);
   EXPECT_EQ(ops[2].attrs["error.type"], "CANCELLED");
