@@ -649,6 +649,7 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirectNoHandle) {
 
 TEST_F(AsyncConnectionImplAppendableTest,
        ResumeHandleOnlyTransientFinishRetries) {
+  static std::int64_t constexpr kGeneration = 42;
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
 
@@ -690,8 +691,10 @@ TEST_F(AsyncConnectionImplAppendableTest,
           return sequencer.PushBack("Start(2)");
         });
         EXPECT_CALL(*stream, Write)
-            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const& r,
                           grpc::WriteOptions) {
+              EXPECT_TRUE(r.has_append_object_spec());
+              EXPECT_EQ(r.append_object_spec().generation(), kGeneration);
               return sequencer.PushBack("Write(StateLookup2)");
             });
         EXPECT_CALL(*stream, Read)
@@ -723,8 +726,10 @@ TEST_F(AsyncConnectionImplAppendableTest,
           return sequencer.PushBack("Start(3)");
         });
         EXPECT_CALL(*stream, Write)
-            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
+            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const& r,
                           grpc::WriteOptions) {
+              EXPECT_TRUE(r.has_append_object_spec());
+              EXPECT_EQ(r.append_object_spec().generation(), kGeneration);
               return sequencer.PushBack("Write(StateLookup3)");
             })
             .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
@@ -767,6 +772,7 @@ TEST_F(AsyncConnectionImplAppendableTest,
   request.mutable_append_object_spec()->set_bucket(
       "projects/_/buckets/test-bucket");
   request.mutable_append_object_spec()->set_object("test-object");
+  request.mutable_append_object_spec()->set_generation(kGeneration);
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
       connection->ResumeAppendableObjectUpload(
           {std::move(request), connection->options()});

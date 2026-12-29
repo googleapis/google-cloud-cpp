@@ -412,6 +412,7 @@ class AsyncWriterConnectionResumedState
     // into a plain write. The explicit low-water mark check preserves the
     // existing behavior for an empty `Write()` when the low-water mark is 0.
     flush_ = flush || NeedsFlush(lk) || buffer_size >= buffer_size_lwm_;
+    if (flush_ && !flush_target_) flush_target_ = buffer_size;
     auto result = make_ready_future(Status{});
     if (buffer_size >= buffer_size_hwm_) {
       auto p = promise<Status>();
@@ -437,23 +438,54 @@ class AsyncWriterConnectionResumedState
    * which calls this function recursively. Same-thread notifications are
    * delivered in FIFO order from the outermost call, so an inline flush future
    * never completes before an earlier one and the recursion depth stays
-   * bounded. Terminal notifications (`DeliverNotifications()`) arriving from a
-   * different thread while a callback is running are delivered directly to
-   * avoid deadlock if that callback waits on the other thread, so a later
+   * bounded. Notifications arriving from a different thread while a callback
+   * is running are delivered directly and restart the write loop independently
+   * to avoid deadlock if that callback waits on the other thread, so a later
    * operation completing cross-thread can overtake a queued earlier flush.
    */
   void NotifyAndStartWriting(
       std::unique_lock<std::mutex> lk,
       std::vector<std::unique_ptr<BufferShrinkHandler>> handlers,
       std::vector<promise<Status>> flushes, Status const& result) {
+    std::deque<PendingNotification> notifications;
     for (auto& h : handlers) {
-      pending_notifications_.push_back({std::move(h), Status{}});
+      notifications.push_back({std::move(h), Status{}});
     }
     for (auto& f : flushes) {
-      pending_notifications_.push_back({MakeLwmWaiter(std::move(f)), result});
+      notifications.push_back({MakeLwmWaiter(std::move(f)), result});
     }
-    // An outer call is draining the queue and will deliver these too.
-    if (notifying_) return;
+    DeliverNotifications(std::move(lk), std::move(notifications),
+                         /*start_writing=*/true);
+  }
+
+  void DeliverNotifications(std::unique_lock<std::mutex> lk,
+                            std::deque<PendingNotification> notifications,
+                            bool start_writing) {
+    if (notifying_) {
+      if (notifying_thread_ == std::this_thread::get_id()) {
+        for (auto& n : notifications) {
+          pending_notifications_.push_back(std::move(n));
+        }
+        if (start_writing) StartWriting(std::move(lk));
+        return;
+      }
+      // Another thread is currently running a user callback and may be
+      // waiting on this thread's operation. Deliver directly and restart the
+      // write loop independently to avoid deadlock.
+      if (!notifications.empty()) {
+        lk.unlock();
+        for (auto& n : notifications) {
+          n.handler->Execute(std::move(n.status));
+        }
+        if (!start_writing) return;
+        lk.lock();
+      }
+      if (start_writing) StartWriting(std::move(lk));
+      return;
+    }
+    for (auto& n : notifications) {
+      pending_notifications_.push_back(std::move(n));
+    }
     notifying_ = true;
     notifying_thread_ = std::this_thread::get_id();
     while (!pending_notifications_.empty()) {
@@ -468,29 +500,6 @@ class AsyncWriterConnectionResumedState
     notifying_thread_ = std::thread::id{};
     // A no-op if a callback already restarted the write loop.
     StartWriting(std::move(lk));
-  }
-
-  void DeliverNotifications(std::unique_lock<std::mutex> lk,
-                            std::deque<PendingNotification> notifications) {
-    if (notifying_) {
-      if (notifying_thread_ == std::this_thread::get_id()) {
-        for (auto& n : notifications) {
-          pending_notifications_.push_back(std::move(n));
-        }
-        return;
-      }
-      // Another thread is currently running a user callback and may be
-      // waiting on this thread's operation. Deliver directly to avoid deadlock.
-      lk.unlock();
-      for (auto& n : notifications) {
-        n.handler->Execute(std::move(n.status));
-      }
-      return;
-    }
-    for (auto& n : notifications) {
-      pending_notifications_.push_back(std::move(n));
-    }
-    NotifyAndStartWriting(std::move(lk), {}, {}, Status{});
   }
 
   void WriteLoop(std::unique_lock<std::mutex> lk) {
@@ -509,7 +518,10 @@ class AsyncWriterConnectionResumedState
       std::size_t const remaining = resend_buffer_.size() - write_offset_;
       std::size_t const n = (std::min)(remaining, kMax);
       absl::Cord payload = resend_buffer_.Subcord(write_offset_, n);
-      if (flush_ && n == remaining) {
+      bool const reaches_flush =
+          flush_ && (n == remaining ||
+                     (flush_target_ && write_offset_ + n >= *flush_target_));
+      if (reaches_flush) {
         return FlushStep(std::move(lk), std::move(payload));
       }
       return WriteStep(std::move(lk), std::move(payload));
@@ -675,7 +687,11 @@ class AsyncWriterConnectionResumedState
                       MakeFastForwardError(buffer_offset_, persisted_size,
                                            GCP_ERROR_INFO()));
     }
-    resend_buffer_.RemovePrefix(static_cast<std::size_t>(n));
+    auto const removed = static_cast<std::size_t>(n);
+    resend_buffer_.RemovePrefix(removed);
+    if (flush_target_) {
+      *flush_target_ = *flush_target_ > removed ? *flush_target_ - removed : 0;
+    }
     buffer_offset_ = persisted_size;
     if (state_ == State::kResuming || is_resume) {
       // Since the buffer has been modified to start exactly at the point of the
@@ -767,7 +783,12 @@ class AsyncWriterConnectionResumedState
     if (latest_write_handle_) {
       *append_object_spec.mutable_write_handle() = *latest_write_handle_;
     }
-    append_object_spec.set_generation(first_response_.resource().generation());
+    if (first_response_.has_resource()) {
+      append_object_spec.set_generation(first_response_.resource().generation());
+    } else if (initial_request_.has_append_object_spec()) {
+      append_object_spec.set_generation(
+          initial_request_.append_object_spec().generation());
+    }
     ApplyWriteRedirectErrors(append_object_spec, std::move(proto_status));
 
     // Pass the original status `s`, `was_finalizing`, and `was_closing` to the
@@ -938,6 +959,7 @@ class AsyncWriterConnectionResumedState
     finalize_ = false;
     finalizing_ = false;  // Reset finalizing flag
     flush_ = false;
+    flush_target_.reset();
     Status close_status;
     bool complete_closed = false;
     promise<Status> closed_to_complete;
@@ -957,7 +979,8 @@ class AsyncWriterConnectionResumedState
         std::deque<PendingNotification> notifications;
         notifications.push_back({MakeLwmWaiter(std::move(closed_to_complete)),
                                  std::move(close_status)});
-        return DeliverNotifications(std::move(lk), std::move(notifications));
+        return DeliverNotifications(std::move(lk), std::move(notifications),
+                                    /*start_writing=*/false);
       }
       return;
     }
@@ -989,7 +1012,8 @@ class AsyncWriterConnectionResumedState
     }
     notifications.push_back(
         {MakeObjectWaiter(std::move(p), std::move(object)), Status{}});
-    DeliverNotifications(std::move(lk), std::move(notifications));
+    DeliverNotifications(std::move(lk), std::move(notifications),
+                         /*start_writing=*/false);
   }
 
   void SetClosed(std::unique_lock<std::mutex> lk, Status status) {
@@ -998,6 +1022,7 @@ class AsyncWriterConnectionResumedState
     close_ = false;
     closing_ = false;
     flush_ = false;
+    flush_target_.reset();
     // Check if the promise has already been completed.
     if (closed_promise_completed_) {
       lk.unlock();  // Release lock before returning
@@ -1019,7 +1044,8 @@ class AsyncWriterConnectionResumedState
       notifications.push_back({MakeLwmWaiter(std::move(pf.p)), status});
     }
     notifications.push_back({MakeLwmWaiter(std::move(p)), std::move(status)});
-    DeliverNotifications(std::move(lk), std::move(notifications));
+    DeliverNotifications(std::move(lk), std::move(notifications),
+                         /*start_writing=*/false);
   }
 
   void SetFlushed(std::unique_lock<std::mutex> lk, Status const& result) {
@@ -1042,6 +1068,16 @@ class AsyncWriterConnectionResumedState
     // Keep flushing while `NeedsFlush()` holds, so any high-water mark waiters
     // not released above are released by a later flush.
     flush_ = NeedsFlush(lk);
+    if (!flush_) {
+      flush_target_.reset();
+    } else if (!pending_flush_promises_.empty()) {
+      std::int64_t const target = pending_flush_promises_.front().target_offset;
+      flush_target_ = target > buffer_offset_
+                          ? static_cast<std::size_t>(target - buffer_offset_)
+                          : 0;
+    } else {
+      flush_target_ = resend_buffer_.size();
+    }
     // Mark the writer idle under the lock so any operation chained from a
     // callback sees an idle writer and is dispatched immediately, and
     // `state_` is never modified without holding `mu_`.
@@ -1058,6 +1094,7 @@ class AsyncWriterConnectionResumedState
     close_ = false;
     closing_ = false;  // Reset closing flag
     flush_ = false;
+    flush_target_.reset();
 
     // Always clear handlers and pending flushes on error.
     auto handlers = ClearHandlers(lk);
@@ -1100,7 +1137,8 @@ class AsyncWriterConnectionResumedState
       notifications.push_back(
           {MakeLwmWaiter(std::move(closed_to_complete)), status});
     }
-    DeliverNotifications(std::move(lk), std::move(notifications));
+    DeliverNotifications(std::move(lk), std::move(notifications),
+                         /*start_writing=*/false);
   }
 
   std::shared_ptr<storage::AsyncWriterConnection> Impl(
@@ -1194,6 +1232,10 @@ class AsyncWriterConnectionResumedState
 
   // If true, all data should be uploaded with `Flush()`.
   bool flush_ = true;
+
+  // Offset within `resend_buffer_` that ends the current flush batch so later
+  // writes do not slide the flush boundary forward.
+  std::optional<std::size_t> flush_target_;
 
   // The offset for the first byte in the resend_buffer_.
   std::int64_t buffer_offset_ = 0;
