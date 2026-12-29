@@ -4865,7 +4865,8 @@ class WriterConnectionBufferedFlushBoundaryTest
     return mock;
   }
 
-  static void PopAndComplete(AsyncSequencer<bool>& sequencer, char const* name) {
+  static void PopAndComplete(AsyncSequencer<bool>& sequencer,
+                             char const* name) {
     std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
     ASSERT_EQ(next.second, name);
     next.first.set_value(true);
