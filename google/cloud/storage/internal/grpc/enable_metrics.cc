@@ -13,7 +13,13 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/grpc/enable_metrics.h"
-#if GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
+#include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/options.h"
+#include "google/cloud/common_options.h"
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
+#include <utility>
+#ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 #include "google/cloud/opentelemetry/resource_detector.h"
 #include "google/cloud/storage/grpc_plugin.h"
@@ -21,36 +27,45 @@
 #include "google/cloud/storage/internal/grpc/metrics_exporter_impl.h"
 #include "google/cloud/storage/internal/grpc/metrics_exporter_options.h"
 #include <optional>
-#include <utility>
+#include <string>
 
 namespace google {
 namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
-void EnableGrpcMetrics(Options const& storage_options) {
-  EnableGrpcMetrics(storage_options,
-                    [] { return otel::MakeResourceDetector()->Detect(); });
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+EnableGrpcMetrics(Options const& storage_options) {
+  return EnableGrpcMetrics(
+      storage_options, [] { return otel::MakeResourceDetector()->Detect(); });
 }
 
-void EnableGrpcMetrics(
-    Options const& storage_options,
-    std::function<opentelemetry::sdk::resource::Resource()> const&
-        detect_resource) {
-  Options const options = DefaultOptionsGrpc(storage_options);
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+EnableGrpcMetrics(Options const& storage_options,
+                  std::function<opentelemetry::sdk::resource::Resource()> const&
+                      detect_resource) {
+  Options options = DefaultOptionsGrpc(storage_options);
+  if (options.has<OTelMeterProviderOption>()) {
+    // An injected provider handles Standard OTel metrics; avoid creating an
+    // exporter for them while still honoring gRPC and debug metrics options.
+    options.set<storage_experimental::EnableOTelMetricsOption>(false);
+  }
   // Avoid querying the metadata server for GCP resource attributes when metrics
   // export is disabled or does not use host resource attributes.
-  if (!AnyMetricsEnabled(options)) return;
+  if (!AnyMetricsEnabled(options)) return {};
   MetricsExportMode const mode = DetectMetricsExportMode(options);
-  if (mode == MetricsExportMode::kDisabled) return;
+  if (mode == MetricsExportMode::kDisabled) return {};
   opentelemetry::sdk::resource::Resource const resource =
       mode == MetricsExportMode::kWithHostResource
           ? detect_resource()
           : opentelemetry::sdk::resource::Resource::GetEmpty();
   std::optional<ExporterConfig> config =
       MakeMeterProviderConfig(resource, options, mode);
-  if (!config) return;
+  if (!config) return {};
+  std::string const authority = config->authority;
   EnableGrpcMetricsImpl(std::move(*config));
+  return opentelemetry::nostd::shared_ptr<
+      opentelemetry::metrics::MeterProvider>(FindMeterProvider(authority));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
@@ -65,7 +80,10 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
-void EnableGrpcMetrics(Options const&) {}
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+EnableGrpcMetrics(Options const&) {
+  return {};
+}
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
@@ -73,3 +91,43 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace google
 
 #endif  // GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
+
+namespace google {
+namespace cloud {
+namespace storage_internal {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+
+StandardOperationMetrics AttachGrpcStandardOperationMetrics(
+    Options& options,
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+        registered_provider) {
+  if (!options.get<storage_experimental::EnableOTelMetricsOption>()) {
+    options.unset<OTelMeterProviderOption>();
+    options.unset<StandardOperationMetricsOption>();
+    return {};
+  }
+  if (!options.has<OTelMeterProviderOption>()) {
+    // Snapshot the resolved provider (even if null) so stub-level and
+    // connection-level recorders share the same provider and do not fall back
+    // to the global `MeterProvider`.
+    options.set<OTelMeterProviderOption>(std::move(registered_provider));
+  }
+  if (!options.get<OTelMeterProviderOption>()) {
+    options.unset<StandardOperationMetricsOption>();
+    return {};
+  }
+  if (options.has<StandardOperationMetricsOption>()) {
+    return options.get<StandardOperationMetricsOption>();
+  }
+  StandardOperationMetrics metrics = MakeStandardOperationMetrics(
+      options, "grpc", options.get<EndpointOption>());
+  if (metrics.operation_metrics) {
+    options.set<StandardOperationMetricsOption>(metrics);
+  }
+  return metrics;
+}
+
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage_internal
+}  // namespace cloud
+}  // namespace google
