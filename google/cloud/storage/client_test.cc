@@ -1219,18 +1219,18 @@ TEST_F(ClientTest, OTelListPaginationClientMethodOverride) {
         EXPECT_TRUE(r.page_token().empty());
         internal::ListObjectsResponse res;
         res.next_page_token = "page-2";
-        res.items.push_back(ObjectMetadata{});
+        res.items.emplace_back();
         return StatusOr<internal::ListObjectsResponse>(std::move(res));
       })
       .WillOnce([](internal::ListObjectsRequest const& r) {
         EXPECT_EQ(r.page_token(), "page-2");
         internal::ListObjectsResponse res;
-        res.prefixes.push_back("dir/");
+        res.prefixes.emplace_back("dir/");
         return StatusOr<internal::ListObjectsResponse>(std::move(res));
       })
       .WillOnce([](internal::ListObjectsRequest const&) {
         internal::ListObjectsResponse res;
-        res.items.push_back(ObjectMetadata{});
+        res.items.emplace_back();
         return StatusOr<internal::ListObjectsResponse>(std::move(res));
       });
   EXPECT_CALL(*mock, ListBuckets)
@@ -1238,13 +1238,13 @@ TEST_F(ClientTest, OTelListPaginationClientMethodOverride) {
         EXPECT_TRUE(r.page_token().empty());
         internal::ListBucketsResponse res;
         res.next_page_token = "b-page-2";
-        res.items.push_back(BucketMetadata{});
+        res.items.emplace_back();
         return StatusOr<internal::ListBucketsResponse>(std::move(res));
       })
       .WillOnce([](internal::ListBucketsRequest const& r) {
         EXPECT_EQ(r.page_token(), "b-page-2");
         internal::ListBucketsResponse res;
-        res.items.push_back(BucketMetadata{});
+        res.items.emplace_back();
         return StatusOr<internal::ListBucketsResponse>(std::move(res));
       });
 
