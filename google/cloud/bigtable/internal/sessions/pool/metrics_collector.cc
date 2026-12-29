@@ -21,7 +21,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <mutex>
+#include <optional>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +36,9 @@ namespace bigtable_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace sessions {
 namespace {
+constexpr std::chrono::nanoseconds kDefaultExportInterval =
+    std::chrono::seconds(10);
+
 double ToMs(std::chrono::nanoseconds d) {
   return std::chrono::duration<double, std::milli>(d).count();
 }
@@ -65,55 +72,71 @@ MetricsCollector::ReservoirSampler::ReservoirSampler()
 
 MetricsCollector::ReservoirSampler::ReservoirSampler(std::size_t max_samples)
     : max_samples_(max_samples),
-      samples_ns_(
-          max_samples_ > 0
-              ? std::make_unique<std::atomic<std::int64_t>[]>(max_samples_)
-              : nullptr) {
-  Reset();
+      rng_(google::cloud::internal::MakeDefaultPRNG()) {
+  samples_.reserve(max_samples_);
 }
 
 void MetricsCollector::ReservoirSampler::Add(std::chrono::nanoseconds sample) {
   if (max_samples_ == 0) return;
-  std::int64_t const ns = sample.count();
-  std::size_t const n =
-      total_samples_.fetch_add(1, std::memory_order_relaxed) + 1;
-  if (n <= max_samples_) {
-    samples_ns_[n - 1].store(ns, std::memory_order_relaxed);
+  std::chrono::nanoseconds const clamped =
+      (std::max)(sample, std::chrono::nanoseconds(0));
+  std::lock_guard<std::mutex> lock(mu_);
+  if (total_samples_ < (std::numeric_limits<std::uint64_t>::max)()) {
+    ++total_samples_;
+  }
+  if (samples_.size() < max_samples_) {
+    samples_.push_back(clamped);
     return;
   }
-  std::uint32_t const r = rand_state_.load(std::memory_order_relaxed);
-  std::uint32_t const next_r = r * 1103515245U + 12345U;
-  rand_state_.store(next_r, std::memory_order_relaxed);
-  std::size_t const idx = static_cast<std::size_t>(next_r) % n;
+  std::uniform_int_distribution<std::uint64_t> dist(0, total_samples_ - 1);
+  std::uint64_t const idx = dist(rng_);
   if (idx < max_samples_) {
-    samples_ns_[idx].store(ns, std::memory_order_relaxed);
+    samples_[static_cast<std::size_t>(idx)] = clamped;
   }
 }
 
 std::vector<std::chrono::nanoseconds>
 MetricsCollector::ReservoirSampler::GetSortedSamples() const {
-  std::size_t const count =
-      (std::min)(max_samples_, total_samples_.load(std::memory_order_relaxed));
   std::vector<std::chrono::nanoseconds> sorted;
-  sorted.reserve(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    sorted.emplace_back(samples_ns_[i].load(std::memory_order_relaxed));
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    sorted = samples_;
+  }
+  std::sort(sorted.begin(), sorted.end());
+  return sorted;
+}
+
+std::vector<std::chrono::nanoseconds>
+MetricsCollector::ReservoirSampler::TakeSortedSamples() {
+  std::vector<std::chrono::nanoseconds> sorted;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    sorted = samples_;
+    samples_.clear();
+    total_samples_ = 0;
   }
   std::sort(sorted.begin(), sorted.end());
   return sorted;
 }
 
 void MetricsCollector::ReservoirSampler::Reset() {
-  total_samples_.store(0, std::memory_order_relaxed);
-  for (std::size_t i = 0; i < max_samples_; ++i) {
-    samples_ns_[i].store(0, std::memory_order_relaxed);
-  }
+  std::lock_guard<std::mutex> lock(mu_);
+  samples_.clear();
+  total_samples_ = 0;
 }
 
 // === MetricsCollector ===
 
-MetricsCollector::MetricsCollector(ScheduleFn scheduler)
-    : MetricsCollector(std::move(scheduler), std::chrono::seconds(10)) {}
+std::shared_ptr<MetricsCollector> MetricsCollector::Create(
+    ScheduleFn scheduler) {
+  return Create(std::move(scheduler), kDefaultExportInterval);
+}
+
+std::shared_ptr<MetricsCollector> MetricsCollector::Create(
+    ScheduleFn scheduler, std::chrono::nanoseconds export_interval) {
+  return std::shared_ptr<MetricsCollector>(
+      new MetricsCollector(std::move(scheduler), export_interval));
+}
 
 MetricsCollector::MetricsCollector(ScheduleFn scheduler,
                                    std::chrono::nanoseconds export_interval)
@@ -131,30 +154,39 @@ void MetricsCollector::OnRequestStart() {
 
 void MetricsCollector::OnRequestComplete(std::chrono::nanoseconds latency,
                                          google::cloud::Status const& status) {
-  OnRequestComplete(std::chrono::nanoseconds(0), latency, status, false);
+  RecordRequestComplete(std::nullopt, latency, status, false);
 }
 
 void MetricsCollector::OnRequestComplete(std::chrono::nanoseconds latency,
                                          google::cloud::Status const& status,
                                          bool is_server_cancelled) {
-  OnRequestComplete(std::chrono::nanoseconds(0), latency, status,
-                    is_server_cancelled);
+  RecordRequestComplete(std::nullopt, latency, status, is_server_cancelled);
 }
 
 void MetricsCollector::OnRequestComplete(
     std::chrono::nanoseconds queue_latency,
     std::chrono::nanoseconds stream_latency,
     google::cloud::Status const& status) {
-  OnRequestComplete(queue_latency, stream_latency, status, false);
+  RecordRequestComplete(queue_latency, stream_latency, status, false);
 }
 
 void MetricsCollector::OnRequestComplete(
     std::chrono::nanoseconds queue_latency,
     std::chrono::nanoseconds stream_latency,
     google::cloud::Status const& status, bool is_server_cancelled) {
+  RecordRequestComplete(queue_latency, stream_latency, status,
+                        is_server_cancelled);
+}
+
+void MetricsCollector::RecordRequestComplete(
+    std::optional<std::chrono::nanoseconds> queue_latency,
+    std::chrono::nanoseconds stream_latency,
+    google::cloud::Status const& status, bool is_server_cancelled) {
   if (status.ok()) {
     global_latency_tracker_.OnRequestComplete(stream_latency);
-    queue_latency_sampler_.Add(queue_latency);
+    if (queue_latency.has_value()) {
+      queue_latency_sampler_.Add(*queue_latency);
+    }
     stream_latency_sampler_.Add(stream_latency);
     success_count_.fetch_add(1, std::memory_order_relaxed);
   } else {
@@ -175,7 +207,10 @@ void MetricsCollector::OnSessionCreated() {
 }
 
 void MetricsCollector::OnSessionClosed() {
-  active_sessions_.fetch_sub(1, std::memory_order_relaxed);
+  int cur = active_sessions_.load(std::memory_order_relaxed);
+  while (cur > 0 && !active_sessions_.compare_exchange_weak(
+                        cur, cur - 1, std::memory_order_relaxed)) {
+  }
 }
 
 void MetricsCollector::SetPendingQueueSize(int size) {
@@ -191,6 +226,10 @@ void MetricsCollector::SetActiveCalls(int count) {
 }
 
 void MetricsCollector::Start() {
+  if (scheduler_ == nullptr ||
+      export_interval_ <= std::chrono::nanoseconds(0)) {
+    return;
+  }
   std::uint64_t generation = 0;
   {
     std::lock_guard<std::mutex> l(mutex_);
@@ -208,7 +247,10 @@ void MetricsCollector::Stop() {
 }
 
 void MetricsCollector::ScheduleNextExport(std::uint64_t generation) {
-  if (scheduler_ == nullptr) return;
+  if (scheduler_ == nullptr ||
+      export_interval_ <= std::chrono::nanoseconds(0)) {
+    return;
+  }
   scheduler_(export_interval_, [weak_self = weak_from_this(), generation]() {
     if (auto self = weak_self.lock()) {
       self->ExportMetrics(generation);
@@ -217,37 +259,44 @@ void MetricsCollector::ScheduleNextExport(std::uint64_t generation) {
 }
 
 void MetricsCollector::ExportMetrics(std::uint64_t generation) {
-  MetricsSnapshot snapshot;
   std::vector<MetricsExporter*> exporters_to_run;
   {
     std::lock_guard<std::mutex> l(mutex_);
     if (!running_ || generation != generation_) return;
 
-    for (auto const& exporter : exporters_) {
+    exporters_to_run.reserve(exporters_.size());
+    for (std::unique_ptr<MetricsExporter> const& exporter : exporters_) {
       exporters_to_run.push_back(exporter.get());
     }
   }
 
-  snapshot.active_sessions = active_sessions_.load(std::memory_order_relaxed);
-  snapshot.pending_queue_size =
-      pending_queue_size_.load(std::memory_order_relaxed);
-  snapshot.active_calls = active_calls_.load(std::memory_order_relaxed);
-  snapshot.peak_ewma_latency = global_latency_tracker_.GetCurrentEwma();
-  snapshot.success_count = success_count_.load(std::memory_order_relaxed);
-  snapshot.server_cancelled_count =
-      server_cancelled_count_.load(std::memory_order_relaxed);
-  for (std::size_t i = 0; i < kNumStatusCodes; ++i) {
-    std::int64_t const count = error_counts_[i].load(std::memory_order_relaxed);
-    if (count > 0) {
-      snapshot.error_counts[static_cast<google::cloud::StatusCode>(i)] = count;
+  if (!exporters_to_run.empty()) {
+    MetricsSnapshot snapshot;
+    snapshot.active_sessions = active_sessions_.load(std::memory_order_relaxed);
+    snapshot.pending_queue_size =
+        pending_queue_size_.load(std::memory_order_relaxed);
+    snapshot.active_calls = active_calls_.load(std::memory_order_relaxed);
+    snapshot.peak_ewma_latency = global_latency_tracker_.GetCurrentEwma();
+    snapshot.success_count = success_count_.load(std::memory_order_relaxed);
+    snapshot.server_cancelled_count =
+        server_cancelled_count_.load(std::memory_order_relaxed);
+    for (std::size_t i = 0; i < kNumStatusCodes; ++i) {
+      std::int64_t const count =
+          error_counts_[i].load(std::memory_order_relaxed);
+      if (count > 0) {
+        snapshot.error_counts[static_cast<google::cloud::StatusCode>(i)] =
+            count;
+      }
     }
-  }
 
-  snapshot.queue_latency = GetQueuePercentiles();
-  snapshot.stream_latency = GetStreamPercentiles();
+    snapshot.queue_latency =
+        CalculatePercentiles(queue_latency_sampler_.TakeSortedSamples());
+    snapshot.stream_latency =
+        CalculatePercentiles(stream_latency_sampler_.TakeSortedSamples());
 
-  for (auto* exporter : exporters_to_run) {
-    exporter->Export(snapshot);
+    for (MetricsExporter* exporter : exporters_to_run) {
+      exporter->Export(snapshot);
+    }
   }
 
   bool should_reschedule = false;

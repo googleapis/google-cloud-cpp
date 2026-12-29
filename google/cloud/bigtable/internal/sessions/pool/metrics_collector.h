@@ -16,6 +16,7 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_BIGTABLE_INTERNAL_SESSIONS_POOL_METRICS_COLLECTOR_H
 
 #include "google/cloud/bigtable/internal/sessions/transport/peak_ewma_tracker.h"
+#include "google/cloud/internal/random.h"
 #include "google/cloud/status.h"
 #include "google/cloud/version.h"
 #include <array>
@@ -27,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace google {
@@ -44,6 +46,13 @@ struct LatencyPercentiles {
 };
 
 /// Point-in-time snapshot of session pool gauges, counters, and latencies.
+///
+/// `active_sessions`, `pending_queue_size`, and `active_calls` are
+/// instantaneous gauges, and `peak_ewma_latency` is an exponentially decaying
+/// peak EWMA. `error_counts`, `success_count`, and `server_cancelled_count` are
+/// cumulative over the lifetime of the collector. `queue_latency` and
+/// `stream_latency` are windowed over samples recorded since the previous
+/// export to at least one registered exporter (or since construction).
 struct MetricsSnapshot {
   int active_sessions = 0;
   int pending_queue_size = 0;
@@ -58,6 +67,12 @@ struct MetricsSnapshot {
 };
 
 /// Sink interface receiving periodic `MetricsSnapshot` exports.
+///
+/// `Export()` is invoked without holding `MetricsCollector`'s internal mutex.
+/// Because `Stop()` does not wait for an in-flight export and a subsequent
+/// `Start()` may trigger a new export before the prior one returns,
+/// implementations must be thread-safe if `Start()`/`Stop()` can overlap with
+/// scheduled exports.
 class MetricsExporter {
  public:
   virtual ~MetricsExporter() = default;
@@ -70,44 +85,84 @@ class LoggingMetricsExporter : public MetricsExporter {
   void Export(MetricsSnapshot const& snapshot) override;
 };
 
-/// Lock-free hot-path metrics collector for session pools with periodic export.
+/// Thread-safe metrics collector for session pools with periodic export.
+///
+/// Gauges and counters use relaxed atomics; latency tracking
+/// (`PeakEwmaTracker` and `ReservoirSampler`) uses internal mutexes, with
+/// sample sorting performed outside the lock. Instances must be constructed via
+/// `Create()` so scheduled export callbacks can safely hold a `std::weak_ptr`.
 class MetricsCollector : public std::enable_shared_from_this<MetricsCollector> {
  public:
-  /// Fixed-memory lock-free reservoir sampler for latency percentile tracking.
+  /// Fixed-capacity, thread-safe reservoir sampler for latency percentile
+  /// tracking.
   class ReservoirSampler {
    public:
     ReservoirSampler();
     explicit ReservoirSampler(std::size_t max_samples);
+
+    /// Adds a latency observation, clamping negative values to `0ns`.
     void Add(std::chrono::nanoseconds sample);
+
+    /// Returns a sorted copy of the currently retained samples.
     std::vector<std::chrono::nanoseconds> GetSortedSamples() const;
+
+    /// Atomically snapshots and clears the retained samples, returning them
+    /// sorted while preserving the reserved buffer capacity.
+    std::vector<std::chrono::nanoseconds> TakeSortedSamples();
+
+    /// Clears all retained samples and resets the observation count.
     void Reset();
 
    private:
     static constexpr std::size_t kDefaultCapacity = 10000;
 
     std::size_t const max_samples_;
-    std::unique_ptr<std::atomic<std::int64_t>[]> samples_ns_;
-    std::atomic<std::size_t> total_samples_{0};
-    std::atomic<std::uint32_t> rand_state_{123456789};
+    mutable std::mutex mu_;
+    std::vector<std::chrono::nanoseconds> samples_;
+    std::uint64_t total_samples_{0};
+    google::cloud::internal::DefaultPRNG rng_;
   };
 
+  /// Callback used to schedule the next export after the given positive delay.
+  ///
+  /// Invoked without holding `MetricsCollector`'s internal mutex. Must be safe
+  /// to call concurrently (across `Stop()`/`Start()` transitions), must invoke
+  /// the callback asynchronously after the delay (or drop it on shutdown), and
+  /// may receive a trailing call after `Stop()` (whose callback becomes a
+  /// no-op).
   using ScheduleFn =
       std::function<void(std::chrono::nanoseconds, std::function<void()>)>;
 
-  explicit MetricsCollector(ScheduleFn scheduler);
-  MetricsCollector(ScheduleFn scheduler,
-                   std::chrono::nanoseconds export_interval);
+  /// Creates a collector with the default 10-second export interval.
+  /// If `scheduler` is null, periodic exports are disabled.
+  static std::shared_ptr<MetricsCollector> Create(ScheduleFn scheduler);
+
+  /// Creates a collector with the given `export_interval`.
+  /// If `scheduler` is null or `export_interval <= 0`, periodic exports are
+  /// disabled (`Start()` is a no-op).
+  static std::shared_ptr<MetricsCollector> Create(
+      ScheduleFn scheduler, std::chrono::nanoseconds export_interval);
+
   ~MetricsCollector() = default;
 
   void AddExporter(std::unique_ptr<MetricsExporter> exporter);
 
-  // Event callbacks
+  /// Forwards a request start to the internal `PeakEwmaTracker` to keep its
+  /// in-flight counter balanced with `OnRequestComplete()`. Does not update the
+  /// exported `active_calls` gauge (use `SetActiveCalls()`), and
+  /// `MetricsCollector` currently only reads
+  /// `PeakEwmaTracker::GetCurrentEwma()`.
   void OnRequestStart();
+
+  /// Records completion of a request without a queue-latency observation (does
+  /// not add a sample to `queue_latency`).
   void OnRequestComplete(std::chrono::nanoseconds latency,
                          google::cloud::Status const& status);
   void OnRequestComplete(std::chrono::nanoseconds latency,
                          google::cloud::Status const& status,
                          bool is_server_cancelled);
+
+  /// Records completion of a request with separate queue and stream latencies.
   void OnRequestComplete(std::chrono::nanoseconds queue_latency,
                          std::chrono::nanoseconds stream_latency,
                          google::cloud::Status const& status);
@@ -116,6 +171,7 @@ class MetricsCollector : public std::enable_shared_from_this<MetricsCollector> {
                          google::cloud::Status const& status,
                          bool is_server_cancelled);
   void OnSessionCreated();
+  /// Decrements `active_sessions`, clamping at `0`.
   void OnSessionClosed();
 
   // Setters for gauge metrics
@@ -123,9 +179,18 @@ class MetricsCollector : public std::enable_shared_from_this<MetricsCollector> {
   void SetActiveSessions(int count);
   void SetActiveCalls(int count);
 
+  /// Starts periodic exports if not already running and both a non-null
+  /// scheduler and a positive `export_interval` were configured.
   void Start();
+
+  /// Stops future periodic exports and invalidates previously scheduled
+  /// callbacks. Does not wait for an in-flight `MetricsExporter::Export()` call
+  /// to finish; a concurrent `ExportMetrics()` may still issue one trailing
+  /// `ScheduleFn` call whose callback will be ignored.
   void Stop();
 
+  /// Returns latency percentiles for the current export window without
+  /// resetting the underlying sampler.
   LatencyPercentiles GetQueuePercentiles() const;
   LatencyPercentiles GetStreamPercentiles() const;
 
@@ -133,6 +198,14 @@ class MetricsCollector : public std::enable_shared_from_this<MetricsCollector> {
   static constexpr std::size_t kDefaultMaxSamples = 50000;
   static constexpr std::size_t kNumStatusCodes =
       static_cast<std::size_t>(google::cloud::StatusCode::kUnauthenticated) + 1;
+
+  MetricsCollector(ScheduleFn scheduler,
+                   std::chrono::nanoseconds export_interval);
+
+  void RecordRequestComplete(
+      std::optional<std::chrono::nanoseconds> queue_latency,
+      std::chrono::nanoseconds stream_latency,
+      google::cloud::Status const& status, bool is_server_cancelled);
 
   void ExportMetrics(std::uint64_t generation);
   void ScheduleNextExport(std::uint64_t generation);
