@@ -4569,7 +4569,7 @@ class WriterConnectionResumedFlushBoundaryTest
   }
 
   static std::unique_ptr<MockAsyncWriterConnection> MakeTrackedMock(
-      std::shared_ptr<std::int64_t> persisted) {
+      std::shared_ptr<std::int64_t> const& persisted) {
     auto mock = std::make_unique<MockAsyncWriterConnection>();
     EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
     EXPECT_CALL(*mock, WriteHandle).WillRepeatedly(Return(std::nullopt));

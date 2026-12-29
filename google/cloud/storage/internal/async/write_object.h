@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -86,9 +87,19 @@ class WriteObject : public std::enable_shared_from_this<WriteObject> {
               google::storage::v2::BidiWriteObjectRequest request);
 
   struct WriteResult {
+    WriteResult(std::unique_ptr<StreamingRpc> s,
+                google::storage::v2::BidiWriteObjectResponse r)
+        : stream(std::move(s)), first_response(std::move(r)) {}
+    WriteResult(std::unique_ptr<StreamingRpc> s,
+                google::storage::v2::BidiWriteObjectResponse r,
+                google::storage::v2::BidiWriteObjectRequest req)
+        : stream(std::move(s)),
+          first_response(std::move(r)),
+          request(std::move(req)) {}
+
     std::unique_ptr<StreamingRpc> stream;
     google::storage::v2::BidiWriteObjectResponse first_response;
-    google::storage::v2::BidiWriteObjectRequest request = {};
+    google::storage::v2::BidiWriteObjectRequest request;
   };
 
   /// Start the coroutine.
