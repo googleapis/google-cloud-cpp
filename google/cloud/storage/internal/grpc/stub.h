@@ -295,6 +295,7 @@ class GrpcStub : public GenericStub {
       DefaultObjectAclUpdater const& updater);
 
   Options options_;
+  bool otel_metrics_enabled_;
   std::unique_ptr<google::cloud::BackgroundThreads> background_;
   std::shared_ptr<storage_internal::GrpcChannelRefresh> refresh_;
   std::shared_ptr<storage_internal::StorageStub> stub_;

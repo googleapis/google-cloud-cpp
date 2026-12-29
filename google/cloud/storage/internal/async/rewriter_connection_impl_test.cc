@@ -174,7 +174,8 @@ TEST(RewriterConnectionImplTest, Basic) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), TestOptions(), MakeRequest());
+      pool.cq(), std::move(mock), TestOptions(), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   auto r1 = connection->Iterate();
   auto next = sequencer.PopFrontWithName();
@@ -221,7 +222,8 @@ TEST(RewriterConnectionImplTest, PermanentError) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), TestOptions(), MakeRequest());
+      pool.cq(), std::move(mock), TestOptions(), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   auto r1 = connection->Iterate();
   auto next = sequencer.PopFrontWithName();
@@ -238,7 +240,8 @@ TEST(RewriterConnectionImplTest, TooManyTransients) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), TestOptions(), MakeRequest());
+      pool.cq(), std::move(mock), TestOptions(), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   auto r1 = connection->Iterate();
   ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);
@@ -327,7 +330,7 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
       pool.cq(), std::move(mock),
       TestOptions(
           Options{}.set<storage_experimental::EnableOTelMetricsOption>(true)),
-      MakeRequest());
+      MakeRequest(), /*otel_metrics_enabled=*/true);
 
   auto r1 = connection->Iterate();
   auto next = sequencer.PopFrontWithName();
@@ -371,7 +374,8 @@ TEST(RewriterConnectionImplTest,
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), std::move(options), MakeRequest());
+      pool.cq(), std::move(mock), std::move(options), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   future<StatusOr<RewriteResponse>> r1 = connection->Iterate();
   ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);
@@ -400,7 +404,8 @@ TEST(RewriterConnectionImplTest, IterateRetriesAbortedWithAsyncRetryPolicy) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), std::move(options), MakeRequest());
+      pool.cq(), std::move(mock), std::move(options), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   future<StatusOr<RewriteResponse>> r1 = connection->Iterate();
   ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);

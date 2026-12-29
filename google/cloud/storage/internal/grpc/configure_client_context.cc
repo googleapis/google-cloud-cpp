@@ -15,7 +15,6 @@
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
 #include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/tracked_features.h"
-#include "google/cloud/storage/options.h"
 #include "google/cloud/internal/url_encode.h"
 #include <array>
 #include <cstdint>

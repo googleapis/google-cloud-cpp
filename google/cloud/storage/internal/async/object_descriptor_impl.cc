@@ -1305,7 +1305,15 @@ void ObjectDescriptorImpl::Resume(
       request.read_ranges().empty() && make_clean_resume_stream_) {
     factory = &make_clean_resume_stream_;
   }
-  std::string resume_token = report ? it->stream->retry_token : std::string{};
+  std::string resume_token;
+  if (report) {
+    resume_token = it->stream->retry_token;
+  } else {
+    // Drop the previous stream's token so a failed non-reported reopen cannot
+    // fall back to `OnFinish()` and attribute retries to an already-closed
+    // stream.
+    it->stream->retry_token.clear();
+  }
   lk.unlock();
   done_ranges.clear();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
