@@ -1372,8 +1372,9 @@ TEST(RetryClientTest, UnsetsRefreshCredentialsDecoratorOption) {
     EXPECT_TRUE(weak_sentinel.expired());
   }
 
-  // Stub-provided RefreshCredentialsDecoratorOption, OTelMeterProviderOption,
-  // and StandardOperationMetricsOption are dropped by MergeStubOptions().
+  // Stub-provided OTelMeterProviderOption and StandardOperationMetricsOption
+  // are dropped by MergeStubOptions(), and RefreshCredentialsDecoratorOption
+  // is dropped by StorageConnectionImpl's constructor.
   {
     std::weak_ptr<int> weak_sentinel;
     std::shared_ptr<StorageConnectionImpl> client;

@@ -2612,10 +2612,6 @@ TEST_F(ClientTest, OTelDebugAuthRefreshMetricsDisabledDropsDecorator) {
   using ::google::cloud::testing_util::MockMeterProvider;
   using ::testing::StrictMock;
 
-  ScopedEnvironment const debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
-                                    std::nullopt);
-  ScopedEnvironment const otel_env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
-                                   std::nullopt);
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
   auto provider = std::make_shared<StrictMock<MockMeterProvider>>();
@@ -2654,7 +2650,9 @@ TEST_F(ClientTest, OTelDebugAuthRefreshMetricsDisabledDropsDecorator) {
     weak_stub_sentinel = sentinel;
     Options opts = internal::DefaultOptions(
         Options{}
-            .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+            .set<UnifiedCredentialsOption>(
+                google::cloud::internal::MakeUserAccountCredentials(
+                    kInvalidTokenUriAuthorizedUser))
             .set<oauth2_internal::RefreshCredentialsDecoratorOption>(
                 MakeCountingRefreshDecorator(&preexisting_calls,
                                              std::move(sentinel)))
@@ -2672,18 +2670,23 @@ TEST_F(ClientTest,
        OTelDebugAuthRefreshMetricsNullProviderPreservesCredentialDecorator) {
   using ::google::cloud::storage::testing::ScopedGlobalMeterProvider;
   using ::google::cloud::storage_internal::OTelMeterProviderOption;
+  using ::google::cloud::testing_util::MockMeterProvider;
+  using ::testing::StrictMock;
 
-  ScopedEnvironment const debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
-                                    std::nullopt);
-  ScopedEnvironment const otel_env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
-                                   std::nullopt);
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
   for (bool const via_option : {false, true}) {
     SCOPED_TRACE(via_option ? "null OTelMeterProviderOption"
                             : "null global MeterProvider");
-    ScopedGlobalMeterProvider const guard{opentelemetry::nostd::shared_ptr<
-        opentelemetry::metrics::MeterProvider>{}};
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+        global_provider;
+    if (via_option) {
+      auto non_null_global = std::make_shared<StrictMock<MockMeterProvider>>();
+      EXPECT_CALL(*non_null_global, GetMeter).Times(0);
+      global_provider = opentelemetry::nostd::shared_ptr<
+          opentelemetry::metrics::MeterProvider>(std::move(non_null_global));
+    }
+    ScopedGlobalMeterProvider const guard{global_provider};
     int cred_decorator_calls = 0;
     int opts_decorator_calls = 0;
     std::weak_ptr<int> weak_cred_sentinel;
@@ -2740,10 +2743,6 @@ TEST_F(ClientTest, OTelDebugAuthRefreshMetricsRecordsStorageAndIamRefreshes) {
   using ::testing::Pair;
   using ::testing::StrictMock;
 
-  ScopedEnvironment const debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
-                                    std::nullopt);
-  ScopedEnvironment const otel_env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
-                                   std::nullopt);
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
   std::string const expected_version =
@@ -2853,9 +2852,7 @@ TEST_F(ClientTest, OTelDebugAuthRefreshMetricsNonRefreshingAndEnvVar) {
   using ::testing::StrictMock;
 
   ScopedEnvironment const enable_env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", "true");
-  ScopedEnvironment const otel_env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
-                                   std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", "true");
   ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
 
   auto auth_hist = std::make_unique<StrictMock<MockHistogram<double>>>();

@@ -38,7 +38,6 @@
 #include "absl/strings/match.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
-#include <opentelemetry/metrics/provider.h>
 #include <atomic>
 #include <chrono>
 #include <cstddef>

@@ -22,6 +22,7 @@
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/internal/api_client_header.h"
+#include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/rest_options.h"
 #include "google/cloud/options.h"
@@ -3777,16 +3778,26 @@ TEST(RestStubTest, ResumableSessionMethodsSetMetricsOption) {
 }
 
 TEST(RestStubTest, UnsetsRefreshCredentialsDecoratorOption) {
-  auto make_decorator = [](std::shared_ptr<int> sentinel) {
-    return [s = std::move(sentinel)](
+  auto make_decorator = [](int* calls, std::shared_ptr<int> sentinel) {
+    return [calls, s = std::move(sentinel)](
                std::shared_ptr<oauth2_internal::Credentials> impl) {
       (void)s;
+      ++(*calls);
       return impl;
     };
   };
+  constexpr char kInvalidTokenUriAuthorizedUser[] =
+      R"({"client_id":"a-client-id.example.com",)"
+      R"("client_secret":"a-123456ABCDEF",)"
+      R"("refresh_token":"1/THETOKEN",)"
+      R"("token_uri":"not-a-valid-url",)"
+      R"("type":"authorized_user"})";
+  testing_util::ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                               std::nullopt);
 
-  for (bool const use_four_arg_ctor : {false, true}) {
-    SCOPED_TRACE(use_four_arg_ctor ? "4-arg ctor" : "3-arg ctor");
+  for (int const ctor_arity : {1, 3, 4}) {
+    SCOPED_TRACE(std::to_string(ctor_arity) + "-arg ctor");
+    int decorator_calls = 0;
     std::weak_ptr<int> weak_sentinel;
     std::unique_ptr<RestStub> stub;
     {
@@ -3795,15 +3806,21 @@ TEST(RestStubTest, UnsetsRefreshCredentialsDecoratorOption) {
       Options opts =
           Options{}
               .set<UserProjectOption>("keep-proj")
+              .set<UnifiedCredentialsOption>(
+                  google::cloud::internal::MakeUserAccountCredentials(
+                      kInvalidTokenUriAuthorizedUser))
               .set<oauth2_internal::RefreshCredentialsDecoratorOption>(
-                  make_decorator(std::move(sentinel)));
+                  make_decorator(&decorator_calls, std::move(sentinel)));
       auto mock = std::make_shared<MockRestClient>();
-      if (use_four_arg_ctor) {
+      if (ctor_arity == 1) {
+        stub = std::make_unique<RestStub>(std::move(opts));
+      } else if (ctor_arity == 4) {
         stub = std::make_unique<RestStub>(std::move(opts), mock, mock, nullptr);
       } else {
         stub = std::make_unique<RestStub>(std::move(opts), mock, mock);
       }
     }
+    EXPECT_EQ(decorator_calls, 0);
     EXPECT_FALSE(
         stub->options()
             .has<oauth2_internal::RefreshCredentialsDecoratorOption>());

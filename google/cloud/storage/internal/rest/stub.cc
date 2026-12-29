@@ -439,14 +439,22 @@ Status RestStub::ValidateUploadSessionUrl(
       GCP_ERROR_INFO());
 }
 
+namespace {
+
+Options WithoutRefreshDecorator(Options options) {
+  options.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
+  return options;
+}
+
+}  // namespace
+
 RestStub::RestStub(Options options)
-    : options_(std::move(options)),
+    : options_(WithoutRefreshDecorator(std::move(options))),
       storage_rest_client_(rest::MakePooledRestClient(
           RestEndpoint(options_), ResolveStorageAuthority(options_))),
       iam_rest_client_(rest::MakePooledRestClient(
           IamEndpoint(options_), MakeIamRestClientOptions(options_))),
       allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)) {
-  options_.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
   rest_internal::CurlInitializeOnce(options_);
 }
 

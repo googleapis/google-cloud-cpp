@@ -27,11 +27,8 @@
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/context/runtime_context.h>
-#include <opentelemetry/metrics/meter.h>
 #include <opentelemetry/metrics/meter_provider.h>
-#include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/shared_ptr.h>
-#include <opentelemetry/nostd/string_view.h>
 #include <opentelemetry/nostd/unique_ptr.h>
 #include <opentelemetry/nostd/variant.h>
 #include <chrono>
@@ -624,7 +621,13 @@ TEST(MetricsCredentialsTest, WithAuthRefreshMetricsDecoratesBelowCache) {
 
   // Exercise the 2-arg WithAuthRefreshMetrics(Options, metrics) overload.
   auto real_clock_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
-  EXPECT_CALL(*real_clock_hist, Record(Ge(0.0), _, _)).Times(1);
+  std::map<std::string, std::string> err_attrs;
+  EXPECT_CALL(*real_clock_hist, Record(Ge(0.0), _, _))
+      .WillOnce([&err_attrs](double,
+                             opentelemetry::common::KeyValueIterable const& kv,
+                             opentelemetry::context::Context const&) {
+        err_attrs = ExtractStringMetricAttrs(kv);
+      });
   std::shared_ptr<DebugRequestMetrics> const real_clock_metrics =
       MakeRecorderWithAuthHistogram(std::move(real_clock_hist));
   auto err_mock = std::make_shared<StrictMock<MockCredentials>>();
@@ -642,6 +645,7 @@ TEST(MetricsCredentialsTest, WithAuthRefreshMetricsDecoratesBelowCache) {
                                 two_arg_opts);
   EXPECT_THAT(two_arg_decorated->GetToken(now),
               StatusIs(StatusCode::kUnauthenticated));
+  EXPECT_EQ(err_attrs["error.type"], "AUTHENTICATION_ERROR");
 }
 
 }  // namespace

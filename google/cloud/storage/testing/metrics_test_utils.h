@@ -287,35 +287,11 @@ MakeProviderWithAuthHistogram(
         auth_hist) {
   using DoubleHistPtr = opentelemetry::nostd::unique_ptr<
       opentelemetry::metrics::Histogram<double>>;
-  using UInt64HistPtr = opentelemetry::nostd::unique_ptr<
-      opentelemetry::metrics::Histogram<std::uint64_t>>;
-  using UInt64CounterPtr = opentelemetry::nostd::unique_ptr<
-      opentelemetry::metrics::Counter<std::uint64_t>>;
-  using Int64UpDownPtr = opentelemetry::nostd::unique_ptr<
-      opentelemetry::metrics::UpDownCounter<std::int64_t>>;
 
   auto meter = std::make_shared<::testing::NiceMock<testing_util::MockMeter>>();
-  ON_CALL(*meter, CreateUInt64Counter)
-      .WillByDefault(
-          [](opentelemetry::nostd::string_view,
-             opentelemetry::nostd::string_view,
-             opentelemetry::nostd::string_view) { return UInt64CounterPtr{}; });
-  ON_CALL(*meter, CreateInt64UpDownCounter)
-      .WillByDefault(
-          [](opentelemetry::nostd::string_view,
-             opentelemetry::nostd::string_view,
-             opentelemetry::nostd::string_view) { return Int64UpDownPtr{}; });
   EXPECT_CALL(*meter,
               CreateDoubleHistogram(::testing::_, ::testing::_, ::testing::_))
-      .WillRepeatedly(
-          [](opentelemetry::nostd::string_view,
-             opentelemetry::nostd::string_view,
-             opentelemetry::nostd::string_view) { return DoubleHistPtr{}; });
-  ON_CALL(*meter, CreateUInt64Histogram)
-      .WillByDefault(
-          [](opentelemetry::nostd::string_view,
-             opentelemetry::nostd::string_view,
-             opentelemetry::nostd::string_view) { return UInt64HistPtr{}; });
+      .WillRepeatedly([] { return DoubleHistPtr{}; });
   EXPECT_CALL(*meter,
               CreateDoubleHistogram(
                   opentelemetry::nostd::string_view(
