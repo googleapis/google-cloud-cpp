@@ -124,7 +124,7 @@ class MetricsSpannerOperationContextFactory
       std::shared_ptr<std::string const> process_random_id,
       spanner::Database db, std::string client_uid,
       std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
-      Options options);
+      Options const& options);
 
   MetricsSpannerOperationContextFactory(
       std::uint64_t client_id,
@@ -133,7 +133,7 @@ class MetricsSpannerOperationContextFactory
       std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
       std::shared_ptr<OperationContext::Clock> clock,
       opentelemetry::sdk::resource::Resource const& detected_resource,
-      Options options);
+      Options const& options);
 
   // Testing constructor that copies @p metric into every RPC metric vector and
   // skips OpenTelemetry MeterProvider initialization.
@@ -184,6 +184,7 @@ class MetricsSpannerOperationContextFactory
                                                 std::string_view method_name);
 
   spanner::Database db_;
+  std::string const client_name_ = "spanner-cpp/" + spanner::VersionString();
   std::string client_uid_;
   std::shared_ptr<OperationContext::Clock> clock_;
   spanner::experimental::AfeServerTiming afe_server_timing_;

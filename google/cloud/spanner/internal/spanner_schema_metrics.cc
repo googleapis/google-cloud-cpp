@@ -202,7 +202,8 @@ std::vector<std::shared_ptr<google::cloud::internal::Metric>> CloneMetrics(
   cloned.reserve(metrics.size());
   for (auto const& m : metrics) {
     if (m == nullptr) continue;
-    cloned.push_back(m->clone(data_labels));
+    std::unique_ptr<SpannerSchemaMetric> copy = m->clone(data_labels);
+    if (copy != nullptr) cloned.push_back(std::move(copy));
   }
   return cloned;
 }

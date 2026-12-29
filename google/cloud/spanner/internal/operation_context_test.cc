@@ -214,11 +214,14 @@ TEST_F(OperationContextTest, OnDoneSkippedWhenZeroAttemptsStarted) {
       std::make_shared<std::string const>("1.0123456789abcdef.1.");
   auto clock = std::make_shared<FakeSteadyClock>();
   auto mock_metric = std::make_shared<MockMetric>();
+  EXPECT_CALL(*mock_metric, PostCall(_, _, _)).Times(0);
   EXPECT_CALL(*mock_metric, OnDone(_, _)).Times(0);
 
   OperationContext op_context(static_prefix, 12, "ExecuteSql", {mock_metric},
                               clock,
                               spanner::experimental::AfeServerTiming::kEnabled);
+  grpc::ClientContext ctx;
+  op_context.PostCall(ctx, Status{StatusCode::kInvalidArgument, "never sent"});
   op_context.OnDone(Status{StatusCode::kInvalidArgument, "never sent"});
 }
 

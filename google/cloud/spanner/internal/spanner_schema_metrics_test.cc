@@ -397,10 +397,17 @@ TEST(SpannerSchemaMetricsTest, CloneMetricsSkipsNullEntries) {
               CreateUInt64Counter(Eq("operation_count"), _, Eq("1")))
       .WillOnce(Return(ByMove(CounterPtr(mock_counter.release()))));
 
+  class NullCloneMetric : public SpannerSchemaMetric {
+   public:
+    std::unique_ptr<SpannerSchemaMetric> clone(
+        SpannerDataLabels const&) const override {
+      return nullptr;
+    }
+  };
   auto metric = std::make_shared<OperationCount>(
       "Spanner.Commit", ExpectMeter("Spanner.Commit", mock_meter));
-  std::vector<std::shared_ptr<SpannerSchemaMetric const>> inputs = {nullptr,
-                                                                    metric};
+  std::vector<std::shared_ptr<SpannerSchemaMetric const>> inputs = {
+      nullptr, std::make_shared<NullCloneMetric>(), metric};
   auto cloned = CloneMetrics(SampleLabels(), inputs);
   EXPECT_THAT(cloned, SizeIs(1));
 }

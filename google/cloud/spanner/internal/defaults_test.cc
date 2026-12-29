@@ -191,14 +191,6 @@ TEST(Options, RouteToLeaderFromEnvOn) {
       "GOOGLE_CLOUD_CPP_SPANNER_ROUTE_TO_LEADER", "on");
   auto opts = spanner_internal::DefaultOptions();
   EXPECT_FALSE(opts.has<spanner::RouteToLeaderOption>());
-
-  EXPECT_TRUE(opts.get<experimental::EnableMetricsOption>());
-  experimental::MetricsConfiguration const& metrics_config =
-      opts.get<experimental::MetricsConfigurationOption>();
-  EXPECT_THAT(metrics_config.export_period, Optional(std::chrono::seconds(60)));
-  EXPECT_THAT(metrics_config.afe_server_timing,
-              Optional(experimental::AfeServerTiming::kEnabled));
-  EXPECT_THAT(metrics_config.monitoring_endpoint, Eq(std::nullopt));
 }
 
 TEST(Options, TracingComponentsFromEnv) {

@@ -273,9 +273,9 @@ TEST(MetricsSpannerOperationContextFactoryTest,
   // not clone metrics or inject the AFE header.
   std::size_t const before_legacy = seen_methods.size();
   testing_util::ValidateMetadataFixture metadata_fixture;
-  for (auto ctx : {factory.BackgroundBatchCreateSessions(),
-                   factory.BackgroundDeleteSession(),
-                   factory.BackgroundRefreshSession()}) {
+  for (auto const& ctx : {factory.BackgroundBatchCreateSessions(),
+                          factory.BackgroundDeleteSession(),
+                          factory.BackgroundRefreshSession()}) {
     grpc::ClientContext client_ctx;
     ctx->PreCall(client_ctx);
     EXPECT_THAT(

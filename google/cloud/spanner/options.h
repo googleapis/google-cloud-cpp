@@ -153,26 +153,32 @@ struct MetricsConfiguration {
   /// endpoint for the client's universe domain.
   std::optional<std::string> monitoring_endpoint;
 
+  /// Sets `export_period` to @p v.
   MetricsConfiguration& set_export_period(std::chrono::seconds v) & {
     export_period = v;
     return *this;
   }
+  /// Sets `export_period` to @p v.
   MetricsConfiguration&& set_export_period(std::chrono::seconds v) && {
     return std::move(set_export_period(v));
   }
 
+  /// Sets `afe_server_timing` to @p v.
   MetricsConfiguration& set_afe_server_timing(AfeServerTiming v) & {
     afe_server_timing = v;
     return *this;
   }
+  /// Sets `afe_server_timing` to @p v.
   MetricsConfiguration&& set_afe_server_timing(AfeServerTiming v) && {
     return std::move(set_afe_server_timing(v));
   }
 
+  /// Sets `monitoring_endpoint` to @p v.
   MetricsConfiguration& set_monitoring_endpoint(std::string v) & {
     monitoring_endpoint = std::move(v);
     return *this;
   }
+  /// Sets `monitoring_endpoint` to @p v.
   MetricsConfiguration&& set_monitoring_endpoint(std::string v) && {
     return std::move(set_monitoring_endpoint(std::move(v)));
   }

@@ -78,7 +78,7 @@ void OperationContext::PreCall(grpc::ClientContext& client_context) {
 void OperationContext::PostCall(grpc::ClientContext const& client_context,
                                 Status const& status) {
   std::scoped_lock lock(mu_);
-  if (cloned_metrics_.empty()) return;
+  if (attempt_index_ == 0 || cloned_metrics_.empty()) return;
   opentelemetry::context::Context const otel_context =
       opentelemetry::context::RuntimeContext::GetCurrent();
   google::cloud::internal::PostCallParams const params{clock_->Now(), status};

@@ -225,12 +225,12 @@ MetricsSpannerOperationContextFactory::MetricsSpannerOperationContextFactory(
     std::shared_ptr<std::string const> process_random_id, spanner::Database db,
     std::string client_uid,
     std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
-    Options options)
+    Options const& options)
     : MetricsSpannerOperationContextFactory(
           client_id, std::move(process_random_id), std::move(db),
           std::move(client_uid), std::move(conn),
           std::make_shared<OperationContext::Clock>(),
-          otel::MakeResourceDetector()->Detect(), std::move(options)) {}
+          otel::MakeResourceDetector()->Detect(), options) {}
 
 MetricsSpannerOperationContextFactory::MetricsSpannerOperationContextFactory(
     std::uint64_t client_id,
@@ -239,7 +239,7 @@ MetricsSpannerOperationContextFactory::MetricsSpannerOperationContextFactory(
     std::shared_ptr<monitoring_v3::MetricServiceConnection> conn,
     std::shared_ptr<OperationContext::Clock> clock,
     opentelemetry::sdk::resource::Resource const& detected_resource,
-    Options options)
+    Options const& options)
     : DefaultSpannerOperationContextFactory(client_id,
                                             std::move(process_random_id)),
       db_(std::move(db)),
@@ -324,7 +324,7 @@ MetricsSpannerOperationContextFactory::MakeContext(
 
   SpannerDataLabels data_labels{
       db_.database_id(),
-      "spanner-cpp/" + spanner::VersionString(),
+      client_name_,
       client_uid_,
       std::string(method_name),
       /*status=*/"",
