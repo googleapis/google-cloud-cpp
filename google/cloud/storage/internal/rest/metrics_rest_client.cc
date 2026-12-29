@@ -537,15 +537,14 @@ class MetricsRestClient : public rest_internal::RestClient {
       rest_internal::RestRequest const& request, Fn&& fn) {
     opentelemetry::context::Context const ctx =
         opentelemetry::context::RuntimeContext::GetCurrent();
+    if (config_.network_metrics) {
+      // Clear any timings left on a reused `RestContext` so an early failure
+      // before `CurlHandle::CaptureMetadata()` cannot re-record stale samples.
+      context.reset_namelookup_time();
+      context.reset_connect_time();
+      context.reset_appconnect_time();
+    }
     if (!HasAnyStandardRecorder(config_) && !config_.debug_request_metrics) {
-      if (config_.network_metrics) {
-        // Clear any timings left on a reused `RestContext` so an early failure
-        // before `CurlHandle::CaptureMetadata()` cannot re-record stale
-        // samples.
-        context.reset_namelookup_time();
-        context.reset_connect_time();
-        context.reset_appconnect_time();
-      }
       StatusOr<std::unique_ptr<rest_internal::RestResponse>> response =
           std::forward<Fn>(fn)();
       RecordNetworkTimingsForResponse(context, ctx, response);
@@ -568,13 +567,6 @@ class MetricsRestClient : public rest_internal::RestClient {
       }
     }
 
-    if (config_.network_metrics) {
-      // Clear any timings left on a reused `RestContext` so an early failure
-      // before `CurlHandle::CaptureMetadata()` cannot re-record stale samples.
-      context.reset_namelookup_time();
-      context.reset_connect_time();
-      context.reset_appconnect_time();
-    }
     auto state = std::make_unique<HttpAttemptState>();
     state->config = config_;
     state->retry_tracker = retry_tracker_;
@@ -719,9 +711,8 @@ std::shared_ptr<rest_internal::RestClient> MakeMetricsRestClient(
     std::shared_ptr<rest_internal::RestClient> child,
     RestAttemptMetricsConfig config) {
   if (!child) return nullptr;
-  if (!config.attempt_metrics && !config.attempt_timing_metrics &&
-      !config.http_attempt_timing_metrics && !config.server_unreached_metrics &&
-      !config.network_metrics && !config.debug_request_metrics) {
+  if (!HasAnyStandardRecorder(config) && !config.network_metrics &&
+      !config.debug_request_metrics) {
     return child;
   }
   return std::make_shared<MetricsRestClient>(std::move(child),
