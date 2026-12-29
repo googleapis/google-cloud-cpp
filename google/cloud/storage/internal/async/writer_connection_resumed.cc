@@ -725,9 +725,9 @@ class AsyncWriterConnectionResumedState
 
     // Validate before updating `latest_write_handle_` or overwriting `impl_` so
     // an invalid response preserves the previous connection and state.
-    Status status = ValidatePersistedOffset(lk, persisted_offset,
-                                            /*is_resume=*/true,
-                                            GCP_ERROR_INFO());
+    Status status =
+        ValidatePersistedOffset(lk, persisted_offset,
+                                /*is_resume=*/true, GCP_ERROR_INFO());
     if (!status.ok()) {
       return RejectInvalidResume(std::move(lk), std::move(res->stream),
                                  std::move(status));

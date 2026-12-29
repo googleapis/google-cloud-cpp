@@ -1235,8 +1235,9 @@ TEST(WriteConnectionBuffered, MultiChunkFlushCompletesWithoutWaitingForExtra) {
       })
       .WillOnce([&](storage::WritePayload const& p) {
         EXPECT_EQ(p.size(), 1U);
-        return sequencer.PushBack("WriteExtra").then(
-            [](future<bool>) { return Status{}; });
+        return sequencer.PushBack("WriteExtra").then([](future<bool>) {
+          return Status{};
+        });
       });
   EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
     EXPECT_EQ(p.size(), kMaxChunk);
@@ -1264,9 +1265,9 @@ TEST(WriteConnectionBuffered, MultiChunkFlushCompletesWithoutWaitingForExtra) {
   ASSERT_TRUE(extra.is_ready());
   EXPECT_STATUS_OK(extra.get());
   ReleaseSteps(sequencer, {"WriteExtra"});
-  EXPECT_THAT(connection->PersistedState(),
-              VariantWith<std::int64_t>(
-                  static_cast<std::int64_t>(2 * kMaxChunk)));
+  EXPECT_THAT(
+      connection->PersistedState(),
+      VariantWith<std::int64_t>(static_cast<std::int64_t>(2 * kMaxChunk)));
 }
 
 TEST(WriteConnectionBuffered, RejectsLiveFlushFastForwardAfterReplay) {
@@ -1300,11 +1301,10 @@ TEST(WriteConnectionBuffered, RejectsLiveFlushFastForwardAfterReplay) {
       EXPECT_CALL(*resumed, Flush)
           .WillOnce([&, persisted](storage::WritePayload const& p) {
             EXPECT_EQ(p.size(), kMaxChunk);
-            return sequencer.PushBack("Flush2").then(
-                [persisted](future<bool>) {
-                  *persisted = static_cast<std::int64_t>(2 * kMaxChunk);
-                  return Status{};
-                });
+            return sequencer.PushBack("Flush2").then([persisted](future<bool>) {
+              *persisted = static_cast<std::int64_t>(2 * kMaxChunk);
+              return Status{};
+            });
           });
       return make_status_or(
           std::unique_ptr<storage::AsyncWriterConnection>(std::move(resumed)));

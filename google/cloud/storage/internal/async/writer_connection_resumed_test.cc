@@ -3880,8 +3880,9 @@ TEST(WriterConnectionResumedTest,
       })
       .WillOnce([&](storage::WritePayload const& p) {
         EXPECT_EQ(p.size(), 1U);
-        return sequencer.PushBack("WriteExtra").then(
-            [](future<bool>) { return Status{}; });
+        return sequencer.PushBack("WriteExtra").then([](future<bool>) {
+          return Status{};
+        });
       });
   EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
     EXPECT_EQ(p.size(), kMaxChunk);
@@ -3911,9 +3912,9 @@ TEST(WriterConnectionResumedTest,
   ASSERT_TRUE(extra.is_ready());
   EXPECT_STATUS_OK(extra.get());
   ReleaseSteps(sequencer, {"WriteExtra"});
-  EXPECT_THAT(connection->PersistedState(),
-              VariantWith<std::int64_t>(
-                  static_cast<std::int64_t>(2 * kMaxChunk)));
+  EXPECT_THAT(
+      connection->PersistedState(),
+      VariantWith<std::int64_t>(static_cast<std::int64_t>(2 * kMaxChunk)));
 }
 
 TEST(WriterConnectionResumedTest, RejectsLiveFlushFastForwardAfterReplay) {

@@ -675,9 +675,9 @@ class AsyncWriterConnectionBufferedState
     }
 
     std::int64_t const persisted_size = std::get<std::int64_t>(state);
-    Status status = ValidatePersistedOffset(lk, persisted_size,
-                                            /*is_resume=*/true,
-                                            GCP_ERROR_INFO());
+    Status status =
+        ValidatePersistedOffset(lk, persisted_size,
+                                /*is_resume=*/true, GCP_ERROR_INFO());
     if (!status.ok()) {
       return RejectUnadoptedResume(std::move(lk), std::move(*impl),
                                    std::move(status));
