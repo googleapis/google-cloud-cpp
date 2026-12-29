@@ -1270,22 +1270,31 @@ TEST(WriteConnectionBuffered, MultiChunkFlushCompletesWithoutWaitingForExtra) {
       VariantWith<std::int64_t>(static_cast<std::int64_t>(2 * kMaxChunk)));
 }
 
+std::unique_ptr<MockAsyncWriterConnection> MakeTwoChunkFailingMock(
+    AsyncSequencer<bool>& sequencer, std::size_t max_chunk) {
+  std::unique_ptr<MockAsyncWriterConnection> mock = MakeOffsetMock(0);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&, max_chunk](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), max_chunk);
+        return sequencer.PushBack("Write1").then(
+            [](future<bool>) { return Status{}; });
+      });
+  EXPECT_CALL(*mock, Flush)
+      .WillOnce([&, max_chunk](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), max_chunk);
+        return sequencer.PushBack("Flush1").then(
+            [](future<bool>) { return TransientError(); });
+      });
+  return mock;
+}
+
 TEST(WriteConnectionBuffered, RejectsLiveFlushFastForwardAfterReplay) {
   static auto constexpr kMaxChunk = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
   static std::size_t constexpr kHalfChunk = kMaxChunk / 2;
   AsyncSequencer<bool> sequencer;
-  std::unique_ptr<MockAsyncWriterConnection> mock = MakeOffsetMock(0);
-  EXPECT_CALL(*mock, Write).WillOnce([&](storage::WritePayload const& p) {
-    EXPECT_EQ(p.size(), kMaxChunk);
-    return sequencer.PushBack("Write1").then(
-        [](future<bool>) { return Status{}; });
-  });
-  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
-    EXPECT_EQ(p.size(), kMaxChunk);
-    return sequencer.PushBack("Flush1").then(
-        [](future<bool>) { return TransientError(); });
-  });
+  std::unique_ptr<MockAsyncWriterConnection> mock =
+      MakeTwoChunkFailingMock(sequencer, kMaxChunk);
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&] {
@@ -1329,6 +1338,62 @@ TEST(WriteConnectionBuffered, RejectsLiveFlushFastForwardAfterReplay) {
                                  std::to_string(kHalfChunk)),
                             Pair("gcloud-cpp.storage.persisted_size",
                                  std::to_string(2 * kMaxChunk))}));
+}
+
+TEST(WriteConnectionBuffered, SecondResumeKeepsMaxSubmittedOffset) {
+  static auto constexpr kMaxChunk = static_cast<std::size_t>(
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+  static std::size_t constexpr kHalfChunk = kMaxChunk / 2;
+  AsyncSequencer<bool> sequencer;
+  std::unique_ptr<MockAsyncWriterConnection> mock =
+      MakeTwoChunkFailingMock(sequencer, kMaxChunk);
+
+  auto make_resumed = [&](std::int64_t offset, std::size_t expected_flush,
+                          char const* flush_step, Status flush_status) {
+    std::unique_ptr<MockAsyncWriterConnection> resumed = MakeOffsetMock(offset);
+    EXPECT_CALL(*resumed, Write).Times(0);
+    EXPECT_CALL(*resumed, Flush)
+        .WillOnce([&, expected_flush, flush_step, s = std::move(flush_status)](
+                      storage::WritePayload const& p) {
+          EXPECT_EQ(p.size(), expected_flush);
+          return sequencer.PushBack(flush_step).then([s](future<bool>) {
+            return s;
+          });
+        });
+    return make_status_or(
+        std::unique_ptr<storage::AsyncWriterConnection>(std::move(resumed)));
+  };
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call)
+      .WillOnce([&] {
+        return sequencer.PushBack("Resume1").then([&](future<bool>) {
+          return make_resumed(static_cast<std::int64_t>(kHalfChunk), kMaxChunk,
+                              "Flush2", TransientError());
+        });
+      })
+      .WillOnce([&] {
+        return sequencer.PushBack("Resume2").then([&](future<bool>) {
+          return make_resumed(static_cast<std::int64_t>(2 * kMaxChunk), 0U,
+                              "Flush3", Status{});
+        });
+      });
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+  future<Status> first = connection->Flush(TestPayload(kMaxChunk + kHalfChunk));
+  future<Status> second = connection->Flush(TestPayload(kHalfChunk));
+  ReleaseSteps(sequencer,
+               {"Write1", "Flush1", "Resume1", "Flush2", "Resume2", "Flush3"});
+
+  ASSERT_TRUE(first.is_ready());
+  EXPECT_STATUS_OK(first.get());
+  ASSERT_TRUE(second.is_ready());
+  EXPECT_STATUS_OK(second.get());
+  EXPECT_THAT(
+      connection->PersistedState(),
+      VariantWith<std::int64_t>(static_cast<std::int64_t>(2 * kMaxChunk)));
 }
 
 TEST(WriteConnectionBuffered, Cancel) {

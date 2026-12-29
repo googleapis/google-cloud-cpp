@@ -3917,22 +3917,39 @@ TEST(WriterConnectionResumedTest,
       VariantWith<std::int64_t>(static_cast<std::int64_t>(2 * kMaxChunk)));
 }
 
+std::unique_ptr<MockAsyncWriterConnection> MakeTwoChunkFailingMock(
+    AsyncSequencer<bool>& sequencer, std::size_t max_chunk) {
+  std::unique_ptr<MockAsyncWriterConnection> mock = MakeOffsetMock(0);
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&, max_chunk](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), max_chunk);
+        return sequencer.PushBack("Write1").then(
+            [](future<bool>) { return Status{}; });
+      });
+  EXPECT_CALL(*mock, Flush)
+      .WillOnce([&, max_chunk](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), max_chunk);
+        return sequencer.PushBack("Flush1").then(
+            [](future<bool>) { return TransientError(); });
+      });
+  return mock;
+}
+
+StatusOr<WriteObject::WriteResult> MakeStreamResult(
+    std::unique_ptr<MockStream> stream, std::int64_t persisted_size) {
+  WriteObject::WriteResult result;
+  result.stream = std::move(stream);
+  result.first_response.set_persisted_size(persisted_size);
+  return make_status_or(std::move(result));
+}
+
 TEST(WriterConnectionResumedTest, RejectsLiveFlushFastForwardAfterReplay) {
   static auto constexpr kMaxChunk = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
   static std::size_t constexpr kHalfChunk = kMaxChunk / 2;
   AsyncSequencer<bool> sequencer;
-  std::unique_ptr<MockAsyncWriterConnection> mock = MakeOffsetMock(0);
-  EXPECT_CALL(*mock, Write).WillOnce([&](storage::WritePayload const& p) {
-    EXPECT_EQ(p.size(), kMaxChunk);
-    return sequencer.PushBack("Write1").then(
-        [](future<bool>) { return Status{}; });
-  });
-  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
-    EXPECT_EQ(p.size(), kMaxChunk);
-    return sequencer.PushBack("Flush1").then(
-        [](future<bool>) { return TransientError(); });
-  });
+  std::unique_ptr<MockAsyncWriterConnection> mock =
+      MakeTwoChunkFailingMock(sequencer, kMaxChunk);
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).WillOnce([&] {
@@ -3956,11 +3973,8 @@ TEST(WriterConnectionResumedTest, RejectsLiveFlushFastForwardAfterReplay) {
       EXPECT_CALL(*stream, Cancel).Times(1);
       EXPECT_CALL(*stream, Finish)
           .WillOnce(Return(make_ready_future(Status{})));
-      WriteObject::WriteResult result;
-      result.stream = std::move(stream);
-      result.first_response.set_persisted_size(
-          static_cast<std::int64_t>(kHalfChunk));
-      return make_status_or(std::move(result));
+      return MakeStreamResult(std::move(stream),
+                              static_cast<std::int64_t>(kHalfChunk));
     });
   });
 
@@ -3986,6 +4000,89 @@ TEST(WriterConnectionResumedTest, RejectsLiveFlushFastForwardAfterReplay) {
                                    std::to_string(kHalfChunk)),
                    ::testing::Pair("gcloud-cpp.storage.persisted_size",
                                    std::to_string(2 * kMaxChunk))}));
+}
+
+TEST(WriterConnectionResumedTest, SecondResumeKeepsMaxSubmittedOffset) {
+  static auto constexpr kMaxChunk = static_cast<std::size_t>(
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+  static std::size_t constexpr kHalfChunk = kMaxChunk / 2;
+  AsyncSequencer<bool> sequencer;
+  std::unique_ptr<MockAsyncWriterConnection> mock =
+      MakeTwoChunkFailingMock(sequencer, kMaxChunk);
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call)
+      .WillOnce([&] {
+        return sequencer.PushBack("Resume1").then([&](future<bool>) {
+          auto stream = std::make_unique<MockStream>();
+          EXPECT_CALL(*stream, Write)
+              .WillOnce(
+                  [&](google::storage::v2::BidiWriteObjectRequest const& r,
+                      grpc::WriteOptions) {
+                    EXPECT_EQ(r.write_offset(),
+                              static_cast<std::int64_t>(kHalfChunk));
+                    EXPECT_TRUE(r.flush());
+                    EXPECT_EQ(GetContent(r.checksummed_data()).size(),
+                              kMaxChunk);
+                    return sequencer.PushBack("Stream1Write")
+                        .then([](future<bool>) { return false; });
+                  });
+          EXPECT_CALL(*stream, Finish).WillOnce([&] {
+            return sequencer.PushBack("Stream1Finish").then([](future<bool>) {
+              return TransientError();
+            });
+          });
+          return MakeStreamResult(std::move(stream),
+                                  static_cast<std::int64_t>(kHalfChunk));
+        });
+      })
+      .WillOnce([&] {
+        return sequencer.PushBack("Resume2").then([&](future<bool>) {
+          auto stream = std::make_unique<MockStream>();
+          EXPECT_CALL(*stream, Write)
+              .WillOnce(
+                  [&](google::storage::v2::BidiWriteObjectRequest const& r,
+                      grpc::WriteOptions) {
+                    EXPECT_EQ(r.write_offset(),
+                              static_cast<std::int64_t>(2 * kMaxChunk));
+                    EXPECT_TRUE(r.flush());
+                    EXPECT_TRUE(GetContent(r.checksummed_data()).empty());
+                    return sequencer.PushBack("Stream2Write");
+                  });
+          EXPECT_CALL(*stream, Read).WillOnce([&] {
+            return sequencer.PushBack("Stream2Read").then([](future<bool>) {
+              google::storage::v2::BidiWriteObjectResponse response;
+              response.set_persisted_size(
+                  static_cast<std::int64_t>(2 * kMaxChunk));
+              return std::make_optional(std::move(response));
+            });
+          });
+          EXPECT_CALL(*stream, Cancel).Times(1);
+          EXPECT_CALL(*stream, Finish)
+              .WillOnce(Return(make_ready_future(Status{})));
+          return MakeStreamResult(std::move(stream),
+                                  static_cast<std::int64_t>(2 * kMaxChunk));
+        });
+      });
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionResumed(
+          mock_factory.AsStdFunction(), std::move(mock),
+          google::storage::v2::BidiWriteObjectRequest{}, MakeMockHash(),
+          google::storage::v2::BidiWriteObjectResponse{}, WatermarkOptions());
+  future<Status> first = connection->Flush(TestPayload(kMaxChunk + kHalfChunk));
+  future<Status> second = connection->Flush(TestPayload(kHalfChunk));
+  ReleaseSteps(sequencer, {"Write1", "Flush1", "Resume1", "Stream1Write",
+                           "Stream1Finish", "Resume2", "Stream2Write",
+                           "Stream2Read"});
+
+  ASSERT_TRUE(first.is_ready());
+  EXPECT_STATUS_OK(first.get());
+  ASSERT_TRUE(second.is_ready());
+  EXPECT_STATUS_OK(second.get());
+  EXPECT_THAT(
+      connection->PersistedState(),
+      VariantWith<std::int64_t>(static_cast<std::int64_t>(2 * kMaxChunk)));
 }
 
 }  // namespace
