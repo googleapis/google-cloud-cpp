@@ -38,7 +38,7 @@
 #include "google/cloud/bigtable/internal/client_schema_metrics.h"
 #include "google/cloud/monitoring/v3/metric_connection.h"
 #include "google/cloud/opentelemetry/resource_detector.h"
-#include "google/cloud/internal/random.h"
+#include "google/cloud/internal/builtin_metrics.h"
 #include <opentelemetry/context/runtime_context.h>
 #include <opentelemetry/sdk/resource/resource.h>
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
@@ -85,9 +85,7 @@ MakeOperationContextFactory(
               monitoring_v3::MakeMetricServiceConnection(
                   bigtable::internal::MetricsExporterConnectionOptions(
                       options));
-      auto gen = google::cloud::internal::MakeDefaultPRNG();
-      std::string client_uid = google::cloud::internal::Sample(
-          gen, 16, "abcdefghijklmnopqrstuvwxyz0123456789");
+      std::string client_uid = google::cloud::internal::GenerateClientUid();
 #ifdef GOOGLE_CLOUD_CPP_BIGTABLE_WITH_GRPC_OTEL_METRICS
       if (bigtable::internal::IsDirectPath(options) && !instances.empty() &&
           options.get<bigtable::experimental::DirectPathMetricsModeOption>() ==
