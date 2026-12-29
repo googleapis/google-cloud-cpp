@@ -1218,7 +1218,7 @@ TEST(WriteConnectionBuffered,
 }
 
 TEST(WriteConnectionBuffered, MultiChunkFlushCompletesWithoutWaitingForExtra) {
-  std::size_t constexpr kMaxChunk = static_cast<std::size_t>(
+  auto constexpr kMaxChunk = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
   AsyncSequencer<bool> sequencer;
   auto persisted = std::make_shared<std::int64_t>(0);
@@ -1271,7 +1271,7 @@ TEST(WriteConnectionBuffered, MultiChunkFlushCompletesWithoutWaitingForExtra) {
 }
 
 TEST(WriteConnectionBuffered, RejectsLiveFlushFastForwardAfterReplay) {
-  std::size_t constexpr kMaxChunk = static_cast<std::size_t>(
+  auto constexpr kMaxChunk = static_cast<std::size_t>(
       google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
   std::size_t constexpr kHalfChunk = kMaxChunk / 2;
   AsyncSequencer<bool> sequencer;
