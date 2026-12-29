@@ -37,48 +37,63 @@ namespace {
 
 class RewriteOperationMetricsState {
  public:
-  RewriteOperationMetricsState(
-      std::shared_ptr<storage_internal::OperationMetrics> metrics,
-      std::string client_method)
+  explicit RewriteOperationMetricsState(
+      std::shared_ptr<storage_internal::OperationMetrics> metrics)
       : metrics_(std::move(metrics)),
-        client_method_(std::move(client_method)) {}
+        start_(std::chrono::steady_clock::now()),
+        ctx_(opentelemetry::context::RuntimeContext::GetCurrent()) {}
 
   ~RewriteOperationMetricsState() {
-    if (started_) {
-      RecordOnce(Status(StatusCode::kCancelled, "rewrite abandoned"));
-    }
-  }
-
-  void MarkStarted() {
-    if (started_) return;
-    started_ = true;
-    start_ = std::chrono::steady_clock::now();
-    ctx_ = opentelemetry::context::RuntimeContext::GetCurrent();
+    RecordOnce(Status(StatusCode::kCancelled, "rewrite abandoned"));
   }
 
   void RecordOnce(Status const& status) {
-    if (recorded_ || !started_ || !metrics_) return;
+    if (recorded_ || !metrics_) return;
     recorded_ = true;
     std::chrono::steady_clock::duration const elapsed =
         std::chrono::steady_clock::now() - start_;
     std::string const error_type = storage_internal::ComputeErrorType(status);
     metrics_->RecordOperation(
-        {"RewriteObject", client_method_,
+        {"RewriteObject", "Client::RewriteObject",
          "google.storage.v2.Storage/RewriteObject", error_type},
         elapsed, ctx_);
   }
 
  private:
   std::shared_ptr<storage_internal::OperationMetrics> metrics_;
-  std::string client_method_;
   std::chrono::steady_clock::time_point start_;
   opentelemetry::context::Context ctx_;
-  bool started_ = false;
   bool recorded_ = false;
 };
 
+struct RewriteOperationMetricsHandle {
+  std::shared_ptr<storage_internal::OperationMetrics> metrics;
+  std::shared_ptr<RewriteOperationMetricsState> state;
+
+  RewriteOperationMetricsHandle() = default;
+  explicit RewriteOperationMetricsHandle(
+      std::shared_ptr<storage_internal::OperationMetrics> m)
+      : metrics(std::move(m)) {}
+  // Copying an `ObjectRewriter` resets active state so copies track
+  // independent operations without sharing unsynchronized mutable state.
+  RewriteOperationMetricsHandle(RewriteOperationMetricsHandle const& rhs)
+      : metrics(rhs.metrics) {}
+  RewriteOperationMetricsHandle& operator=(
+      RewriteOperationMetricsHandle const& rhs) {
+    if (this != &rhs) {
+      metrics = rhs.metrics;
+      state.reset();
+    }
+    return *this;
+  }
+  RewriteOperationMetricsHandle(RewriteOperationMetricsHandle&&) noexcept =
+      default;
+  RewriteOperationMetricsHandle& operator=(
+      RewriteOperationMetricsHandle&&) noexcept = default;
+};
+
 struct RewriteOperationMetricsOption {
-  using Type = std::shared_ptr<RewriteOperationMetricsState>;
+  using Type = RewriteOperationMetricsHandle;
 };
 
 }  // namespace
@@ -96,15 +111,8 @@ ObjectRewriter::ObjectRewriter(
         options_.get<storage_internal::StandardOperationMetricsOption>()
             .operation_metrics;
     if (op_metrics) {
-      std::string client_method = "Client::RewriteObject";
-      if (options_.has<storage_internal::ClientMethodOverrideOption>()) {
-        std::string const& override_method =
-            options_.get<storage_internal::ClientMethodOverrideOption>();
-        if (!override_method.empty()) client_method = override_method;
-      }
       options_.set<RewriteOperationMetricsOption>(
-          std::make_shared<RewriteOperationMetricsState>(
-              std::move(op_metrics), std::move(client_method)));
+          RewriteOperationMetricsHandle(std::move(op_metrics)));
       // Suppress per-iteration operation recording in `MetricsConnection` so
       // multi-step rewrites emit a single logical operation and duration.
       options_.set<storage_internal::SuppressOperationMetricsOption>(true);
@@ -116,8 +124,13 @@ StatusOr<RewriteProgress> ObjectRewriter::Iterate() {
   std::shared_ptr<RewriteOperationMetricsState> metrics_state;
   std::optional<google::cloud::internal::OptionsSpan> span;
   if (options_.has<RewriteOperationMetricsOption>()) {
-    metrics_state = options_.get<RewriteOperationMetricsOption>();
-    if (metrics_state) metrics_state->MarkStarted();
+    RewriteOperationMetricsHandle& handle =
+        options_.lookup<RewriteOperationMetricsOption>();
+    if (!handle.state && handle.metrics) {
+      handle.state =
+          std::make_shared<RewriteOperationMetricsState>(handle.metrics);
+    }
+    metrics_state = handle.state;
     // Drop `RewriteOperationMetricsOption` from `CurrentOptions()` during the
     // connection call so background option snapshots cannot retain this state.
     Options call_options = options_;

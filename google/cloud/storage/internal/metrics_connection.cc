@@ -389,8 +389,7 @@ StatusOr<storage::ObjectMetadata> MetricsConnection::ComposeObject(
 StatusOr<storage::internal::RewriteObjectResponse>
 MetricsConnection::RewriteObject(
     storage::internal::RewriteObjectRequest const& request) {
-  return RecordCall(metrics_, "RewriteObject",
-                    ResolveClientMethod("Client::RewriteObject"),
+  return RecordCall(metrics_, "RewriteObject", "Client::RewriteObject",
                     "google.storage.v2.Storage/RewriteObject",
                     [&] { return impl_->RewriteObject(request); });
 }

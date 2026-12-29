@@ -1463,6 +1463,35 @@ TEST_F(ClientTest, OTelRewriteObjectRecordsSingleEndToEndOperation) {
   ASSERT_EQ(durs.size(), 3U);
   EXPECT_EQ(ops[2].attrs["error.type"], "CANCELLED");
 
+  // Copying an in-progress `ObjectRewriter` keeps copy and original metrics
+  // state independent: an uniterated copy records nothing, while an iterated
+  // copy records its own completion without racing or suppressing the original.
+  EXPECT_CALL(*mock, RewriteObject)
+      .WillOnce(Return(StatusOr<internal::RewriteObjectResponse>(
+          internal::RewriteObjectResponse{5, 10, false, "tok-4", {}})))
+      .WillOnce(Return(StatusOr<internal::RewriteObjectResponse>(
+          internal::RewriteObjectResponse{10, 10, true, "", ObjectMetadata{}})))
+      .WillOnce(Return(StatusOr<internal::RewriteObjectResponse>(
+          internal::RewriteObjectResponse{10, 10, true, "",
+                                          ObjectMetadata{}})));
+  {
+    ObjectRewriter original =
+        client.RewriteObject("src-b", "src-o", "dst-b", "dst-o");
+    ASSERT_STATUS_OK(original.Iterate());
+    {
+      ObjectRewriter uniterated_copy = original;
+      (void)uniterated_copy;
+    }
+    EXPECT_EQ(ops.size(), 3U);
+    ObjectRewriter active_copy = original;
+    ASSERT_STATUS_OK(active_copy.Iterate());
+    ASSERT_EQ(ops.size(), 4U);
+    EXPECT_EQ(ops[3].attrs["error.type"], "OK");
+    ASSERT_STATUS_OK(original.Iterate());
+    ASSERT_EQ(ops.size(), 5U);
+    EXPECT_EQ(ops[4].attrs["error.type"], "OK");
+  }
+
   // `SuppressOperationMetricsOption` suppresses `ObjectRewriter` recording.
   Options const supp_opts =
       Options(opts).set<storage_internal::SuppressOperationMetricsOption>(true);
@@ -1477,7 +1506,7 @@ TEST_F(ClientTest, OTelRewriteObjectRecordsSingleEndToEndOperation) {
           supp_mock, metrics.operation_metrics, metrics.payload_metrics));
   ASSERT_STATUS_OK(
       supp_client.RewriteObjectBlocking("src-b", "src-o", "dst-b", "dst-o"));
-  EXPECT_EQ(ops.size(), 3U);
+  EXPECT_EQ(ops.size(), 5U);
 }
 
 TEST_F(ClientTest, OTelWriteObjectRecordsSuccessAndCreateFailure) {
