@@ -1734,6 +1734,48 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadZeroPersistedSize) {
   next.first.set_value(true);
 }
 
+TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadZeroSizeFinalizedResource) {
+  AsyncSequencer<bool> sequencer;
+  google::storage::v2::Object expected;
+  expected.set_bucket("projects/_/buckets/test-bucket");
+  expected.set_name("empty-object");
+  expected.set_size(0);
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus).WillOnce([&] {
+    return sequencer.PushBack("QueryWriteStatus")
+        .then([expected](future<bool>) {
+          google::storage::v2::QueryWriteStatusResponse response;
+          *response.mutable_resource() = expected;
+          return make_status_or(response);
+        });
+  });
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).Times(0);
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock);
+  google::storage::v2::QueryWriteStatusRequest request;
+  request.set_upload_id("resume-upload-id");
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeBufferedUpload(
+          {std::move(request), connection->options()});
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "QueryWriteStatus");
+  next.first.set_value(true);
+
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> result =
+      pending.get();
+  ASSERT_STATUS_OK(result);
+  EXPECT_EQ((*result)->UploadId(), "resume-upload-id");
+  EXPECT_THAT((*result)->PersistedState(),
+              VariantWith<google::storage::v2::Object>(IsProtoEqual(expected)));
+  future<StatusOr<google::storage::v2::Object>> finalized =
+      (*result)->Finalize({});
+  ASSERT_TRUE(finalized.is_ready());
+  EXPECT_THAT(finalized.get(), IsOkAndHolds(IsProtoEqual(expected)));
+}
+
 TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMissingWriteStatus) {
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();

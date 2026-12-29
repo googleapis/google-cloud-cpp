@@ -536,7 +536,7 @@ class AsyncWriterConnectionResumedState
   }
 
   Status ValidatePersistedOffset(std::unique_lock<std::mutex> const& /* lk */,
-                                 std::int64_t persisted_size,
+                                 std::int64_t persisted_size, bool is_resume,
                                  internal::ErrorInfoBuilder eib) const {
     // Reject negative offsets before checking order or subtracting, so signed
     // arithmetic cannot overflow and negative seeds cannot drop buffered bytes.
@@ -547,7 +547,12 @@ class AsyncWriterConnectionResumedState
     if (persisted_size < buffer_offset_) {
       return MakeRewindError(buffer_offset_, persisted_size, std::move(eib));
     }
-    if (persisted_size > max_submitted_offset_ ||
+    // Live flush acknowledgements must stay within what the current stream has
+    // submitted; resumes may reflect bytes submitted on earlier attempts.
+    std::int64_t const max_offset =
+        is_resume ? max_submitted_offset_
+                  : buffer_offset_ + static_cast<std::int64_t>(write_offset_);
+    if (persisted_size > max_offset ||
         persisted_size - buffer_offset_ >
             static_cast<std::int64_t>(resend_buffer_.size())) {
       return MakeFastForwardError(buffer_offset_, persisted_size,
@@ -558,8 +563,8 @@ class AsyncWriterConnectionResumedState
 
   void OnQuery(std::unique_lock<std::mutex> lk, std::int64_t persisted_size,
                bool is_resume = false) {
-    Status status =
-        ValidatePersistedOffset(lk, persisted_size, GCP_ERROR_INFO());
+    Status status = ValidatePersistedOffset(lk, persisted_size, is_resume,
+                                            GCP_ERROR_INFO());
     if (!status.ok()) return SetError(std::move(lk), std::move(status));
     auto const n = persisted_size - buffer_offset_;
     auto handle = impl_->WriteHandle();
@@ -720,8 +725,9 @@ class AsyncWriterConnectionResumedState
 
     // Validate before updating `latest_write_handle_` or overwriting `impl_` so
     // an invalid response preserves the previous connection and state.
-    Status status =
-        ValidatePersistedOffset(lk, persisted_offset, GCP_ERROR_INFO());
+    Status status = ValidatePersistedOffset(lk, persisted_offset,
+                                            /*is_resume=*/true,
+                                            GCP_ERROR_INFO());
     if (!status.ok()) {
       return RejectInvalidResume(std::move(lk), std::move(res->stream),
                                  std::move(status));

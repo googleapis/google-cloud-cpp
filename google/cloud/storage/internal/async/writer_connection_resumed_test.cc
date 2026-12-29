@@ -3181,6 +3181,7 @@ std::unique_ptr<MockAsyncWriterConnection> MakeOffsetMock(
 void ReleaseSteps(AsyncSequencer<bool>& sequencer,
                   std::initializer_list<char const*> steps) {
   for (char const* step : steps) {
+    ASSERT_FALSE(sequencer.empty()) << step;
     std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
     ASSERT_EQ(next.second, step);
     next.first.set_value(true);
@@ -3857,6 +3858,134 @@ TEST(WriterConnectionResumedTest,
                    ::testing::Pair("gcloud-cpp.storage.persisted_size",
                                    std::to_string(kMaxChunk + 1))}));
   EXPECT_THAT(connection->PersistedState(), VariantWith<std::int64_t>(0));
+}
+
+TEST(WriterConnectionResumedTest,
+     MultiChunkFlushCompletesWithoutWaitingForExtra) {
+  std::size_t constexpr kMaxChunk = static_cast<std::size_t>(
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+  AsyncSequencer<bool> sequencer;
+  auto persisted = std::make_shared<std::int64_t>(0);
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, WriteHandle).WillRepeatedly(Return(std::nullopt));
+  EXPECT_CALL(*mock, PersistedState).WillRepeatedly([persisted] {
+    return MakePersistedState(*persisted);
+  });
+  EXPECT_CALL(*mock, Write)
+      .WillOnce([&](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), kMaxChunk);
+        return sequencer.PushBack("Write1").then(
+            [](future<bool>) { return Status{}; });
+      })
+      .WillOnce([&](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), 1U);
+        return sequencer.PushBack("WriteExtra").then(
+            [](future<bool>) { return Status{}; });
+      });
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
+    EXPECT_EQ(p.size(), kMaxChunk);
+    return sequencer.PushBack("Flush2").then([persisted](future<bool>) {
+      *persisted = static_cast<std::int64_t>(2 * kMaxChunk);
+      return Status{};
+    });
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).Times(0);
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionResumed(
+          mock_factory.AsStdFunction(), std::move(mock),
+          google::storage::v2::BidiWriteObjectRequest{}, MakeMockHash(),
+          google::storage::v2::BidiWriteObjectResponse{}, WatermarkOptions());
+
+  future<Status> flush = connection->Flush(TestPayload(2 * kMaxChunk));
+  ASSERT_FALSE(flush.is_ready());
+  future<Status> extra = connection->Write(TestPayload(1));
+  ReleaseSteps(sequencer, {"Write1"});
+  ASSERT_FALSE(flush.is_ready());
+  ReleaseSteps(sequencer, {"Flush2"});
+
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_STATUS_OK(flush.get());
+  ASSERT_TRUE(extra.is_ready());
+  EXPECT_STATUS_OK(extra.get());
+  ReleaseSteps(sequencer, {"WriteExtra"});
+  EXPECT_THAT(connection->PersistedState(),
+              VariantWith<std::int64_t>(
+                  static_cast<std::int64_t>(2 * kMaxChunk)));
+}
+
+TEST(WriterConnectionResumedTest, RejectsLiveFlushFastForwardAfterReplay) {
+  std::size_t constexpr kMaxChunk = static_cast<std::size_t>(
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+  std::size_t constexpr kHalfChunk = kMaxChunk / 2;
+  AsyncSequencer<bool> sequencer;
+  std::unique_ptr<MockAsyncWriterConnection> mock = MakeOffsetMock(0);
+  EXPECT_CALL(*mock, Write).WillOnce([&](storage::WritePayload const& p) {
+    EXPECT_EQ(p.size(), kMaxChunk);
+    return sequencer.PushBack("Write1").then(
+        [](future<bool>) { return Status{}; });
+  });
+  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
+    EXPECT_EQ(p.size(), kMaxChunk);
+    return sequencer.PushBack("Flush1").then(
+        [](future<bool>) { return TransientError(); });
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([&] {
+    return sequencer.PushBack("Resume").then([&](future<bool>) {
+      auto stream = std::make_unique<MockStream>();
+      EXPECT_CALL(*stream, Write)
+          .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const& r,
+                        grpc::WriteOptions) {
+            EXPECT_EQ(r.write_offset(), static_cast<std::int64_t>(kHalfChunk));
+            EXPECT_TRUE(r.flush());
+            EXPECT_EQ(GetContent(r.checksummed_data()).size(), kMaxChunk);
+            return sequencer.PushBack("StreamWrite");
+          });
+      EXPECT_CALL(*stream, Read).WillOnce([&] {
+        return sequencer.PushBack("StreamRead").then([](future<bool>) {
+          google::storage::v2::BidiWriteObjectResponse response;
+          response.set_persisted_size(static_cast<std::int64_t>(2 * kMaxChunk));
+          return std::make_optional(std::move(response));
+        });
+      });
+      EXPECT_CALL(*stream, Cancel).Times(1);
+      EXPECT_CALL(*stream, Finish)
+          .WillOnce(Return(make_ready_future(Status{})));
+      WriteObject::WriteResult result;
+      result.stream = std::move(stream);
+      result.first_response.set_persisted_size(
+          static_cast<std::int64_t>(kHalfChunk));
+      return make_status_or(std::move(result));
+    });
+  });
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionResumed(
+          mock_factory.AsStdFunction(), std::move(mock),
+          google::storage::v2::BidiWriteObjectRequest{}, MakeMockHash(),
+          google::storage::v2::BidiWriteObjectResponse{}, WatermarkOptions());
+  future<Status> first = connection->Flush(TestPayload(kMaxChunk + kHalfChunk));
+  future<Status> second = connection->Flush(TestPayload(kHalfChunk));
+  ReleaseSteps(sequencer,
+               {"Write1", "Flush1", "Resume", "StreamWrite", "StreamRead"});
+
+  ASSERT_TRUE(first.is_ready());
+  ASSERT_TRUE(second.is_ready());
+  Status status = first.get();
+  EXPECT_THAT(status, StatusIs(StatusCode::kInternal, HasSubstr("too high")));
+  EXPECT_THAT(second.get(),
+              StatusIs(StatusCode::kInternal, HasSubstr("too high")));
+  EXPECT_THAT(
+      status.error_info().metadata(),
+      ::testing::IsSupersetOf(
+          {::testing::Pair("gcloud-cpp.storage.resend_offset",
+                           std::to_string(kHalfChunk)),
+           ::testing::Pair("gcloud-cpp.storage.persisted_size",
+                           std::to_string(2 * kMaxChunk))}));
 }
 
 }  // namespace

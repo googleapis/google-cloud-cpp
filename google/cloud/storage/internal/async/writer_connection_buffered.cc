@@ -519,7 +519,7 @@ class AsyncWriterConnectionBufferedState
   }
 
   Status ValidatePersistedOffset(std::unique_lock<std::mutex> const& lk,
-                                 std::int64_t persisted_size,
+                                 std::int64_t persisted_size, bool is_resume,
                                  internal::ErrorInfoBuilder eib) {
     // Reject negative offsets before checking order or subtracting, so signed
     // arithmetic cannot overflow and negative seeds cannot drop buffered bytes.
@@ -531,7 +531,12 @@ class AsyncWriterConnectionBufferedState
       return MakeRewindError(UploadId(lk), buffer_offset_, persisted_size,
                              std::move(eib));
     }
-    if (persisted_size > max_submitted_offset_ ||
+    // Live flush acknowledgements must stay within what the current stream has
+    // submitted; resumes may reflect bytes submitted on earlier attempts.
+    std::int64_t const max_offset =
+        is_resume ? max_submitted_offset_
+                  : buffer_offset_ + static_cast<std::int64_t>(write_offset_);
+    if (persisted_size > max_offset ||
         persisted_size - buffer_offset_ >
             static_cast<std::int64_t>(resend_buffer_.size())) {
       return MakeFastForwardError(UploadId(lk), buffer_offset_, persisted_size,
@@ -542,8 +547,8 @@ class AsyncWriterConnectionBufferedState
 
   void OnQuery(std::unique_lock<std::mutex> lk, std::int64_t persisted_size,
                bool is_resume = false) {
-    Status status =
-        ValidatePersistedOffset(lk, persisted_size, GCP_ERROR_INFO());
+    Status status = ValidatePersistedOffset(lk, persisted_size, is_resume,
+                                            GCP_ERROR_INFO());
     if (!status.ok()) return SetError(std::move(lk), std::move(status));
     auto const n = persisted_size - buffer_offset_;
     resend_buffer_.RemovePrefix(static_cast<std::size_t>(n));
@@ -670,8 +675,9 @@ class AsyncWriterConnectionBufferedState
     }
 
     std::int64_t const persisted_size = std::get<std::int64_t>(state);
-    Status status =
-        ValidatePersistedOffset(lk, persisted_size, GCP_ERROR_INFO());
+    Status status = ValidatePersistedOffset(lk, persisted_size,
+                                            /*is_resume=*/true,
+                                            GCP_ERROR_INFO());
     if (!status.ok()) {
       return RejectUnadoptedResume(std::move(lk), std::move(*impl),
                                    std::move(status));
