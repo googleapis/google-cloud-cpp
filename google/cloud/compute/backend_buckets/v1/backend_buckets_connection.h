@@ -175,7 +175,7 @@ class BackendBucketsLimitedTimeRetryPolicy : public BackendBucketsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `BackendBucketsClient`.
  *
- * To create a concrete instance, see `MakeBackendBucketsConnection()`.
+ * To create a concrete instance, see `MakeBackendBucketsConnectionRest()`.
  *
  * For mocking, see
  * `compute_backend_buckets_v1_mocks::MockBackendBucketsConnection`.

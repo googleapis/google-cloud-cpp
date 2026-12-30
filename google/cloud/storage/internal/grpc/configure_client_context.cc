@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/tracked_features.h"
 #include "google/cloud/internal/url_encode.h"
 #include <array>
@@ -65,6 +66,39 @@ void ApplyRestContextHeaders(grpc::ClientContext& ctx,
 
 void AddIdempotencyToken(grpc::ClientContext& ctx, std::string const& token) {
   ctx.AddMetadata(kIdempotencyTokenHeader, token);
+}
+
+std::optional<std::string_view> AttemptIdempotencyToken(
+    bool otel_metrics_enabled, rest_internal::RestContext const& context) {
+  if (!otel_metrics_enabled) {
+    return std::nullopt;
+  }
+  rest_internal::HttpHeaders const& headers = context.headers();
+  auto const it = headers.find(kIdempotencyTokenHeader);
+  if (it == headers.end() || it->second.EmptyValues() ||
+      it->second.values().front().empty()) {
+    return std::nullopt;
+  }
+  return std::string_view(it->second.values().front());
+}
+
+void SetAttemptIdempotencyToken(Options& options, bool otel_metrics_enabled,
+                                std::string_view token) {
+  if (!otel_metrics_enabled || token.empty()) {
+    return;
+  }
+  options.set<GrpcAttemptIdempotencyTokenOption>(std::string(token));
+}
+
+google::cloud::internal::ImmutableOptions WithAttemptIdempotencyToken(
+    google::cloud::internal::ImmutableOptions options,
+    bool otel_metrics_enabled, std::string_view token) {
+  if (!options || !otel_metrics_enabled || token.empty()) {
+    return options;
+  }
+  Options updated = *options;
+  updated.set<GrpcAttemptIdempotencyTokenOption>(std::string(token));
+  return google::cloud::internal::MakeImmutableOptions(std::move(updated));
 }
 
 void AddFeaturesHeader(grpc::ClientContext& ctx, std::uint32_t mask) {

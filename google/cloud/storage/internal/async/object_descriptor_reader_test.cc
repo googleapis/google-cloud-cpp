@@ -19,7 +19,9 @@
 #include <gmock/gmock.h>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -135,7 +137,8 @@ TEST(ObjectDescriptorReader, CancelStopsFutureChunksAndReturnsCancelled) {
 
 TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
   auto impl = std::make_shared<ReadRange>(0, 10);
-  ObjectDescriptorReader tested(impl);
+  int callback_count = 0;
+  ObjectDescriptorReader tested(impl, [&] { ++callback_count; });
 
   auto data = google::storage::v2::ObjectRangeData{};
   constexpr char const* kData = R"pb(
@@ -147,8 +150,10 @@ TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
   impl->OnRead(std::move(data), /*is_transcoded=*/false);
 
   // `~AsyncReader()` calls `Cancel()` when the final status has not yet been
-  // read; `ReadRange::OnFinish()` must keep the original OK status.
+  // read; `ReadRange::OnFinish()` must keep the original OK status and skip
+  // `on_cancel`.
   tested.Cancel();
+  EXPECT_EQ(callback_count, 0);
 
   ObjectDescriptorReader::ReadResponse first = tested.Read().get();
   EXPECT_THAT(first,
@@ -157,6 +162,76 @@ TEST(ObjectDescriptorReader, CancelAfterRangeEndPreservesOkStatus) {
                   ElementsAre("0123456789"))));
   ObjectDescriptorReader::ReadResponse second = tested.Read().get();
   EXPECT_THAT(second, VariantWith<Status>(StatusIs(StatusCode::kOk)));
+}
+
+TEST(ObjectDescriptorReader, CancelAfterFinishSkipsCallback) {
+  auto impl = std::make_shared<ReadRange>(0, 20);
+  int callback_count = 0;
+  ObjectDescriptorReader tested(impl, [&] { ++callback_count; });
+
+  impl->OnFinish(Status(StatusCode::kPermissionDenied, "denied"));
+  tested.Cancel();
+  EXPECT_EQ(callback_count, 0);
+}
+
+TEST(ObjectDescriptorReader, OnCancelCallbackRunsOnceAfterImplDone) {
+  auto impl = std::make_shared<ReadRange>(0, 10);
+  int cancel_calls = 0;
+  bool done_when_callback_ran = false;
+  ObjectDescriptorReader tested(impl, [&] {
+    ++cancel_calls;
+    done_when_callback_ran = impl->IsDone();
+  });
+
+  tested.Cancel();
+  tested.Cancel();
+  EXPECT_EQ(cancel_calls, 1);
+  EXPECT_TRUE(done_when_callback_ran);
+}
+
+TEST(ObjectDescriptorReader, OnCancelCallbackSurvivesInlineReaderDestruction) {
+  auto impl = std::make_shared<ReadRange>(0, 10);
+  bool cancel_called = false;
+  auto tested = std::make_unique<ObjectDescriptorReader>(
+      impl, [&cancel_called] { cancel_called = true; });
+
+  ObjectDescriptorReader* raw = tested.get();
+  future<void> pending = raw->Read().then(
+      [holder = std::move(tested)](
+          future<ObjectDescriptorReader::ReadResponse> f) mutable {
+        ASSERT_TRUE(f.is_ready());
+        EXPECT_THAT(f.get(),
+                    VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+        holder.reset();
+      });
+
+  raw->Cancel();
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_TRUE(cancel_called);
+}
+
+TEST(ObjectDescriptorReader,
+     OnCancelCallbackRunsBeforePendingReadContinuation) {
+  auto impl = std::make_shared<ReadRange>(0, 10);
+  std::vector<std::string> events;
+  bool done_when_callback_ran = false;
+  ObjectDescriptorReader tested(impl, [&] {
+    done_when_callback_ran = impl->IsDone();
+    events.emplace_back("on_cancel");
+  });
+
+  future<void> pending = tested.Read().then(
+      [&events](future<ObjectDescriptorReader::ReadResponse> f) {
+        ASSERT_TRUE(f.is_ready());
+        EXPECT_THAT(f.get(),
+                    VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+        events.emplace_back("read_done");
+      });
+
+  tested.Cancel();
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_TRUE(done_when_callback_ran);
+  EXPECT_THAT(events, ElementsAre("on_cancel", "read_done"));
 }
 
 }  // namespace

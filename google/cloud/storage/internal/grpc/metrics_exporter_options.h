@@ -81,11 +81,11 @@ using ::google::cloud::otel_internal::MetricsExportMode;
  */
 MetricsExportMode DetectMetricsExportMode(Options const& options);
 
-#endif  // GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
-
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
 }  // namespace cloud
 }  // namespace google
+
+#endif  // GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 
 #endif  // GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_STORAGE_INTERNAL_GRPC_METRICS_EXPORTER_OPTIONS_H

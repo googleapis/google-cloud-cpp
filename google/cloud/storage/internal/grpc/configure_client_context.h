@@ -19,13 +19,18 @@
 #include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/version.h"
+#include "google/cloud/storage/well_known_parameters.h"
+#include "google/cloud/common_options.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/rest_context.h"
+#include "google/cloud/options.h"
 #include "google/storage/v2/storage.pb.h"
 #include <grpcpp/client_context.h>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace google {
@@ -50,6 +55,35 @@ void ApplyRestContextHeaders(grpc::ClientContext& ctx,
 
 /// Configures @p ctx using @p token.
 void AddIdempotencyToken(grpc::ClientContext& ctx, std::string const& token);
+
+/**
+ * Returns the first value of the `x-goog-gcs-idempotency-token` header on
+ * @p context when @p otel_metrics_enabled is true and that value is non-empty,
+ * or `std::nullopt` otherwise.
+ *
+ * The returned view references @p context, which must outlive it.
+ */
+std::optional<std::string_view> AttemptIdempotencyToken(
+    bool otel_metrics_enabled, rest_internal::RestContext const& context);
+
+void AttemptIdempotencyToken(bool, rest_internal::RestContext const&&) = delete;
+
+/**
+ * Sets `GrpcAttemptIdempotencyTokenOption` on @p options to @p token when
+ * @p otel_metrics_enabled is true and @p token is non-empty.
+ */
+void SetAttemptIdempotencyToken(Options& options, bool otel_metrics_enabled,
+                                std::string_view token);
+
+/**
+ * Returns a copy of @p options with `GrpcAttemptIdempotencyTokenOption` set to
+ * @p token when @p options is non-null, @p otel_metrics_enabled is true, and
+ * @p token is non-empty; otherwise returns @p options unchanged without
+ * copying.
+ */
+google::cloud::internal::ImmutableOptions WithAttemptIdempotencyToken(
+    google::cloud::internal::ImmutableOptions options,
+    bool otel_metrics_enabled, std::string_view token);
 
 /**
  * Sets `storage_internal::kFeaturesHeader` on @p ctx to the encoding of
@@ -119,12 +153,58 @@ template <typename Request>
 void ApplyQuotaUserAndFieldMask(grpc::ClientContext&, Request const&,
                                 std::false_type) {}
 
+template <typename Request>
+bool HasUserProject(Request const& request, std::true_type) {
+  return request.template HasOption<storage::UserProject>();
+}
+
+template <typename Request>
+bool HasUserProject(Request const&, std::false_type) {
+  return false;
+}
+
+template <typename Request>
+void ApplyUserProject(grpc::ClientContext& ctx, Request const& request,
+                      std::true_type) {
+  if (request.template HasOption<storage::UserProject>()) {
+    ctx.AddMetadata("x-goog-user-project",
+                    request.template GetOption<storage::UserProject>().value());
+  }
+}
+
+template <typename Request>
+void ApplyUserProject(grpc::ClientContext&, Request const&, std::false_type) {}
+
+/**
+ * Returns a copy of @p options with `UserProjectOption` unset when @p request
+ * explicitly sets `storage::UserProject`.
+ *
+ * Returns `std::nullopt` when either option is absent so callers can avoid
+ * copying @p options on the common path.
+ */
+template <typename Request>
+std::optional<Options> OptionsWithoutOverriddenUserProject(
+    Options const& options, Request const& request) {
+  if (!options.has<UserProjectOption>() ||
+      !HasUserProject(request, typename storage::internal::SupportsOption<
+                                   Request, storage::UserProject>::type{})) {
+    return std::nullopt;
+  }
+  Options copy = options;
+  copy.unset<UserProjectOption>();
+  return copy;
+}
+
 /**
  * Configure a grpc::ClientContext for a storage request.
  *
  * Inject the request query parameters into the context. The REST API has a
  * number of "standard" query parameters that are not part of the gRPC request
- * body, instead they are sent via metadata headers in the gRPC request.
+ * body, instead they are sent via metadata headers in the gRPC request. This
+ * also maps per-request `storage::UserProject` to `x-goog-user-project`;
+ * callers forwarding @p options to `StorageMetadata` should drop an overridden
+ * `UserProjectOption` via `OptionsWithoutOverriddenUserProject()` to avoid
+ * emitting duplicate headers.
  *
  * For non-streaming requests this also sets a per-attempt deadline from
  * `storage::TransferStallTimeoutOption` (see `ApplyUnaryRpcDeadline()`).
@@ -150,6 +230,13 @@ std::chrono::seconds ApplyQueryParameters(grpc::ClientContext& ctx,
                                  storage::internal::SupportsOption<
                                      Request, storage::Fields>::type::value>;
   ApplyQuotaUserAndFieldMask(ctx, request, HasStandardParameters{});
+  // Keep `UserProject` separate from `HasStandardParameters`: requests such as
+  // `MoveObjectRequest` support standard parameters without supporting
+  // `storage::UserProject`.
+  ApplyUserProject(
+      ctx, request,
+      typename storage::internal::SupportsOption<Request,
+                                                 storage::UserProject>::type{});
   if (!IsStreamingRequest<Request>::value) {
     std::chrono::seconds const applied = ApplyUnaryRpcDeadline(ctx, options);
     std::chrono::system_clock::time_point const after = ctx.deadline();

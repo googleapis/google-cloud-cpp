@@ -194,7 +194,7 @@ class RegionCompositeHealthChecksLimitedTimeRetryPolicy
  * objects of type `RegionCompositeHealthChecksClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionCompositeHealthChecksConnection()`.
+ * `MakeRegionCompositeHealthChecksConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_composite_health_checks_v1_mocks::MockRegionCompositeHealthChecksConnection`.

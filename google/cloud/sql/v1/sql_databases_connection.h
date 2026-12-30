@@ -174,7 +174,7 @@ class SqlDatabasesServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `SqlDatabasesServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlDatabasesServiceConnection()`.
+ * To create a concrete instance, see `MakeSqlDatabasesServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlDatabasesServiceConnection`.
  */

@@ -54,6 +54,8 @@ TEST(AsyncWriterConnectionFinalized, Basic) {
               StatusIs(StatusCode::kFailedPrecondition));
   EXPECT_THAT(tested.Flush({}).get(),
               StatusIs(StatusCode::kFailedPrecondition));
+  EXPECT_THAT(tested.Close({}).get(),
+              StatusIs(StatusCode::kFailedPrecondition));
   EXPECT_THAT(tested.Query().get(), StatusIs(StatusCode::kFailedPrecondition));
   EXPECT_THAT(tested.GetRequestMetadata().headers, IsEmpty());
   EXPECT_THAT(tested.GetRequestMetadata().trailers, IsEmpty());

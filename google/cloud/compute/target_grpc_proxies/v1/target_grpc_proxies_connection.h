@@ -176,7 +176,7 @@ class TargetGrpcProxiesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `TargetGrpcProxiesClient`.
  *
- * To create a concrete instance, see `MakeTargetGrpcProxiesConnection()`.
+ * To create a concrete instance, see `MakeTargetGrpcProxiesConnectionRest()`.
  *
  * For mocking, see
  * `compute_target_grpc_proxies_v1_mocks::MockTargetGrpcProxiesConnection`.

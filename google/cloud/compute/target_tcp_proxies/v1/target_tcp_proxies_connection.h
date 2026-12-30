@@ -176,7 +176,7 @@ class TargetTcpProxiesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `TargetTcpProxiesClient`.
  *
- * To create a concrete instance, see `MakeTargetTcpProxiesConnection()`.
+ * To create a concrete instance, see `MakeTargetTcpProxiesConnectionRest()`.
  *
  * For mocking, see
  * `compute_target_tcp_proxies_v1_mocks::MockTargetTcpProxiesConnection`.

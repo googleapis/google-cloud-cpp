@@ -14,8 +14,13 @@
 
 #include "google/cloud/storage/internal/storage_stub_factory.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/attempt_metrics.h"
+#include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/grpc/channel_metrics.h"
 #include "google/cloud/storage/internal/grpc/channel_telemetry.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/storage_auth_decorator.h"
 #include "google/cloud/storage/internal/storage_logging_decorator.h"
 #include "google/cloud/storage/internal/storage_metadata_decorator.h"
@@ -32,6 +37,8 @@
 #include "google/cloud/log.h"
 #include "absl/strings/match.h"
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <algorithm>
 #include <chrono>
 #include <memory>
@@ -110,6 +117,12 @@ std::string NormalizeIamGrpcEndpoint(std::string_view iam_endpoint) {
 
 }  // namespace
 
+bool OTelMetricsEnabled(Options const& options) {
+  return options.get<storage_experimental::EnableOTelMetricsOption>() &&
+         options.has<OTelMeterProviderOption>() &&
+         options.get<OTelMeterProviderOption>();
+}
+
 std::pair<std::vector<std::shared_ptr<grpc::Channel>>,
           std::shared_ptr<StorageStub>>
 CreateDecoratedStubs(google::cloud::CompletionQueue cq, Options const& options,
@@ -141,6 +154,20 @@ CreateDecoratedStubs(google::cloud::CompletionQueue cq, Options const& options,
     stub = std::make_shared<StorageLogging>(
         std::move(stub), options.get<GrpcTracingOptionsOption>(),
         options.get<LoggingComponentsOption>());
+  }
+  if (OTelMetricsEnabled(options)) {
+    opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+        provider = options.get<OTelMeterProviderOption>();
+    // Place `StorageMetricsStub` inside `StorageTracingStub` so per-attempt
+    // histograms capture the active RPC span as an exemplar.
+    std::string const server_address =
+        NormalizeServerAddress(options.get<EndpointOption>());
+    GrpcAttemptMetricsConfig config;
+    config.attempt_metrics =
+        std::make_shared<AttemptMetrics>(provider, server_address);
+    config.attempt_timing_metrics =
+        std::make_shared<AttemptTimingMetrics>(provider, server_address);
+    stub = MakeStorageMetricsStub(std::move(stub), std::move(config));
   }
   if (internal::TracingEnabled(options)) {
     stub = MakeStorageTracingStub(std::move(stub));

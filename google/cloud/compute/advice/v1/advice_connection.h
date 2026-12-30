@@ -167,7 +167,7 @@ class AdviceLimitedTimeRetryPolicy : public AdviceRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `AdviceClient`.
  *
- * To create a concrete instance, see `MakeAdviceConnection()`.
+ * To create a concrete instance, see `MakeAdviceConnectionRest()`.
  *
  * For mocking, see `compute_advice_v1_mocks::MockAdviceConnection`.
  */

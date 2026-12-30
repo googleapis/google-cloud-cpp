@@ -14,6 +14,7 @@
 
 #include "google/cloud/internal/disable_deprecation_warnings.inc"
 #include "google/cloud/storage/internal/connection_impl.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/hash_values.h"
 #include "google/cloud/storage/internal/hedged_object_read_source.h"
 #include "google/cloud/storage/internal/hedged_read_metrics.h"
@@ -164,6 +165,14 @@ Status PartialWriteStatus(int error_count, int upload_count,
 
 auto constexpr kIdempotencyTokenHeader = "x-goog-gcs-idempotency-token";
 
+Options MergeStubOptions(Options options, Options stub_options) {
+  // Never inherit internal OTel metrics options from the stub; callers (such as
+  // `MakeStorageConnection()`) attach them explicitly on `options`.
+  stub_options.unset<storage_internal::OTelMeterProviderOption>();
+  stub_options.unset<storage_internal::StandardOperationMetricsOption>();
+  return MergeOptions(std::move(options), std::move(stub_options));
+}
+
 }  // namespace
 
 std::shared_ptr<StorageConnectionImpl> StorageConnectionImpl::Create(
@@ -176,7 +185,7 @@ std::shared_ptr<StorageConnectionImpl> StorageConnectionImpl::Create(
 StorageConnectionImpl::StorageConnectionImpl(
     std::unique_ptr<storage_internal::GenericStub> stub, Options options)
     : stub_(std::move(stub)),
-      options_(MergeOptions(std::move(options), stub_->options())) {
+      options_(MergeStubOptions(std::move(options), stub_->options())) {
   if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
     // `DefaultOptions()` normally resolves these, but a connection can be
     // built without it, in which case the option is left at 0 ("automatic").
@@ -421,6 +430,12 @@ StatusOr<ObjectMetadata> StorageConnectionImpl::GetObjectMetadata(
 
 StatusOr<std::unique_ptr<ObjectReadSource>> StorageConnectionImpl::ReadObject(
     ReadObjectRangeRequest const& request) {
+  // Validate before returning `HedgedObjectReadSource` (which opens lazily) so
+  // `Client::ReadObjectImpl` never constructs `ObjectReadStreambuf` and negates
+  // a non-positive `ReadLast` in `InitialOffset()`. Also guards REST reads.
+  Status status = ValidateReadLast(request);
+  if (!status.ok()) return status;
+
   auto current = google::cloud::internal::SaveCurrentOptions();
 
   bool const enable_hedging =
@@ -792,7 +807,8 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
   auto reset = Action([&reset_count, &request, this](std::uint64_t) {
     QueryResumableUploadRequest query(request.upload_session_url());
     query.set_multiple_options(request.GetOption<QuotaUser>(),
-                               request.GetOption<UserIp>());
+                               request.GetOption<UserIp>(),
+                               request.GetOption<UserProject>());
     ++reset_count;
     return this->QueryResumableUpload(query);
   });

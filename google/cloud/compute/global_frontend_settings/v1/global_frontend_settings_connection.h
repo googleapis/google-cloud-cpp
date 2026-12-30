@@ -180,7 +180,8 @@ class GlobalFrontendSettingsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `GlobalFrontendSettingsClient`.
  *
- * To create a concrete instance, see `MakeGlobalFrontendSettingsConnection()`.
+ * To create a concrete instance, see
+ * `MakeGlobalFrontendSettingsConnectionRest()`.
  *
  * For mocking, see
  * `compute_global_frontend_settings_v1_mocks::MockGlobalFrontendSettingsConnection`.

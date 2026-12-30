@@ -27,6 +27,7 @@
 #     -l|--list           List all triggers for this repo on the server
 #     -d|--describe=name  Describe the named trigger
 #     -i|--import=file    Uploads the local yaml file to create/update a trigger
+#     --diff=file         Shows how the local yaml file differs from the server
 #     -h|--help           Print this help message
 
 set -euo pipefail
@@ -55,6 +56,7 @@ name: ${name}-ci
 substitutions:
   _BUILD_NAME: ${name}
   _DISTRO: fedora
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: ci
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 tags:
@@ -76,6 +78,7 @@ name: ${name}-pr
 substitutions:
   _BUILD_NAME: ${name}
   _DISTRO: fedora
+  _POOL_REGION: us-east1
   _TRIGGER_TYPE: pr
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 tags:
@@ -101,10 +104,58 @@ function import_trigger() {
     --project "${CLOUD_PROJECT}" --source "${file}"
 }
 
+function diff_trigger() {
+  local file="$1"
+  local name
+  name="$(sed -n 's/^name: //p' "${file}")"
+  if [[ -z "${name}" ]]; then
+    io::log_red "Cannot find the trigger name in ${file}"
+    return 1
+  fi
+  if ! python3 -c 'import yaml' 2>/dev/null; then
+    io::log_red "--diff requires python3 with the PyYAML module"
+    return 1
+  fi
+  local live
+  live="$(mktemp)"
+  local output
+  if ! output="$(gcloud beta builds triggers export "${name}" \
+    --project "${CLOUD_PROJECT}" --destination "${live}" 2>&1)"; then
+    rm -f "${live}"
+    if grep -q NOT_FOUND <<<"${output}"; then
+      io::log_yellow "Trigger ${name} is not on the server, --import would create it."
+      return 0
+    fi
+    io::log_red "Cannot export trigger ${name}: ${output}"
+    return 1
+  fi
+  python3 - "${live}" "${file}" <<'_EOF_'
+import difflib
+import sys
+
+import yaml
+
+# The server sets these fields, they never appear in the local files.
+IGNORED = {"createTime", "id", "resourceName"}
+
+
+def load(path):
+    with open(path) as f:
+        data = yaml.safe_load(f) or {}
+    data = {k: v for k, v in data.items() if k not in IGNORED}
+    return yaml.safe_dump(data, sort_keys=True).splitlines(keepends=True)
+
+
+server, local = sys.argv[1], sys.argv[2]
+sys.stdout.writelines(difflib.unified_diff(load(server), load(local), "server", local))
+_EOF_
+  rm -f "${live}"
+}
+
 # Use getopt to parse and normalize all the args.
 PARSED="$(getopt -a \
   --options="d:i:lh" \
-  --longoptions="generate:,describe:,import:,list,help" \
+  --longoptions="generate:,describe:,import:,diff:,list,help" \
   --name="${PROGRAM_NAME}" \
   -- "$@")"
 eval set -- "${PARSED}"
@@ -119,6 +170,9 @@ case "$1" in
     ;;
   -i | --import)
     import_trigger "$2"
+    ;;
+  --diff)
+    diff_trigger "$2"
     ;;
   -l | --list)
     list_triggers

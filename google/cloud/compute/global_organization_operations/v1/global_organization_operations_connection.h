@@ -191,7 +191,7 @@ class GlobalOrganizationOperationsLimitedTimeRetryPolicy
  * objects of type `GlobalOrganizationOperationsClient`.
  *
  * To create a concrete instance, see
- * `MakeGlobalOrganizationOperationsConnection()`.
+ * `MakeGlobalOrganizationOperationsConnectionRest()`.
  *
  * For mocking, see
  * `compute_global_organization_operations_v1_mocks::MockGlobalOrganizationOperationsConnection`.

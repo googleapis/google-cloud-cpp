@@ -116,7 +116,6 @@ std::ostream& operator<<(std::ostream& os, PatchObjectAclRequest const& r) {
 ObjectAccessControlPatchBuilder DiffObjectAccessControl(
     ObjectAccessControl const& original, ObjectAccessControl const& new_acl) {
   ObjectAccessControlPatchBuilder patch;
-  if (original.entity() != new_acl.entity()) patch.set_role(new_acl.entity());
   if (original.role() != new_acl.role()) patch.set_role(new_acl.role());
   return patch;
 }

@@ -24,6 +24,7 @@
 #include "google/cloud/storage/options.h"
 #include "google/cloud/common_options.h"
 #include <gmock/gmock.h>
+#include <chrono>
 
 namespace google {
 namespace cloud {
@@ -31,6 +32,7 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::testing::Eq;
 using ::testing::IsEmpty;
 using ::testing::Not;
 using ::testing::NotNull;
@@ -122,6 +124,21 @@ TEST(DefaultOptionsAsync, OTelSpanEnrichmentOption) {
   EXPECT_FALSE(
       updated_options.get<
           google::cloud::storage_experimental::OTelSpanEnrichmentOption>());
+}
+
+/// @test Verifies `DefaultOptionsAsync()` inherits `MaxReadHedgesOption`
+/// defaulting to 1 and preserves explicit caller overrides.
+TEST(DefaultOptionsAsync, ReadHedgingDefaults) {
+  Options const defaults = DefaultOptionsAsync({});
+  EXPECT_FALSE(defaults.get<storage_experimental::EnableReadHedgingOption>());
+  EXPECT_THAT(defaults.get<storage_experimental::MaxReadHedgesOption>(), Eq(1));
+  EXPECT_THAT(defaults.get<storage_experimental::ReadHedgeDelayOption>(),
+              Eq(std::chrono::milliseconds(500)));
+
+  Options const overridden = DefaultOptionsAsync(
+      Options{}.set<storage_experimental::MaxReadHedgesOption>(3));
+  EXPECT_THAT(overridden.get<storage_experimental::MaxReadHedgesOption>(),
+              Eq(3));
 }
 
 }  // namespace

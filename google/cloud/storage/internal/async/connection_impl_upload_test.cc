@@ -17,6 +17,8 @@
 #include "google/cloud/storage/internal/async/connection_impl.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
@@ -26,11 +28,17 @@
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
 #include <variant>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -59,6 +67,19 @@ class AsyncConnectionImplTest : public ::testing::Test {
   std::multimap<std::string, std::string> GetMetadata(
       grpc::ClientContext& context) {
     return validate_metadata_fixture_.GetMetadata(context);
+  }
+
+  std::string CheckInProcessToken(
+      grpc::ClientContext& context,
+      google::cloud::internal::ImmutableOptions const& options) {
+    EXPECT_THAT(GetMetadata(context),
+                testing::Not(testing::Contains(
+                    testing::Key("x-goog-gcs-idempotency-token"))));
+    EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+    if (!options->has<GrpcAttemptIdempotencyTokenOption>()) return {};
+    std::string token = options->get<GrpcAttemptIdempotencyTokenOption>();
+    EXPECT_FALSE(token.empty());
+    return token;
   }
 
  private:
@@ -107,6 +128,22 @@ auto TestProtoObject() {
   auto object = google::storage::v2::Object{};
   EXPECT_TRUE(TextFormat::ParseFromString(kText, &object));
   return object;
+}
+
+google::storage::v2::QueryWriteStatusRequest TestResumeRequest() {
+  // The placeholder values in `common_object_request_params` are just canaries
+  // to verify the full request is passed along.
+  auto constexpr kRequestText = R"pb(
+    upload_id: "test-upload-id"
+    common_object_request_params {
+      encryption_algorithm: "test-ea"
+      encryption_key_bytes: "test-ekb"
+      encryption_key_sha256_bytes: "test-eksb"
+    }
+  )pb";
+  google::storage::v2::QueryWriteStatusRequest request;
+  EXPECT_TRUE(TextFormat::ParseFromString(kRequestText, &request));
+  return request;
 }
 
 TEST_F(AsyncConnectionImplTest, StartUnbufferedUpload) {
@@ -696,17 +733,29 @@ TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUploadFinalized) {
 
 TEST_F(AsyncConnectionImplTest,
        UnbufferedUploadTooManyTransientsOnStartResumableWrite) {
+  testing_util::ScopedEnvironment const env(
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
-  EXPECT_CALL(*mock, AsyncStartResumableWrite).Times(3).WillRepeatedly([&] {
-    return sequencer.PushBack("StartResumableWrite").then([](auto) {
-      return StatusOr<google::storage::v2::StartResumableWriteResponse>(
-          TransientError());
-    });
-  });
+  std::vector<std::string> tokens;
+  EXPECT_CALL(*mock, AsyncStartResumableWrite)
+      .Times(3)
+      .WillRepeatedly(
+          [&](CompletionQueue&,
+              std::shared_ptr<grpc::ClientContext> const& context,
+              google::cloud::internal::ImmutableOptions const& options,
+              google::storage::v2::StartResumableWriteRequest const&) {
+            tokens.push_back(CheckInProcessToken(*context, options));
+            return sequencer.PushBack("StartResumableWrite").then([](auto) {
+              return StatusOr<google::storage::v2::StartResumableWriteResponse>(
+                  TransientError());
+            });
+          });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  auto connection = MakeTestConnection(pool.cq(), mock);
+  Options const enabled =
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true);
+  auto connection = MakeTestConnection(pool.cq(), mock, enabled);
   auto pending = connection->StartUnbufferedUpload(
       {google::storage::v2::StartResumableWriteRequest{},
        connection->options()});
@@ -719,6 +768,50 @@ TEST_F(AsyncConnectionImplTest,
 
   auto r = pending.get();
   EXPECT_THAT(r, StatusIs(TransientError().code()));
+  ASSERT_EQ(tokens.size(), 3U);
+  EXPECT_FALSE(tokens[0].empty());
+  EXPECT_EQ(tokens[0], tokens[1]);
+  EXPECT_EQ(tokens[1], tokens[2]);
+
+  // Metrics-disabled client omits the token on both `AsyncStartResumableWrite`
+  // and `AsyncBidiWriteObject`, even when per-call `EnableOTelMetricsOption`
+  // is true.
+  auto disabled_mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*disabled_mock, AsyncStartResumableWrite)
+      .WillOnce([](CompletionQueue&,
+                   std::shared_ptr<grpc::ClientContext> const&,
+                   google::cloud::internal::ImmutableOptions const& options,
+                   google::storage::v2::StartResumableWriteRequest const&) {
+        EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        google::storage::v2::StartResumableWriteResponse response;
+        response.set_upload_id("disabled-upload-id");
+        return make_ready_future(make_status_or(response));
+      });
+  EXPECT_CALL(*disabled_mock, AsyncBidiWriteObject)
+      .WillOnce([](CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&,
+                   google::cloud::internal::ImmutableOptions const& options) {
+        EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(false);
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(PermanentError());
+        });
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      });
+  std::shared_ptr<storage::AsyncConnection> disabled_conn = MakeTestConnection(
+      pool.cq(), disabled_mock,
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(false));
+  EXPECT_THAT(
+      disabled_conn
+          ->StartUnbufferedUpload(
+              {google::storage::v2::StartResumableWriteRequest{},
+               Options(disabled_conn->options())
+                   .set<storage_experimental::EnableOTelMetricsOption>(true)})
+          .get(),
+      StatusIs(PermanentError().code()));
 }
 
 TEST_F(AsyncConnectionImplTest,
@@ -747,17 +840,29 @@ TEST_F(AsyncConnectionImplTest,
 }
 
 TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUploadTooManyTransients) {
+  testing_util::ScopedEnvironment const env(
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
-  EXPECT_CALL(*mock, AsyncQueryWriteStatus).Times(3).WillRepeatedly([&] {
-    return sequencer.PushBack("QueryWriteStatus").then([](auto) {
-      return StatusOr<google::storage::v2::QueryWriteStatusResponse>(
-          TransientError());
-    });
-  });
+  std::vector<std::string> tokens;
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus)
+      .Times(3)
+      .WillRepeatedly(
+          [&](CompletionQueue&,
+              std::shared_ptr<grpc::ClientContext> const& context,
+              google::cloud::internal::ImmutableOptions const& options,
+              google::storage::v2::QueryWriteStatusRequest const&) {
+            tokens.push_back(CheckInProcessToken(*context, options));
+            return sequencer.PushBack("QueryWriteStatus").then([](auto) {
+              return StatusOr<google::storage::v2::QueryWriteStatusResponse>(
+                  TransientError());
+            });
+          });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  auto connection = MakeTestConnection(pool.cq(), mock);
+  auto connection = MakeTestConnection(
+      pool.cq(), mock,
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true));
   auto request = google::storage::v2::QueryWriteStatusRequest{};
   request.set_upload_id("resume-upload-id");
   auto pending = connection->ResumeUnbufferedUpload(
@@ -771,6 +876,10 @@ TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUploadTooManyTransients) {
 
   auto r = pending.get();
   EXPECT_THAT(r, StatusIs(TransientError().code()));
+  ASSERT_EQ(tokens.size(), 3U);
+  EXPECT_FALSE(tokens[0].empty());
+  EXPECT_EQ(tokens[0], tokens[1]);
+  EXPECT_EQ(tokens[1], tokens[2]);
 }
 
 TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUploadPermanentError) {
@@ -799,19 +908,36 @@ TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUploadPermanentError) {
 }
 
 TEST_F(AsyncConnectionImplTest, UnbufferedUploadTooManyTransients) {
+  testing_util::ScopedEnvironment const env(
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
-  EXPECT_CALL(*mock, AsyncStartResumableWrite).WillOnce([] {
-    auto response = google::storage::v2::StartResumableWriteResponse{};
-    response.set_upload_id("test-upload-id");
-    return make_ready_future(make_status_or(response));
-  });
-  EXPECT_CALL(*mock, AsyncBidiWriteObject).Times(3).WillRepeatedly([&] {
-    return MakeErrorBidiWriteStream(sequencer, TransientError());
-  });
+  std::string start_token;
+  EXPECT_CALL(*mock, AsyncStartResumableWrite)
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::StartResumableWriteRequest const&) {
+        start_token = CheckInProcessToken(*context, options);
+        auto response = google::storage::v2::StartResumableWriteResponse{};
+        response.set_upload_id("test-upload-id");
+        return make_ready_future(make_status_or(response));
+      });
+  std::vector<std::string> write_tokens;
+  EXPECT_CALL(*mock, AsyncBidiWriteObject)
+      .Times(3)
+      .WillRepeatedly(
+          [&](CompletionQueue const&,
+              std::shared_ptr<grpc::ClientContext> const& context,
+              google::cloud::internal::ImmutableOptions const& options) {
+            write_tokens.push_back(CheckInProcessToken(*context, options));
+            return MakeErrorBidiWriteStream(sequencer, TransientError());
+          });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  auto connection = MakeTestConnection(pool.cq(), mock);
+  auto connection = MakeTestConnection(
+      pool.cq(), mock,
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true));
   auto pending = connection->StartUnbufferedUpload(
       {google::storage::v2::StartResumableWriteRequest{},
        connection->options()});
@@ -828,6 +954,11 @@ TEST_F(AsyncConnectionImplTest, UnbufferedUploadTooManyTransients) {
 
   auto r = pending.get();
   EXPECT_THAT(r, StatusIs(TransientError().code()));
+  ASSERT_EQ(write_tokens.size(), 3U);
+  EXPECT_FALSE(write_tokens[0].empty());
+  EXPECT_NE(write_tokens[0], start_token);
+  EXPECT_EQ(write_tokens[0], write_tokens[1]);
+  EXPECT_EQ(write_tokens[1], write_tokens[2]);
 }
 
 TEST_F(AsyncConnectionImplTest, UnbufferedUploadPermanentError) {
@@ -995,23 +1126,40 @@ TEST_F(AsyncConnectionImplTest, BufferedUploadNewUpload) {
 }
 
 TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
+  testing_util::ScopedEnvironment const env(
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
 
-  EXPECT_CALL(*mock, AsyncStartResumableWrite).WillOnce([&] {
-    return sequencer.PushBack("StartResumableWrite").then([](auto) {
-      auto response = google::storage::v2::StartResumableWriteResponse{};
-      response.set_upload_id("test-upload-id");
-      return make_status_or(response);
-    });
-  });
+  std::string start_token;
+  EXPECT_CALL(*mock, AsyncStartResumableWrite)
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::StartResumableWriteRequest const&) {
+        start_token = CheckInProcessToken(*context, options);
+        return sequencer.PushBack("StartResumableWrite").then([](auto) {
+          auto response = google::storage::v2::StartResumableWriteResponse{};
+          response.set_upload_id("test-upload-id");
+          return make_status_or(response);
+        });
+      });
 
   // We expect two calls to AsyncBidiWriteObject.
   // 1. The first is for the initial upload, which will fail.
   // 2. The second is for the resume attempt, which will be created and then
   //    cancelled as the finalize operation fails.
+  std::vector<std::string> write_tokens;
+  auto record_write_token =
+      [&](std::shared_ptr<grpc::ClientContext> const& context,
+          google::cloud::internal::ImmutableOptions const& options) {
+        write_tokens.push_back(CheckInProcessToken(*context, options));
+      };
   EXPECT_CALL(*mock, AsyncBidiWriteObject)
-      .WillOnce([&]() {
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        record_write_token(context, options);
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
         EXPECT_CALL(*stream, Start).WillOnce([&] {
           return sequencer.PushBack("Start(1)");
@@ -1033,7 +1181,10 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
         });
         return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
       })
-      .WillOnce([&]() {
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        record_write_token(context, options);
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
         // This stream is created but then immediately cancelled.
         EXPECT_CALL(*stream, Start).WillOnce([&] {
@@ -1049,11 +1200,14 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
       });
 
   // After the first stream fails, the connection queries the status to resume.
+  std::string query_token;
   EXPECT_CALL(*mock, AsyncQueryWriteStatus)
       .WillOnce(
-          [&](auto&, auto, auto,
+          [&](auto&, std::shared_ptr<grpc::ClientContext> const& context,
+              google::cloud::internal::ImmutableOptions const& options,
               google::storage::v2::QueryWriteStatusRequest const& request) {
             EXPECT_EQ(request.upload_id(), "test-upload-id");
+            query_token = CheckInProcessToken(*context, options);
             return sequencer.PushBack("QueryWriteStatus").then([](auto) {
               auto response = google::storage::v2::QueryWriteStatusResponse{};
               response.set_persisted_size(0);
@@ -1062,7 +1216,9 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
           });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  auto connection = MakeTestConnection(pool.cq(), mock);
+  auto connection = MakeTestConnection(
+      pool.cq(), mock,
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true));
 
   // Start the upload and get the writer.
   auto pending = connection->StartBufferedUpload(
@@ -1102,6 +1258,15 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
   // Now the code fails with the original error.
   EXPECT_THAT(final_status.get(), StatusIs(TransientError().code()));
 
+  ASSERT_EQ(write_tokens.size(), 2U);
+  EXPECT_FALSE(write_tokens[0].empty());
+  EXPECT_EQ(write_tokens[0], write_tokens[1]);
+  EXPECT_FALSE(start_token.empty());
+  EXPECT_FALSE(query_token.empty());
+  EXPECT_NE(write_tokens[0], start_token);
+  EXPECT_NE(write_tokens[0], query_token);
+  EXPECT_NE(start_token, query_token);
+
   // Clean up the writer, which will cancel and finish the second stream.
   writer.reset();
   next = sequencer.PopFrontWithName();
@@ -1110,16 +1275,8 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
 }
 
 TEST_F(AsyncConnectionImplTest, ResumeBufferedUpload) {
-  // The placeholder values in the `common_object_request_params` are just
-  // canaries to verify the full request is passed along.
-  auto constexpr kRequestText = R"pb(
-    upload_id: "test-upload-id"
-    common_object_request_params {
-      encryption_algorithm: "test-ea"
-      encryption_key_bytes: "test-ekb"
-      encryption_key_sha256_bytes: "test-eksb"
-    }
-  )pb";
+  google::storage::v2::QueryWriteStatusRequest const expected =
+      TestResumeRequest();
 
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
@@ -1133,8 +1290,6 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUpload) {
       .WillOnce(
           [&](auto&, auto, auto,
               google::storage::v2::QueryWriteStatusRequest const& request) {
-            auto expected = google::storage::v2::QueryWriteStatusRequest{};
-            EXPECT_TRUE(TextFormat::ParseFromString(kRequestText, &expected));
             EXPECT_THAT(request, IsProtoEqual(expected));
 
             return sequencer.PushBack("QueryWriteStatus(2)").then([](auto) {
@@ -1157,13 +1312,9 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUpload) {
                     grpc::WriteOptions wopt) {
                   EXPECT_TRUE(request.has_upload_id());
                   EXPECT_EQ(request.upload_id(), "test-upload-id");
-                  EXPECT_FALSE(wopt.is_last_message());
-                  return sequencer.PushBack("Write");
-                })
-            .WillOnce(
-                [&](google::storage::v2::BidiWriteObjectRequest const& request,
-                    grpc::WriteOptions wopt) {
-                  EXPECT_FALSE(request.has_upload_id());
+                  EXPECT_THAT(
+                      request.common_object_request_params(),
+                      IsProtoEqual(expected.common_object_request_params()));
                   EXPECT_TRUE(request.finish_write());
                   EXPECT_TRUE(request.has_object_checksums());
                   EXPECT_TRUE(wopt.is_last_message());
@@ -1192,11 +1343,12 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUpload) {
       });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  auto connection = MakeTestConnection(pool.cq(), mock);
-  auto request = google::storage::v2::QueryWriteStatusRequest{};
-  ASSERT_TRUE(TextFormat::ParseFromString(kRequestText, &request));
-  auto pending = connection->ResumeUnbufferedUpload(
-      {std::move(request), connection->options()});
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock);
+  google::storage::v2::QueryWriteStatusRequest request = expected;
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeBufferedUpload(
+          {std::move(request), connection->options()});
 
   auto next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "QueryWriteStatus(1)");
@@ -1218,19 +1370,13 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUpload) {
   EXPECT_EQ(next.second, "Start");
   next.first.set_value(true);
 
-  auto r = pending.get();
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> r = pending.get();
   ASSERT_STATUS_OK(r);
-  auto writer = *std::move(r);
+  std::unique_ptr<storage::AsyncWriterConnection> writer = *std::move(r);
   EXPECT_EQ(writer->UploadId(), "test-upload-id");
   EXPECT_EQ(std::get<std::int64_t>(writer->PersistedState()), 16384);
 
-  auto w1 = writer->Write({});
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Write");
-  next.first.set_value(true);
-  EXPECT_STATUS_OK(w1.get());
-
-  auto w2 = writer->Finalize({});
+  future<StatusOr<google::storage::v2::Object>> w1 = writer->Finalize({});
   next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "Write");
   next.first.set_value(true);
@@ -1244,8 +1390,307 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUpload) {
   EXPECT_EQ(next.second, "Finish");
   next.first.set_value(true);
 
-  auto response = w2.get();
-  EXPECT_THAT(response, IsOkAndHolds(IsProtoEqual(TestProtoObject())));
+  EXPECT_THAT(w1.get(), IsOkAndHolds(IsProtoEqual(TestProtoObject())));
+
+  writer.reset();
+}
+
+TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMidStreamResume) {
+  std::int64_t constexpr kInitialPersisted = 16384;
+  std::int64_t constexpr kRetryAdvance = 4;
+  std::size_t constexpr kLwm = 16 * 1024 * 1024;
+  std::size_t constexpr kHwm = 32 * 1024 * 1024;
+  std::string const payload = "0123456789";
+  std::int64_t const final_size =
+      kInitialPersisted + static_cast<std::int64_t>(payload.size());
+  google::storage::v2::QueryWriteStatusRequest const expected =
+      TestResumeRequest();
+  google::storage::v2::Object expected_object = TestProtoObject();
+  expected_object.set_size(final_size);
+
+  testing_util::ScopedEnvironment const env(
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  std::vector<std::string> query_tokens;
+  auto expect_query = [&](std::string name, std::int64_t persisted_size) {
+    return [&, name = std::move(name), persisted_size](
+               auto&, std::shared_ptr<grpc::ClientContext> const& context,
+               google::cloud::internal::ImmutableOptions const& options,
+               google::storage::v2::QueryWriteStatusRequest const& request) {
+      EXPECT_THAT(request, IsProtoEqual(expected));
+      query_tokens.push_back(CheckInProcessToken(*context, options));
+      return sequencer.PushBack(name).then([persisted_size](future<bool>) {
+        google::storage::v2::QueryWriteStatusResponse response;
+        response.set_persisted_size(persisted_size);
+        return make_status_or(response);
+      });
+    };
+  };
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus)
+      .WillOnce(expect_query("QueryWriteStatus(1)", kInitialPersisted))
+      .WillOnce(expect_query("QueryWriteStatus(2)", kInitialPersisted))
+      .WillOnce(expect_query("QueryWriteStatus(3)",
+                             kInitialPersisted + kRetryAdvance));
+
+  auto expect_first_flush_write =
+      [&](std::string name, std::int64_t expected_offset,
+          std::string const& expected_content, bool write_ok,
+          google::storage::v2::BidiWriteObjectRequest const& request,
+          grpc::WriteOptions wopt) {
+        EXPECT_TRUE(request.has_upload_id());
+        EXPECT_EQ(request.upload_id(), "test-upload-id");
+        EXPECT_THAT(request.common_object_request_params(),
+                    IsProtoEqual(expected.common_object_request_params()));
+        EXPECT_EQ(request.write_offset(), expected_offset);
+        EXPECT_EQ(std::string(GetContent(request.checksummed_data())),
+                  expected_content);
+        EXPECT_TRUE(request.flush());
+        EXPECT_TRUE(request.state_lookup());
+        EXPECT_FALSE(wopt.is_last_message());
+        return sequencer.PushBack(std::move(name))
+            .then([write_ok](future<bool>) { return write_ok; });
+      };
+
+  auto make_failing_stream = [&](std::string const& suffix,
+                                 std::int64_t expected_offset,
+                                 std::string const& expected_content) {
+    auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([&, suffix] {
+      return sequencer.PushBack("Start(" + suffix + ")");
+    });
+    EXPECT_CALL(*stream, Write)
+        .WillOnce(
+            [&, suffix, expected_offset, expected_content](
+                google::storage::v2::BidiWriteObjectRequest const& request,
+                grpc::WriteOptions wopt) {
+              return expect_first_flush_write("Write(" + suffix + ")",
+                                              expected_offset, expected_content,
+                                              false, request, wopt);
+            });
+    EXPECT_CALL(*stream, Cancel).Times(1);
+    EXPECT_CALL(*stream, Finish).WillOnce([&, suffix] {
+      return sequencer.PushBack("Finish(" + suffix + ")")
+          .then([](future<bool>) { return TransientError(); });
+    });
+    return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+  };
+
+  std::vector<std::string> write_tokens;
+  auto record_write_token =
+      [&](std::shared_ptr<grpc::ClientContext> const& context,
+          google::cloud::internal::ImmutableOptions const& options) {
+        write_tokens.push_back(CheckInProcessToken(*context, options));
+      };
+  EXPECT_CALL(*mock, AsyncBidiWriteObject)
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        record_write_token(context, options);
+        return make_failing_stream("1", kInitialPersisted, payload);
+      })
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        record_write_token(context, options);
+        return make_failing_stream("2", kInitialPersisted, payload);
+      })
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        record_write_token(context, options);
+        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&] {
+          return sequencer.PushBack("Start(3)");
+        });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce(
+                [&](google::storage::v2::BidiWriteObjectRequest const& request,
+                    grpc::WriteOptions wopt) {
+                  return expect_first_flush_write(
+                      "Write(3)", kInitialPersisted + kRetryAdvance,
+                      payload.substr(static_cast<std::size_t>(kRetryAdvance)),
+                      true, request, wopt);
+                })
+            .WillOnce(
+                [&](google::storage::v2::BidiWriteObjectRequest const& request,
+                    grpc::WriteOptions wopt) {
+                  EXPECT_FALSE(request.has_upload_id());
+                  EXPECT_EQ(request.write_offset(), final_size);
+                  EXPECT_TRUE(request.finish_write());
+                  EXPECT_TRUE(request.has_object_checksums());
+                  EXPECT_TRUE(wopt.is_last_message());
+                  return sequencer.PushBack("WriteFinalize");
+                });
+        EXPECT_CALL(*stream, Read)
+            .WillOnce([&] {
+              return sequencer.PushBack("ReadFlush")
+                  .then([final_size](future<bool>) {
+                    google::storage::v2::BidiWriteObjectResponse response;
+                    response.set_persisted_size(final_size);
+                    return std::make_optional(std::move(response));
+                  });
+            })
+            .WillOnce([&] {
+              return sequencer.PushBack("Read1").then(
+                  [expected_object](future<bool>) {
+                    google::storage::v2::BidiWriteObjectResponse response;
+                    *response.mutable_resource() = expected_object;
+                    return std::make_optional(std::move(response));
+                  });
+            })
+            .WillOnce([&] {
+              return sequencer.PushBack("Read2").then([](future<bool>) {
+                return std::optional<
+                    google::storage::v2::BidiWriteObjectResponse>();
+              });
+            });
+        EXPECT_CALL(*stream, Cancel).Times(1);
+        EXPECT_CALL(*stream, Finish).WillOnce([&] {
+          return sequencer.PushBack("Finish(3)").then([](future<bool>) {
+            return Status{};
+          });
+        });
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection = MakeTestConnection(
+      pool.cq(), mock,
+      Options{}
+          .set<storage::BufferedUploadLwmOption>(kLwm)
+          .set<storage::BufferedUploadHwmOption>(kHwm)
+          .set<storage_experimental::EnableOTelMetricsOption>(true));
+  google::storage::v2::QueryWriteStatusRequest request = expected;
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeBufferedUpload(
+          {std::move(request), connection->options()});
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "QueryWriteStatus(1)");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Start(1)");
+  next.first.set_value(true);
+
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> r = pending.get();
+  ASSERT_STATUS_OK(r);
+  std::unique_ptr<storage::AsyncWriterConnection> writer = *std::move(r);
+  EXPECT_EQ(writer->UploadId(), "test-upload-id");
+  EXPECT_EQ(std::get<std::int64_t>(writer->PersistedState()),
+            kInitialPersisted);
+
+  // Trigger two consecutive mid-stream transient failures so the factory runs
+  // three times total (initial open, first resume, and second resume).
+  future<Status> f1 = writer->Flush(storage::WritePayload(payload));
+  for (char const* step :
+       {"Write(1)", "Finish(1)", "QueryWriteStatus(2)", "Start(2)", "Write(2)",
+        "Finish(2)", "QueryWriteStatus(3)", "Start(3)", "Write(3)",
+        "ReadFlush"}) {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, step);
+    next.first.set_value(true);
+  }
+  EXPECT_STATUS_OK(f1.get());
+  EXPECT_EQ(std::get<std::int64_t>(writer->PersistedState()), final_size);
+
+  future<StatusOr<google::storage::v2::Object>> f2 = writer->Finalize({});
+  for (char const* step : {"WriteFinalize", "Read1", "Read2", "Finish(3)"}) {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, step);
+    next.first.set_value(true);
+  }
+  EXPECT_THAT(f2.get(), IsOkAndHolds(IsProtoEqual(expected_object)));
+
+  writer.reset();
+
+  // Automatic buffered resumes reuse the write token across `BidiWriteObject`
+  // streams while keeping `QueryWriteStatus` tokens separate.
+  ASSERT_EQ(write_tokens.size(), 3U);
+  EXPECT_FALSE(write_tokens[0].empty());
+  EXPECT_EQ(write_tokens[0], write_tokens[1]);
+  EXPECT_EQ(write_tokens[1], write_tokens[2]);
+  ASSERT_EQ(query_tokens.size(), 3U);
+  for (std::string const& qt : query_tokens) {
+    EXPECT_FALSE(qt.empty());
+    EXPECT_NE(qt, write_tokens[0]);
+  }
+  EXPECT_NE(query_tokens[0], query_tokens[1]);
+  EXPECT_NE(query_tokens[1], query_tokens[2]);
+}
+
+TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMidStreamPermanentError) {
+  google::storage::v2::QueryWriteStatusRequest const expected =
+      TestResumeRequest();
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncQueryWriteStatus)
+      .WillOnce(
+          [&](auto&, auto, auto,
+              google::storage::v2::QueryWriteStatusRequest const& request) {
+            EXPECT_THAT(request, IsProtoEqual(expected));
+            return sequencer.PushBack("QueryWriteStatus(1)")
+                .then([](future<bool>) {
+                  google::storage::v2::QueryWriteStatusResponse response;
+                  response.set_persisted_size(16384);
+                  return make_status_or(response);
+                });
+          })
+      .WillOnce([&](auto&, auto, auto,
+                    google::storage::v2::QueryWriteStatusRequest const&
+                        request) {
+        EXPECT_THAT(request, IsProtoEqual(expected));
+        return sequencer.PushBack("QueryWriteStatus(2)").then([](future<bool>) {
+          return StatusOr<google::storage::v2::QueryWriteStatusResponse>(
+              PermanentError());
+        });
+      });
+  EXPECT_CALL(*mock, AsyncBidiWriteObject).WillOnce([&]() {
+    auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([&] {
+      return sequencer.PushBack("Start(1)");
+    });
+    EXPECT_CALL(*stream, Write).WillOnce([&] {
+      return sequencer.PushBack("Write(1)").then([](future<bool>) {
+        return false;
+      });
+    });
+    EXPECT_CALL(*stream, Cancel).Times(1);
+    EXPECT_CALL(*stream, Finish).WillOnce([&] {
+      return sequencer.PushBack("Finish(1)").then([](future<bool>) {
+        return TransientError();
+      });
+    });
+    return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+  });
+
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  std::shared_ptr<storage::AsyncConnection> connection =
+      MakeTestConnection(pool.cq(), mock);
+  google::storage::v2::QueryWriteStatusRequest request = expected;
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> pending =
+      connection->ResumeBufferedUpload(
+          {std::move(request), connection->options()});
+
+  auto next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "QueryWriteStatus(1)");
+  next.first.set_value(true);
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Start(1)");
+  next.first.set_value(true);
+
+  StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> r = pending.get();
+  ASSERT_STATUS_OK(r);
+  std::unique_ptr<storage::AsyncWriterConnection> writer = *std::move(r);
+
+  future<Status> f = writer->Flush({});
+  for (char const* step : {"Write(1)", "Finish(1)", "QueryWriteStatus(2)"}) {
+    next = sequencer.PopFrontWithName();
+    EXPECT_EQ(next.second, step);
+    next.first.set_value(true);
+  }
+  EXPECT_THAT(f.get(), StatusIs(PermanentError().code()));
 
   writer.reset();
 }

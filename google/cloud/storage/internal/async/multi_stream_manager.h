@@ -32,8 +32,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 // Defines the interface contract that any stream type (e.g., ReadStream,
 // WriteStream) managed by MultiStreamManager must implement. This explicit base
-// class ensures we have a clear, enforceable interface for operations like
-// CancelAll().
+// class ensures we have a clear, enforceable interface for cancelling managed
+// streams.
 class StreamBase {
  public:
   virtual ~StreamBase() = default;
@@ -126,10 +126,16 @@ class MultiStreamManager {
     return streams_.begin();
   }
 
-  void CancelAll() {
-    for (auto& s : streams_) {
-      if (s.stream) s.stream->Cancel();
+  // Returns a snapshot of every non-null managed stream, leaving the streams
+  // in place so callers can invoke operations such as `Cancel()` after
+  // releasing their external mutex.
+  std::vector<std::shared_ptr<StreamT>> GetStreams() const {
+    std::vector<std::shared_ptr<StreamT>> streams;
+    streams.reserve(streams_.size());
+    for (Stream const& s : streams_) {
+      if (s.stream) streams.push_back(s.stream);
     }
+    return streams;
   }
 
   std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
@@ -151,6 +157,23 @@ class MultiStreamManager {
         ranges.push_back(std::move(range));
       }
       stream.active_ranges.clear();
+    }
+    return ranges;
+  }
+
+  template <typename Pred>
+  std::unordered_map<std::int64_t, std::shared_ptr<RangeT>>
+  RemoveStreamsAndExtractRangesIf(Pred pred) {
+    std::unordered_map<std::int64_t, std::shared_ptr<RangeT>> ranges;
+    for (auto it = streams_.begin(); it != streams_.end();) {
+      if (!pred(*it)) {
+        ++it;
+        continue;
+      }
+      for (auto& [id, range] : it->active_ranges) {
+        ranges.emplace(id, std::move(range));
+      }
+      it = streams_.erase(it);
     }
     return ranges;
   }
@@ -192,9 +215,25 @@ class MultiStreamManager {
     return streams_.end();
   }
 
+  StreamIterator FindByRangeId(std::int64_t id) {
+    for (auto it = streams_.begin(); it != streams_.end(); ++it) {
+      if (it->active_ranges.count(id) != 0) return it;
+    }
+    return streams_.end();
+  }
+
   bool Empty() const { return streams_.empty(); }
   ConstStreamIterator End() const { return streams_.end(); }
   std::size_t Size() const { return streams_.size(); }
+
+  template <typename Pred>
+  std::size_t CountIf(Pred pred) const {
+    std::size_t count = 0;
+    for (Stream const& s : streams_) {
+      if (pred(s)) ++count;
+    }
+    return count;
+  }
 
  private:
   std::list<Stream> streams_;

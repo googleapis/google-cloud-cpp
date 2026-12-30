@@ -14,7 +14,16 @@
 
 #include "google/cloud/storage/async/object_descriptor.h"
 #include "google/cloud/storage/async/options.h"
+#include "google/cloud/storage/internal/async/object_descriptor_reader.h"
+#include "google/cloud/storage/internal/async/read_range.h"
+#include "google/cloud/storage/internal/hash_function.h"
+#include "google/cloud/storage/internal/hash_validator.h"
+#include "google/cloud/storage/internal/object_requests.h"
 #include "google/cloud/internal/make_status.h"
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -47,6 +56,21 @@ std::pair<AsyncReader, AsyncToken> ObjectDescriptor::ReadFromOffset(
 
 std::pair<AsyncReader, AsyncToken> ObjectDescriptor::ReadLast(
     std::int64_t limit) {
+  if (limit <= 0) {
+    // Reject non-positive values before negating `limit` to avoid a full-object
+    // read for 0, a forward read for negatives, and signed overflow for
+    // INT64_MIN.
+    Status status = internal::ValidateReadLast(limit);
+    auto range = std::make_shared<storage_internal::ReadRange>(
+        0, std::nullopt, internal::CreateNullHashFunction(),
+        internal::CreateNullHashValidator(), std::string{}, std::string{});
+    range->OnFinish(std::move(status));
+    std::unique_ptr<AsyncReaderConnection> reader =
+        std::make_unique<storage_internal::ObjectDescriptorReader>(
+            std::move(range));
+    AsyncToken token = storage_internal::MakeAsyncToken(reader.get());
+    return {AsyncReader(std::move(reader)), std::move(token)};
+  }
   auto reader = impl_->Read({-limit, 0});
   auto token = storage_internal::MakeAsyncToken(reader.get());
   return {AsyncReader(std::move(reader)), std::move(token)};
