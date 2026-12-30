@@ -74,6 +74,7 @@ bigtable_client_unit_tests = [
     "internal/sessions/pool/session_creation_budget_test.cc",
     "internal/sessions/session/write_status_test.cc",
     "internal/sessions/sessions_options_test.cc",
+    "internal/sessions/shim/client_directory_test.cc",
     "internal/sessions/telemetry/session_tracer_test.cc",
     "internal/sessions/transport/peak_ewma_tracker_test.cc",
     "internal/sessions/transport/peer_info_test.cc",
