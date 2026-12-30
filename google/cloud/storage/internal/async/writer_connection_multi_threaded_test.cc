@@ -636,13 +636,6 @@ ExpectedStatuses FaultMatchers(Fault fault) {
   return {IsOk(), IsOk(), IsOk()};
 }
 bool IsFlushOp(std::size_t i) { return i % 3 == 0; }
-Matcher<Status> const& ExpectedOpStatus(ExpectedStatuses const& matchers,
-                                        Fault fault, std::size_t op_idx) {
-  if (IsFlushOp(op_idx) || (fault == Fault::kCancelDrop && op_idx >= 2)) {
-    return matchers.flush;
-  }
-  return matchers.write;
-}
 Matcher<int> ExpectedReconnects(Fault fault) {
   if (fault == Fault::kMidDrop) return Eq(2);
   if (fault >= Fault::kCancel) return Eq(0);
@@ -776,9 +769,11 @@ void RunStressIteration(Param param, ExpectedStatuses const& matchers,
             fault == Fault::kMidDrop ? 1 : 0);
   Matcher<Status> const ok_matcher = IsOk();
   for (std::size_t idx = 0; idx != futs.size(); ++idx) {
-    Matcher<Status> const& m =
-        st.ok() ? ok_matcher : ExpectedOpStatus(matchers, fault, idx % kWrites);
-    ASSERT_THAT(Wait(std::move(futs[idx]), dl), m);
+    std::size_t const op_idx = idx % kWrites;
+    bool const use_flush =
+        IsFlushOp(op_idx) || (fault == Fault::kCancelDrop && op_idx >= 2);
+    Matcher<Status> const& fm = use_flush ? matchers.flush : matchers.write;
+    ASSERT_THAT(Wait(std::move(futs[idx]), dl), st.ok() ? ok_matcher : fm);
   }
   EXPECT_THAT(obs.Join(), IsEmpty());
   clean = true;
@@ -846,8 +841,7 @@ void RunCancelDuringPendingReconnect(Kind kind, bool fail_replay) {
     ASSERT_FALSE(futs.front().is_ready());
     ASSERT_FALSE(futs.back().is_ready());
     server.ReleaseFirstFlush();
-    for (future<Status>& f : futs)
-      ASSERT_THAT(Wait(std::move(f), dl), IsOk());
+    for (future<Status>& f : futs) ASSERT_THAT(Wait(std::move(f), dl), IsOk());
     StatusOr<Object> obj = Wait(w->Finalize(WritePayload{}), dl);
     ASSERT_THAT(obj, IsOk());
     auto const expected_size = static_cast<std::int64_t>(3 * kChunk);
