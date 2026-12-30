@@ -229,7 +229,12 @@ add_library(
     internal/rpc_policy_parameters.h
     internal/rpc_policy_parameters.inc
     internal/sessions/logging_helper.h
+    internal/sessions/session/session_state.h
+    internal/sessions/session/write_status.h
     internal/sessions/shim/client_directory.h
+    internal/sessions/telemetry/debug_snapshot.h
+    internal/sessions/telemetry/session_tracer.cc
+    internal/sessions/telemetry/session_tracer.h
     internal/sessions/transport/peak_ewma_tracker.cc
     internal/sessions/transport/peak_ewma_tracker.h
     internal/sessions/transport/peer_info.cc
@@ -505,7 +510,9 @@ if (BUILD_TESTING)
         internal/query_plan_test.cc
         internal/rate_limiter_test.cc
         internal/retry_traits_test.cc
+        internal/sessions/session/write_status_test.cc
         internal/sessions/shim/client_directory_test.cc
+        internal/sessions/telemetry/session_tracer_test.cc
         internal/sessions/transport/peak_ewma_tracker_test.cc
         internal/sessions/transport/peer_info_test.cc
         internal/sessions/transport/session_stream_test.cc

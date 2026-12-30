@@ -36,6 +36,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -98,12 +99,18 @@ struct ReadStream : public storage_internal::StreamBase {
   // replacement `ReadStream` in `OnResume()`). Guarded by the descriptor's
   // `mu_`.
   std::unordered_set<std::int64_t> cancelled_read_ids;
+  // In-process retry tracking token for this stream, preserved on transient
+  // stream-failure resumes so `StorageMetricsStub` correlates the reconnect
+  // with the failed attempt. Guarded by the descriptor's `mu_`.
+  std::string retry_token;
 };
 
 struct OpenStreamFactories {
   OpenStreamFactory make_stream;
   OpenStreamFactory make_clean_resume_stream;
   OpenStreamFactory make_subsequent_stream;
+  ResumeStreamFactory make_resume_stream;
+  RetryTokenGenerator make_retry_token;
 };
 
 class ObjectDescriptorImpl
@@ -141,8 +148,8 @@ class ObjectDescriptorImpl
    * so a range parked on an opening placeholder fails over promptly to an
    * existing stream on transient open errors).
    *
-   * Either `factories.make_clean_resume_stream` or
-   * `factories.make_subsequent_stream` may be empty, in which case
+   * `factories.make_clean_resume_stream`, `factories.make_subsequent_stream`,
+   * and `factories.make_resume_stream` may be empty, in which case
    * `factories.make_stream` is used as fallback.
    */
   ObjectDescriptorImpl(CompletionQueue cq,
@@ -151,6 +158,14 @@ class ObjectDescriptorImpl
                        google::storage::v2::BidiReadObjectSpec read_object_spec,
                        std::shared_ptr<OpenStream> stream, Options options,
                        std::function<bool()> transport_ok);
+
+  ObjectDescriptorImpl(CompletionQueue cq,
+                       std::unique_ptr<storage::ResumePolicy> resume_policy,
+                       OpenStreamFactories factories,
+                       google::storage::v2::BidiReadObjectSpec read_object_spec,
+                       std::shared_ptr<OpenStream> stream, Options options,
+                       std::function<bool()> transport_ok,
+                       std::string initial_retry_token);
 
   ~ObjectDescriptorImpl() override;
 
@@ -312,6 +327,14 @@ class ObjectDescriptorImpl
   // Used only by `MakeSubsequentStream()`. May be empty, in which case
   // `make_stream_` is used.
   OpenStreamFactory make_subsequent_stream_;
+  // Used when resuming or reopening a stream with an explicit retry tracking
+  // token. May be empty, in which case `make_stream_` or
+  // `make_clean_resume_stream_` is used.
+  ResumeStreamFactory make_resume_stream_;
+  // Mints a fresh retry tracking token for non-retry reopens (such as clean
+  // closes or per-range error reopens) so a subsequent transient failure retry
+  // of that reopen correlates with it. May be empty when metrics are disabled.
+  RetryTokenGenerator make_retry_token_;
 
   mutable std::mutex mu_;
   std::condition_variable delivery_cv_;

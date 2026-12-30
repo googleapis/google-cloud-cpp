@@ -37,7 +37,20 @@ class ServerUnreachedMetrics;
 /// Internal option carrying the per-invocation idempotency token
 /// (`x-goog-gcs-idempotency-token`) for retry tracking in `StorageMetricsStub`,
 /// because `grpc::ClientContext` does not expose outgoing client metadata.
-/// Populated by the follow-up gRPC client wiring PR.
+/// Populated via `AttemptIdempotencyToken()` in `GrpcStub` and
+/// `SetAttemptIdempotencyToken()` / `WithAttemptIdempotencyToken()` in
+/// `AsyncConnectionImpl` and `RewriterConnectionImpl` when OpenTelemetry
+/// metrics are enabled on the client. Async RPCs that do not otherwise send
+/// `x-goog-gcs-idempotency-token` carry this option solely for in-process retry
+/// tracking without adding the wire header. Among streaming async RPCs,
+/// appendable uploads, buffered resumable uploads, failed-stream `Open`
+/// resumes, and `ReadObject` reuse the token across mid-stream resumes; `Open`
+/// hedges, independent subsequent streams, clean reopens, and unbuffered
+/// resumable uploads generate a fresh token per stream open.
+/// On the sync path, `ReadObject` omits `GrpcAttemptIdempotencyTokenOption`
+/// because `RetryObjectReadSource::MakeChild()` invokes the read factory again
+/// on each resume, generating a new idempotency token each time; `UploadChunk`
+/// and ACL mutations via `Modify*AccessControl` omit the header.
 struct GrpcAttemptIdempotencyTokenOption {
   using Type = std::string;
 };

@@ -17,6 +17,7 @@
 #include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/grpc/default_options.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/storage_metadata_decorator.h"
 #include "google/cloud/storage/internal/tracked_features.h"
@@ -1677,24 +1678,143 @@ TEST_F(GrpcClientTest, UserProjectOptionForwardedForUnsupportedRequests) {
 }
 
 TEST_F(GrpcClientTest, ConstructorUnsetsInternalMetricsOptions) {
-  auto provider = std::make_shared<testing_util::MockMeterProvider>();
-  EXPECT_CALL(*provider, GetMeter).Times(0);
-  Options const opts =
-      DefaultOptionsGrpc(
-          Options{}
-              .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials())
-              .set<EndpointOption>("localhost:1")
-              .set<GrpcNumChannelsOption>(1)
-              .set<GrpcBackgroundThreadPoolSizeOption>(1))
-          .set<storage_experimental::EnableGrpcMetricsOption>(false)
+  auto base_opts = [] {
+    return DefaultOptionsGrpc(Options{}
+                                  .set<GrpcCredentialOption>(
+                                      grpc::InsecureChannelCredentials())
+                                  .set<EndpointOption>("localhost:1")
+                                  .set<GrpcNumChannelsOption>(1)
+                                  .set<GrpcBackgroundThreadPoolSizeOption>(1))
+        .set<storage_experimental::EnableGrpcMetricsOption>(false);
+  };
+
+  auto unused_provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*unused_provider, GetMeter).Times(0);
+  GrpcStub const disabled(
+      base_opts()
           .set<storage_experimental::EnableOTelMetricsOption>(false)
           .set<OTelMeterProviderOption>(
               opentelemetry::nostd::shared_ptr<
-                  opentelemetry::metrics::MeterProvider>(provider))
-          .set<StandardOperationMetricsOption>(StandardOperationMetrics{});
-  GrpcStub const stub(opts);
-  EXPECT_FALSE(stub.options().has<OTelMeterProviderOption>());
-  EXPECT_FALSE(stub.options().has<StandardOperationMetricsOption>());
+                  opentelemetry::metrics::MeterProvider>(unused_provider))
+          .set<StandardOperationMetricsOption>(StandardOperationMetrics{}));
+  EXPECT_FALSE(disabled.options().has<OTelMeterProviderOption>());
+  EXPECT_FALSE(disabled.options().has<StandardOperationMetricsOption>());
+  EXPECT_FALSE(disabled.otel_metrics_enabled());
+
+  GrpcStub const null_provider(
+      base_opts()
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>{}));
+  EXPECT_FALSE(null_provider.otel_metrics_enabled());
+
+  GrpcStub const unset_provider(
+      base_opts().set<storage_experimental::EnableOTelMetricsOption>(true));
+  EXPECT_FALSE(unset_provider.otel_metrics_enabled());
+
+  auto provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .Times(2)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+  GrpcStub const enabled(
+      base_opts()
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(provider)));
+  EXPECT_FALSE(enabled.options().has<OTelMeterProviderOption>());
+  EXPECT_TRUE(enabled.otel_metrics_enabled());
+}
+
+TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {
+  auto disabled_mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*disabled_mock, ListBuckets)
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::ListBucketsRequest const&) {
+        EXPECT_FALSE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        return v2::ListBucketsResponse{};
+      });
+  std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> unused;
+  auto disabled_client = std::make_unique<GrpcStub>(
+      disabled_mock, unused,
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(false));
+
+  auto enabled_mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*enabled_mock, ListBuckets)
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::ListBucketsRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return v2::ListBucketsResponse{};
+      })
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::ListBucketsRequest const&) {
+        EXPECT_FALSE(options.has<UserProjectOption>());
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return v2::ListBucketsResponse{};
+      });
+  EXPECT_CALL(*enabled_mock, MoveObject)
+      .WillOnce([](grpc::ClientContext&, Options const& options,
+                   v2::MoveObjectRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "test-token-1234");
+        return v2::Object{};
+      });
+  EXPECT_CALL(*enabled_mock, ReadObject)
+      .WillOnce([](std::shared_ptr<grpc::ClientContext> const&,
+                   Options const& options, v2::ReadObjectRequest const&) {
+        EXPECT_FALSE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        return std::make_unique<
+            google::cloud::storage::testing::MockObjectMediaStream>();
+      })
+      .WillOnce([](std::shared_ptr<grpc::ClientContext> const&,
+                   Options const& options, v2::ReadObjectRequest const&) {
+        EXPECT_TRUE(options.has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options.get<GrpcAttemptIdempotencyTokenOption>(),
+                  "caller-token");
+        return std::make_unique<
+            google::cloud::storage::testing::MockObjectMediaStream>();
+      });
+  auto enabled_client = std::make_unique<GrpcStub>(
+      enabled_mock, unused,
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(true));
+
+  rest_internal::RestContext context = TestContext();
+  storage::internal::ListBucketsRequest const request("test-project");
+  Options const call_enabled =
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(true);
+  Options const call_disabled =
+      TestOptions().set<storage_experimental::EnableOTelMetricsOption>(false);
+
+  // Per-call enablement does not override a metrics-disabled client.
+  EXPECT_STATUS_OK(
+      disabled_client->ListBuckets(context, call_enabled, request));
+  // Per-call opt-out does not drop retry correlation on a metrics-enabled
+  // client.
+  EXPECT_STATUS_OK(
+      enabled_client->ListBuckets(context, call_disabled, request));
+  storage::internal::ListBucketsRequest override_request("test-project");
+  override_request.set_option(storage::UserProject("req-proj"));
+  EXPECT_STATUS_OK(enabled_client->ListBuckets(
+      context, Options(call_disabled).set<UserProjectOption>("opt-proj"),
+      override_request));
+  EXPECT_STATUS_OK(enabled_client->MoveObject(
+      context, call_disabled,
+      storage::internal::MoveObjectRequest("test-bucket", "src", "dst")));
+  EXPECT_STATUS_OK(enabled_client->ReadObject(
+      context, call_enabled,
+      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")));
+  EXPECT_STATUS_OK(enabled_client->ReadObject(
+      context,
+      Options(call_enabled)
+          .set<GrpcAttemptIdempotencyTokenOption>("caller-token"),
+      storage::internal::ReadObjectRangeRequest("test-bucket", "test-object")));
 }
 
 }  // namespace

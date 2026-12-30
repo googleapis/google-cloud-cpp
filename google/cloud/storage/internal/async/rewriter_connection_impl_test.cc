@@ -16,6 +16,7 @@
 #include "google/cloud/storage/async/bucket_name.h"
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/async/default_options.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/retry_policy.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
@@ -23,10 +24,16 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/testing_util/async_sequencer.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
 #include <gmock/gmock.h>
 #include <chrono>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -171,7 +178,8 @@ TEST(RewriterConnectionImplTest, Basic) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), TestOptions(), MakeRequest());
+      pool.cq(), std::move(mock), TestOptions(), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   auto r1 = connection->Iterate();
   auto next = sequencer.PopFrontWithName();
@@ -218,7 +226,8 @@ TEST(RewriterConnectionImplTest, PermanentError) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), TestOptions(), MakeRequest());
+      pool.cq(), std::move(mock), TestOptions(), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   auto r1 = connection->Iterate();
   auto next = sequencer.PopFrontWithName();
@@ -235,7 +244,8 @@ TEST(RewriterConnectionImplTest, TooManyTransients) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), TestOptions(), MakeRequest());
+      pool.cq(), std::move(mock), TestOptions(), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   auto r1 = connection->Iterate();
   ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);
@@ -243,6 +253,8 @@ TEST(RewriterConnectionImplTest, TooManyTransients) {
 }
 
 TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
+  testing_util::ScopedEnvironment const env(
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   google::cloud::testing_util::ValidateMetadataFixture
       validate_metadata_fixture;
   AsyncSequencer<bool> sequencer;
@@ -250,7 +262,8 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
   std::string first_token;
 
   EXPECT_CALL(*mock, AsyncRewriteObject)
-      .WillOnce([&](auto&, auto const& context, auto const&,
+      .WillOnce([&](auto&, auto const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
                     google::storage::v2::RewriteObjectRequest const&) {
         EXPECT_LT(context->deadline(),
                   std::chrono::system_clock::time_point::max());
@@ -261,12 +274,16 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
           first_token = l->second;
           EXPECT_FALSE(first_token.empty());
         }
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  first_token);
 
         return sequencer.PushBack("RewriteObject(1)").then([](auto) {
           return TransientError();
         });
       })
-      .WillOnce([&](auto&, auto const& context, auto const&,
+      .WillOnce([&](auto&, auto const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
                     google::storage::v2::RewriteObjectRequest const&) {
         EXPECT_LT(context->deadline(),
                   std::chrono::system_clock::time_point::max());
@@ -276,6 +293,9 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
         if (l != metadata.end()) {
           EXPECT_EQ(l->second, first_token);
         }
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  first_token);
 
         return sequencer.PushBack("RewriteObject(2)").then([](auto) {
           google::storage::v2::RewriteResponse response;
@@ -284,14 +304,43 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
           response.set_rewrite_token("test-rewrite-token");
           return make_status_or(response);
         });
+      })
+      .WillOnce([&](auto&, auto const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::RewriteObjectRequest const& request) {
+        EXPECT_EQ(request.rewrite_token(), "test-rewrite-token");
+        std::multimap<std::string, std::string> const metadata =
+            validate_metadata_fixture.GetMetadata(*context);
+        auto const l = metadata.find("x-goog-gcs-idempotency-token");
+        EXPECT_NE(l, metadata.end());
+        std::string second_token;
+        if (l != metadata.end()) second_token = l->second;
+        EXPECT_FALSE(second_token.empty());
+        EXPECT_NE(second_token, first_token);
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                  second_token);
+
+        return sequencer.PushBack("RewriteObject(3)").then([](auto) {
+          google::storage::v2::RewriteResponse response;
+          response.set_total_bytes_rewritten(3000);
+          response.set_object_size(3000);
+          response.mutable_resource()->set_name("destination-object");
+          return make_status_or(response);
+        });
       });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
-  auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), TestOptions(), MakeRequest());
+  std::shared_ptr<RewriterConnectionImpl> connection =
+      std::make_shared<RewriterConnectionImpl>(
+          pool.cq(), std::move(mock),
+          TestOptions(
+              Options{}.set<storage_experimental::EnableOTelMetricsOption>(
+                  true)),
+          MakeRequest(), /*otel_metrics_enabled=*/true);
 
-  auto r1 = connection->Iterate();
-  auto next = sequencer.PopFrontWithName();
+  future<StatusOr<RewriteResponse>> r1 = connection->Iterate();
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
   EXPECT_EQ(next.second, "RewriteObject(1)");
   next.first.set_value(true);
   next = sequencer.PopFrontWithName();
@@ -303,6 +352,17 @@ TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
           "total bytes",
           [](RewriteResponse const& v) { return v.total_bytes_rewritten(); },
           1000)));
+
+  future<StatusOr<RewriteResponse>> r2 = connection->Iterate();
+  next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "RewriteObject(3)");
+  next.first.set_value(true);
+  EXPECT_THAT(
+      r2.get(),
+      IsOkAndHolds(ResultOf(
+          "total bytes",
+          [](RewriteResponse const& v) { return v.total_bytes_rewritten(); },
+          3000)));
 }
 
 TEST(RewriterConnectionImplTest,
@@ -321,7 +381,8 @@ TEST(RewriterConnectionImplTest,
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), std::move(options), MakeRequest());
+      pool.cq(), std::move(mock), std::move(options), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   future<StatusOr<RewriteResponse>> r1 = connection->Iterate();
   ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);
@@ -350,7 +411,8 @@ TEST(RewriterConnectionImplTest, IterateRetriesAbortedWithAsyncRetryPolicy) {
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
   auto connection = std::make_shared<RewriterConnectionImpl>(
-      pool.cq(), std::move(mock), std::move(options), MakeRequest());
+      pool.cq(), std::move(mock), std::move(options), MakeRequest(),
+      /*otel_metrics_enabled=*/false);
 
   future<StatusOr<RewriteResponse>> r1 = connection->Iterate();
   ASSERT_EQ(r1.wait_for(std::chrono::seconds(10)), std::future_status::ready);
@@ -359,6 +421,55 @@ TEST(RewriterConnectionImplTest, IterateRetriesAbortedWithAsyncRetryPolicy) {
   EXPECT_EQ(response->total_bytes_rewritten(), 1000);
   EXPECT_EQ(response->object_size(), 3000);
   EXPECT_EQ(response->rewrite_token(), "test-rewrite-token");
+}
+
+TEST(RewriterConnectionImplTest, IterateOmitsAttemptTokenWhenMetricsDisabled) {
+  testing_util::ScopedEnvironment const env(
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
+  testing_util::ValidateMetadataFixture validate_metadata_fixture;
+  auto mock = std::make_shared<MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncRewriteObject)
+      .WillOnce([](auto&, auto const&,
+                   google::cloud::internal::ImmutableOptions const& options,
+                   google::storage::v2::RewriteObjectRequest const&) {
+        EXPECT_FALSE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        return make_ready_future(make_status_or(RewriteResponse{}));
+      })
+      .WillOnce([&](auto&, auto const& context,
+                    google::cloud::internal::ImmutableOptions const& options,
+                    google::storage::v2::RewriteObjectRequest const&) {
+        std::multimap<std::string, std::string> const metadata =
+            validate_metadata_fixture.GetMetadata(*context);
+        auto const it = metadata.find("x-goog-gcs-idempotency-token");
+        EXPECT_NE(it, metadata.end());
+        EXPECT_TRUE(options->has<GrpcAttemptIdempotencyTokenOption>());
+        if (it != metadata.end() &&
+            options->has<GrpcAttemptIdempotencyTokenOption>()) {
+          EXPECT_FALSE(it->second.empty());
+          EXPECT_EQ(options->get<GrpcAttemptIdempotencyTokenOption>(),
+                    it->second);
+        }
+        return make_ready_future(make_status_or(RewriteResponse{}));
+      });
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  // Client disabled overrides per-call `true`.
+  std::shared_ptr<RewriterConnectionImpl> disabled_conn =
+      std::make_shared<RewriterConnectionImpl>(
+          pool.cq(), mock,
+          TestOptions(
+              Options{}.set<storage_experimental::EnableOTelMetricsOption>(
+                  true)),
+          MakeRequest(), /*otel_metrics_enabled=*/false);
+  EXPECT_STATUS_OK(disabled_conn->Iterate().get());
+  // Client enabled overrides per-call `false`.
+  std::shared_ptr<RewriterConnectionImpl> enabled_conn =
+      std::make_shared<RewriterConnectionImpl>(
+          pool.cq(), mock,
+          TestOptions(
+              Options{}.set<storage_experimental::EnableOTelMetricsOption>(
+                  false)),
+          MakeRequest(), /*otel_metrics_enabled=*/true);
+  EXPECT_STATUS_OK(enabled_conn->Iterate().get());
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

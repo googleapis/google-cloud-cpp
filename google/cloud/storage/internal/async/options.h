@@ -50,6 +50,22 @@ struct PreWarmBufferLimitOption {
   }
 };
 
+/// Identifies which public `AsyncClient` rewrite entry point initiated a
+/// `RewriteObject` call.
+enum class RewriteClientMethod {
+  kStartRewrite,
+  kResumeRewrite,
+};
+
+/// Internal option passing the `AsyncClient` entry point for `RewriteObject`
+/// (`StartRewrite` vs `ResumeRewrite`) to `AsyncConnection` decorators.
+struct RewriteClientMethodOption {
+  using Type = RewriteClientMethod;
+  static char const* name() {
+    return "google::cloud::storage::RewriteClientMethodOption";
+  }
+};
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal
 }  // namespace cloud

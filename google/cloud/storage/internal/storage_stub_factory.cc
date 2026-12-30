@@ -117,6 +117,12 @@ std::string NormalizeIamGrpcEndpoint(std::string_view iam_endpoint) {
 
 }  // namespace
 
+bool OTelMetricsEnabled(Options const& options) {
+  return options.get<storage_experimental::EnableOTelMetricsOption>() &&
+         options.has<OTelMeterProviderOption>() &&
+         options.get<OTelMeterProviderOption>();
+}
+
 std::pair<std::vector<std::shared_ptr<grpc::Channel>>,
           std::shared_ptr<StorageStub>>
 CreateDecoratedStubs(google::cloud::CompletionQueue cq, Options const& options,
@@ -149,9 +155,7 @@ CreateDecoratedStubs(google::cloud::CompletionQueue cq, Options const& options,
         std::move(stub), options.get<GrpcTracingOptionsOption>(),
         options.get<LoggingComponentsOption>());
   }
-  if (options.get<storage_experimental::EnableOTelMetricsOption>() &&
-      options.has<OTelMeterProviderOption>() &&
-      options.get<OTelMeterProviderOption>()) {
+  if (OTelMetricsEnabled(options)) {
     opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
         provider = options.get<OTelMeterProviderOption>();
     // Place `StorageMetricsStub` inside `StorageTracingStub` so per-attempt
