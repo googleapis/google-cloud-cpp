@@ -23,6 +23,7 @@
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/metrics/provider.h>
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/string_view.h>
@@ -231,6 +232,28 @@ inline std::string UniqueMetricsTestAuthority(std::string_view prefix) {
          std::to_string(counter.fetch_add(1, std::memory_order_relaxed)) +
          ".example.com";
 }
+
+class ScopedGlobalMeterProvider {
+ public:
+  explicit ScopedGlobalMeterProvider(
+      opentelemetry::nostd::shared_ptr<
+          opentelemetry::metrics::MeterProvider> const& next)
+      : prev_(opentelemetry::metrics::Provider::GetMeterProvider()) {
+    opentelemetry::metrics::Provider::SetMeterProvider(next);
+  }
+  ~ScopedGlobalMeterProvider() {
+    opentelemetry::metrics::Provider::SetMeterProvider(prev_);
+  }
+
+  ScopedGlobalMeterProvider(ScopedGlobalMeterProvider const&) = delete;
+  ScopedGlobalMeterProvider& operator=(ScopedGlobalMeterProvider const&) =
+      delete;
+  ScopedGlobalMeterProvider(ScopedGlobalMeterProvider&&) = delete;
+  ScopedGlobalMeterProvider& operator=(ScopedGlobalMeterProvider&&) = delete;
+
+ private:
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> prev_;
+};
 
 template <typename SdkMeterProvider>
 class ScopedMeterProviderShutdown {

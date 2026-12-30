@@ -16,9 +16,11 @@
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/logging_stub.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/network_metrics.h"
 #include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/rest/stub.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
@@ -26,6 +28,7 @@
 #include "google/cloud/internal/algorithm.h"
 #include "google/cloud/internal/rest_client.h"
 #include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/metrics/provider.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <memory>
 #include <string>
@@ -60,9 +63,13 @@ std::unique_ptr<GenericStub> DecorateStub(Options const& opts,
 }
 
 std::unique_ptr<GenericStub> MakeDefaultStorageStub(Options opts) {
-  auto const logging = RequiresLogging(opts);
+  bool const logging = RequiresLogging(opts);
+  bool const standard_enabled =
+      opts.get<storage_experimental::EnableOTelMetricsOption>();
+  bool const debug_enabled =
+      opts.get<storage_experimental::EnableOTelDebugMetricsOption>();
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-      provider = ResolveStandardMeterProvider(opts);
+      provider = ResolveOTelMeterProvider(opts);
   opts.unset<OTelMeterProviderOption>();
   opts.unset<StandardOperationMetricsOption>();
   if (!provider) {
@@ -73,14 +80,29 @@ std::unique_ptr<GenericStub> MakeDefaultStorageStub(Options opts) {
   std::string const endpoint = RestStub::ResolveRestEndpoint(opts);
   std::string const server_address = NormalizeServerAddress(endpoint);
   RestAttemptMetricsConfig config;
-  config.attempt_metrics =
-      std::make_shared<AttemptMetrics>(provider, server_address);
-  config.attempt_timing_metrics =
-      std::make_shared<AttemptTimingMetrics>(provider, server_address);
-  config.http_attempt_timing_metrics =
-      std::make_shared<HttpAttemptTimingMetrics>(provider, server_address);
-  config.server_unreached_metrics =
-      std::make_shared<ServerUnreachedMetrics>(provider, server_address);
+  if (standard_enabled) {
+    config.attempt_metrics =
+        std::make_shared<AttemptMetrics>(provider, server_address);
+    config.attempt_timing_metrics =
+        std::make_shared<AttemptTimingMetrics>(provider, server_address);
+    config.http_attempt_timing_metrics =
+        std::make_shared<HttpAttemptTimingMetrics>(provider, server_address);
+    config.server_unreached_metrics =
+        std::make_shared<ServerUnreachedMetrics>(provider, server_address);
+  }
+  std::shared_ptr<DebugRequestMetrics> debug_metrics;
+  if (debug_enabled) {
+    // REST debug wiring currently emits HTTP network timings (`NetworkMetrics`;
+    // note libcurl's `CURLINFO_CONNECT_TIME` reports HTTP/3 QUIC connect under
+    // `network.tcp.connect.duration`) and HTTP stall durations
+    // (`DebugRequestMetrics` on `RestStub`). `request.active` and
+    // `auth.credential_refresh.duration` are wired in follow-ups; `network.io`
+    // and `server.duration` have no REST emitters yet.
+    config.network_metrics =
+        std::make_shared<NetworkMetrics>(provider, server_address);
+    debug_metrics =
+        std::make_shared<DebugRequestMetrics>(provider, server_address);
+  }
   // Wrap the pooled RestClient directly (note: `TracingRestClient` lives
   // inside `MakePooledRestClient()`, so HTTP attempt exemplars attach to the
   // enclosing operation span unless `MakePooledRestClient()` exposes an inner
@@ -95,9 +117,10 @@ std::unique_ptr<GenericStub> MakeDefaultStorageStub(Options opts) {
       rest_internal::MakePooledRestClient(
           RestStub::ResolveIamEndpoint(opts),
           RestStub::MakeIamRestClientOptions(opts));
-  return DecorateStub(logging, std::make_unique<RestStub>(
-                                   std::move(opts), std::move(storage_client),
-                                   std::move(iam_client)));
+  return DecorateStub(logging,
+                      std::make_unique<RestStub>(
+                          std::move(opts), std::move(storage_client),
+                          std::move(iam_client), std::move(debug_metrics)));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

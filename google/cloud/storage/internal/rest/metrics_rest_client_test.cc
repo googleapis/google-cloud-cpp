@@ -1346,6 +1346,57 @@ TEST(MetricsRestClientTest, EarlyFailureClearsReusedRestContext) {
   EXPECT_TRUE(tls_samples.empty());
 }
 
+TEST(MetricsRestClientTest,
+     EarlyFailureClearsReusedRestContextWithStandardMetrics) {
+  using ::testing::NiceMock;
+  std::vector<TimingSample> dns_samples;
+  std::vector<TimingSample> tcp_samples;
+  std::vector<TimingSample> tls_samples;
+  auto meter = std::make_shared<NiceMock<MockMeter>>();
+  ON_CALL(*meter, CreateUInt64Counter)
+      .WillByDefault([](opentelemetry::nostd::string_view,
+                        opentelemetry::nostd::string_view,
+                        opentelemetry::nostd::string_view) {
+        return std::make_unique<NiceMock<MockCounter<std::uint64_t>>>();
+      });
+  auto provider = std::make_shared<NiceMock<MockMeterProvider>>();
+  ON_CALL(*provider, GetMeter)
+      .WillByDefault(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+
+  RestAttemptMetricsConfig cfg;
+  cfg.attempt_metrics = std::make_shared<AttemptMetrics>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          provider),
+      "storage.googleapis.com");
+  cfg.network_metrics =
+      MakeRecordingNetworkMetrics(&dns_samples, &tcp_samples, &tls_samples);
+  auto mock_client = std::make_shared<MockRestClient>();
+  std::shared_ptr<RestClient> client = MakeMetricsRestClient(mock_client, cfg);
+
+  using std::chrono::microseconds;
+  RestContext ctx;
+  ctx.set_namelookup_time(microseconds(1000));
+  ctx.set_connect_time(microseconds(4000));
+  ctx.set_appconnect_time(microseconds(10000));
+  EXPECT_CALL(*mock_client, Get)
+      .WillOnce([](RestContext& c, RestRequest const&) {
+        EXPECT_FALSE(c.namelookup_time().has_value());
+        EXPECT_FALSE(c.connect_time().has_value());
+        EXPECT_FALSE(c.appconnect_time().has_value());
+        return Status(StatusCode::kUnauthenticated, "no token");
+      });
+  EXPECT_THAT(client->Get(ctx, RestRequest("storage/v1/b/b1/o/o1")),
+              StatusIs(StatusCode::kUnauthenticated));
+  EXPECT_FALSE(ctx.namelookup_time().has_value());
+  EXPECT_FALSE(ctx.connect_time().has_value());
+  EXPECT_FALSE(ctx.appconnect_time().has_value());
+  EXPECT_TRUE(dns_samples.empty());
+  EXPECT_TRUE(tcp_samples.empty());
+  EXPECT_TRUE(tls_samples.empty());
+}
+
 TEST(MetricsRestClientTest, OkNullptrResponseSkipsNetworkTimings) {
   std::vector<TimingSample> dns_samples;
   std::vector<TimingSample> tcp_samples;

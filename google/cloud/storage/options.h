@@ -297,10 +297,19 @@ struct EnableOTelMetricsOption {
  * Enable or disable OpenTelemetry debug client metrics collection for Storage.
  *
  * When enabled, the client collects and exports diagnostic OpenTelemetry
- * metrics (such as stall durations, server durations, and network timings).
- * This option is independent of `EnableOTelMetricsOption` and
+ * metrics. This option is independent of `EnableOTelMetricsOption` and
  * `EnableGrpcMetricsOption`, so debug metrics can be enabled on their own or
  * alongside the standard metrics.
+ *
+ * Currently, sync REST `Client` uses the process-global OpenTelemetry
+ * `MeterProvider` (`opentelemetry::metrics::Provider::GetMeterProvider()`) and
+ * emits HTTP network timings (`network.dns.lookup.duration`,
+ * `network.tcp.connect.duration`, `network.tls.handshake.duration`; when
+ * `HttpVersionOption("3")` is enabled, libcurl's QUIC connect time is reported
+ * under `network.tcp.connect.duration`) and HTTP `stall.duration` (note that on
+ * REST, `stall.duration` records `kDeadlineExceeded` failures, including
+ * credential and connect timeouts, not only transfer stalls). Sync gRPC and
+ * `AsyncClient` debug metrics wiring is not enabled yet.
  *
  * The default is `false`. The `GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS`
  * environment variable overrides this option: set it to `"true"` to enable
