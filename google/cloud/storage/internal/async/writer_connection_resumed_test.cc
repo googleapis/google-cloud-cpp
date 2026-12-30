@@ -4980,7 +4980,8 @@ TEST(WriterConnectionResumed, OnQueryAdvanceAllowsEmptyCloseFinalized) {
   EXPECT_STATUS_OK(close.get());
 }
 
-TEST(WriterConnectionResumed, ActiveResourceResumeReplaysAndKeepsValidMetadata) {
+TEST(WriterConnectionResumed,
+     ActiveResourceResumeReplaysAndKeepsValidMetadata) {
   auto mock = MakeResumedMock(0);
   EXPECT_CALL(*mock, Flush).WillOnce([](storage::WritePayload const&) {
     return make_ready_future(TransientError());
