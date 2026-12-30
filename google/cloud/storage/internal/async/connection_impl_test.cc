@@ -606,6 +606,7 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
       EXPECT_THAT(
           (*writer)->PersistedState(),
           VariantWith<google::storage::v2::Object>(IsProtoEqual(expected)));
+      EXPECT_FALSE((*writer)->WriteHandle().has_value());
       EXPECT_THAT((*writer)->Flush(storage::WritePayload{}).get(),
                   StatusIs(StatusCode::kFailedPrecondition));
       EXPECT_THAT((*writer)->Close(storage::WritePayload{}).get(),
@@ -635,6 +636,7 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
   };
 
   run(/*finalized=*/true, /*with_write_handle=*/false, /*size=*/128);
+  run(/*finalized=*/true, /*with_write_handle=*/true, /*size=*/0);
   run(/*finalized=*/true, /*with_write_handle=*/false, /*size=*/-1);
   run(/*finalized=*/false, /*with_write_handle=*/true, /*size=*/128);
   run(/*finalized=*/false, /*with_write_handle=*/false, /*size=*/128);

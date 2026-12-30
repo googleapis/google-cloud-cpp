@@ -1200,22 +1200,10 @@ TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
       PersistedOffset(writer.PersistedState());
   ASSERT_EQ(persisted_offset,
             std::int64_t{kInitialBlockCount - 1} * kBlockSize);
-  // Cast to `int` because otherwise we need to write multiple casts below.
-  auto offset = static_cast<int>(persisted_offset);
-  if (offset % kBlockSize != 0) {
-    auto s = block.substr(offset % kBlockSize);
-    auto const size = s.size();
-    auto p = writer.Write(std::move(token), WritePayload(std::move(s))).get();
+  for (int i = kInitialBlockCount - 1; i != kTotalBlockCount; ++i) {
+    StatusOr<AsyncToken> p =
+        writer.Write(std::move(token), WritePayload(block)).get();
     ASSERT_STATUS_OK(p);
-    offset += static_cast<int>(size);
-    token = *std::move(p);
-  }
-  while (offset < kDesiredSize) {
-    auto const n = std::min(kBlockSize, kDesiredSize - offset);
-    auto p =
-        writer.Write(std::move(token), WritePayload(block.substr(0, n))).get();
-    ASSERT_STATUS_OK(p);
-    offset += n;
     token = *std::move(p);
   }
 
@@ -1224,6 +1212,8 @@ TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
 
   EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
+  EXPECT_EQ(metadata->generation(), generation);
+  EXPECT_TRUE(metadata->has_finalize_time());
   EXPECT_EQ(metadata->size(), kDesiredSize);
 }
 
@@ -1255,6 +1245,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
 
   EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
+  EXPECT_TRUE(metadata->has_finalize_time());
   EXPECT_EQ(metadata->size(), kBlockSize);
 
   auto object_metadata =
@@ -1267,11 +1258,7 @@ TEST_F(AsyncClientAppendableIntegrationTest,
           .ResumeAppendableObjectUpload(appendable_bucket(), object_name,
                                         generation)
           .get();
-  ASSERT_STATUS_OK(w);
-  std::tie(writer, token) = *std::move(w);
-  EXPECT_FALSE(token.valid());
-  EXPECT_THAT(writer.PersistedState(), VariantWith<google::storage::v2::Object>(
-                                           IsProtoEqual(*metadata)));
+  EXPECT_THAT(w, StatusIs(StatusCode::kFailedPrecondition));
 }
 
 TEST_F(AsyncClientAppendableIntegrationTest,
@@ -1473,6 +1460,8 @@ TEST_F(AsyncClientAppendableIntegrationTest,
 
   EXPECT_EQ(metadata->bucket(), bucket.FullName());
   EXPECT_EQ(metadata->name(), object_name);
+  EXPECT_EQ(metadata->generation(), generation);
+  EXPECT_TRUE(metadata->has_finalize_time());
   EXPECT_EQ(metadata->size(), kInitialSize + kAppendSize);
 
   // Verify the finalized object contains both the initial and appended bytes.

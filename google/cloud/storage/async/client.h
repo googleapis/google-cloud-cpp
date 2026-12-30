@@ -492,9 +492,10 @@ class AsyncClient {
    *
    * @snippet{doc} async/client.h create-and-write-appendable-object
    *
-   * @note If @p request opens an already-finalized object (for example via
-   *     `append_object_spec`), this succeeds with an invalid `AsyncToken`.
-   *     Callers should check `#AsyncToken::valid()` before writing and use
+   * @note If the service responds successfully with finalized object metadata
+   *     (for example when resuming via `append_object_spec` with a
+   *     `write_handle`), this returns an invalid `AsyncToken`. Callers should
+   *     check `#AsyncToken::valid()` before writing and use
    *     `#AsyncWriter::PersistedState()` to read the finalized object metadata.
    *
    * @param request the request contents, it must include the bucket name and
@@ -510,8 +511,10 @@ class AsyncClient {
    * Resume a resumable upload session for appendable objects and automatic
    * recovery from transient failures.
    *
-   * @note If the object is already finalized, this succeeds with an invalid
-   *     `AsyncToken`. Callers should check `#AsyncToken::valid()` before
+   * @note Reopening an already-finalized object without a `write_handle` may
+   *     fail with `StatusCode::kFailedPrecondition`. If the service responds
+   *     successfully with finalized object metadata, this returns an invalid
+   *     `AsyncToken`; callers should check `#AsyncToken::valid()` before
    *     writing and use `#AsyncWriter::PersistedState()` to read the finalized
    *     object metadata.
    *
