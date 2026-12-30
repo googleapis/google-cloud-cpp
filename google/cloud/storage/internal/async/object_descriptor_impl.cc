@@ -389,11 +389,10 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
-    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
-                           std::move(factories), std::move(read_object_spec),
-                           std::move(stream), std::move(options),
-                           std::move(transport_ok),
-                           std::shared_ptr<BidiStreamBudget>{}) {}
+    : ObjectDescriptorImpl(
+          std::move(cq), std::move(resume_policy), std::move(factories),
+          std::move(read_object_spec), std::move(stream), std::move(options),
+          std::move(transport_ok), std::shared_ptr<BidiStreamBudget>{}) {}
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
     CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
@@ -401,13 +400,12 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok, std::string initial_retry_token)
-    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
-                           std::move(factories), std::move(read_object_spec),
-                           std::move(stream), std::move(options),
-                           std::move(transport_ok),
-                           std::shared_ptr<BidiStreamBudget>{},
-                           std::make_shared<internal::SteadyClock>(),
-                           std::move(initial_retry_token)) {}
+    : ObjectDescriptorImpl(
+          std::move(cq), std::move(resume_policy), std::move(factories),
+          std::move(read_object_spec), std::move(stream), std::move(options),
+          std::move(transport_ok), std::shared_ptr<BidiStreamBudget>{},
+          std::make_shared<internal::SteadyClock>(),
+          std::move(initial_retry_token)) {}
 
 ObjectDescriptorImpl::ObjectDescriptorImpl(
     CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
