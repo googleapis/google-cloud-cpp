@@ -75,11 +75,19 @@ StatusOr<Options> MergeConfiguredUniverseDomain(Options cred_options,
 
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials) {
-  return MapCredentials(credentials, Options{});
+  return MapCredentials(credentials, Options{},
+                        oauth2_internal::TokenRefreshObserver{});
 }
 
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials, Options const& options) {
+  return MapCredentials(credentials, options,
+                        oauth2_internal::TokenRefreshObserver{});
+}
+
+std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
+    google::cloud::Credentials const& credentials, Options const& options,
+    oauth2_internal::TokenRefreshObserver observer) {
   return MapCredentials(
       credentials,
       [](Options const& opts) {
@@ -87,23 +95,35 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         rest_opts.unset<UnifiedCredentialsOption>();
         return MakeDefaultRestClient("", std::move(rest_opts));
       },
-      options);
+      options, std::move(observer));
 }
 
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials,
     oauth2_internal::HttpClientFactory client_factory) {
-  return MapCredentials(credentials, std::move(client_factory), Options{});
+  return MapCredentials(credentials, std::move(client_factory), Options{},
+                        oauth2_internal::TokenRefreshObserver{});
 }
 
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials,
     oauth2_internal::HttpClientFactory client_factory, Options const& options) {
+  return MapCredentials(credentials, std::move(client_factory), options,
+                        oauth2_internal::TokenRefreshObserver{});
+}
+
+std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
+    google::cloud::Credentials const& credentials,
+    oauth2_internal::HttpClientFactory client_factory, Options const& options,
+    oauth2_internal::TokenRefreshObserver observer) {
   class Visitor : public CredentialsVisitor {
    public:
     Visitor(oauth2_internal::HttpClientFactory client_factory,
-            Options const& options)
-        : client_factory_(std::move(client_factory)), options_(options) {}
+            Options const& options,
+            oauth2_internal::TokenRefreshObserver observer)
+        : client_factory_(std::move(client_factory)),
+          options_(options),
+          observer_(std::move(observer)) {}
 
     std::shared_ptr<oauth2_internal::Credentials> result;
 
@@ -128,7 +148,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
               *effective_options, client_factory_);
       if (credentials) {
         result = Decorate(*std::move(credentials), std::move(client_factory_),
-                          *effective_options);
+                          *effective_options, std::move(observer_));
         return;
       }
       result = MakeErrorCredentials(std::move(credentials).status());
@@ -190,7 +210,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
           oauth2_internal::ImpersonateServiceAccountCredentials>(
           effective_cfg, client_factory_);
       result = Decorate(std::move(result), std::move(client_factory_),
-                        *effective_options);
+                        *effective_options, std::move(observer_));
     }
 
     void visit(ServiceAccountConfig const& cfg) override {
@@ -209,14 +229,14 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
             oauth2_internal::CreateServiceAccountCredentialsFromJsonContents(
                 *cfg.json_object(), *effective_options, client_factory_);
       } else {
-        creds = MakeErrorCredentials(internal::InternalError(
+        creds = internal::InternalError(
             "ServiceAccountConfig has neither json_object nor file_path",
-            GCP_ERROR_INFO()));
+            GCP_ERROR_INFO());
       }
 
       if (creds.ok()) {
-        result =
-            Decorate(*creds, std::move(client_factory_), *effective_options);
+        result = Decorate(*creds, std::move(client_factory_),
+                          *effective_options, std::move(observer_));
       } else {
         result = MakeErrorCredentials(std::move(creds).status());
       }
@@ -240,7 +260,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
           std::make_shared<oauth2_internal::ExternalAccountCredentials>(
               *std::move(info), client_factory_, *effective_options);
       result = Decorate(std::move(creds), std::move(client_factory_),
-                        *effective_options);
+                        *effective_options, std::move(observer_));
     }
 
     void visit(ApiKeyConfig const& cfg) override {
@@ -259,7 +279,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
           google::cloud::oauth2_internal::ComputeEngineCredentials>(
           *effective_options, client_factory_);
       result = Decorate(std::move(creds), std::move(client_factory_),
-                        *effective_options);
+                        *effective_options, std::move(observer_));
     }
     void visit(GDCHServiceAccountConfig const& cfg) override {
       auto options = cfg.options();
@@ -282,7 +302,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         result = MakeErrorCredentials(std::move(creds).status());
       } else {
         result = Decorate(*std::move(creds), std::move(client_factory_),
-                          std::move(options));
+                          std::move(options), std::move(observer_));
       }
     }
 
@@ -302,17 +322,34 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
       auto creds = std::make_shared<oauth2_internal::AuthorizedUserCredentials>(
           *info, *effective_options, client_factory_);
       result = Decorate(std::move(creds), std::move(client_factory_),
-                        *effective_options);
+                        *effective_options, std::move(observer_));
     }
 
    private:
     oauth2_internal::HttpClientFactory client_factory_;
     Options const& options_;
+    oauth2_internal::TokenRefreshObserver observer_;
   };
 
-  Visitor visitor(std::move(client_factory), options);
+  Visitor visitor(std::move(client_factory), options, std::move(observer));
   CredentialsVisitor::dispatch(credentials, visitor);
   return std::move(visitor.result);
+}
+
+std::shared_ptr<oauth2_internal::Credentials> MapRestCredentials(
+    Options const& options, oauth2_internal::TokenRefreshObserver observer) {
+  if (!options.has<UnifiedCredentialsOption>()) return nullptr;
+  std::shared_ptr<google::cloud::Credentials> const& unified =
+      options.get<UnifiedCredentialsOption>();
+  if (!unified) return nullptr;
+  StatusOr<std::string> client_ud =
+      internal::ResolveConfiguredUniverseDomain(options);
+  if (!client_ud) {
+    return MakeErrorCredentials(std::move(client_ud).status());
+  }
+  Options cred_options = options;
+  cred_options.set<internal::UniverseDomainOption>(*std::move(client_ud));
+  return MapCredentials(*unified, cred_options, std::move(observer));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

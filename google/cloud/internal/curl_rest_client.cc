@@ -20,15 +20,13 @@
 #include "google/cloud/internal/curl_options.h"
 #include "google/cloud/internal/curl_rest_response.h"
 #include "google/cloud/internal/make_status.h"
-#include "google/cloud/internal/oauth2_error_credentials.h"
+#include "google/cloud/internal/oauth2_cached_credentials.h"
 #include "google/cloud/internal/oauth2_google_credentials.h"
 #include "google/cloud/internal/opentelemetry.h"
-#include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/ssl_ec_curves.h"
 #include "google/cloud/internal/tracing_rest_client.h"
 #include "google/cloud/internal/unified_rest_credentials.h"
 #include "google/cloud/log.h"
-#include "google/cloud/universe_domain_options.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
@@ -95,12 +93,22 @@ std::string FormatHostHeaderValue(std::string_view hostname) {
   return std::string(hostname.substr(0, hostname.find('/')));
 }
 
+std::string LoadPqcEcCurves() {
+  StatusOr<std::string> pqc_curves = GetPqcEcCurves();
+  if (pqc_curves.ok()) return *std::move(pqc_curves);
+  GCP_LOG(INFO) << "Post-quantum cryptography (PQC) algorithms not available: "
+                << pqc_curves.status().message();
+  return {};
+}
+
 std::unique_ptr<RestClient> MakeRestClient(
     std::string endpoint_address, std::shared_ptr<CurlHandleFactory> factory,
-    Options options) {
-  bool tracing_enabled = internal::TracingEnabled(options);
+    Options options,
+    std::shared_ptr<oauth2_internal::Credentials> credentials) {
+  bool const tracing_enabled = internal::TracingEnabled(options);
   std::unique_ptr<RestClient> client = std::make_unique<CurlRestClient>(
-      std::move(endpoint_address), std::move(factory), std::move(options));
+      std::move(endpoint_address), std::move(factory), std::move(options),
+      std::move(credentials));
   if (tracing_enabled) client = MakeTracingRestClient(std::move(client));
   return client;
 }
@@ -130,28 +138,22 @@ CurlRestClient::CurlRestClient(std::string endpoint_address,
                                Options options)
     : endpoint_address_(std::move(endpoint_address)),
       handle_factory_(std::move(factory)),
-      options_(std::move(options)) {
-  if (options_.has<UnifiedCredentialsOption>()) {
-    StatusOr<std::string> client_ud =
-        internal::ResolveConfiguredUniverseDomain(options_);
-    if (!client_ud) {
-      credentials_ = std::make_shared<oauth2_internal::ErrorCredentials>(
-          std::move(client_ud).status());
-    } else {
-      Options cred_options = options_;
-      cred_options.set<internal::UniverseDomainOption>(*std::move(client_ud));
-      credentials_ = MapCredentials(*options_.get<UnifiedCredentialsOption>(),
-                                    cred_options);
-    }
-  }
-  auto pqc_curves = GetPqcEcCurves();
-  if (pqc_curves.ok()) {
-    pqc_ec_curves_ = *std::move(pqc_curves);
-  } else {
-    GCP_LOG(INFO)
-        << "Post-quantum cryptography (PQC) algorithms not available: "
-        << pqc_curves.status().message();
-  }
+      credentials_(
+          MapRestCredentials(options, oauth2_internal::TokenRefreshObserver{})),
+      options_(std::move(options)),
+      pqc_ec_curves_(LoadPqcEcCurves()) {
+  options_.unset<UnifiedCredentialsOption>();
+}
+
+CurlRestClient::CurlRestClient(
+    std::string endpoint_address, std::shared_ptr<CurlHandleFactory> factory,
+    Options options, std::shared_ptr<oauth2_internal::Credentials> credentials)
+    : endpoint_address_(std::move(endpoint_address)),
+      handle_factory_(std::move(factory)),
+      credentials_(std::move(credentials)),
+      options_(std::move(options)),
+      pqc_ec_curves_(LoadPqcEcCurves()) {
+  options_.unset<UnifiedCredentialsOption>();
 }
 
 StatusOr<std::unique_ptr<CurlImpl>> CurlRestClient::CreateCurlImpl(
@@ -289,13 +291,31 @@ StatusOr<std::unique_ptr<RestResponse>> CurlRestClient::Put(
 
 std::unique_ptr<RestClient> MakeDefaultRestClient(std::string endpoint_address,
                                                   Options options) {
+  std::shared_ptr<oauth2_internal::Credentials> credentials =
+      MapRestCredentials(options, oauth2_internal::TokenRefreshObserver{});
+  return MakeDefaultRestClient(std::move(endpoint_address), std::move(options),
+                               std::move(credentials));
+}
+
+std::unique_ptr<RestClient> MakeDefaultRestClient(
+    std::string endpoint_address, Options options,
+    std::shared_ptr<oauth2_internal::Credentials> credentials) {
   auto factory = GetDefaultCurlHandleFactory(options);
   return MakeRestClient(std::move(endpoint_address), std::move(factory),
-                        std::move(options));
+                        std::move(options), std::move(credentials));
 }
 
 std::unique_ptr<RestClient> MakePooledRestClient(std::string endpoint_address,
                                                  Options options) {
+  std::shared_ptr<oauth2_internal::Credentials> credentials =
+      MapRestCredentials(options, oauth2_internal::TokenRefreshObserver{});
+  return MakePooledRestClient(std::move(endpoint_address), std::move(options),
+                              std::move(credentials));
+}
+
+std::unique_ptr<RestClient> MakePooledRestClient(
+    std::string endpoint_address, Options options,
+    std::shared_ptr<oauth2_internal::Credentials> credentials) {
   std::size_t pool_size = kDefaultPooledCurlHandleFactorySize;
   if (options.has<ConnectionPoolSizeOption>()) {
     pool_size = options.get<ConnectionPoolSizeOption>();
@@ -304,7 +324,7 @@ std::unique_ptr<RestClient> MakePooledRestClient(std::string endpoint_address,
                                   pool_size, options)
                             : GetDefaultCurlHandleFactory(options);
   return MakeRestClient(std::move(endpoint_address), std::move(pool),
-                        std::move(options));
+                        std::move(options), std::move(credentials));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

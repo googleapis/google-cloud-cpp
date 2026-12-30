@@ -16,9 +16,14 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_credential_constants.h"
 #include "google/cloud/testing_util/chrono_output.h"
+#include "google/cloud/testing_util/fake_clock.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <chrono>
+#include <memory>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -192,6 +197,96 @@ TEST(CachedCredentials, ProjectIdWithOptions) {
       .WillOnce(Return(StatusOr<std::string>("test-project-id")));
   CachedCredentials tested(mock);
   EXPECT_THAT(tested.project_id(Options{}), IsOkAndHolds("test-project-id"));
+}
+
+TEST(CachedCredentials, ObserverInvokedOnlyOnActualRefreshes) {
+  auto mock = std::make_shared<MockCredentials>();
+  auto clock = std::make_shared<testing_util::FakeSteadyClock>();
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  AccessToken const tok1{"tok-1", now + std::chrono::hours(1)};
+  AccessToken const tok2{"tok-2", now + std::chrono::hours(3)};
+  std::chrono::system_clock::time_point const soft_expiry =
+      tok1.expiration - GoogleOAuthAccessTokenExpirationSlack() +
+      std::chrono::seconds(1);
+  std::chrono::system_clock::time_point const hard_expiry =
+      tok1.expiration + std::chrono::seconds(1);
+  std::chrono::system_clock::time_point const refreshed_tp =
+      tok1.expiration + std::chrono::seconds(2);
+
+  EXPECT_CALL(*mock, GetToken(now)).WillOnce([&](auto) {
+    clock->AdvanceTime(std::chrono::milliseconds(15));
+    return StatusOr<AccessToken>(tok1);
+  });
+  EXPECT_CALL(*mock, GetToken(soft_expiry)).WillOnce([&](auto) {
+    clock->AdvanceTime(std::chrono::milliseconds(25));
+    return StatusOr<AccessToken>(UnavailableError("soft-expiry-failure"));
+  });
+  EXPECT_CALL(*mock, GetToken(hard_expiry)).WillOnce([&](auto) {
+    clock->AdvanceTime(std::chrono::milliseconds(35));
+    return StatusOr<AccessToken>(UnavailableError("hard-expiry-failure"));
+  });
+  EXPECT_CALL(*mock, GetToken(refreshed_tp)).WillOnce([&](auto) {
+    clock->AdvanceTime(std::chrono::milliseconds(45));
+    return StatusOr<AccessToken>(tok2);
+  });
+
+  struct Observation {
+    StatusCode code;
+    std::chrono::steady_clock::duration elapsed;
+  };
+  std::vector<Observation> observed;
+  CachedCredentials tested(
+      mock,
+      [&](Status const& status, std::chrono::steady_clock::duration elapsed) {
+        observed.push_back(Observation{status.code(), elapsed});
+      },
+      clock);
+
+  // Initial refresh.
+  EXPECT_THAT(tested.GetToken(now), IsOkAndHolds(tok1));
+  // Cache hit does not invoke observer.
+  EXPECT_THAT(tested.GetToken(now + std::chrono::minutes(1)),
+              IsOkAndHolds(tok1));
+  // Soft-expiry failure still notifies observer even though cached token is
+  // returned.
+  EXPECT_THAT(tested.GetToken(soft_expiry), IsOkAndHolds(tok1));
+  // Hard-expiry failure notifies observer and returns error.
+  EXPECT_THAT(tested.GetToken(hard_expiry), StatusIs(StatusCode::kUnavailable));
+  // Successful refresh after expiry.
+  EXPECT_THAT(tested.GetToken(refreshed_tp), IsOkAndHolds(tok2));
+
+  ASSERT_EQ(observed.size(), 4U);
+  EXPECT_EQ(observed[0].code, StatusCode::kOk);
+  EXPECT_EQ(observed[0].elapsed, std::chrono::milliseconds(15));
+  EXPECT_EQ(observed[1].code, StatusCode::kUnavailable);
+  EXPECT_EQ(observed[1].elapsed, std::chrono::milliseconds(25));
+  EXPECT_EQ(observed[2].code, StatusCode::kUnavailable);
+  EXPECT_EQ(observed[2].elapsed, std::chrono::milliseconds(35));
+  EXPECT_EQ(observed[3].code, StatusCode::kOk);
+  EXPECT_EQ(observed[3].elapsed, std::chrono::milliseconds(45));
+}
+
+TEST(CachedCredentials, ObserverRunsAfterReleasingCacheLock) {
+  auto mock = std::make_shared<MockCredentials>();
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  AccessToken const tok{"tok-1", now + std::chrono::hours(1)};
+  EXPECT_CALL(*mock, GetToken(now)).WillOnce(Return(tok));
+
+  CachedCredentials* tested_ptr = nullptr;
+  bool reentrant_hit_succeeded = false;
+  CachedCredentials tested(
+      mock, [&](Status const&, std::chrono::steady_clock::duration) {
+        // Re-entering GetToken() for a cache hit must not deadlock.
+        StatusOr<AccessToken> reentrant =
+            tested_ptr->GetToken(now + std::chrono::seconds(1));
+        reentrant_hit_succeeded = reentrant.ok() && *reentrant == tok;
+      });
+  tested_ptr = &tested;
+
+  EXPECT_THAT(tested.GetToken(now), IsOkAndHolds(tok));
+  EXPECT_TRUE(reentrant_hit_succeeded);
 }
 
 }  // namespace

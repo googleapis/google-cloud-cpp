@@ -45,6 +45,9 @@ class CurlRestClient : public RestClient {
                                std::string const& endpoint);
   CurlRestClient(std::string endpoint_address,
                  std::shared_ptr<CurlHandleFactory> factory, Options options);
+  CurlRestClient(std::string endpoint_address,
+                 std::shared_ptr<CurlHandleFactory> factory, Options options,
+                 std::shared_ptr<oauth2_internal::Credentials> credentials);
   ~CurlRestClient() override = default;
 
   CurlRestClient(CurlRestClient const&) = delete;

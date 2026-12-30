@@ -27,8 +27,17 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 std::shared_ptr<oauth2_internal::Credentials> Decorate(
     std::shared_ptr<oauth2_internal::Credentials> impl,
     HttpClientFactory client_factory, Options const& opts) {
+  return Decorate(std::move(impl), std::move(client_factory), opts,
+                  TokenRefreshObserver{});
+}
+
+std::shared_ptr<oauth2_internal::Credentials> Decorate(
+    std::shared_ptr<oauth2_internal::Credentials> impl,
+    HttpClientFactory client_factory, Options const& opts,
+    TokenRefreshObserver observer) {
+  if (!impl) return nullptr;
   impl = WithLogging(std::move(impl), opts, "refresh");
-  impl = WithCaching(std::move(impl));
+  impl = WithCaching(std::move(impl), std::move(observer));
   impl = WithLogging(std::move(impl), opts, "cached");
   if (!std::holds_alternative<std::monostate>(
           impl->AllowedLocationsRequest())) {
@@ -49,7 +58,14 @@ std::shared_ptr<oauth2_internal::Credentials> WithLogging(
 
 std::shared_ptr<oauth2_internal::Credentials> WithCaching(
     std::shared_ptr<oauth2_internal::Credentials> impl) {
-  return std::make_shared<oauth2_internal::CachedCredentials>(std::move(impl));
+  return WithCaching(std::move(impl), TokenRefreshObserver{});
+}
+
+std::shared_ptr<oauth2_internal::Credentials> WithCaching(
+    std::shared_ptr<oauth2_internal::Credentials> impl,
+    TokenRefreshObserver observer) {
+  return std::make_shared<oauth2_internal::CachedCredentials>(
+      std::move(impl), std::move(observer));
 }
 
 std::shared_ptr<oauth2_internal::Credentials> WithRegionalAccessBoundary(
