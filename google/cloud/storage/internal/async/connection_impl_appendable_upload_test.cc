@@ -730,9 +730,9 @@ INSTANTIATE_TEST_SUITE_P(
         NegativeAppendableResponseCase{
             "PersistedSizeMinusOne", false, false, -1,
             Status{StatusCode::kCancelled, "cancelled"}},
-        NegativeAppendableResponseCase{
-            "PersistedSizeInt64Min", false, false,
-            std::numeric_limits<std::int64_t>::min(), Status{}},
+        NegativeAppendableResponseCase{"PersistedSizeInt64Min", false, false,
+                                       std::numeric_limits<std::int64_t>::min(),
+                                       Status{}},
         NegativeAppendableResponseCase{
             "ResourceSizeMinusOneWithHandle", true, true, -1,
             Status{StatusCode::kCancelled, "cancelled"}},
