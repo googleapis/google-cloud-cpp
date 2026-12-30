@@ -4897,10 +4897,10 @@ TEST(WriterConnectionResumed, ReconnectRedirectSkipsEmptyRequestHandle) {
   first_response.mutable_write_handle()->set_handle("initial-handle");
   first_response.mutable_resource()->set_generation(1111);
   std::unique_ptr<storage::AsyncWriterConnection> connection =
-      MakeWriterConnectionResumed(
-          mock_factory.AsStdFunction(), std::move(mock),
-          google::storage::v2::BidiWriteObjectRequest{}, MakeMockHash(),
-          first_response, WatermarkOptions());
+      MakeWriterConnectionResumed(mock_factory.AsStdFunction(), std::move(mock),
+                                  google::storage::v2::BidiWriteObjectRequest{},
+                                  MakeMockHash(), first_response,
+                                  WatermarkOptions());
 
   future<Status> flush = connection->Flush(TestPayload(1024));
   PopAndComplete(sequencer, "Flush1");
