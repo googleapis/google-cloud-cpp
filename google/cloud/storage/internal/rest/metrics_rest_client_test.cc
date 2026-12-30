@@ -489,9 +489,7 @@ TEST(MetricsRestClientTest, Upload308Delete499AndUploadTtfbGating) {
   RestRequest upload_req("upload/storage/v1/b/my-bucket/o");
   std::string const body = "chunk-bytes";
 
-  {
-    ASSERT_STATUS_OK(client->Put(ctx, upload_req, {absl::MakeConstSpan(body)}));
-  }
+  { ASSERT_STATUS_OK(client->Put(ctx, upload_req, {absl::MakeConstSpan(body)})); }
   EXPECT_TRUE(h->ttfbs.empty());
   ASSERT_EQ(h->attempts.size(), 1U);
   EXPECT_EQ(h->attempts[0].strings["gcp.storage.operation"], "WriteObject");
@@ -530,9 +528,7 @@ TEST(MetricsRestClientTest, Upload308Delete499AndUploadTtfbGating) {
   }
   EXPECT_EQ(h->ttfbs.size(), 3U);
 
-  {
-    ASSERT_STATUS_OK(client->Delete(ctx, upload_req));
-  }
+  { ASSERT_STATUS_OK(client->Delete(ctx, upload_req)); }
   ASSERT_EQ(h->attempts.size(), 6U);
   EXPECT_EQ(h->attempts[5].strings["gcp.storage.operation"],
             "CancelResumableWrite");
@@ -541,17 +537,13 @@ TEST(MetricsRestClientTest, Upload308Delete499AndUploadTtfbGating) {
   EXPECT_TRUE(h->errors.empty());
 
   RestRequest non_upload_req("storage/v1/b/my-bucket/o/my-obj");
-  {
-    ASSERT_STATUS_OK(client->Put(ctx, non_upload_req, {}));
-  }
+  { ASSERT_STATUS_OK(client->Put(ctx, non_upload_req, {})); }
   ASSERT_EQ(h->errors.size(), 1U);
   EXPECT_EQ(h->errors[0]["error.type"], "FAILED_PRECONDITION");
   EXPECT_TRUE(h->server_unreached.empty());
 
   // 499 on upload PUT is an error (only DELETE 499 is treated as OK).
-  {
-    ASSERT_STATUS_OK(client->Put(ctx, upload_req, {}));
-  }
+  { ASSERT_STATUS_OK(client->Put(ctx, upload_req, {})); }
   ASSERT_EQ(h->errors.size(), 2U);
   EXPECT_EQ(h->errors[1]["error.type"], "INVALID_ARGUMENT");
   EXPECT_TRUE(h->server_unreached.empty());
@@ -566,9 +558,7 @@ TEST(MetricsRestClientTest, Upload308Delete499AndUploadTtfbGating) {
         client->Put(ctx, session_req, {absl::MakeConstSpan(body)}));
   }
   EXPECT_EQ(h->ttfbs.size(), ttfbs_before_session_put);
-  {
-    ASSERT_STATUS_OK(client->Delete(ctx, session_req));
-  }
+  { ASSERT_STATUS_OK(client->Delete(ctx, session_req)); }
   ASSERT_EQ(h->attempts.size(), 10U);
   EXPECT_EQ(h->attempts[8].strings["gcp.storage.operation"], "WriteObject");
   EXPECT_EQ(h->attempts[8].strings["error.type"], "OK");
@@ -748,9 +738,7 @@ TEST(MetricsRestClientTest, HttpErrorClassificationAndServerUnreachedHeaders) {
     EXPECT_THAT(payload->Read(absl::MakeSpan(buf)),
                 StatusIs(StatusCode::kInvalidArgument));
   }
-  {
-    ASSERT_STATUS_OK(client->Get(retry_ctx, req));
-  }
+  { ASSERT_STATUS_OK(client->Get(retry_ctx, req)); }
   ASSERT_EQ(h->errors.size(), 9U);
   EXPECT_EQ(h->errors[0]["error.type"], "RESOURCE_EXHAUSTED");
   EXPECT_EQ(h->errors[1]["error.type"], "INTERNAL");
@@ -817,18 +805,14 @@ TEST(MetricsRestClientTest, TransportFailureAndRetryTracking) {
 
   RestContext ctx3;
   ctx3.AddHeader("x-goog-gcs-idempotency-token", "tok-1");
-  {
-    ASSERT_STATUS_OK(client->Delete(ctx3, req));
-  }
+  { ASSERT_STATUS_OK(client->Delete(ctx3, req)); }
   ASSERT_EQ(h->retries.size(), 2U);
   EXPECT_EQ(h->retries[1]["error.type"], "DEADLINE_EXCEEDED");
 
   // Subsequent call with same token after OK must not emit a spurious retry.
   RestContext ctx4;
   ctx4.AddHeader("x-goog-gcs-idempotency-token", "tok-1");
-  {
-    ASSERT_STATUS_OK(client->Delete(ctx4, req));
-  }
+  { ASSERT_STATUS_OK(client->Delete(ctx4, req)); }
   EXPECT_EQ(h->retries.size(), 2U);
 
   // Empty idempotency token: DNS_FAILURE and TLS_FAILURE emit server.unreached;
@@ -1118,9 +1102,7 @@ TEST(MetricsRestClientTest, RetryTrackerFifoEvictionAndPartialConfig) {
     ctx.set_connect_time(std::chrono::microseconds(22));
     ctx.set_appconnect_time(std::chrono::microseconds(33));
     RestRequest req("storage/v1/b/b1/o/o1");
-    {
-      ASSERT_STATUS_OK(client->Get(ctx, req));
-    }
+    { ASSERT_STATUS_OK(client->Get(ctx, req)); }
     EXPECT_EQ(ctx.namelookup_time(), std::chrono::microseconds(11));
     EXPECT_EQ(ctx.connect_time(), std::chrono::microseconds(22));
     EXPECT_EQ(ctx.appconnect_time(), std::chrono::microseconds(33));
