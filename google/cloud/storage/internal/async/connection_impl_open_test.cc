@@ -563,7 +563,7 @@ TEST(AsyncConnectionImplTest,
 }
 
 TEST(AsyncConnectionImplTest, OpenSharesBidiStreamBudgetAcrossDescriptors) {
-  AsyncSequencer<bool> sequencer;
+  std::array<AsyncSequencer<bool>, 3> sequencers;
   int open_calls = 0;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   EXPECT_CALL(*mock, AsyncBidiReadObject)
@@ -571,8 +571,8 @@ TEST(AsyncConnectionImplTest, OpenSharesBidiStreamBudgetAcrossDescriptors) {
       .WillRepeatedly([&](CompletionQueue const&,
                           std::shared_ptr<grpc::ClientContext> const&,
                           google::cloud::internal::ImmutableOptions const&) {
-        ++open_calls;
-        return MakeParkedStream(sequencer);
+        int const idx = open_calls++;
+        return MakeParkedStream(sequencers[static_cast<std::size_t>(idx)]);
       });
 
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
@@ -612,18 +612,20 @@ TEST(AsyncConnectionImplTest, OpenSharesBidiStreamBudgetAcrossDescriptors) {
   (*d1)->MakeSubsequentStream();
   EXPECT_EQ(open_calls, 2);
 
-  // Closing d2 frees its primary slot so d1 can now open a secondary stream.
+  // Closing d2 and completing ONLY d2's parked read frees its primary slot
+  // without resuming d1, so open_calls stays at 2 until MakeSubsequentStream().
   d2->reset();
-  auto read2 = sequencer.PopFrontWithName();
+  auto read2 = sequencers[1].PopFrontWithName();
   EXPECT_EQ(read2.second, "Read");
   read2.first.set_value(false);
+  EXPECT_EQ(open_calls, 2);
 
   (*d1)->MakeSubsequentStream();
   EXPECT_EQ(open_calls, 3);
 
   d1->reset();
-  for (int i = 0; i < 2; ++i) {
-    auto next = sequencer.PopFrontWithName();
+  for (std::size_t idx : {std::size_t{0}, std::size_t{2}}) {
+    auto next = sequencers[idx].PopFrontWithName();
     EXPECT_EQ(next.second, "Read");
     next.first.set_value(false);
   }
@@ -678,15 +680,34 @@ TEST(AsyncConnectionImplTest, OpenPreservesGrpcStatusPayloadAcrossRetryLoop) {
                                  internal::StatusPayloadGrpcProto()),
             std::nullopt);
 
-  // 3. Exhausted transient retries keep the final attempt's payload.
-  std::vector<Status> exhausted_attempts(
-      kRetryAttempts + 1,
-      make_status_with_payload(StatusCode::kUnavailable, "last-redirect"));
+  // 3. Exhausted transient retries keep the FINAL attempt's payload (varying
+  // payloads across attempts so returning an earlier attempt fails).
+  std::vector<Status> exhausted_attempts;
+  exhausted_attempts.reserve(kRetryAttempts + 1);
+  for (int i = 0; i <= kRetryAttempts; ++i) {
+    exhausted_attempts.push_back(make_status_with_payload(
+        StatusCode::kUnavailable, "redirect-" + std::to_string(i)));
+  }
   auto exhausted = run_open(std::move(exhausted_attempts));
   ASSERT_THAT(exhausted, StatusIs(StatusCode::kUnavailable));
   EXPECT_THAT(internal::GetPayload(exhausted.status(),
                                    internal::StatusPayloadGrpcProto()),
-              Optional(Eq("last-redirect")));
+              Optional(Eq("redirect-" + std::to_string(kRetryAttempts))));
+
+  // 4. Exhausted transient retries where earlier attempts carried a payload
+  // and the final same-code attempt has NO payload must return std::nullopt.
+  std::vector<Status> cleared_attempts;
+  cleared_attempts.reserve(kRetryAttempts + 1);
+  for (int i = 0; i < kRetryAttempts; ++i) {
+    cleared_attempts.push_back(make_status_with_payload(
+        StatusCode::kUnavailable, "stale-redirect-" + std::to_string(i)));
+  }
+  cleared_attempts.emplace_back(StatusCode::kUnavailable, "no-payload");
+  auto cleared = run_open(std::move(cleared_attempts));
+  ASSERT_THAT(cleared, StatusIs(StatusCode::kUnavailable));
+  EXPECT_EQ(internal::GetPayload(cleared.status(),
+                                 internal::StatusPayloadGrpcProto()),
+            std::nullopt);
 }
 
 // The header is not something only the first stream carries. With the

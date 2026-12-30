@@ -92,6 +92,12 @@ struct ReadStream : public storage_internal::StreamBase {
   bool read_pending = false;
   bool finish_pending = false;
   bool resuming = false;
+  // True between `OnSubsequentStream()` / `OnResume()` attaching `stream` and
+  // `OnRead()` finishing `first_response` delivery. Suppresses `Flush()` until
+  // `first_response` is processed so an inline write failure cannot set
+  // `finish_pending` and discard already-received piggybacked/resumed data.
+  // Guarded by the descriptor's `mu_`.
+  bool first_response_pending = false;
   // True when `ObjectDescriptorImpl` cancelled `stream` itself to stop
   // draining cancelled or evicted ranges once no healthy active ranges remain.
   // Guarded by the descriptor's `mu_`.
@@ -256,6 +262,14 @@ class ObjectDescriptorImpl
                           StatusOr<OpenStreamResult> result);
   void OnSubsequentStreamFailure(std::unique_lock<std::mutex> lk,
                                  StreamIterator it, Status const& status);
+  // Reopens a sole stream via `make_stream_` for unsent ranges remaining after
+  // a per-range `BidiReadObjectError` on a subsequent-stream open when no other
+  // non-closing stream exists. Transfers `failed_stream->budget_lease` on
+  // reopen (or releases it if no ranges survive) and releases @p lk.
+  void ReopenAfterRangeError(
+      std::unique_lock<std::mutex> lk,
+      std::shared_ptr<ReadStream> failed_stream,
+      std::vector<std::pair<std::int64_t, StreamManager::ActiveRange>> pending);
   // Selects a fallback stream for a new range (`Read()`) when no unsaturated
   // stream was available. Requires at least one non-closing stream in
   // `stream_manager_`.

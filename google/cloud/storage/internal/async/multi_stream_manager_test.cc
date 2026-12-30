@@ -623,9 +623,16 @@ TEST(MultiStreamManagerTest, UnreadByteEdgeCasesAndClampedRecomputation) {
   Manager::EraseRange(it, 2);
   EXPECT_EQ(it->total_unread_bytes, 1024);
 
-  // Re-saturate and verify CleanupDoneRanges() + RecordBytesReceived() +
-  // UpdateRangeUnreadBytes() also recompute accurately from kMax.
+  // Re-saturate and verify UpdateRangeUnreadBytes(), RecordBytesReceived(), and
+  // CleanupDoneRanges() all recompute accurately from kMax.
   mgr.AddRange(it, 2, r2, kMax - 500);
+  EXPECT_EQ(it->total_unread_bytes, kMax);
+  // Shrinking range 2 while total_unread_bytes == kMax exercises
+  // AdjustUnreadBytes()'s kMax recompute branch (1024 + 500 = 1524).
+  mgr.UpdateRangeUnreadBytes(it, 2, 500);
+  EXPECT_EQ(it->total_unread_bytes, 1524);
+
+  mgr.UpdateRangeUnreadBytes(it, 2, kMax - 500);
   EXPECT_EQ(it->total_unread_bytes, kMax);
   mgr.RecordBytesReceived(it, 2, 1000);
   EXPECT_EQ(it->total_unread_bytes, kMax - 476);
