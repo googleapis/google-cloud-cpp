@@ -60,6 +60,7 @@ using ::google::cloud::storage::WritePayload;
 using ::google::cloud::storage::internal::CreateNullHashFunction;
 using ::google::cloud::storage::testing::canonical_errors::TransientError;
 using ::google::cloud::testing_util::IsOk;
+using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::AnyOf;
 using ::testing::Eq;
@@ -455,7 +456,9 @@ struct Observer {
         return "invalid or regressed write handle";
       cur.prev_h = h->handle();
     }
-    StatusOr<std::int64_t> qv = Wait(w.Query(), Clock::now() + kWatchdog);
+    future<StatusOr<std::int64_t>> q = w.Query();
+    if (!q.is_ready()) return "query not ready";
+    StatusOr<std::int64_t> qv = q.get();
     if (!qv.ok()) return "query failed";
     if (*qv < c || *qv > s.persisted.load()) return "query out of range";
     return {};
@@ -840,8 +843,16 @@ void RunCancelDuringPendingReconnect(Kind kind, bool fail_replay) {
     EXPECT_GT(server.writes.load(), writes_before);
     ASSERT_FALSE(futs.front().is_ready());
     ASSERT_FALSE(futs.back().is_ready());
+    future<StatusOr<std::int64_t>> q_pending = w->Query();
+    ASSERT_TRUE(q_pending.is_ready());
+    EXPECT_THAT(q_pending.get(), IsOkAndHolds(0));
     server.ReleaseFirstFlush();
     for (future<Status>& f : futs) ASSERT_THAT(Wait(std::move(f), dl), IsOk());
+    future<StatusOr<std::int64_t>> q_flushed = w->Query();
+    ASSERT_TRUE(q_flushed.is_ready());
+    std::int64_t const persisted = server.persisted.load();
+    EXPECT_GT(persisted, 0);
+    EXPECT_THAT(q_flushed.get(), IsOkAndHolds(persisted));
     StatusOr<Object> obj = Wait(w->Finalize(WritePayload{}), dl);
     ASSERT_THAT(obj, IsOk());
     auto const expected_size = static_cast<std::int64_t>(3 * kChunk);

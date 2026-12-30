@@ -544,6 +544,10 @@ foreach (fname ${storage_client_grpc_unit_tests})
     add_test(NAME ${target} COMMAND ${target})
 endforeach ()
 
+set_tests_properties(
+    storage_internal_async_writer_connection_multi_threaded_test
+    PROPERTIES TIMEOUT 300)
+
 # Export the list of unit tests so the Bazel BUILD file can pick it up.
 export_list_to_bazel("storage_client_grpc_unit_tests.bzl"
                      "storage_client_grpc_unit_tests" YEAR "2018")
