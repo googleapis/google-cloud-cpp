@@ -502,14 +502,10 @@ void ClientConfigurationManager::StartFetchAttempt(
     request_params.push_back(
         absl::StrCat("instance_name=", internal::UrlEncode(instance_name_)));
   }
-  if (!app_profile_id_.empty()) {
-    request_params.push_back(
-        absl::StrCat("app_profile_id=", internal::UrlEncode(app_profile_id_)));
-  }
-  if (!request_params.empty()) {
-    context->AddMetadata("x-goog-request-params",
-                         absl::StrJoin(request_params, "&"));
-  }
+  request_params.push_back(
+      absl::StrCat("app_profile_id=", internal::UrlEncode(app_profile_id_)));
+  context->AddMetadata("x-goog-request-params",
+                       absl::StrJoin(request_params, "&"));
 
   google::bigtable::v2::GetClientConfigurationRequest request;
   request.set_instance_name(instance_name_);

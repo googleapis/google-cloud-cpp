@@ -5772,6 +5772,329 @@ TEST_F(DataConnectionTest,
             conn->GetClientConfigurationManager(kInstance, "profile-b"));
 }
 
+void ExpectEmptyAppProfileRouting(grpc::ClientContext& context,
+                                  std::string const& app_profile_id,
+                                  std::string const& resource_param) {
+  EXPECT_EQ(app_profile_id, "");
+  testing_util::ValidateMetadataFixture fixture;
+  std::multimap<std::string, std::string> headers =
+      fixture.GetMetadata(context);
+  EXPECT_EQ(headers.count("x-goog-request-params"), 1U);
+  EXPECT_THAT(headers,
+              Contains(Pair(
+                  "x-goog-request-params",
+                  ::testing::AnyOf(Eq(resource_param + "&app_profile_id="),
+                                   Eq("app_profile_id=&" + resource_param)))));
+}
+
+std::vector<Options> UnsetAndEmptyAppProfileOptions() {
+  Options unset = CallOptionsWithoutClientContextSetup();
+  unset.unset<AppProfileIdOption>();
+  Options empty = CallOptionsWithoutClientContextSetup();
+  empty.set<AppProfileIdOption>("");
+  return {std::move(unset), std::move(empty)};
+}
+
+TEST_F(DataConnectionTest, SyncDataRpcsEmitEmptyAppProfileId) {
+  std::string const table_param =
+      "table_name=projects%2Fthe-project%2Finstances%2Fthe-instance"
+      "%2Ftables%2Fthe-table";
+  for (Options const& options : UnsetAndEmptyAppProfileOptions()) {
+    SCOPED_TRACE(options.has<AppProfileIdOption>() ? "empty" : "unset");
+    auto mock = std::make_shared<MockBigtableStub>();
+    EXPECT_CALL(*mock, MutateRow)
+        .WillOnce([&](grpc::ClientContext& context, Options const&,
+                      v2::MutateRowRequest const& request, OperationContext&) {
+          ExpectEmptyAppProfileRouting(context, request.app_profile_id(),
+                                       table_param);
+          return PermanentError();
+        });
+    EXPECT_CALL(*mock, MutateRows)
+        .WillOnce([&](std::shared_ptr<grpc::ClientContext> const& context,
+                      Options const&, v2::MutateRowsRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          auto stream = std::make_unique<MockMutateRowsStream>();
+          EXPECT_CALL(*stream, Read).WillOnce(Return(PermanentError()));
+          return stream;
+        });
+    EXPECT_CALL(*mock, ReadRows)
+        .Times(2)
+        .WillRepeatedly([&](std::shared_ptr<grpc::ClientContext> const& context,
+                            Options const&, v2::ReadRowsRequest const& request,
+                            std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          auto stream = std::make_unique<MockReadRowsStream>();
+          EXPECT_CALL(*stream, Read).WillOnce(Return(PermanentError()));
+          return stream;
+        });
+    EXPECT_CALL(*mock, CheckAndMutateRow)
+        .WillOnce([&](grpc::ClientContext& context, Options const&,
+                      v2::CheckAndMutateRowRequest const& request,
+                      OperationContext&) {
+          ExpectEmptyAppProfileRouting(context, request.app_profile_id(),
+                                       table_param);
+          return PermanentError();
+        });
+    EXPECT_CALL(*mock, SampleRowKeys)
+        .WillOnce([&](std::shared_ptr<grpc::ClientContext> const& context,
+                      Options const&, v2::SampleRowKeysRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          auto stream = std::make_unique<MockSampleRowKeysStream>();
+          EXPECT_CALL(*stream, Read).WillOnce(Return(PermanentError()));
+          return stream;
+        });
+    EXPECT_CALL(*mock, ReadModifyWriteRow)
+        .WillOnce([&](grpc::ClientContext& context, Options const&,
+                      v2::ReadModifyWriteRowRequest const& request,
+                      OperationContext&) {
+          ExpectEmptyAppProfileRouting(context, request.app_profile_id(),
+                                       table_param);
+          return PermanentError();
+        });
+
+    auto decorated = std::make_shared<BigtableMetadata>(
+        std::move(mock), std::multimap<std::string, std::string>{});
+    std::shared_ptr<DataConnectionImpl> conn =
+        TestConnection(std::move(decorated));
+    internal::OptionsSpan span(options);
+
+    EXPECT_THAT(conn->Apply(kTableName, IdempotentMutation("r1")),
+                StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_EQ(conn->BulkApply(kTableName,
+                              bigtable::BulkMutation(IdempotentMutation("r1")))
+                  .size(),
+              1U);
+    bigtable::RowReader reader = conn->ReadRowsFull(
+        bigtable::ReadRowsParams{kTableName, "", bigtable::RowSet("r1"), 1,
+                                 bigtable::Filter::PassAllFilter()});
+    EXPECT_THAT(*reader.begin(), StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_THAT(
+        conn->ReadRow(kTableName, "r1", bigtable::Filter::PassAllFilter()),
+        StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_THAT(
+        conn->CheckAndMutateRow(kTableName, "r1",
+                                bigtable::Filter::PassAllFilter(), {}, {}),
+        StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_THAT(conn->SampleRows(kTableName),
+                StatusIs(StatusCode::kPermissionDenied));
+
+    v2::ReadModifyWriteRowRequest rmw;
+    rmw.set_table_name(kTableName);
+    rmw.set_row_key("r1");
+    if (options.has<AppProfileIdOption>()) {
+      rmw.set_app_profile_id("stale-profile");
+    }
+    EXPECT_THAT(conn->ReadModifyWriteRow(std::move(rmw)),
+                StatusIs(StatusCode::kPermissionDenied));
+  }
+}
+
+TEST_F(DataConnectionTest, AsyncDataRpcsEmitEmptyAppProfileId) {
+  std::string const table_param =
+      "table_name=projects%2Fthe-project%2Finstances%2Fthe-instance"
+      "%2Ftables%2Fthe-table";
+  for (Options const& options : UnsetAndEmptyAppProfileOptions()) {
+    SCOPED_TRACE(options.has<AppProfileIdOption>() ? "empty" : "unset");
+    auto mock = std::make_shared<MockBigtableStub>();
+    EXPECT_CALL(*mock, AsyncMutateRow)
+        .WillOnce([&](CompletionQueue&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      internal::ImmutableOptions const&,
+                      v2::MutateRowRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          return make_ready_future<StatusOr<v2::MutateRowResponse>>(
+              PermanentError());
+        });
+    EXPECT_CALL(*mock, AsyncMutateRows)
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      internal::ImmutableOptions const&,
+                      v2::MutateRowsRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          return std::make_unique<
+              internal::AsyncStreamingReadRpcError<v2::MutateRowsResponse>>(
+              PermanentError());
+        });
+    EXPECT_CALL(*mock, AsyncReadRows)
+        .Times(2)
+        .WillRepeatedly([&](CompletionQueue const&,
+                            std::shared_ptr<grpc::ClientContext> const& context,
+                            internal::ImmutableOptions const&,
+                            v2::ReadRowsRequest const& request,
+                            std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          return std::make_unique<
+              internal::AsyncStreamingReadRpcError<v2::ReadRowsResponse>>(
+              PermanentError());
+        });
+    EXPECT_CALL(*mock, AsyncCheckAndMutateRow)
+        .WillOnce([&](CompletionQueue&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      internal::ImmutableOptions const&,
+                      v2::CheckAndMutateRowRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          return make_ready_future<StatusOr<v2::CheckAndMutateRowResponse>>(
+              PermanentError());
+        });
+    EXPECT_CALL(*mock, AsyncSampleRowKeys)
+        .WillOnce([&](CompletionQueue const&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      internal::ImmutableOptions const&,
+                      v2::SampleRowKeysRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          return std::make_unique<
+              internal::AsyncStreamingReadRpcError<v2::SampleRowKeysResponse>>(
+              PermanentError());
+        });
+    EXPECT_CALL(*mock, AsyncReadModifyWriteRow)
+        .WillOnce([&](CompletionQueue&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      internal::ImmutableOptions const&,
+                      v2::ReadModifyWriteRowRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
+          return make_ready_future<StatusOr<v2::ReadModifyWriteRowResponse>>(
+              PermanentError());
+        });
+
+    auto decorated = std::make_shared<BigtableMetadata>(
+        std::move(mock), std::multimap<std::string, std::string>{});
+    std::shared_ptr<DataConnectionImpl> conn =
+        TestConnection(std::move(decorated));
+    internal::OptionsSpan span(options);
+
+    EXPECT_THAT(conn->AsyncApply(kTableName, IdempotentMutation("r1")).get(),
+                StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_EQ(conn->AsyncBulkApply(kTableName, bigtable::BulkMutation(
+                                                   IdempotentMutation("r1")))
+                  .get()
+                  .size(),
+              1U);
+    promise<Status> read_done;
+    future<Status> read_future = read_done.get_future();
+    conn->AsyncReadRows(
+        kTableName,
+        [](bigtable::Row const&) { return make_ready_future(false); },
+        [&read_done](Status s) { read_done.set_value(std::move(s)); },
+        bigtable::RowSet("r1"), 1, bigtable::Filter::PassAllFilter());
+    EXPECT_THAT(read_future.get(), StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_THAT(
+        conn->AsyncReadRow(kTableName, "r1", bigtable::Filter::PassAllFilter())
+            .get(),
+        StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_THAT(
+        conn->AsyncCheckAndMutateRow(kTableName, "r1",
+                                     bigtable::Filter::PassAllFilter(), {}, {})
+            .get(),
+        StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_THAT(conn->AsyncSampleRows(kTableName).get(),
+                StatusIs(StatusCode::kPermissionDenied));
+
+    v2::ReadModifyWriteRowRequest rmw;
+    rmw.set_table_name(kTableName);
+    rmw.set_row_key("r1");
+    if (options.has<AppProfileIdOption>()) {
+      rmw.set_app_profile_id("stale-profile");
+    }
+    EXPECT_THAT(conn->AsyncReadModifyWriteRow(std::move(rmw)).get(),
+                StatusIs(StatusCode::kPermissionDenied));
+  }
+}
+
+TEST_F(DataConnectionTest, SqlRpcsEmitEmptyAppProfileId) {
+  std::string const instance_param =
+      "name=projects%2Fthe-project%2Finstances%2Fthe-instance";
+  bigtable::InstanceResource const instance(Project("the-project"),
+                                            "the-instance");
+  bigtable::SqlStatement const statement("SELECT * FROM the-table");
+  for (Options const& options : UnsetAndEmptyAppProfileOptions()) {
+    SCOPED_TRACE(options.has<AppProfileIdOption>() ? "empty" : "unset");
+    auto mock = std::make_shared<MockBigtableStub>();
+    EXPECT_CALL(*mock, PrepareQuery)
+        .WillOnce([&](grpc::ClientContext& context, Options const&,
+                      v2::PrepareQueryRequest const& request,
+                      OperationContext&) {
+          ExpectEmptyAppProfileRouting(context, request.app_profile_id(),
+                                       instance_param);
+          return PermanentError();
+        });
+    EXPECT_CALL(*mock, AsyncPrepareQuery)
+        .WillOnce([&](CompletionQueue&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      internal::ImmutableOptions const&,
+                      v2::PrepareQueryRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       instance_param);
+          return make_ready_future<StatusOr<v2::PrepareQueryResponse>>(
+              PermanentError());
+        });
+    EXPECT_CALL(*mock, ExecuteQuery)
+        .WillOnce([&](std::shared_ptr<grpc::ClientContext> const& context,
+                      Options const&, v2::ExecuteQueryRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       instance_param);
+          auto stream = std::make_unique<MockExecuteQueryStream>();
+          EXPECT_CALL(*stream, Read).WillOnce(Return(PermanentError()));
+          return stream;
+        });
+
+    auto decorated = std::make_shared<BigtableMetadata>(
+        std::move(mock), std::multimap<std::string, std::string>{});
+    std::shared_ptr<DataConnectionImpl> conn =
+        TestConnection(std::move(decorated));
+    internal::OptionsSpan span(options);
+
+    EXPECT_THAT(conn->PrepareQuery({instance, statement}),
+                StatusIs(StatusCode::kPermissionDenied));
+    EXPECT_THAT(conn->AsyncPrepareQuery({instance, statement}).get(),
+                StatusIs(StatusCode::kPermissionDenied));
+
+    v2::PrepareQueryResponse pq_response;
+    pq_response.set_prepared_query("test-pq");
+    ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+        R"pb(proto_schema {
+               columns {
+                 name: "row_key"
+                 type { string_type {} }
+               }
+             })pb",
+        pq_response.mutable_metadata()));
+    *pq_response.mutable_valid_until() = internal::ToProtoTimestamp(
+        std::chrono::system_clock::now() + std::chrono::hours(1));
+    auto fake_cq_impl = std::make_shared<FakeCompletionQueueImpl>();
+    std::shared_ptr<QueryPlan> query_plan = QueryPlan::Create(
+        CompletionQueue(fake_cq_impl), std::move(pq_response), [] {
+          return make_ready_future<StatusOr<v2::PrepareQueryResponse>>(
+              PermanentError());
+        });
+    bigtable::PreparedQuery prepared_query(instance, statement,
+                                           std::move(query_plan));
+    bigtable::RowStream rows =
+        conn->ExecuteQuery({prepared_query.BindParameters({})});
+    EXPECT_THAT(*rows.begin(), StatusIs(StatusCode::kPermissionDenied));
+    while (!fake_cq_impl->empty()) {
+      fake_cq_impl->SimulateCompletion(false);
+    }
+  }
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable_internal

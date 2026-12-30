@@ -69,14 +69,21 @@ class FakeBigtableService final
     : public google::bigtable::v2::Bigtable::Service {
  public:
   grpc::Status PingAndWarm(
-      grpc::ServerContext* /*context*/,
+      grpc::ServerContext* context,
       google::bigtable::v2::PingAndWarmRequest const* request,
       google::bigtable::v2::PingAndWarmResponse* /*response*/) override {
     last_request = *request;
+    last_request_params.clear();
+    auto const [begin, end] =
+        context->client_metadata().equal_range("x-goog-request-params");
+    for (auto it = begin; it != end; ++it) {
+      last_request_params.emplace_back(it->second.data(), it->second.size());
+    }
     return ping_status;
   }
 
   google::bigtable::v2::PingAndWarmRequest last_request;
+  std::vector<std::string> last_request_params;
   grpc::Status ping_status = grpc::Status::OK;
 };
 
@@ -211,6 +218,54 @@ TEST(DirectPathProberTest, ProbePropagatesInstanceAndAppProfileOptions) {
   EXPECT_THAT(service.last_request.name(),
               Eq("projects/test-proj/instances/test-inst"));
   EXPECT_THAT(service.last_request.app_profile_id(), Eq("test-app-profile"));
+  EXPECT_THAT(
+      service.last_request_params,
+      testing::ElementsAre("name=projects%2Ftest-proj%2Finstances%2Ftest-inst"
+                           "&app_profile_id=test-app-profile"));
+}
+
+TEST(DirectPathProberTest, ProbeEmitsEmptyAppProfileIdRoutingParam) {
+  ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
+  ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  FakeBigtableService service;
+  grpc::ServerBuilder builder;
+  int port = 0;
+  builder.AddListeningPort("localhost:0", grpc::InsecureServerCredentials(),
+                           &port);
+  builder.RegisterService(&service);
+  std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
+  ASSERT_THAT(server, testing::NotNull());
+
+  auto mock_auth = std::make_shared<MockAuthenticationStrategy>();
+  EXPECT_CALL(*mock_auth, RequiresConfigureContext())
+      .WillRepeatedly(testing::Return(false));
+  EXPECT_CALL(*mock_auth, CreateChannel(testing::_, testing::_))
+      .WillRepeatedly([port](std::string const&,
+                             grpc::ChannelArguments const& args) {
+        return grpc::CreateCustomChannel("localhost:" + std::to_string(port),
+                                         grpc::InsecureChannelCredentials(),
+                                         args);
+      });
+
+  bigtable::InstanceResource const instance(Project("test-proj"), "test-inst");
+  std::vector<Options> const cases = {
+      Options{},
+      Options{}.set<bigtable::AppProfileIdOption>(""),
+  };
+  for (Options const& options : cases) {
+    StatusOr<DirectPathProbeResult> const result = DirectPathProber::Probe(
+        mock_auth, instance, options, CompletionQueue{});
+    ASSERT_THAT(result, IsOk());
+    EXPECT_THAT(service.last_request.name(),
+                Eq("projects/test-proj/instances/test-inst"));
+    EXPECT_THAT(service.last_request.app_profile_id(), IsEmpty());
+    EXPECT_THAT(
+        service.last_request_params,
+        testing::ElementsAre("name=projects%2Ftest-proj%2Finstances%2Ftest-inst"
+                             "&app_profile_id="));
+  }
+
+  server->Shutdown();
 }
 
 TEST(DirectPathProberTest, ProbeReturnsErrorWhenRpcFails) {

@@ -188,6 +188,12 @@ void ProcessArgServiceNameToComment(
                   command_line_args);
 }
 
+void ProcessArgEmitEmptyRoutingParam(
+    std::vector<std::pair<std::string, std::string>>& command_line_args) {
+  ProcessRepeated("emit_empty_routing_param", "emit_empty_routing_params",
+                  command_line_args);
+}
+
 }  // namespace
 
 std::string CurrentCopyrightYear() {
@@ -284,6 +290,7 @@ ProcessCommandLineArgs(std::string const& parameters) {
   ProcessArgIdempotencyOverride(command_line_args);
   ProcessArgServiceNameMapping(command_line_args);
   ProcessArgServiceNameToComment(command_line_args);
+  ProcessArgEmitEmptyRoutingParam(command_line_args);
   return command_line_args;
 }
 

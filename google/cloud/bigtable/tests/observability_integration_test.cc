@@ -544,6 +544,23 @@ void ObservabilityIntegrationTest::
           HasResourceLabel("instance", instance_id()),
           HasMetricLabel("reason", IsEmpty()),
           HasMetricLabel("ip_preference", AnyOf(Eq("ipv4"), Eq("ipv6")))))));
+  EXPECT_THAT(recorded,
+              Contains(HasTimeSeries(AllOf(
+                  MetricType(HasSubstr("grpc/lb/rls/target_picks")),
+                  HasResourceLabel("project_id", project_id()),
+                  HasResourceLabel("instance", instance_id()),
+                  HasMetricLabel("grpc_lb_pick_result", Eq("complete")),
+                  HasMetricLabel(
+                      "grpc_lb_rls_data_plane_target",
+                      AllOf(Not(IsEmpty()), Not(HasSubstr("google_cfe_"))))))));
+  EXPECT_THAT(recorded,
+              Contains(HasTimeSeries(
+                  AllOf(MetricType(HasSubstr("attempt_latencies2")),
+                        HasResourceLabel("project_id", project_id()),
+                        HasResourceLabel("instance", instance_id()),
+                        HasResourceLabel("table", table_id),
+                        HasMetricLabel("transport_type",
+                                       Eq("transport_type_direct_access"))))));
 }
 
 void ObservabilityIntegrationTest::
@@ -576,6 +593,7 @@ void ObservabilityIntegrationTest::
   Options options =
       Options{}
           .set<EnableMetricsOption>(true)
+          .set<GrpcNumChannelsOption>(1)
           .set<experimental::DirectPathModeOption>(
               experimental::DirectPathMode::kEnabled)
           .set<experimental::DirectPathInitializationModeOption>(mode)

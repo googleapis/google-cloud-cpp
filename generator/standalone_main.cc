@@ -318,6 +318,9 @@ std::vector<std::future<google::cloud::Status>> GenerateCodeFromProtos(
     for (auto const& gen_async_rpc : service.gen_async_rpcs()) {
       args.emplace_back("--cpp_codegen_opt=gen_async_rpc=" + gen_async_rpc);
     }
+    for (auto const& param : service.emit_empty_routing_params()) {
+      args.emplace_back("--cpp_codegen_opt=emit_empty_routing_param=" + param);
+    }
     for (auto const& additional_proto_file : service.additional_proto_files()) {
       args.emplace_back("--cpp_codegen_opt=additional_proto_file=" +
                         additional_proto_file);

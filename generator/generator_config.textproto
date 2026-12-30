@@ -554,6 +554,7 @@ service {
   omit_stub_factory: true
   generate_round_robin_decorator: true
   experimental_operation_context: true
+  emit_empty_routing_params: ["app_profile_id"]
   omitted_rpcs: [
     "GenerateInitialChangeStreamPartitions",
     "ReadChangeStream"
