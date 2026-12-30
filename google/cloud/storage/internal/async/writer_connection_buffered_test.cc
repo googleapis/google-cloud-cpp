@@ -5045,6 +5045,58 @@ INSTANTIATE_TEST_SUITE_P(Mode, WriterConnectionBufferedFlushBoundaryTest,
                            return info.param ? "ExplicitFlush" : "LowWatermark";
                          });
 
+TEST(WriterConnectionBuffered, OnQueryAdvanceAllowsEmptyCloseFinalized) {
+  AsyncSequencer<bool> sequencer;
+  auto persisted = std::make_shared<std::int64_t>(0);
+  auto mock = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
+  EXPECT_CALL(*mock, PersistedState).WillRepeatedly([persisted] {
+    return MakePersistedState(*persisted);
+  });
+  EXPECT_CALL(*mock, Flush)
+      .WillOnce([&sequencer, persisted](storage::WritePayload const&) {
+        return sequencer.PushBack("Flush").then([persisted](future<bool>) {
+          *persisted = 2048;
+          return Status{};
+        });
+      });
+  EXPECT_CALL(*mock, Close).WillOnce([](storage::WritePayload const&) {
+    return make_ready_future(TransientError());
+  });
+
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([](std::string const&) {
+    google::storage::v2::Object obj;
+    obj.set_size(2048);
+    auto finalized = std::make_unique<MockAsyncWriterConnection>();
+    EXPECT_CALL(*finalized, UploadId).WillRepeatedly(Return("test-upload-id"));
+    EXPECT_CALL(*finalized, PersistedState)
+        .WillRepeatedly(Return(
+            std::variant<std::int64_t, google::storage::v2::Object>(obj)));
+    return make_ready_future(make_status_or(
+        std::unique_ptr<storage::AsyncWriterConnection>(std::move(finalized))));
+  });
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), WatermarkOptions());
+
+  future<Status> flush = connection->Flush(TestPayload(1024));
+  future<Status> queued = connection->Write(TestPayload(1024));
+  ASSERT_TRUE(queued.is_ready());
+  EXPECT_STATUS_OK(queued.get());
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  ASSERT_EQ(next.second, "Flush");
+  next.first.set_value(true);
+  ASSERT_TRUE(flush.is_ready());
+  EXPECT_STATUS_OK(flush.get());
+
+  future<Status> close = connection->Close({});
+  ASSERT_TRUE(close.is_ready());
+  EXPECT_STATUS_OK(close.get());
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

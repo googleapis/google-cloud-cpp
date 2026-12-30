@@ -643,6 +643,9 @@ class AsyncWriterConnectionBufferedState
       *flush_target_ = *flush_target_ > removed ? *flush_target_ - removed : 0;
     }
     buffer_offset_ = persisted_size;
+    if (buffer_offset_ > max_submitted_offset_) {
+      max_submitted_offset_ = buffer_offset_;
+    }
     if (is_resume) {
       // Since the buffer has been modified to start exactly at the point of the
       // resume, the next write on this new stream should start from the
