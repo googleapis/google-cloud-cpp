@@ -44,10 +44,11 @@ CachedCredentials::CachedCredentials(std::shared_ptr<Credentials> impl,
 CachedCredentials::CachedCredentials(
     std::shared_ptr<Credentials> impl, TokenRefreshObserver observer,
     std::shared_ptr<google::cloud::internal::SteadyClock> clock)
-    : impl_(std::move(impl)),
-      observer_(std::move(observer)),
-      clock_(clock ? std::move(clock)
-                   : std::make_shared<google::cloud::internal::SteadyClock>()) {
+    : impl_(std::move(impl)), observer_(std::move(observer)) {
+  if (observer_) {
+    clock_ = clock ? std::move(clock)
+                   : std::make_shared<google::cloud::internal::SteadyClock>();
+  }
 }
 
 CachedCredentials::~CachedCredentials() = default;
@@ -56,21 +57,17 @@ StatusOr<AccessToken> CachedCredentials::GetToken(
     std::chrono::system_clock::time_point now) {
   std::unique_lock<std::mutex> lk(mu_);
   if (!ExpiringSoon(token_, now)) return token_;
-  if (!observer_) {
-    StatusOr<AccessToken> refreshed = impl_->GetToken(now);
-    if (!refreshed) {
-      // Refreshing the token may have failed, but the old token may still be
-      // usable.
-      if (Expired(token_, now)) return std::move(refreshed).status();
-      return token_;
-    }
-    token_ = *std::move(refreshed);
-    return token_;
-  }
-  std::chrono::steady_clock::time_point const start = clock_->Now();
+
+  std::chrono::steady_clock::time_point start{};
+  if (observer_) start = clock_->Now();
   StatusOr<AccessToken> refreshed = impl_->GetToken(now);
-  std::chrono::steady_clock::duration const elapsed = clock_->Now() - start;
-  Status const refresh_status = refreshed.status();
+  std::chrono::steady_clock::duration elapsed{};
+  Status refresh_status;
+  if (observer_) {
+    elapsed = clock_->Now() - start;
+    refresh_status = refreshed.status();
+  }
+
   StatusOr<AccessToken> result = [&]() -> StatusOr<AccessToken> {
     if (!refreshed) {
       // Refreshing the token may have failed, but the old token may still be
@@ -81,8 +78,11 @@ StatusOr<AccessToken> CachedCredentials::GetToken(
     token_ = *std::move(refreshed);
     return token_;
   }();
-  lk.unlock();
-  observer_(refresh_status, elapsed);
+
+  if (observer_) {
+    lk.unlock();
+    observer_(refresh_status, elapsed);
+  }
   return result;
 }
 

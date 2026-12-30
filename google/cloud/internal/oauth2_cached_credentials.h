@@ -37,6 +37,11 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * `Credentials::GetToken()` call (including failures during the soft-expiry
  * window where the unexpired cached token is still returned) and the elapsed
  * refresh duration.
+ *
+ * Because the cache mutex is released before invocation, concurrent calls to
+ * the observer can overlap across threads (for example, consecutive refresh
+ * failures under contention, shared `CachedCredentials`, or background refresh
+ * threads). Implementations must be thread-safe.
  */
 using TokenRefreshObserver =
     std::function<void(Status const&, std::chrono::steady_clock::duration)>;
@@ -82,7 +87,7 @@ class CachedCredentials : public Credentials {
  private:
   std::shared_ptr<Credentials> impl_;
   TokenRefreshObserver const observer_;
-  std::shared_ptr<google::cloud::internal::SteadyClock> const clock_;
+  std::shared_ptr<google::cloud::internal::SteadyClock> clock_;
   std::mutex mu_;
   AccessToken token_;
 };

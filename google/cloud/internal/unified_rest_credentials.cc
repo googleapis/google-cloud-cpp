@@ -337,6 +337,11 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
 }
 
 std::shared_ptr<oauth2_internal::Credentials> MapRestCredentials(
+    Options const& options) {
+  return MapRestCredentials(options, oauth2_internal::TokenRefreshObserver{});
+}
+
+std::shared_ptr<oauth2_internal::Credentials> MapRestCredentials(
     Options const& options, oauth2_internal::TokenRefreshObserver observer) {
   if (!options.has<UnifiedCredentialsOption>()) return nullptr;
   std::shared_ptr<google::cloud::Credentials> const& unified =

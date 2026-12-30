@@ -20,7 +20,6 @@
 #include "google/cloud/internal/curl_options.h"
 #include "google/cloud/internal/curl_rest_response.h"
 #include "google/cloud/internal/make_status.h"
-#include "google/cloud/internal/oauth2_cached_credentials.h"
 #include "google/cloud/internal/oauth2_google_credentials.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/internal/ssl_ec_curves.h"
@@ -138,10 +137,9 @@ CurlRestClient::CurlRestClient(std::string endpoint_address,
                                Options options)
     : endpoint_address_(std::move(endpoint_address)),
       handle_factory_(std::move(factory)),
-      credentials_(
-          MapRestCredentials(options, oauth2_internal::TokenRefreshObserver{})),
       options_(std::move(options)),
       pqc_ec_curves_(LoadPqcEcCurves()) {
+  credentials_ = MapRestCredentials(options_);
   options_.unset<UnifiedCredentialsOption>();
 }
 
@@ -292,7 +290,7 @@ StatusOr<std::unique_ptr<RestResponse>> CurlRestClient::Put(
 std::unique_ptr<RestClient> MakeDefaultRestClient(std::string endpoint_address,
                                                   Options options) {
   std::shared_ptr<oauth2_internal::Credentials> credentials =
-      MapRestCredentials(options, oauth2_internal::TokenRefreshObserver{});
+      MapRestCredentials(options);
   return MakeDefaultRestClient(std::move(endpoint_address), std::move(options),
                                std::move(credentials));
 }
@@ -308,7 +306,7 @@ std::unique_ptr<RestClient> MakeDefaultRestClient(
 std::unique_ptr<RestClient> MakePooledRestClient(std::string endpoint_address,
                                                  Options options) {
   std::shared_ptr<oauth2_internal::Credentials> credentials =
-      MapRestCredentials(options, oauth2_internal::TokenRefreshObserver{});
+      MapRestCredentials(options);
   return MakePooledRestClient(std::move(endpoint_address), std::move(options),
                               std::move(credentials));
 }

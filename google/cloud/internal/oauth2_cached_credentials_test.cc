@@ -13,15 +13,18 @@
 // limitations under the License.
 
 #include "google/cloud/internal/oauth2_cached_credentials.h"
+#include "google/cloud/future.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_credential_constants.h"
 #include "google/cloud/testing_util/chrono_output.h"
 #include "google/cloud/testing_util/fake_clock.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <sstream>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -287,6 +290,57 @@ TEST(CachedCredentials, ObserverRunsAfterReleasingCacheLock) {
 
   EXPECT_THAT(tested.GetToken(now), IsOkAndHolds(tok));
   EXPECT_TRUE(reentrant_hit_succeeded);
+}
+
+TEST(CachedCredentials, ObserverNotInvokedForMutexWaiter) {
+  auto mock = std::make_shared<MockCredentials>();
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  AccessToken const tok{"tok-1", now + std::chrono::hours(1)};
+
+  promise<void> refresh_started;
+  future<void> refresh_started_fut = refresh_started.get_future();
+  promise<void> release_refresh;
+  future<void> release_refresh_fut = release_refresh.get_future();
+
+  EXPECT_CALL(*mock, GetToken(now)).WillOnce([&](auto) {
+    refresh_started.set_value();
+    release_refresh_fut.get();
+    return StatusOr<AccessToken>(tok);
+  });
+
+  std::atomic<int> observer_calls{0};
+  std::atomic<StatusCode> observed_code{StatusCode::kUnknown};
+  CachedCredentials tested(
+      mock,
+      [&](Status const& status, std::chrono::steady_clock::duration elapsed) {
+        EXPECT_GE(elapsed, std::chrono::steady_clock::duration::zero());
+        observed_code.store(status.code());
+        observer_calls.fetch_add(1);
+      });
+
+  StatusOr<AccessToken> result_1;
+  std::thread t1([&] { result_1 = tested.GetToken(now); });
+  refresh_started_fut.get();
+
+  promise<void> waiter_started;
+  future<void> waiter_started_fut = waiter_started.get_future();
+  StatusOr<AccessToken> result_2;
+  std::thread t2([&] {
+    waiter_started.set_value();
+    result_2 = tested.GetToken(now);
+  });
+  waiter_started_fut.get();
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
+  release_refresh.set_value();
+  t1.join();
+  t2.join();
+
+  EXPECT_THAT(result_1, IsOkAndHolds(tok));
+  EXPECT_THAT(result_2, IsOkAndHolds(tok));
+  EXPECT_EQ(observer_calls.load(), 1);
+  EXPECT_EQ(observed_code.load(), StatusCode::kOk);
 }
 
 }  // namespace

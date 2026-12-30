@@ -800,6 +800,49 @@ TEST(CurlRestClientTest, InjectNullCredentialsIgnoresUnifiedCredentialsOption) {
               StatusIs(StatusCode::kUnknown));
 }
 
+TEST(CurlRestClientTest, DropsUnifiedCredentialsOptionAfterConstruction) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  auto verify_drops_option = [](std::string const& label, auto make_client_fn) {
+    SCOPED_TRACE(label);
+    std::weak_ptr<Credentials> weak_creds;
+    std::unique_ptr<RestClient> client;
+    {
+      std::shared_ptr<Credentials> creds = MakeInsecureCredentials();
+      weak_creds = creds;
+      Options opts = Options{}.set<UnifiedCredentialsOption>(std::move(creds));
+      client = make_client_fn(std::move(opts));
+    }
+    EXPECT_NE(client, nullptr);
+    EXPECT_TRUE(weak_creds.expired());
+  };
+
+  verify_drops_option("curl_3arg_ctor", [](Options opts) {
+    auto factory = GetDefaultCurlHandleFactory(opts);
+    return std::make_unique<CurlRestClient>(
+        "https://storage.googleapis.com", std::move(factory), std::move(opts));
+  });
+  verify_drops_option("default_2arg", [](Options opts) {
+    return MakeDefaultRestClient("https://storage.googleapis.com",
+                                 std::move(opts));
+  });
+  verify_drops_option("default_invalid_ud", [](Options opts) {
+    opts.set<internal::UniverseDomainOption>("");
+    return MakeDefaultRestClient("https://storage.googleapis.com",
+                                 std::move(opts));
+  });
+  verify_drops_option("default_3arg_null_creds", [](Options opts) {
+    return MakeDefaultRestClient("https://storage.googleapis.com",
+                                 std::move(opts), nullptr);
+  });
+  verify_drops_option("pooled_3arg_premapped", [](Options opts) {
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapRestCredentials(opts);
+    return MakePooledRestClient("https://storage.googleapis.com",
+                                std::move(opts), std::move(mapped));
+  });
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal

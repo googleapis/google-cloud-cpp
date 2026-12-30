@@ -2874,19 +2874,32 @@ TEST(UnifiedRestCredentialsTest, MapRestCredentialsHandlesAllCases) {
 
   // Missing or null UnifiedCredentialsOption returns nullptr and drops
   // observer.
-  {
+  for (bool const set_null : {false, true}) {
+    SCOPED_TRACE(set_null ? "explicit null" : "missing");
+    Options const opts =
+        set_null ? Options{}.set<UnifiedCredentialsOption>(nullptr) : Options{};
+    EXPECT_EQ(MapRestCredentials(opts), nullptr);
+
     std::weak_ptr<int> weak_sentinel;
     std::shared_ptr<oauth2_internal::Credentials> mapped;
     {
       auto sentinel = std::make_shared<int>(1);
       weak_sentinel = sentinel;
       mapped = MapRestCredentials(
-          Options{},
+          opts,
           [s = std::move(sentinel)](
               Status const&, std::chrono::steady_clock::duration) { (void)s; });
     }
     EXPECT_EQ(mapped, nullptr);
     EXPECT_TRUE(weak_sentinel.expired());
+  }
+
+  // 1-arg MapRestCredentials(Options const&) maps valid credentials cleanly.
+  {
+    std::shared_ptr<oauth2_internal::Credentials> mapped = MapRestCredentials(
+        Options{}.set<UnifiedCredentialsOption>(MakeInsecureCredentials()));
+    ASSERT_NE(mapped, nullptr);
+    EXPECT_THAT(mapped->GetToken(now), IsOk());
   }
 
   // Invalid universe domain returns ErrorCredentials and drops observer.

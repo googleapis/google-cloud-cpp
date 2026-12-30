@@ -104,12 +104,19 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
 
 /**
  * Resolves `UnifiedCredentialsOption` and `internal::UniverseDomainOption`
- * from @p options and maps them to `oauth2_internal::Credentials`, attaching
- * @p observer to refreshing credential caches.
+ * from @p options and maps them to `oauth2_internal::Credentials`.
  *
  * Returns `nullptr` if @p options does not carry a non-null
  * `UnifiedCredentialsOption`, or `ErrorCredentials` if universe domain
  * resolution fails.
+ */
+std::shared_ptr<oauth2_internal::Credentials> MapRestCredentials(
+    Options const& options);
+
+/**
+ * @copydoc MapRestCredentials(Options const&)
+ *
+ * Attaches @p observer to refreshing credential caches.
  */
 std::shared_ptr<oauth2_internal::Credentials> MapRestCredentials(
     Options const& options, oauth2_internal::TokenRefreshObserver observer);
