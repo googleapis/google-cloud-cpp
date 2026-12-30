@@ -64,6 +64,41 @@ void CancelUnusedOpen(future<StatusOr<OpenStreamResult>> pending) {
       [](future<StatusOr<OpenStreamResult>> f) { CloseUnusedStream(f.get()); });
 }
 
+// Updates `*retry_token` under the descriptor's mutex and returns the retry
+// tracking token to use for a stream resume or reopen.
+std::string NextResumeToken(std::string* retry_token,
+                            RetryTokenGenerator const& make_retry_token,
+                            bool report) {
+  if (report) {
+    if (retry_token->empty() && make_retry_token) {
+      *retry_token = make_retry_token();
+    }
+    return *retry_token;
+  }
+  // Drop the previous stream's token and mint a fresh ID for this reopen so a
+  // failed reopen whose retry policy resumes via `OnFinish()` correlates with
+  // this reopen rather than reusing the closed stream's ID or minting a third
+  // ID.
+  *retry_token = make_retry_token ? make_retry_token() : std::string{};
+  return *retry_token;
+}
+
+future<StatusOr<OpenStreamResult>> StartResumeOpen(
+    OpenStreamFactory const& make_stream,
+    OpenStreamFactory const& make_clean_resume_stream,
+    ResumeStreamFactory const& make_resume_stream,
+    google::storage::v2::BidiReadObjectRequest request,
+    std::string resume_token, bool silent_idle_reopen) {
+  if (make_resume_stream && !resume_token.empty()) {
+    return make_resume_stream(std::move(request), std::move(resume_token),
+                              /*report_retries=*/!silent_idle_reopen);
+  }
+  if (silent_idle_reopen && make_clean_resume_stream) {
+    return make_clean_resume_stream(std::move(request));
+  }
+  return make_stream(std::move(request));
+}
+
 enum class InitialReadRangesCacheStatus {
   kNone,
   kMiss,
@@ -1304,35 +1339,15 @@ void ObjectDescriptorImpl::Resume(
   bool const silent_idle_reopen =
       (status.ok() || kind == ResumeKind::kSelfCancelled) &&
       request.read_ranges().empty();
-  OpenStreamFactory const* factory = &make_stream_;
-  if (silent_idle_reopen && make_clean_resume_stream_) {
-    factory = &make_clean_resume_stream_;
-  }
-  std::string resume_token;
-  if (report) {
-    if (it->stream->retry_token.empty() && make_retry_token_) {
-      it->stream->retry_token = make_retry_token_();
-    }
-    resume_token = it->stream->retry_token;
-  } else {
-    // Drop the previous stream's token and mint a fresh ID for this reopen so
-    // a failed reopen whose retry policy resumes via `OnFinish()` correlates
-    // with this reopen rather than reusing the closed stream's ID or minting a
-    // third ID.
-    it->stream->retry_token =
-        make_retry_token_ ? make_retry_token_() : std::string{};
-    resume_token = it->stream->retry_token;
-  }
+  std::string resume_token =
+      NextResumeToken(&it->stream->retry_token, make_retry_token_, report);
   lk.unlock();
   done_ranges.clear();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
-  future<StatusOr<OpenStreamResult>> pending_open =
-      (make_resume_stream_ && !resume_token.empty())
-          ? make_resume_stream_(std::move(request), std::move(resume_token),
-                                /*report_retries=*/!silent_idle_reopen)
-          : (*factory)(std::move(request));
   TrackPendingOpen(
-      std::move(pending_open),
+      StartResumeOpen(make_stream_, make_clean_resume_stream_,
+                      make_resume_stream_, std::move(request),
+                      std::move(resume_token), silent_idle_reopen),
       [read_stream, current_stream](ObjectDescriptorImpl& self,
                                     StatusOr<OpenStreamResult> result) {
         self.OnResume(read_stream, current_stream, std::move(result));
