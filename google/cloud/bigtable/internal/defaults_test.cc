@@ -17,6 +17,7 @@
 #include "google/cloud/bigtable/internal/endpoint_options.h"
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/common_options.h"
+#include "google/cloud/completion_queue.h"
 #include "google/cloud/credentials.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/background_threads_impl.h"
@@ -28,6 +29,7 @@
 #include "google/cloud/testing_util/chrono_output.h"
 #include "google/cloud/testing_util/credentials.h"
 #include "google/cloud/testing_util/scoped_environment.h"
+#include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
@@ -38,6 +40,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -1684,6 +1687,178 @@ TEST_F(BigtableMetricsExportOptionsTest,
   EXPECT_THAT(visitor.name, Eq("InsecureCredentialsConfig"));
 }
 #endif  // GOOGLE_CLOUD_CPP_BIGTABLE_WITH_OTEL_METRICS
+
+TEST(SessionsEnvTest, DefaultDisabledAndOptionAndEnvPrecedence) {
+  ScopedEnvironment env_cpp("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                            std::nullopt);
+  ScopedEnvironment env_cbt("CBT_ENABLE_SESSIONS", std::nullopt);
+
+  Options const default_opts = DefaultDataOptions(Options{});
+  EXPECT_FALSE(default_opts.get<experimental::EnableSessionsOption>());
+
+  Options const explicit_true = DefaultDataOptions(
+      Options{}.set<experimental::EnableSessionsOption>(true));
+  EXPECT_TRUE(explicit_true.get<experimental::EnableSessionsOption>());
+
+  {
+    ScopedEnvironment enable_env("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                                 "true");
+    Options const from_env = DefaultDataOptions(Options{});
+    EXPECT_TRUE(from_env.get<experimental::EnableSessionsOption>());
+
+    Options const override_false = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(false));
+    EXPECT_TRUE(override_false.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment enable_one("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                                 "1");
+    Options const from_one = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(false));
+    EXPECT_TRUE(from_one.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment disable_env("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                                  "false");
+    Options const forced_off = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(true));
+    EXPECT_FALSE(forced_off.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment disable_zero("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                                   "0");
+    Options const forced_off = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(true));
+    EXPECT_FALSE(forced_off.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment enable_cbt("CBT_ENABLE_SESSIONS", "true");
+    Options const override_false = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(false));
+    EXPECT_TRUE(override_false.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment enable_cbt_one("CBT_ENABLE_SESSIONS", "1");
+    Options const override_false = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(false));
+    EXPECT_TRUE(override_false.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment disable_cbt("CBT_ENABLE_SESSIONS", "false");
+    Options const forced_off = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(true));
+    EXPECT_FALSE(forced_off.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment disable_cbt_zero("CBT_ENABLE_SESSIONS", "0");
+    Options const forced_off = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(true));
+    EXPECT_FALSE(forced_off.get<experimental::EnableSessionsOption>());
+  }
+
+  // GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS takes precedence over
+  // CBT_ENABLE_SESSIONS in both directions.
+  {
+    ScopedEnvironment primary("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                              "false");
+    ScopedEnvironment secondary("CBT_ENABLE_SESSIONS", "true");
+    Options const actual = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(true));
+    EXPECT_FALSE(actual.get<experimental::EnableSessionsOption>());
+  }
+
+  {
+    ScopedEnvironment primary("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS", "1");
+    ScopedEnvironment secondary("CBT_ENABLE_SESSIONS", "0");
+    Options const actual = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(false));
+    EXPECT_TRUE(actual.get<experimental::EnableSessionsOption>());
+  }
+
+  // Empty values fall through silently without logging a warning.
+  {
+    testing_util::ScopedLog log;
+    ScopedEnvironment empty_primary("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                                    "");
+    ScopedEnvironment empty_secondary("CBT_ENABLE_SESSIONS", "");
+    Options const actual = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(true));
+    EXPECT_TRUE(actual.get<experimental::EnableSessionsOption>());
+    EXPECT_TRUE(log.ExtractLines().empty());
+  }
+
+  // Non-empty unrecognized (including wrong-case) values log a warning and
+  // fall through to the next source.
+  {
+    testing_util::ScopedLog log;
+    ScopedEnvironment invalid_primary(
+        "GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS", "TRUE");
+    ScopedEnvironment valid_secondary("CBT_ENABLE_SESSIONS", "1");
+    Options const actual = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(false));
+    EXPECT_TRUE(actual.get<experimental::EnableSessionsOption>());
+    EXPECT_THAT(log.ExtractLines(),
+                Contains(HasSubstr(
+                    "GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS=\"TRUE\"")));
+  }
+
+  {
+    testing_util::ScopedLog log;
+    ScopedEnvironment invalid_primary(
+        "GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS", "yes");
+    ScopedEnvironment invalid_secondary("CBT_ENABLE_SESSIONS", "NO");
+    Options const actual = DefaultDataOptions(
+        Options{}.set<experimental::EnableSessionsOption>(true));
+    EXPECT_TRUE(actual.get<experimental::EnableSessionsOption>());
+    std::vector<std::string> const lines = log.ExtractLines();
+    EXPECT_THAT(lines,
+                Contains(HasSubstr(
+                    "GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS=\"yes\"")));
+    EXPECT_THAT(lines, Contains(HasSubstr("CBT_ENABLE_SESSIONS=\"NO\"")));
+  }
+}
+
+TEST(SessionsEnvTest, DefaultBackgroundThreadPoolSizeWhenEnabled) {
+  ScopedEnvironment env_cpp("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS",
+                            std::nullopt);
+  ScopedEnvironment env_cbt("CBT_ENABLE_SESSIONS", std::nullopt);
+
+  Options const disabled = DefaultDataOptions(Options{});
+  EXPECT_FALSE(disabled.get<experimental::EnableSessionsOption>());
+  EXPECT_FALSE(disabled.has<GrpcBackgroundThreadPoolSizeOption>());
+
+  Options const enabled = DefaultDataOptions(
+      Options{}.set<experimental::EnableSessionsOption>(true));
+  ASSERT_TRUE(enabled.has<GrpcBackgroundThreadPoolSizeOption>());
+  EXPECT_GE(enabled.get<GrpcBackgroundThreadPoolSizeOption>(), 4U);
+  EXPECT_LE(enabled.get<GrpcBackgroundThreadPoolSizeOption>(), 8U);
+
+  Options const explicit_size =
+      DefaultDataOptions(Options{}
+                             .set<experimental::EnableSessionsOption>(true)
+                             .set<GrpcBackgroundThreadPoolSizeOption>(12));
+  EXPECT_EQ(explicit_size.get<GrpcBackgroundThreadPoolSizeOption>(), 12U);
+
+  Options const explicit_cq = DefaultDataOptions(
+      Options{}
+          .set<experimental::EnableSessionsOption>(true)
+          .set<GrpcCompletionQueueOption>(CompletionQueue{}));
+  EXPECT_FALSE(explicit_cq.has<GrpcBackgroundThreadPoolSizeOption>());
+
+  Options const explicit_factory = DefaultDataOptions(
+      Options{}
+          .set<experimental::EnableSessionsOption>(true)
+          .set<GrpcBackgroundThreadsFactoryOption>(
+              google::cloud::internal::MakeBackgroundThreadsFactory()));
+  EXPECT_FALSE(explicit_factory.has<GrpcBackgroundThreadPoolSizeOption>());
+}
 
 }  // namespace
 }  // namespace internal
