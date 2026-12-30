@@ -205,13 +205,13 @@ TEST(ObjectDescriptor, ReadLastPositiveBoundaries) {
   }
 }
 
-TEST(ObjectDescriptor, ReadExceedsMaxRange) {
+TEST(ObjectDescriptor, ReadExceedsMaxRangeDoesNotForceNewStream) {
   auto mock = std::make_shared<MockAsyncObjectDescriptorConnection>();
   auto constexpr kMaxRange = 1024;
   EXPECT_CALL(*mock, options)
       .WillRepeatedly(Return(Options{}.set<MaximumRangeSizeOption>(kMaxRange)));
 
-  EXPECT_CALL(*mock, MakeSubsequentStream).Times(1);
+  EXPECT_CALL(*mock, MakeSubsequentStream).Times(0);
 
   EXPECT_CALL(*mock, Read)
       .WillOnce([&](ReadParams p) -> std::unique_ptr<AsyncReaderConnection> {
