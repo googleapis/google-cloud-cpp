@@ -21,8 +21,10 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -393,6 +395,51 @@ TEST(ObjectRequestsTest, ReadObjectRangeRangeHeader) {
                 .RangeHeader());
 }
 
+TEST(ObjectRequestsTest, ValidateReadLast) {
+  std::array<std::int64_t, 5> constexpr kInvalidValues = {
+      0, -1, -2000, (std::numeric_limits<std::int64_t>::min)() + 1,
+      (std::numeric_limits<std::int64_t>::min)()};
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    EXPECT_THAT(ValidateReadLast(last),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+
+  std::array<std::int64_t, 2> constexpr kValidValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const last : kValidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    EXPECT_THAT(ValidateReadLast(last), IsOk());
+  }
+}
+
+TEST(ObjectRequestsTest, ValidateReadLastRequest) {
+  EXPECT_THAT(
+      ValidateReadLast(ReadObjectRangeRequest("test-bucket", "test-object")),
+      IsOk());
+
+  std::array<std::int64_t, 2> constexpr kValidValues = {
+      1, (std::numeric_limits<std::int64_t>::max)()};
+  for (std::int64_t const last : kValidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    EXPECT_THAT(ValidateReadLast(request), IsOk());
+  }
+
+  std::array<std::int64_t, 3> constexpr kInvalidValues = {
+      0, -1, (std::numeric_limits<std::int64_t>::min)()};
+  for (std::int64_t const last : kInvalidValues) {
+    SCOPED_TRACE("ReadLast(" + std::to_string(last) + ")");
+    ReadObjectRangeRequest request("test-bucket", "test-object");
+    request.set_option(ReadLast(last));
+    EXPECT_THAT(ValidateReadLast(request),
+                StatusIs(StatusCode::kOutOfRange,
+                         HasSubstr("ReadLast(" + std::to_string(last) + ")")));
+  }
+}
+
 TEST(ObjectRequestsTest, Delete) {
   DeleteObjectRequest request("my-bucket", "my-object");
   request.set_multiple_options(IfMetagenerationNotMatch(7),
@@ -690,6 +737,7 @@ TEST(ObjectRequestsTest, QueryResumableUpload) {
       "myBucket/o?uploadType=resumable"
       "&upload_id=xa298sd_sdlkj2";
   QueryResumableUploadRequest request(url);
+  request.set_option(UserProject("my-project"));
   EXPECT_EQ(url, request.upload_session_url());
 
   std::ostringstream os;
@@ -697,7 +745,8 @@ TEST(ObjectRequestsTest, QueryResumableUpload) {
   std::string actual = os.str();
   EXPECT_THAT(actual,
               AllOf(HasSubstr("upload_session_url=[censored]"),
-                    Not(HasSubstr(url)), Not(HasSubstr("xa298sd_sdlkj2"))));
+                    HasSubstr("userProject=my-project"), Not(HasSubstr(url)),
+                    Not(HasSubstr("xa298sd_sdlkj2"))));
 }
 
 ObjectMetadata CreateObjectMetadataForTest() {

@@ -171,7 +171,7 @@ class JobServiceLimitedTimeRetryPolicy : public JobServiceRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `JobServiceClient`.
  *
- * To create a concrete instance, see `MakeJobServiceConnection()`.
+ * To create a concrete instance, see `MakeJobServiceConnectionRest()`.
  *
  * For mocking, see `bigquerycontrol_v2_mocks::MockJobServiceConnection`.
  */

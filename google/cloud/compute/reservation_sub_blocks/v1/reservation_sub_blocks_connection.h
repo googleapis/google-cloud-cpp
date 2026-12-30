@@ -182,7 +182,8 @@ class ReservationSubBlocksLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `ReservationSubBlocksClient`.
  *
- * To create a concrete instance, see `MakeReservationSubBlocksConnection()`.
+ * To create a concrete instance, see
+ * `MakeReservationSubBlocksConnectionRest()`.
  *
  * For mocking, see
  * `compute_reservation_sub_blocks_v1_mocks::MockReservationSubBlocksConnection`.

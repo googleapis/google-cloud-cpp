@@ -194,7 +194,7 @@ class RegionInstanceGroupManagersLimitedTimeRetryPolicy
  * objects of type `RegionInstanceGroupManagersClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionInstanceGroupManagersConnection()`.
+ * `MakeRegionInstanceGroupManagersConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_instance_group_managers_v1_mocks::MockRegionInstanceGroupManagersConnection`.

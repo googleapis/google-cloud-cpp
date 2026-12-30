@@ -175,7 +175,8 @@ class SqlBackupRunsServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `SqlBackupRunsServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlBackupRunsServiceConnection()`.
+ * To create a concrete instance, see
+ * `MakeSqlBackupRunsServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlBackupRunsServiceConnection`.
  */

@@ -175,7 +175,7 @@ class SnapshotSettingsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SnapshotSettingsClient`.
  *
- * To create a concrete instance, see `MakeSnapshotSettingsConnection()`.
+ * To create a concrete instance, see `MakeSnapshotSettingsConnectionRest()`.
  *
  * For mocking, see
  * `compute_snapshot_settings_v1_mocks::MockSnapshotSettingsConnection`.

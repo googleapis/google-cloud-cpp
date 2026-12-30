@@ -17,12 +17,13 @@ github:
   name: google-cloud-cpp
   owner: googleapis
   push:
-    branch: main
+    branch: ^main$
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 name: generate-libraries-ci
 substitutions:
   _BUILD_NAME: generate-libraries
   _DISTRO: checkers
+  _POOL_REGION: us-west1
   _TRIGGER_TYPE: ci
 tags:
 - ci

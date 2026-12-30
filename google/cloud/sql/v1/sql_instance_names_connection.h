@@ -178,7 +178,8 @@ class SqlInstanceNamesServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `SqlInstanceNamesServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlInstanceNamesServiceConnection()`.
+ * To create a concrete instance, see
+ * `MakeSqlInstanceNamesServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlInstanceNamesServiceConnection`.
  */

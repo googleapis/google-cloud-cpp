@@ -176,7 +176,7 @@ class FirewallPoliciesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `FirewallPoliciesClient`.
  *
- * To create a concrete instance, see `MakeFirewallPoliciesConnection()`.
+ * To create a concrete instance, see `MakeFirewallPoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_firewall_policies_v1_mocks::MockFirewallPoliciesConnection`.

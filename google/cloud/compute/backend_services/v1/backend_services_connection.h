@@ -176,7 +176,7 @@ class BackendServicesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `BackendServicesClient`.
  *
- * To create a concrete instance, see `MakeBackendServicesConnection()`.
+ * To create a concrete instance, see `MakeBackendServicesConnectionRest()`.
  *
  * For mocking, see
  * `compute_backend_services_v1_mocks::MockBackendServicesConnection`.

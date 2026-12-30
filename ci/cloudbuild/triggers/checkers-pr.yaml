@@ -17,13 +17,14 @@ github:
   name: google-cloud-cpp
   owner: googleapis
   pullRequest:
-    branch: main
+    branch: ^main$
     commentControl: COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY
 includeBuildLogs: INCLUDE_BUILD_LOGS_WITH_STATUS
 name: checkers-pr
 substitutions:
   _BUILD_NAME: checkers
   _DISTRO: checkers
+  _POOL_REGION: us-west1
   _TRIGGER_TYPE: pr
 tags:
 - pr

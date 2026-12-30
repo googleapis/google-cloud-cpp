@@ -11,7 +11,7 @@ environment variables are convenient when troubleshooting problems.
 
 - `GOOGLE_CLOUD_CPP_GATEWAY_CONTROL_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "connectgateway.googleapis.com")
-  used by `MakeGatewayControlConnection()`.
+  used by `MakeGatewayControlConnectionRest()`.
 
 <!-- inject-endpoint-env-vars-end -->
 

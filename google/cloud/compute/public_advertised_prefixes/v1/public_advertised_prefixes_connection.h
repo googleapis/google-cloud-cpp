@@ -191,7 +191,7 @@ class PublicAdvertisedPrefixesLimitedTimeRetryPolicy
  * objects of type `PublicAdvertisedPrefixesClient`.
  *
  * To create a concrete instance, see
- * `MakePublicAdvertisedPrefixesConnection()`.
+ * `MakePublicAdvertisedPrefixesConnectionRest()`.
  *
  * For mocking, see
  * `compute_public_advertised_prefixes_v1_mocks::MockPublicAdvertisedPrefixesConnection`.

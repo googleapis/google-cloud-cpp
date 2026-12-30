@@ -176,7 +176,7 @@ class ReservationSlotsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ReservationSlotsClient`.
  *
- * To create a concrete instance, see `MakeReservationSlotsConnection()`.
+ * To create a concrete instance, see `MakeReservationSlotsConnectionRest()`.
  *
  * For mocking, see
  * `compute_reservation_slots_v1_mocks::MockReservationSlotsConnection`.

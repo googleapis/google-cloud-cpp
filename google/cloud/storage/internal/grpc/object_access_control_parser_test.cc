@@ -166,6 +166,30 @@ TEST(GrpcObjectAccessControlParser, MinimalFields) {
   EXPECT_THAT(actual, IsProtoEqual(expected));
 }
 
+TEST(GrpcObjectAccessControlParser, Role) {
+  using ::google::cloud::testing_util::IsOkAndHolds;
+  using ::google::cloud::testing_util::StatusIs;
+  using ::testing::Eq;
+  using ::testing::HasSubstr;
+  using ::testing::Optional;
+
+  EXPECT_THAT(
+      Role(storage::ObjectAccessControlPatchBuilder().set_role("test-role")),
+      IsOkAndHolds(Optional(std::string("test-role"))));
+  EXPECT_THAT(Role(storage::ObjectAccessControlPatchBuilder().set_role("")),
+              IsOkAndHolds(Optional(std::string(""))));
+  EXPECT_THAT(Role(storage::ObjectAccessControlPatchBuilder{}),
+              IsOkAndHolds(Eq(std::nullopt)));
+  EXPECT_THAT(
+      Role(storage::ObjectAccessControlPatchBuilder().set_entity("other")),
+      IsOkAndHolds(Eq(std::nullopt)));
+  EXPECT_THAT(Role(storage::ObjectAccessControlPatchBuilder().delete_entity()),
+              IsOkAndHolds(Eq(std::nullopt)));
+  EXPECT_THAT(Role(storage::ObjectAccessControlPatchBuilder().delete_role()),
+              StatusIs(StatusCode::kInvalidArgument,
+                       HasSubstr("cannot remove 'role'")));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

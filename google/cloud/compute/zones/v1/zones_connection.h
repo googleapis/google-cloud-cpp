@@ -168,7 +168,7 @@ class ZonesLimitedTimeRetryPolicy : public ZonesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ZonesClient`.
  *
- * To create a concrete instance, see `MakeZonesConnection()`.
+ * To create a concrete instance, see `MakeZonesConnectionRest()`.
  *
  * For mocking, see `compute_zones_v1_mocks::MockZonesConnection`.
  */

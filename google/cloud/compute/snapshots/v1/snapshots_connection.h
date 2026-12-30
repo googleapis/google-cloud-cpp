@@ -174,7 +174,7 @@ class SnapshotsLimitedTimeRetryPolicy : public SnapshotsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SnapshotsClient`.
  *
- * To create a concrete instance, see `MakeSnapshotsConnection()`.
+ * To create a concrete instance, see `MakeSnapshotsConnectionRest()`.
  *
  * For mocking, see `compute_snapshots_v1_mocks::MockSnapshotsConnection`.
  */
