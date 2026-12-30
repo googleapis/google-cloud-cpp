@@ -15,14 +15,36 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_OAUTH2_CACHED_CREDENTIALS_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_OAUTH2_CACHED_CREDENTIALS_H
 
+#include "google/cloud/internal/clock.h"
 #include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/version.h"
+#include <chrono>
+#include <functional>
+#include <memory>
 #include <mutex>
 
 namespace google {
 namespace cloud {
 namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+
+/**
+ * Callback invoked whenever `CachedCredentials` performs an underlying token
+ * refresh (not on cache hits or mutex waits).
+ *
+ * Invoked synchronously on the thread that performed the refresh after
+ * releasing the cache mutex, receiving the outcome `Status` of the underlying
+ * `Credentials::GetToken()` call (including failures during the soft-expiry
+ * window where the unexpired cached token is still returned) and the elapsed
+ * refresh duration.
+ *
+ * Because the cache mutex is released before invocation, concurrent calls to
+ * the observer can overlap across threads (for example, consecutive refresh
+ * failures under contention, shared `CachedCredentials`, or background refresh
+ * threads). Implementations must be thread-safe.
+ */
+using TokenRefreshObserver =
+    std::function<void(Status const&, std::chrono::steady_clock::duration)>;
 
 /**
  * Cache the access token returned by another `Credentials` object.
@@ -41,6 +63,11 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 class CachedCredentials : public Credentials {
  public:
   explicit CachedCredentials(std::shared_ptr<Credentials> impl);
+  CachedCredentials(std::shared_ptr<Credentials> impl,
+                    TokenRefreshObserver observer);
+  CachedCredentials(
+      std::shared_ptr<Credentials> impl, TokenRefreshObserver observer,
+      std::shared_ptr<google::cloud::internal::SteadyClock> clock);
   ~CachedCredentials() override;
 
   StatusOr<AccessToken> GetToken(
@@ -59,6 +86,8 @@ class CachedCredentials : public Credentials {
 
  private:
   std::shared_ptr<Credentials> impl_;
+  TokenRefreshObserver const observer_;
+  std::shared_ptr<google::cloud::internal::SteadyClock> clock_;
   std::mutex mu_;
   AccessToken token_;
 };

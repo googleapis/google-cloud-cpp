@@ -15,6 +15,7 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_OAUTH2_DECORATE_CREDENTIALS_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_OAUTH2_DECORATE_CREDENTIALS_H
 
+#include "google/cloud/internal/oauth2_cached_credentials.h"
 #include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/oauth2_http_client_factory.h"
 #include "google/cloud/options.h"
@@ -27,11 +28,22 @@ namespace cloud {
 namespace oauth2_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
-/// Add a full stack of logging (if requested in @p opts) and caching decorators
-/// to the credentials.
+/// Add a full stack of logging (if requested in @p opts), caching, and regional
+/// access boundary decorators to the credentials. Returns `nullptr` if @p impl
+/// is null.
 std::shared_ptr<oauth2_internal::Credentials> Decorate(
     std::shared_ptr<oauth2_internal::Credentials> impl,
     HttpClientFactory client_factory, Options const& opts);
+
+/// @copydoc Decorate(std::shared_ptr<oauth2_internal::Credentials>,
+/// HttpClientFactory, Options const&)
+///
+/// Attaches @p observer to `CachedCredentials` so only actual underlying token
+/// refreshes are observed rather than cache hits or mutex waits.
+std::shared_ptr<oauth2_internal::Credentials> Decorate(
+    std::shared_ptr<oauth2_internal::Credentials> impl,
+    HttpClientFactory client_factory, Options const& opts,
+    TokenRefreshObserver observer);
 
 /// Add only a logging decorator to the credentials if requested in @p opts
 std::shared_ptr<oauth2_internal::Credentials> WithLogging(
@@ -41,6 +53,11 @@ std::shared_ptr<oauth2_internal::Credentials> WithLogging(
 /// Add only a caching decorator to the credentials.
 std::shared_ptr<oauth2_internal::Credentials> WithCaching(
     std::shared_ptr<oauth2_internal::Credentials> impl);
+
+/// Add only a caching decorator with @p observer to the credentials.
+std::shared_ptr<oauth2_internal::Credentials> WithCaching(
+    std::shared_ptr<oauth2_internal::Credentials> impl,
+    TokenRefreshObserver observer);
 
 /// Add regional access boundary decorator to the credentials.
 std::shared_ptr<oauth2_internal::Credentials> WithRegionalAccessBoundary(

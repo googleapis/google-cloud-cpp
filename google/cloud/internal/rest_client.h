@@ -15,6 +15,7 @@
 #ifndef GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_REST_CLIENT_H
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_REST_CLIENT_H
 
+#include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/rest_context.h"
 #include "google/cloud/internal/rest_options.h"
 #include "google/cloud/internal/rest_request.h"
@@ -23,6 +24,7 @@
 #include "google/cloud/rest_options.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,11 +39,25 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 std::unique_ptr<RestClient> MakeDefaultRestClient(std::string endpoint_address,
                                                   Options options);
 
+// Provides factory function to create a CurlRestClient that does not manage a
+// pool of connections, using pre-mapped @p credentials (ignoring any
+// `UnifiedCredentialsOption` in @p options).
+std::unique_ptr<RestClient> MakeDefaultRestClient(
+    std::string endpoint_address, Options options,
+    std::shared_ptr<oauth2_internal::Credentials> credentials);
+
 // Provides factory function to create a CurlRestClient that manages a pool of
 // connections which are reused in order to minimize costs of setup and
 // teardown.
 std::unique_ptr<RestClient> MakePooledRestClient(std::string endpoint_address,
                                                  Options options);
+
+// Provides factory function to create a CurlRestClient that manages a pool of
+// connections, using pre-mapped @p credentials (ignoring any
+// `UnifiedCredentialsOption` in @p options).
+std::unique_ptr<RestClient> MakePooledRestClient(
+    std::string endpoint_address, Options options,
+    std::shared_ptr<oauth2_internal::Credentials> credentials);
 
 /**
  * Provides methods corresponding to HTTP verbs to make HTTP requests.

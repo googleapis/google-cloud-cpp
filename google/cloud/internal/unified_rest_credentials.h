@@ -16,6 +16,7 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_UNIFIED_REST_CREDENTIALS_H
 
 #include "google/cloud/credentials.h"
+#include "google/cloud/internal/oauth2_cached_credentials.h"
 #include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/oauth2_http_client_factory.h"
 #include "google/cloud/options.h"
@@ -61,6 +62,18 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials, Options const& options);
 
 /**
+ * @copydoc MapCredentials(google::cloud::Credentials const&, Options const&)
+ *
+ * Attaches @p observer to `CachedCredentials` for refreshing credential types
+ * so callers can observe actual underlying token refreshes without observing
+ * cache hits, mutex waits, or nested helper clients. Ignored for non-refreshing
+ * and error credentials.
+ */
+std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
+    google::cloud::Credentials const& credentials, Options const& options,
+    oauth2_internal::TokenRefreshObserver observer);
+
+/**
  * @copydoc MapCredentials(google::cloud::Credentials const&)
  *
  * This is used in tests, where the HTTP client needs to be mocked.
@@ -77,6 +90,36 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
     google::cloud::Credentials const& credentials,
     oauth2_internal::HttpClientFactory client_factory, Options const& options);
+
+/**
+ * @copydoc MapCredentials(google::cloud::Credentials const&, Options const&,
+ * oauth2_internal::TokenRefreshObserver)
+ *
+ * This is used in tests, where the HTTP client needs to be mocked.
+ */
+std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
+    google::cloud::Credentials const& credentials,
+    oauth2_internal::HttpClientFactory client_factory, Options const& options,
+    oauth2_internal::TokenRefreshObserver observer);
+
+/**
+ * Resolves `UnifiedCredentialsOption` and `internal::UniverseDomainOption`
+ * from @p options and maps them to `oauth2_internal::Credentials`.
+ *
+ * Returns `nullptr` if @p options does not carry a non-null
+ * `UnifiedCredentialsOption`, or `ErrorCredentials` if universe domain
+ * resolution fails.
+ */
+std::shared_ptr<oauth2_internal::Credentials> MapRestCredentials(
+    Options const& options);
+
+/**
+ * @copydoc MapRestCredentials(Options const&)
+ *
+ * Attaches @p observer to refreshing credential caches.
+ */
+std::shared_ptr<oauth2_internal::Credentials> MapRestCredentials(
+    Options const& options, oauth2_internal::TokenRefreshObserver observer);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal

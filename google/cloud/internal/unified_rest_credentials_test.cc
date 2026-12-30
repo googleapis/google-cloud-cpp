@@ -19,6 +19,8 @@
 #include "google/cloud/internal/filesystem.h"
 #include "google/cloud/internal/format_time_point.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_credential_constants.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
 #include "google/cloud/internal/oauth2_service_account_credentials.h"
 #include "google/cloud/internal/random.h"
@@ -30,13 +32,19 @@
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
 #include "absl/strings/str_cat.h"
+#include "absl/types/span.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <random>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -2593,6 +2601,343 @@ TEST(UnifiedRestCredentialsTest,
     std::shared_ptr<oauth2_internal::Credentials> mapped =
         MapCredentials(*creds, opts);
     EXPECT_THAT(mapped->universe_domain(opts), StatusIs(StatusCode::kUnknown));
+  }
+}
+
+oauth2_internal::HttpClientFactory MakeTokenHttpFactory(
+    int* http_calls, bool const* fail_refresh) {
+  return [http_calls,
+          fail_refresh](Options const&) -> std::unique_ptr<RestClient> {
+    auto mock_client = std::make_unique<MockRestClient>();
+    EXPECT_CALL(
+        *mock_client,
+        Post(_, _,
+             A<std::vector<std::pair<std::string, std::string>> const&>()))
+        .WillRepeatedly(
+            [http_calls, fail_refresh](
+                auto&, auto const&,
+                auto const&) -> StatusOr<std::unique_ptr<RestResponse>> {
+              ++(*http_calls);
+              if (fail_refresh != nullptr && *fail_refresh) {
+                return internal::UnavailableError("refresh failed",
+                                                  GCP_ERROR_INFO());
+              }
+              nlohmann::json const body = {
+                  {"access_token", "token-" + std::to_string(*http_calls)},
+                  {"expires_in",
+                   oauth2_internal::GoogleOAuthAccessTokenLifetime().count()},
+                  {"token_type", "Bearer"},
+              };
+              return MakeMockResponse(body.dump());
+            });
+    return mock_client;
+  };
+}
+
+oauth2_internal::HttpClientFactory MakeFailingHttpFactory(int* factory_calls) {
+  return [factory_calls](Options const&) -> std::unique_ptr<RestClient> {
+    ++(*factory_calls);
+    auto mock_client = std::make_unique<MockRestClient>();
+    EXPECT_CALL(*mock_client, Get)
+        .Times(::testing::AtLeast(0))
+        .WillRepeatedly([](auto&, auto const&) {
+          return StatusOr<std::unique_ptr<RestResponse>>(
+              internal::PermissionDeniedError("mock get", GCP_ERROR_INFO()));
+        });
+    EXPECT_CALL(
+        *mock_client,
+        Post(_, _,
+             A<std::vector<std::pair<std::string, std::string>> const&>()))
+        .Times(::testing::AtLeast(0))
+        .WillRepeatedly([](auto&, auto const&, auto const&) {
+          return StatusOr<std::unique_ptr<RestResponse>>(
+              internal::PermissionDeniedError("mock form post",
+                                              GCP_ERROR_INFO()));
+        });
+    EXPECT_CALL(*mock_client,
+                Post(_, _, A<std::vector<absl::Span<char const>> const&>()))
+        .Times(::testing::AtLeast(0))
+        .WillRepeatedly([](auto&, auto const&, auto const&) {
+          return StatusOr<std::unique_ptr<RestResponse>>(
+              internal::PermissionDeniedError("mock payload post",
+                                              GCP_ERROR_INFO()));
+        });
+    return mock_client;
+  };
+}
+
+TEST(UnifiedRestCredentialsTest,
+     TokenRefreshObserverObservesBelowCachedCredentials) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+
+  int http_calls = 0;
+  bool fail_refresh = false;
+  std::vector<StatusCode> observed_codes;
+  oauth2_internal::TokenRefreshObserver const observer =
+      [&](Status const& status, std::chrono::steady_clock::duration elapsed) {
+        EXPECT_GE(elapsed, std::chrono::steady_clock::duration::zero());
+        observed_codes.push_back(status.code());
+      };
+
+  std::shared_ptr<Credentials> creds = internal::MakeUserAccountCredentials(
+      MakeAuthorizedUserContents("").dump());
+  std::shared_ptr<oauth2_internal::Credentials> mapped =
+      MapCredentials(*creds, MakeTokenHttpFactory(&http_calls, &fail_refresh),
+                     Options{}, observer);
+
+  StatusOr<AccessToken> first = mapped->GetToken(now);
+  ASSERT_STATUS_OK(first);
+  EXPECT_EQ(first->token, "token-1");
+  EXPECT_EQ(http_calls, 1);
+  EXPECT_THAT(observed_codes, ::testing::ElementsAre(StatusCode::kOk));
+
+  // Cache hit does not invoke observer.
+  StatusOr<AccessToken> cached =
+      mapped->GetToken(now + std::chrono::minutes(1));
+  ASSERT_STATUS_OK(cached);
+  EXPECT_EQ(cached->token, "token-1");
+  EXPECT_EQ(http_calls, 1);
+  EXPECT_THAT(observed_codes, ::testing::ElementsAre(StatusCode::kOk));
+
+  // Soft-expiry failure notifies observer even though cached token is returned.
+  fail_refresh = true;
+  std::chrono::system_clock::time_point const soft_expiry_tp =
+      now + oauth2_internal::GoogleOAuthAccessTokenLifetime() -
+      oauth2_internal::GoogleOAuthAccessTokenExpirationSlack() +
+      std::chrono::seconds(1);
+  StatusOr<AccessToken> soft_expiry = mapped->GetToken(soft_expiry_tp);
+  ASSERT_STATUS_OK(soft_expiry);
+  EXPECT_EQ(soft_expiry->token, "token-1");
+  EXPECT_EQ(http_calls, 2);
+  EXPECT_THAT(observed_codes, ::testing::ElementsAre(StatusCode::kOk,
+                                                     StatusCode::kUnavailable));
+
+  // Refresh after full expiry notifies observer again.
+  fail_refresh = false;
+  StatusOr<AccessToken> refreshed =
+      mapped->GetToken(now + std::chrono::hours(2));
+  ASSERT_STATUS_OK(refreshed);
+  EXPECT_EQ(refreshed->token, "token-3");
+  EXPECT_EQ(http_calls, 3);
+  EXPECT_THAT(observed_codes,
+              ::testing::ElementsAre(StatusCode::kOk, StatusCode::kUnavailable,
+                                     StatusCode::kOk));
+}
+
+TEST(UnifiedRestCredentialsTest,
+     TokenRefreshObserverAppliesAcrossRefreshingTypes) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+
+  auto verify_type =
+      [&](std::string const& label,
+          std::function<std::shared_ptr<Credentials>()> const& make_creds) {
+        SCOPED_TRACE(label);
+        int factory_calls = 0;
+        std::vector<StatusCode> observed_codes;
+        std::shared_ptr<Credentials> creds = make_creds();
+        std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+            *creds, MakeFailingHttpFactory(&factory_calls), Options{},
+            [&](Status const& status, std::chrono::steady_clock::duration) {
+              observed_codes.push_back(status.code());
+            });
+        ASSERT_NE(mapped, nullptr);
+        EXPECT_THAT(mapped->GetToken(now),
+                    StatusIs(StatusCode::kPermissionDenied));
+        EXPECT_GT(factory_calls, 0);
+        // Only the outer credential refresh is observed (even for impersonated
+        // credentials whose base credentials also refresh).
+        EXPECT_THAT(observed_codes,
+                    ::testing::ElementsAre(StatusCode::kPermissionDenied));
+      };
+
+  verify_type("AuthorizedUser", [] {
+    return internal::MakeUserAccountCredentials(
+        MakeAuthorizedUserContents("").dump());
+  });
+  verify_type("ComputeEngine", [] { return MakeComputeEngineCredentials(); });
+  verify_type("ServiceAccountJson", [] {
+    return MakeServiceAccountCredentials(
+        MakeServiceAccountContents().dump(),
+        Options{}.set<oauth2_internal::DisableSelfSignedJWTOption>({}));
+  });
+  {
+    ScopedTempFile const sa_file(TempKeyFileName());
+    std::ofstream(sa_file.path) << MakeServiceAccountContents().dump();
+    verify_type("ServiceAccountFile", [&] {
+      return MakeServiceAccountCredentialsFromFile(
+          sa_file.path,
+          Options{}.set<oauth2_internal::DisableSelfSignedJWTOption>({}));
+    });
+  }
+  verify_type("ExternalAccount", [] {
+    return MakeExternalAccountCredentials(
+        MakeExternalAccountContents("").dump());
+  });
+  // TODO(#16172): GDCH is not currently supported on Windows.
+#ifndef _WIN32
+  verify_type("GDCHServiceAccount", [] {
+    return MakeGDCHServiceAccountCredentials(
+        MakeGDCHServiceAccountContents().dump(), "test-audience");
+  });
+#endif
+  verify_type("ImpersonateServiceAccount", [] {
+    return MakeImpersonateServiceAccountCredentials(
+        MakeServiceAccountCredentials(MakeServiceAccountContents().dump()),
+        "target@example.iam.gserviceaccount.com");
+  });
+  {
+    ScopedTempFile const adc_file(TempKeyFileName());
+    ScopedEnvironment const adc_env =
+        SetUpAdcFile(adc_file.path, MakeAuthorizedUserContents("").dump());
+    verify_type("GoogleDefaultAuthorizedUserAdc",
+                [] { return MakeGoogleDefaultCredentials(); });
+  }
+  {
+    nlohmann::json const imp_adc = {
+        {"type", "impersonated_service_account"},
+        {"service_account_impersonation_url",
+         absl::StrCat("https://iamcredentials.googleapis.com/v1/projects/-/"
+                      "serviceAccounts/",
+                      kServiceAccountEmail, ":generateAccessToken")},
+        {"source_credentials", MakeServiceAccountContents()},
+    };
+    ScopedTempFile const imp_file(TempKeyFileName());
+    ScopedEnvironment const adc_env =
+        SetUpAdcFile(imp_file.path, imp_adc.dump());
+    verify_type("GoogleDefaultImpersonatedAdc",
+                [] { return MakeGoogleDefaultCredentials(); });
+  }
+}
+
+TEST(UnifiedRestCredentialsTest,
+     TokenRefreshObserverSkippedAndReleasedForNonRefreshingAndErrorCreds) {
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  auto noop_factory = [](Options const&) -> std::unique_ptr<RestClient> {
+    return std::make_unique<MockRestClient>();
+  };
+
+  auto verify_releases = [&](std::string const& label,
+                             Credentials const& creds) {
+    SCOPED_TRACE(label);
+    int observer_calls = 0;
+    std::weak_ptr<int> weak_sentinel;
+    std::shared_ptr<oauth2_internal::Credentials> mapped;
+    {
+      auto sentinel = std::make_shared<int>(7);
+      weak_sentinel = sentinel;
+      mapped = MapCredentials(
+          creds, noop_factory, Options{},
+          [&observer_calls, s = std::move(sentinel)](
+              Status const&, std::chrono::steady_clock::duration) {
+            (void)s;
+            ++observer_calls;
+          });
+    }
+    ASSERT_NE(mapped, nullptr);
+    EXPECT_TRUE(weak_sentinel.expired());
+    (void)mapped->GetToken(now);
+    EXPECT_EQ(observer_calls, 0);
+  };
+
+  verify_releases("Insecure", *MakeInsecureCredentials());
+  verify_releases("ApiKey", *MakeApiKeyCredentials("test-key"));
+  verify_releases("AccessToken", *MakeAccessTokenCredentials(
+                                     "tok", now + std::chrono::hours(1)));
+  verify_releases("Error", *internal::MakeErrorCredentials(
+                               internal::UnavailableError("err")));
+  internal::ServiceAccountConfig const empty_sa(std::nullopt, std::nullopt,
+                                                Options{});
+  verify_releases("EmptyServiceAccount", empty_sa);
+}
+
+TEST(UnifiedRestCredentialsTest, DecorateNullCredentialsReturnsNull) {
+  int observer_calls = 0;
+  std::shared_ptr<oauth2_internal::Credentials> decorated =
+      oauth2_internal::Decorate(
+          nullptr, oauth2_internal::HttpClientFactory{}, Options{},
+          [&](Status const&, std::chrono::steady_clock::duration) {
+            ++observer_calls;
+          });
+  EXPECT_EQ(decorated, nullptr);
+  EXPECT_EQ(observer_calls, 0);
+}
+
+TEST(UnifiedRestCredentialsTest, MapRestCredentialsHandlesAllCases) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+
+  // Missing or null UnifiedCredentialsOption returns nullptr and drops
+  // observer.
+  for (bool const set_null : {false, true}) {
+    SCOPED_TRACE(set_null ? "explicit null" : "missing");
+    Options const opts =
+        set_null ? Options{}.set<UnifiedCredentialsOption>(nullptr) : Options{};
+    EXPECT_EQ(MapRestCredentials(opts), nullptr);
+
+    std::weak_ptr<int> weak_sentinel;
+    std::shared_ptr<oauth2_internal::Credentials> mapped;
+    {
+      auto sentinel = std::make_shared<int>(1);
+      weak_sentinel = sentinel;
+      mapped = MapRestCredentials(
+          opts,
+          [s = std::move(sentinel)](
+              Status const&, std::chrono::steady_clock::duration) { (void)s; });
+    }
+    EXPECT_EQ(mapped, nullptr);
+    EXPECT_TRUE(weak_sentinel.expired());
+  }
+
+  // 1-arg MapRestCredentials(Options const&) maps valid credentials cleanly.
+  {
+    std::shared_ptr<oauth2_internal::Credentials> mapped = MapRestCredentials(
+        Options{}.set<UnifiedCredentialsOption>(MakeInsecureCredentials()));
+    ASSERT_NE(mapped, nullptr);
+    EXPECT_THAT(mapped->GetToken(now), IsOk());
+  }
+
+  // Invalid universe domain returns ErrorCredentials and drops observer.
+  {
+    std::weak_ptr<int> weak_sentinel;
+    std::shared_ptr<oauth2_internal::Credentials> mapped;
+    {
+      auto sentinel = std::make_shared<int>(2);
+      weak_sentinel = sentinel;
+      Options const opts =
+          Options{}
+              .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+              .set<internal::UniverseDomainOption>("");
+      mapped = MapRestCredentials(
+          opts,
+          [s = std::move(sentinel)](
+              Status const&, std::chrono::steady_clock::duration) { (void)s; });
+    }
+    ASSERT_NE(mapped, nullptr);
+    EXPECT_TRUE(weak_sentinel.expired());
+    EXPECT_THAT(mapped->GetToken(now), StatusIs(StatusCode::kInvalidArgument));
+  }
+
+  // Valid refreshing credentials attach the observer and observe failures.
+  {
+    int observer_calls = 0;
+    nlohmann::json au_json = MakeAuthorizedUserContents("");
+    au_json["token_uri"] = "not-a-valid-url";
+    Options const opts = Options{}.set<UnifiedCredentialsOption>(
+        internal::MakeUserAccountCredentials(au_json.dump()));
+    std::shared_ptr<oauth2_internal::Credentials> mapped = MapRestCredentials(
+        opts, [&](Status const& status, std::chrono::steady_clock::duration) {
+          EXPECT_THAT(status, StatusIs(StatusCode::kUnknown));
+          ++observer_calls;
+        });
+    ASSERT_NE(mapped, nullptr);
+    EXPECT_THAT(mapped->GetToken(now), StatusIs(StatusCode::kUnknown));
+    EXPECT_EQ(observer_calls, 1);
   }
 }
 

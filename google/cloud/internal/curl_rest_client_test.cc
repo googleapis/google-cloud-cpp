@@ -19,11 +19,14 @@
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/curl_handle_factory.h"
 #include "google/cloud/internal/filesystem.h"
+#include "google/cloud/internal/oauth2_cached_credentials.h"
+#include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
 #include "google/cloud/internal/parse_service_account_p12_file.h"
 #include "google/cloud/internal/random.h"
 #include "google/cloud/internal/rest_context.h"
 #include "google/cloud/internal/rest_request.h"
+#include "google/cloud/internal/unified_rest_credentials.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
@@ -744,6 +747,101 @@ TEST(CurlRestClientTest, WireLevelBlocksHeaderInjectionAndAllowsValidHeaders) {
                     Not(HasSubstr("Transfer-Encoding"))));
 }
 #endif
+
+TEST(CurlRestClientTest, InjectPreMappedCredentialsWithRefreshObserver) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  nlohmann::json const au_json = {
+      {"client_id", "a-client-id.example.com"},
+      {"client_secret", "a-123456ABCDEF"},
+      {"refresh_token", "1/THETOKEN"},
+      {"token_uri", "not-a-valid-url"},
+      {"type", "authorized_user"},
+  };
+  Options const opts = Options{}.set<UnifiedCredentialsOption>(
+      internal::MakeUserAccountCredentials(au_json.dump()));
+
+  int refresh_calls = 0;
+  std::shared_ptr<oauth2_internal::Credentials> credentials =
+      MapRestCredentials(
+          opts, [&](Status const& status, std::chrono::steady_clock::duration) {
+            EXPECT_THAT(status, StatusIs(StatusCode::kUnknown));
+            ++refresh_calls;
+          });
+  ASSERT_NE(credentials, nullptr);
+
+  // Both MakeDefaultRestClient and MakePooledRestClient use the injected
+  // credentials directly (and can even share a single cached Credentials).
+  std::unique_ptr<RestClient> default_client = MakeDefaultRestClient(
+      "https://storage.googleapis.com", opts, credentials);
+  std::unique_ptr<RestClient> pooled_client =
+      MakePooledRestClient("https://storage.googleapis.com", opts, credentials);
+
+  RestContext context;
+  EXPECT_THAT(default_client->Get(context, RestRequest("/test")),
+              StatusIs(StatusCode::kUnknown));
+  EXPECT_EQ(refresh_calls, 1);
+
+  EXPECT_THAT(pooled_client->Get(context, RestRequest("/test")),
+              StatusIs(StatusCode::kUnknown));
+  EXPECT_EQ(refresh_calls, 2);
+}
+
+TEST(CurlRestClientTest, InjectNullCredentialsIgnoresUnifiedCredentialsOption) {
+  Options const opts =
+      Options{}.set<UnifiedCredentialsOption>(internal::MakeErrorCredentials(
+          Status(StatusCode::kPermissionDenied, "must not be mapped")));
+  std::unique_ptr<RestClient> client =
+      MakeDefaultRestClient("://invalid", opts, nullptr);
+  RestContext context;
+  // Fails in libcurl URL parsing (kUnknown), not with kPermissionDenied from
+  // UnifiedCredentialsOption.
+  EXPECT_THAT(client->Get(context, RestRequest("/test")),
+              StatusIs(StatusCode::kUnknown));
+}
+
+TEST(CurlRestClientTest, DropsUnifiedCredentialsOptionAfterConstruction) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+
+  auto verify_drops_option = [](std::string const& label, auto make_client_fn) {
+    SCOPED_TRACE(label);
+    std::weak_ptr<Credentials> weak_creds;
+    std::unique_ptr<RestClient> client;
+    {
+      std::shared_ptr<Credentials> creds = MakeInsecureCredentials();
+      weak_creds = creds;
+      Options opts = Options{}.set<UnifiedCredentialsOption>(std::move(creds));
+      client = make_client_fn(std::move(opts));
+    }
+    EXPECT_NE(client, nullptr);
+    EXPECT_TRUE(weak_creds.expired());
+  };
+
+  verify_drops_option("curl_3arg_ctor", [](Options opts) {
+    auto factory = GetDefaultCurlHandleFactory(opts);
+    return std::make_unique<CurlRestClient>(
+        "https://storage.googleapis.com", std::move(factory), std::move(opts));
+  });
+  verify_drops_option("default_2arg", [](Options opts) {
+    return MakeDefaultRestClient("https://storage.googleapis.com",
+                                 std::move(opts));
+  });
+  verify_drops_option("default_invalid_ud", [](Options opts) {
+    opts.set<internal::UniverseDomainOption>("");
+    return MakeDefaultRestClient("https://storage.googleapis.com",
+                                 std::move(opts));
+  });
+  verify_drops_option("default_3arg_null_creds", [](Options opts) {
+    return MakeDefaultRestClient("https://storage.googleapis.com",
+                                 std::move(opts), nullptr);
+  });
+  verify_drops_option("pooled_3arg_premapped", [](Options opts) {
+    std::shared_ptr<oauth2_internal::Credentials> mapped =
+        MapRestCredentials(opts);
+    return MakePooledRestClient("https://storage.googleapis.com",
+                                std::move(opts), std::move(mapped));
+  });
+}
 
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

@@ -14,6 +14,7 @@
 
 #include "google/cloud/internal/oauth2_cached_credentials.h"
 #include "google/cloud/internal/oauth2_credential_constants.h"
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -34,23 +35,55 @@ inline bool Expired(AccessToken const& token,
 }  // namespace
 
 CachedCredentials::CachedCredentials(std::shared_ptr<Credentials> impl)
-    : impl_(std::move(impl)) {}
+    : CachedCredentials(std::move(impl), TokenRefreshObserver{}, nullptr) {}
+
+CachedCredentials::CachedCredentials(std::shared_ptr<Credentials> impl,
+                                     TokenRefreshObserver observer)
+    : CachedCredentials(std::move(impl), std::move(observer), nullptr) {}
+
+CachedCredentials::CachedCredentials(
+    std::shared_ptr<Credentials> impl, TokenRefreshObserver observer,
+    std::shared_ptr<google::cloud::internal::SteadyClock> clock)
+    : impl_(std::move(impl)), observer_(std::move(observer)) {
+  if (observer_) {
+    clock_ = clock ? std::move(clock)
+                   : std::make_shared<google::cloud::internal::SteadyClock>();
+  }
+}
 
 CachedCredentials::~CachedCredentials() = default;
 
 StatusOr<AccessToken> CachedCredentials::GetToken(
     std::chrono::system_clock::time_point now) {
-  std::lock_guard<std::mutex> lk(mu_);
+  std::unique_lock<std::mutex> lk(mu_);
   if (!ExpiringSoon(token_, now)) return token_;
-  auto refreshed = impl_->GetToken(now);
-  if (!refreshed) {
-    // Refreshing the token may have failed, but the old token may still be
-    // usable
-    if (Expired(token_, now)) return std::move(refreshed).status();
-    return token_;
+
+  std::chrono::steady_clock::time_point start{};
+  if (observer_) start = clock_->Now();
+  StatusOr<AccessToken> refreshed = impl_->GetToken(now);
+  std::chrono::steady_clock::duration elapsed{};
+  Status refresh_status;
+  if (observer_) {
+    elapsed = clock_->Now() - start;
+    refresh_status = refreshed.status();
   }
-  token_ = *std::move(refreshed);
-  return token_;
+
+  StatusOr<AccessToken> result = [&]() -> StatusOr<AccessToken> {
+    if (!refreshed) {
+      // Refreshing the token may have failed, but the old token may still be
+      // usable.
+      if (Expired(token_, now)) return std::move(refreshed).status();
+      return token_;
+    }
+    token_ = *std::move(refreshed);
+    return token_;
+  }();
+
+  if (observer_) {
+    lk.unlock();
+    observer_(refresh_status, elapsed);
+  }
+  return result;
 }
 
 StatusOr<std::vector<std::uint8_t>> CachedCredentials::SignBlob(
