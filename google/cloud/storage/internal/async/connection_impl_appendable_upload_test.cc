@@ -711,6 +711,12 @@ TEST_P(AsyncConnectionImplNegativeOffsetTest, RejectsNegativeInitialSize) {
        {"Start", "Write(StateLookup)", "Read(FirstResponse)", "Finish"}) {
     std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
     ASSERT_EQ(next.second, step);
+    if (std::string_view(step) == "Finish") {
+      promise<void> drained;
+      future<void> wait = drained.get_future();
+      pool.cq().RunAsync([p = std::move(drained)]() mutable { p.set_value(); });
+      wait.get();
+    }
     ASSERT_FALSE(pending.is_ready());
     next.first.set_value(true);
   }

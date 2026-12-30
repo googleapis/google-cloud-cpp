@@ -28,6 +28,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -298,6 +299,11 @@ class AsyncWriterConnectionResumedState
     // into a plain write. The explicit low-water mark check preserves the
     // existing behavior for an empty `Write()` when the low-water mark is 0.
     flush_ = flush || NeedsFlush(lk) || buffer_size >= buffer_size_lwm_;
+    if (flush_) {
+      if (!flush_target_.has_value()) flush_target_ = buffer_size;
+    } else {
+      flush_target_.reset();
+    }
     auto result = make_ready_future(Status{});
     if (buffer_size >= buffer_size_hwm_) {
       auto p = promise<Status>();
@@ -368,9 +374,10 @@ class AsyncWriterConnectionResumedState
       std::size_t const n = (std::min)(remaining, kMaxChunk);
       absl::Cord payload = resend_buffer_.Subcord(write_offset_, n);
       bool const reaches_flush =
-          !pending_flush_promises_.empty() && buffer_offset_ >= 0 &&
-          buffer_offset_ + static_cast<std::int64_t>(write_offset_ + n) >=
-              pending_flush_promises_.front().target_offset;
+          (flush_target_.has_value() && write_offset_ + n >= *flush_target_) ||
+          (!pending_flush_promises_.empty() && buffer_offset_ >= 0 &&
+           buffer_offset_ + static_cast<std::int64_t>(write_offset_ + n) >=
+               pending_flush_promises_.front().target_offset);
       if (flush_ && (n == remaining || reaches_flush)) {
         return FlushStep(std::move(lk), std::move(payload));
       }
@@ -580,6 +587,10 @@ class AsyncWriterConnectionResumedState
       latest_write_handle_ = *std::move(handle);
     }
     resend_buffer_.RemovePrefix(static_cast<std::size_t>(n));
+    if (flush_target_.has_value()) {
+      auto const removed = static_cast<std::size_t>(n);
+      *flush_target_ = *flush_target_ > removed ? *flush_target_ - removed : 0;
+    }
     buffer_offset_ = persisted_size;
     if (state_ == State::kResuming || is_resume) {
       // Since the buffer has been modified to start exactly at the point of the
@@ -766,6 +777,7 @@ class AsyncWriterConnectionResumedState
     finalize_ = false;
     finalizing_ = false;  // Reset finalizing flag
     flush_ = false;
+    flush_target_.reset();
     // Check if the promise has already been completed.
     if (finalized_promise_completed_) {
       lk.unlock();  // Release lock before returning
@@ -790,6 +802,7 @@ class AsyncWriterConnectionResumedState
     close_ = false;
     closing_ = false;
     flush_ = false;
+    flush_target_.reset();
     // Check if the promise has already been completed.
     if (closed_promise_completed_) {
       lk.unlock();  // Release lock before returning
@@ -828,6 +841,11 @@ class AsyncWriterConnectionResumedState
     // Keep flushing while `NeedsFlush()` holds, so any high-water mark waiters
     // not released above are released by a later flush.
     flush_ = NeedsFlush(lk);
+    if (flush_) {
+      flush_target_ = resend_buffer_.size();
+    } else {
+      flush_target_.reset();
+    }
     // Mark the writer idle under the lock so any operation chained from a
     // callback sees an idle writer and is dispatched immediately, and
     // `state_` is never modified without holding `mu_`.
@@ -865,6 +883,7 @@ class AsyncWriterConnectionResumedState
     close_ = false;
     closing_ = false;  // Reset closing flag
     flush_ = false;
+    flush_target_.reset();
 
     // Always clear handlers and pending flushes on error.
     auto handlers = ClearHandlers(lk);
@@ -996,6 +1015,10 @@ class AsyncWriterConnectionResumedState
 
   // If true, all data should be uploaded with `Flush()`.
   bool flush_ = true;
+
+  // Offset in `resend_buffer_` that triggers the current flush boundary so
+  // later `Write()` calls do not starve an LWM flush.
+  std::optional<std::size_t> flush_target_;
 
   // The offset for the first byte in the resend_buffer_.
   std::int64_t buffer_offset_ = 0;
