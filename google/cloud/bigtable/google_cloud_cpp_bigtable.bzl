@@ -119,6 +119,7 @@ google_cloud_cpp_bigtable_hdrs = [
     "internal/sessions/pool/session_creation_budget.h",
     "internal/sessions/session/session_state.h",
     "internal/sessions/session/write_status.h",
+    "internal/sessions/sessions_options.h",
     "internal/sessions/telemetry/debug_snapshot.h",
     "internal/sessions/telemetry/session_tracer.h",
     "internal/sessions/transport/peak_ewma_tracker.h",
