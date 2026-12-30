@@ -3654,8 +3654,9 @@ TEST(WriterConnectionResumedTest, RejectsOffsetOverflowAtInt64Max) {
     EXPECT_CALL(*mock, Finalize)
         .WillOnce([&sequencer, expected](storage::WritePayload const& p) {
           EXPECT_TRUE(p.empty());
-          return sequencer.PushBack("Finalize").then(
-              [expected](future<bool>) { return make_status_or(expected); });
+          return sequencer.PushBack("Finalize").then([expected](future<bool>) {
+            return make_status_or(expected);
+          });
         });
     std::unique_ptr<storage::AsyncWriterConnection> connection =
         MakeWriterConnectionResumed(

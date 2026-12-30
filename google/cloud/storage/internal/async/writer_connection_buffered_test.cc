@@ -1000,14 +1000,13 @@ TEST(WriteConnectionBuffered, RejectsOffsetOverflowAtInt64Max) {
                             std::size_t payload_size) {
     EXPECT_THAT(status,
                 StatusIs(StatusCode::kOutOfRange, HasSubstr("overflow")));
-    EXPECT_THAT(
-        status.error_info().metadata(),
-        IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
-                           std::to_string(resend_offset)),
-                      Pair("gcloud-cpp.storage.buffered_size",
-                           std::to_string(buffered_size)),
-                      Pair("gcloud-cpp.storage.payload_size",
-                           std::to_string(payload_size))}));
+    EXPECT_THAT(status.error_info().metadata(),
+                IsSupersetOf({Pair("gcloud-cpp.storage.resend_offset",
+                                   std::to_string(resend_offset)),
+                              Pair("gcloud-cpp.storage.buffered_size",
+                                   std::to_string(buffered_size)),
+                              Pair("gcloud-cpp.storage.payload_size",
+                                   std::to_string(payload_size))}));
   };
 
   {
@@ -1045,8 +1044,9 @@ TEST(WriteConnectionBuffered, RejectsOffsetOverflowAtInt64Max) {
     EXPECT_CALL(*mock, Finalize)
         .WillOnce([&sequencer, expected](storage::WritePayload const& p) {
           EXPECT_TRUE(p.empty());
-          return sequencer.PushBack("Finalize").then(
-              [expected](future<bool>) { return make_status_or(expected); });
+          return sequencer.PushBack("Finalize").then([expected](future<bool>) {
+            return make_status_or(expected);
+          });
         });
     std::unique_ptr<storage::AsyncWriterConnection> connection =
         MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
