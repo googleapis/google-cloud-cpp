@@ -14,11 +14,15 @@
 
 #include "google/cloud/storage/internal/async/connection_metrics.h"
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
+#include "google/cloud/storage/async/bucket_name.h"
+#include "google/cloud/storage/async/client.h"
 #include "google/cloud/storage/async/connection.h"
 #include "google/cloud/storage/async/object_descriptor_connection.h"
 #include "google/cloud/storage/async/object_responses.h"
 #include "google/cloud/storage/async/reader_connection.h"
+#include "google/cloud/storage/async/rewriter.h"
 #include "google/cloud/storage/async/rewriter_connection.h"
+#include "google/cloud/storage/async/token.h"
 #include "google/cloud/storage/async/write_payload.h"
 #include "google/cloud/storage/async/writer_connection.h"
 #include "google/cloud/storage/internal/async/writer_connection_impl.h"
@@ -671,6 +675,54 @@ TEST(AsyncMetricsConnectionTest,
     harness->req_payloads.clear();
   }
 
+  // Finalize() completes while both Write() and Flush() are still pending:
+  // payload stays withheld after the first settles and records one combined
+  // size after the second settles.
+  {
+    auto mock = std::make_shared<MockAsyncConnection>();
+    std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+        mock, harness->metrics, harness->payload_metrics);
+    auto raw_writer = std::make_unique<MockAsyncWriterConnection>();
+    EXPECT_CALL(*raw_writer, PersistedState).WillRepeatedly(Return(open_obj));
+    promise<Status> write_promise;
+    promise<Status> flush_promise;
+    EXPECT_CALL(*raw_writer, Write)
+        .WillOnce(Return(ByMove(write_promise.get_future())));
+    EXPECT_CALL(*raw_writer, Flush)
+        .WillOnce(Return(ByMove(flush_promise.get_future())));
+    google::storage::v2::Object finalized_obj;
+    finalized_obj.set_name("finalized-obj");
+    EXPECT_CALL(*raw_writer, Finalize)
+        .WillOnce(Return(ByMove(
+            make_ready_future(make_status_or(std::move(finalized_obj))))));
+    EXPECT_CALL(*mock, StartAppendableObjectUpload)
+        .WillOnce(ReturnWriter(std::move(raw_writer)));
+
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
+        conn->StartAppendableObjectUpload({}).get();
+    ASSERT_STATUS_OK(writer);
+
+    future<Status> pending_write =
+        (*writer)->Write(storage::WritePayload("ab"));
+    future<Status> pending_flush =
+        (*writer)->Flush(storage::WritePayload("cde"));
+    ASSERT_STATUS_OK((*writer)->Finalize(storage::WritePayload("fghi")).get());
+    ASSERT_EQ(harness->ops.size(), 1U);
+    EXPECT_EQ(harness->ops[0].op_attrs["error.type"], "OK");
+    EXPECT_TRUE(harness->req_payloads.empty());
+
+    write_promise.set_value(Status{});
+    ASSERT_STATUS_OK(pending_write.get());
+    EXPECT_TRUE(harness->req_payloads.empty());
+
+    flush_promise.set_value(Status{});
+    ASSERT_STATUS_OK(pending_flush.get());
+    ASSERT_EQ(harness->req_payloads.size(), 1U);
+    EXPECT_EQ(harness->req_payloads[0].bytes, 9U);
+    harness->ops.clear();
+    harness->req_payloads.clear();
+  }
+
   // Write() and Flush() started while Close() is already in flight do not
   // acquire an in-flight write token and do not add post-terminal bytes.
   {
@@ -1085,6 +1137,65 @@ TEST(AsyncMetricsConnectionTest, RewriteObjectRecordsSingleOperationPerHandle) {
   EXPECT_EQ(harness->ops[3].op_attrs["error.type"], "UNAVAILABLE");
   EXPECT_TRUE(harness->req_payloads.empty());
   EXPECT_TRUE(harness->response_payloads.empty());
+}
+
+TEST(AsyncMetricsConnectionTest,
+     AsyncClientRewriteMethodLabelsEmptyTokenCalls) {
+  std::unique_ptr<MetricsHarness> harness = MakeHarness();
+  auto mock = std::make_shared<MockAsyncConnection>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(Options{}));
+  EXPECT_CALL(*mock, RewriteObject).Times(4).WillRepeatedly([] {
+    auto rewriter = std::make_shared<MockAsyncRewriterConnection>();
+    EXPECT_CALL(*rewriter, Iterate).WillOnce([] {
+      google::storage::v2::RewriteResponse done;
+      done.mutable_resource()->set_name("dst-obj");
+      return make_ready_future(make_status_or(std::move(done)));
+    });
+    return rewriter;
+  });
+
+  std::shared_ptr<storage::AsyncConnection> conn = MakeMetricsAsyncConnection(
+      mock, harness->metrics, harness->payload_metrics);
+  storage::AsyncClient client(std::move(conn));
+
+  // 1. StartRewrite (named-arg overload) with empty token.
+  {
+    auto [rewriter, token] =
+        client.StartRewrite(storage::BucketName("src-bucket"), "src-obj",
+                            storage::BucketName("dst-bucket"), "dst-obj");
+    ASSERT_STATUS_OK(rewriter.Iterate(std::move(token)).get());
+  }
+  // 2. StartRewrite (request overload) clears any pre-populated token and
+  // still labels as StartRewrite.
+  {
+    google::storage::v2::RewriteObjectRequest req;
+    req.set_rewrite_token("cleared-by-start");
+    auto [rewriter, token] = client.StartRewrite(std::move(req));
+    ASSERT_STATUS_OK(rewriter.Iterate(std::move(token)).get());
+  }
+  // 3. ResumeRewrite (named-arg overload) with empty token.
+  {
+    auto [rewriter, token] = client.ResumeRewrite(
+        storage::BucketName("src-bucket"), "src-obj",
+        storage::BucketName("dst-bucket"), "dst-obj", /*rewrite_token=*/"");
+    ASSERT_STATUS_OK(rewriter.Iterate(std::move(token)).get());
+  }
+  // 4. ResumeRewrite (request overload) with empty token.
+  {
+    google::storage::v2::RewriteObjectRequest req;
+    auto [rewriter, token] = client.ResumeRewrite(std::move(req));
+    ASSERT_STATUS_OK(rewriter.Iterate(std::move(token)).get());
+  }
+
+  ASSERT_EQ(harness->ops.size(), 4U);
+  EXPECT_EQ(harness->ops[0].op_attrs["gcp.client.method"],
+            "AsyncClient::StartRewrite");
+  EXPECT_EQ(harness->ops[1].op_attrs["gcp.client.method"],
+            "AsyncClient::StartRewrite");
+  EXPECT_EQ(harness->ops[2].op_attrs["gcp.client.method"],
+            "AsyncClient::ResumeRewrite");
+  EXPECT_EQ(harness->ops[3].op_attrs["gcp.client.method"],
+            "AsyncClient::ResumeRewrite");
 }
 
 TEST(AsyncMetricsConnectionTest,

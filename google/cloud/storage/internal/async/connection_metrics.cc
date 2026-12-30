@@ -20,6 +20,7 @@
 #include "google/cloud/storage/async/write_payload.h"
 #include "google/cloud/storage/async/writer_connection.h"
 #include "google/cloud/storage/internal/async/operation_metrics_state.h"
+#include "google/cloud/storage/internal/async/options.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/metrics_connection.h"
 #include "google/cloud/storage/internal/operation_metrics.h"
@@ -793,9 +794,17 @@ class AsyncMetricsConnection : public storage::AsyncConnection {
   std::shared_ptr<storage::AsyncRewriterConnection> RewriteObject(
       RewriteObjectParams p) override {
     if (!metrics_) return impl_->RewriteObject(std::move(p));
-    std::string client_method = p.request.rewrite_token().empty()
-                                    ? "AsyncClient::StartRewrite"
-                                    : "AsyncClient::ResumeRewrite";
+    std::string client_method;
+    if (p.options.has<RewriteClientMethodOption>()) {
+      client_method = p.options.get<RewriteClientMethodOption>() ==
+                              RewriteClientMethod::kStartRewrite
+                          ? "AsyncClient::StartRewrite"
+                          : "AsyncClient::ResumeRewrite";
+    } else {
+      client_method = p.request.rewrite_token().empty()
+                          ? "AsyncClient::StartRewrite"
+                          : "AsyncClient::ResumeRewrite";
+    }
     std::shared_ptr<OperationMetrics> metrics = metrics_;
     std::shared_ptr<storage::AsyncRewriterConnection> rewriter =
         impl_->RewriteObject(std::move(p));
