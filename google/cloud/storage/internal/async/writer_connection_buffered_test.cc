@@ -1073,6 +1073,61 @@ TEST(WriteConnectionBuffered, AllowsEmptyFinalizeAtInt64Max) {
   EXPECT_THAT(finalize.get(), IsOkAndHolds(IsProtoEqual(expected)));
 }
 
+TEST(WriteConnectionBuffered, StoredWriteErrorPrecedesOffsetOverflow) {
+  static constexpr std::int64_t kMaxOffset =
+      (std::numeric_limits<std::int64_t>::max)();
+  auto make_writer = [](AsyncSequencer<bool>& sequencer,
+                        MockFactory& mock_factory) {
+    std::unique_ptr<MockAsyncWriterConnection> mock =
+        MakeOffsetMock(kMaxOffset - 1);
+    EXPECT_CALL(*mock, Flush).Times(0);
+    EXPECT_CALL(*mock, Write).WillOnce([&](storage::WritePayload const& p) {
+      EXPECT_EQ(p.size(), 1U);
+      return sequencer.PushBack("Write").then(
+          [](future<bool>) { return PermanentError(); });
+    });
+    EXPECT_CALL(mock_factory, Call).Times(0);
+    return MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                        std::move(mock), TestOptions());
+  };
+
+  {
+    AsyncSequencer<bool> sequencer;
+    MockFactory mock_factory;
+    std::unique_ptr<storage::AsyncWriterConnection> connection =
+        make_writer(sequencer, mock_factory);
+    future<Status> write = connection->Write(TestPayload(1));
+    ASSERT_TRUE(write.is_ready());
+    EXPECT_STATUS_OK(write.get());
+    ReleaseSteps(sequencer, {"Write"});
+
+    future<Status> write2 = connection->Write(TestPayload(1));
+    ASSERT_TRUE(write2.is_ready());
+    EXPECT_THAT(write2.get(), Eq(PermanentError()));
+    future<Status> flush = connection->Flush(TestPayload(1));
+    ASSERT_TRUE(flush.is_ready());
+    EXPECT_THAT(flush.get(), Eq(PermanentError()));
+    future<StatusOr<google::storage::v2::Object>> finalize =
+        connection->Finalize(TestPayload(1));
+    ASSERT_TRUE(finalize.is_ready());
+    EXPECT_THAT(finalize.get().status(), Eq(PermanentError()));
+  }
+  {
+    AsyncSequencer<bool> sequencer;
+    MockFactory mock_factory;
+    std::unique_ptr<storage::AsyncWriterConnection> connection =
+        make_writer(sequencer, mock_factory);
+    future<Status> write = connection->Write(TestPayload(1));
+    ASSERT_TRUE(write.is_ready());
+    EXPECT_STATUS_OK(write.get());
+    ReleaseSteps(sequencer, {"Write"});
+
+    future<Status> close = connection->Close(TestPayload(1));
+    ASSERT_TRUE(close.is_ready());
+    EXPECT_THAT(close.get(), Eq(PermanentError()));
+  }
+}
+
 TEST(WriteConnectionBuffered,
      EmptyCloseAtPositiveOffsetReturnsOriginalErrorOnNonFinalizedResume) {
   AsyncSequencer<bool> sequencer;

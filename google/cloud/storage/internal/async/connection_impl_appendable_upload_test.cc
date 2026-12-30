@@ -654,6 +654,7 @@ struct NegativeAppendableResponseCase {
   bool has_resource;
   bool has_write_handle;
   std::int64_t value;
+  Status finish_status;
 };
 
 class AsyncConnectionImplNegativeOffsetTest
@@ -691,9 +692,9 @@ TEST_P(AsyncConnectionImplNegativeOffsetTest, RejectsNegativeInitialSize) {
           });
     });
     EXPECT_CALL(*stream, Cancel).Times(1);
-    EXPECT_CALL(*stream, Finish).WillOnce([&] {
+    EXPECT_CALL(*stream, Finish).WillOnce([&, param] {
       return sequencer.PushBack("Finish").then(
-          [](future<bool>) { return Status{}; });
+          [status = param.finish_status](future<bool>) { return status; });
     });
     return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
   });
@@ -725,15 +726,18 @@ TEST_P(AsyncConnectionImplNegativeOffsetTest, RejectsNegativeInitialSize) {
 
 INSTANTIATE_TEST_SUITE_P(
     NegativeSizes, AsyncConnectionImplNegativeOffsetTest,
-    ::testing::Values(NegativeAppendableResponseCase{"PersistedSizeMinusOne",
-                                                     false, false, -1},
-                      NegativeAppendableResponseCase{
-                          "PersistedSizeInt64Min", false, false,
-                          std::numeric_limits<std::int64_t>::min()},
-                      NegativeAppendableResponseCase{
-                          "ResourceSizeMinusOneWithHandle", true, true, -1},
-                      NegativeAppendableResponseCase{
-                          "ResourceSizeMinusOneFinalized", true, false, -1}),
+    ::testing::Values(
+        NegativeAppendableResponseCase{
+            "PersistedSizeMinusOne", false, false, -1,
+            Status{StatusCode::kCancelled, "cancelled"}},
+        NegativeAppendableResponseCase{
+            "PersistedSizeInt64Min", false, false,
+            std::numeric_limits<std::int64_t>::min(), Status{}},
+        NegativeAppendableResponseCase{
+            "ResourceSizeMinusOneWithHandle", true, true, -1,
+            Status{StatusCode::kCancelled, "cancelled"}},
+        NegativeAppendableResponseCase{"ResourceSizeMinusOneFinalized", true,
+                                       false, -1, Status{}}),
     [](::testing::TestParamInfo<NegativeAppendableResponseCase> const& info) {
       return info.param.name;
     });

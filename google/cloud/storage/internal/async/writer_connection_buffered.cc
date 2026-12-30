@@ -177,6 +177,10 @@ class AsyncWriterConnectionBufferedState
           internal::FailedPreconditionError(
               "Finalize() cannot be called after Close()", GCP_ERROR_INFO())));
     }
+    if (finalized_promise_completed_) {
+      finalize_called_ = true;
+      return std::move(finalized_future_);
+    }
     if (!CanBufferPayload(lk, p.size())) {
       return make_ready_future(StatusOr<google::storage::v2::Object>(
           MakeOffsetOverflowError(buffer_offset_, resend_buffer_.size(),
@@ -202,6 +206,10 @@ class AsyncWriterConnectionBufferedState
     if (finalize_called_) {
       return make_ready_future(internal::FailedPreconditionError(
           "Close() cannot be called after Finalize()", GCP_ERROR_INFO()));
+    }
+    if (closed_promise_completed_) {
+      close_called_ = true;
+      return std::move(closed_future_);
     }
     if (!CanBufferPayload(lk, p.size())) {
       return make_ready_future(MakeOffsetOverflowError(
