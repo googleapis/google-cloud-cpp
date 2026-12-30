@@ -4903,8 +4903,11 @@ TEST(WriterConnectionResumed, ReconnectRedirectSkipsEmptyRequestHandle) {
                                   WatermarkOptions());
 
   future<Status> flush = connection->Flush(TestPayload(1024));
-  PopAndComplete(sequencer, "Flush1");
-  PopAndComplete(sequencer, "Resume1");
+  for (char const* step : {"Flush1", "Resume1"}) {
+    std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+    ASSERT_EQ(next.second, step);
+    next.first.set_value(true);
+  }
   ASSERT_TRUE(flush.is_ready());
   EXPECT_THAT(flush.get(), StatusIs(PermanentError().code()));
   ASSERT_TRUE(connection->WriteHandle().has_value());
