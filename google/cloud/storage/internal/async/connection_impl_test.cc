@@ -830,7 +830,7 @@ TEST_F(AsyncConnectionImplTest,
 
 TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   std::string get_bucket_token;
@@ -1051,7 +1051,7 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptIdempotencyTokenOnRetry) {
 TEST_F(AsyncConnectionImplTest,
        PropagatesAttemptIdempotencyTokenAcrossRemainingRpcs) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
 
   auto check_wire_token =
@@ -1205,7 +1205,7 @@ TEST_F(AsyncConnectionImplTest,
 TEST_F(AsyncConnectionImplTest,
        PropagatesDistinctAttemptTokensAcrossHedgedOpenBranches) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   auto hedge_mock = std::make_shared<storage::testing::MockStorageStub>();
   auto mock_cq = std::make_shared<testing_util::MockCompletionQueueImpl>();
   EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([] {
@@ -1267,7 +1267,7 @@ TEST_F(AsyncConnectionImplTest,
 TEST_F(AsyncConnectionImplTest,
        PropagatesFreshAttemptTokenOnSubsequentOpenStream) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   // `MakeSubsequentStream()` outlives `AsyncConnectionImpl` safely via the
   // shared ID generator and mints a fresh tracking token per subsequent open.
   AsyncSequencer<bool> subsequent_seq;
@@ -1358,7 +1358,7 @@ TEST_F(AsyncConnectionImplTest,
 
 TEST_F(AsyncConnectionImplTest, PropagatesAttemptTokenAcrossOpenStreamResumes) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   // Transient stream failure preserves the failed stream's tracking token on
   // resume; a clean close reopens with a fresh token, and a resume-policy
   // retry after that clean reopen fails transiently reuses the reopen's token.
@@ -1497,7 +1497,7 @@ TEST_F(AsyncConnectionImplTest, PropagatesAttemptTokenAcrossOpenStreamResumes) {
 
 TEST_F(AsyncConnectionImplTest, OmitsAttemptTokenOnOpenWhenMetricsDisabled) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   // Metrics-disabled client ignores per-call `EnableOTelMetricsOption(true)`
   // on `Open()`.
   auto disabled_open_mock =

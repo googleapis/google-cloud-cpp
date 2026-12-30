@@ -734,7 +734,7 @@ TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUploadFinalized) {
 TEST_F(AsyncConnectionImplTest,
        UnbufferedUploadTooManyTransientsOnStartResumableWrite) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   std::vector<std::string> tokens;
@@ -841,7 +841,7 @@ TEST_F(AsyncConnectionImplTest,
 
 TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUploadTooManyTransients) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   std::vector<std::string> tokens;
@@ -909,7 +909,7 @@ TEST_F(AsyncConnectionImplTest, ResumeUnbufferedUploadPermanentError) {
 
 TEST_F(AsyncConnectionImplTest, UnbufferedUploadTooManyTransients) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   std::string start_token;
@@ -1127,7 +1127,7 @@ TEST_F(AsyncConnectionImplTest, BufferedUploadNewUpload) {
 
 TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadNewUploadResume) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
 
@@ -1409,7 +1409,7 @@ TEST_F(AsyncConnectionImplTest, ResumeBufferedUploadMidStreamResume) {
   expected_object.set_size(final_size);
 
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   std::vector<std::string> query_tokens;

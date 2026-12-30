@@ -658,7 +658,7 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirectNoHandle) {
 TEST_F(AsyncConnectionImplAppendableTest,
        ReusesAttemptIdempotencyTokenOnRetry) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   google::cloud::testing_util::ValidateMetadataFixture validate_metadata;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
   std::string expected_token;

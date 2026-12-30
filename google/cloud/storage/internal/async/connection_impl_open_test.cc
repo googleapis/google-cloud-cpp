@@ -19,6 +19,7 @@
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/async/options.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/tracked_features.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
@@ -31,6 +32,7 @@
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
+#include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/scoped_log.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/testing_util/validate_metadata.h"
@@ -659,7 +661,10 @@ TEST(AsyncConnectionImplTest, TooManyTransientErrors) {
 // still reported, by `ObjectDescriptorImpl::Resume()`; that is covered in
 // `object_descriptor_impl_test.cc`. Here every resume ultimately succeeds, so
 // there is nothing legitimate to report.
-TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
+void VerifyResumeReopenIsSilent(Options extra_options,
+                                bool expect_retry_token) {
+  testing_util::ScopedEnvironment env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS",
+                                      std::nullopt);
   ScopedLog log;
   auto constexpr kExpectedRequest = R"pb(
     bucket: "test-only-invalid"
@@ -670,6 +675,7 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
 
   ValidateMetadataFixture fixture;
   std::vector<std::multimap<std::string, std::string>> metadata;
+  std::vector<std::string> tokens;
   AsyncSequencer<bool> sequencer;
 
   // The stream the caller opens on. It serves one response, then ends
@@ -722,25 +728,29 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
       .Times(AtLeast(3))
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const& context,
-                    google::cloud::internal::ImmutableOptions const&) {
+                    google::cloud::internal::ImmutableOptions const& options) {
         metadata.push_back(fixture.GetMetadata(*context));
+        tokens.push_back(options->get<GrpcAttemptIdempotencyTokenOption>());
         return closing_stream();
       })
       // The first re-open loses the race with teardown and fails transiently.
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const& context,
-                    google::cloud::internal::ImmutableOptions const&) {
+                    google::cloud::internal::ImmutableOptions const& options) {
         metadata.push_back(fixture.GetMetadata(*context));
+        tokens.push_back(options->get<GrpcAttemptIdempotencyTokenOption>());
         return teardown_stream();
       })
       // Its retry succeeds, so the resume completes and nothing has gone
       // wrong from the caller's point of view.
-      .WillRepeatedly([&](CompletionQueue const&,
-                          std::shared_ptr<grpc::ClientContext> const& context,
-                          google::cloud::internal::ImmutableOptions const&) {
-        metadata.push_back(fixture.GetMetadata(*context));
-        return MakeParkedStream(sequencer);
-      });
+      .WillRepeatedly(
+          [&](CompletionQueue const&,
+              std::shared_ptr<grpc::ClientContext> const& context,
+              google::cloud::internal::ImmutableOptions const& options) {
+            metadata.push_back(fixture.GetMetadata(*context));
+            tokens.push_back(options->get<GrpcAttemptIdempotencyTokenOption>());
+            return MakeParkedStream(sequencer);
+          });
 
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
   EXPECT_CALL(*mock_cq, MakeRelativeTimer)
@@ -753,7 +763,7 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
       CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
       // Allow a resume, which the default test options switch off.
       TestOptions(
-          Options{}
+          std::move(extra_options)
               .set<storage::ResumePolicyOption>(
                   storage::LimitedErrorCountResumePolicy(1))
               .set<storage::EnableMultiStreamOptimizationOption>(true)));
@@ -774,6 +784,25 @@ TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
   EXPECT_THAT(metadata,
               Each(Contains(Pair(kFeaturesHeader, expected_features))));
   EXPECT_THAT(RetryRecords(log), IsEmpty());
+  ASSERT_THAT(tokens, SizeIs(Ge(3)));
+  if (expect_retry_token) {
+    EXPECT_THAT(tokens[0], Not(IsEmpty()));
+    EXPECT_THAT(tokens[1], Not(IsEmpty()));
+    EXPECT_NE(tokens[0], tokens[1]);
+    EXPECT_EQ(tokens[1], tokens[2]);
+  } else {
+    EXPECT_THAT(tokens, Each(IsEmpty()));
+  }
+}
+
+TEST(AsyncConnectionImplTest, ResumeReopenIsSilent) {
+  VerifyResumeReopenIsSilent(Options{}, /*expect_retry_token=*/false);
+}
+
+TEST(AsyncConnectionImplTest, ResumeReopenIsSilentWithOTelMetrics) {
+  VerifyResumeReopenIsSilent(
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true),
+      /*expect_retry_token=*/true);
 }
 
 TEST(AsyncConnectionImplTest, OpenWithReadRanges) {

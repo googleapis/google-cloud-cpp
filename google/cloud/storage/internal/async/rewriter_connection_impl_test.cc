@@ -254,7 +254,7 @@ TEST(RewriterConnectionImplTest, TooManyTransients) {
 
 TEST(RewriterConnectionImplTest, IterateReusesIdempotencyTokenOnRetry) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   google::cloud::testing_util::ValidateMetadataFixture
       validate_metadata_fixture;
   AsyncSequencer<bool> sequencer;
@@ -425,7 +425,7 @@ TEST(RewriterConnectionImplTest, IterateRetriesAbortedWithAsyncRetryPolicy) {
 
 TEST(RewriterConnectionImplTest, IterateOmitsAttemptTokenWhenMetricsDisabled) {
   testing_util::ScopedEnvironment const env(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   testing_util::ValidateMetadataFixture validate_metadata_fixture;
   auto mock = std::make_shared<MockStorageStub>();
   EXPECT_CALL(*mock, AsyncRewriteObject)

@@ -50,8 +50,7 @@ class ServerUnreachedMetrics;
 /// On the sync path, `ReadObject` omits `GrpcAttemptIdempotencyTokenOption`
 /// because `RetryObjectReadSource::MakeChild()` invokes the read factory again
 /// on each resume, generating a new idempotency token each time; `UploadChunk`
-/// omits the header, and ACL mutations via `Modify*AccessControl` generate a
-/// new token per step.
+/// and ACL mutations via `Modify*AccessControl` omit the header.
 struct GrpcAttemptIdempotencyTokenOption {
   using Type = std::string;
 };

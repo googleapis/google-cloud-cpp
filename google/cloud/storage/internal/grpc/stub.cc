@@ -311,10 +311,7 @@ using ::google::cloud::internal::MakeBackgroundThreadsFactory;
 
 GrpcStub::GrpcStub(Options opts)
     : options_(std::move(opts)),
-      otel_metrics_enabled_(
-          options_.get<storage_experimental::EnableOTelMetricsOption>() &&
-          options_.has<OTelMeterProviderOption>() &&
-          options_.get<OTelMeterProviderOption>()),
+      otel_metrics_enabled_(OTelMetricsEnabled(options_)),
       background_(MakeBackgroundThreadsFactory(options_)()),
       iam_stub_(CreateStorageIamStub(background_->cq(), options_)) {
   std::tie(refresh_, stub_) = CreateStorageStub(background_->cq(), options_);

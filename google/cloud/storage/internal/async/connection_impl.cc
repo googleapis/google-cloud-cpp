@@ -1250,10 +1250,7 @@ std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
       provider = EnableGrpcMetrics(options);
   StandardOperationMetrics metrics =
       AttachGrpcStandardOperationMetrics(options, std::move(provider));
-  bool const otel_metrics_enabled =
-      options.get<storage_experimental::EnableOTelMetricsOption>() &&
-      options.has<OTelMeterProviderOption>() &&
-      options.get<OTelMeterProviderOption>();
+  bool const otel_metrics_enabled = OTelMetricsEnabled(options);
   auto p = CreateStorageStub(cq, options);
   // Neither option is read after `CreateStorageStub()`; drop them so
   // `AsyncClient` does not copy them onto every per-RPC `Options` snapshot.
