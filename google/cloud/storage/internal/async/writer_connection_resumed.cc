@@ -526,6 +526,15 @@ class AsyncWriterConnectionResumedState
     return !pending_flush_promises_.empty() || HasUnsentDataAtOrAboveLwm(lk);
   }
 
+  void UpdateFlushState(std::unique_lock<std::mutex> const& lk) {
+    flush_ = NeedsFlush(lk);
+    if (flush_) {
+      flush_target_ = resend_buffer_.size();
+    } else {
+      flush_target_.reset();
+    }
+  }
+
   bool CanBufferPayload(std::unique_lock<std::mutex> const& /* lk */,
                         std::size_t payload_size) const {
     auto const max_offset =
@@ -587,10 +596,6 @@ class AsyncWriterConnectionResumedState
       latest_write_handle_ = *std::move(handle);
     }
     resend_buffer_.RemovePrefix(static_cast<std::size_t>(n));
-    if (flush_target_.has_value()) {
-      auto const removed = static_cast<std::size_t>(n);
-      *flush_target_ = *flush_target_ > removed ? *flush_target_ - removed : 0;
-    }
     buffer_offset_ = persisted_size;
     if (state_ == State::kResuming || is_resume) {
       // Since the buffer has been modified to start exactly at the point of the
@@ -601,6 +606,14 @@ class AsyncWriterConnectionResumedState
       write_offset_ -= static_cast<std::size_t>(n);
     }
     if (is_resume) {
+      if (flush_target_.has_value()) {
+        auto const removed = static_cast<std::size_t>(n);
+        if (removed < *flush_target_) {
+          *flush_target_ -= removed;
+        } else {
+          UpdateFlushState(lk);
+        }
+      }
       // We are resuming. The pending flush promises (if any) should not be
       // satisfied yet, because we haven't actually flushed the data on the new
       // connection. The `WriteLoop` will trigger a flush (potentially empty)
@@ -840,12 +853,7 @@ class AsyncWriterConnectionResumedState
     }
     // Keep flushing while `NeedsFlush()` holds, so any high-water mark waiters
     // not released above are released by a later flush.
-    flush_ = NeedsFlush(lk);
-    if (flush_) {
-      flush_target_ = resend_buffer_.size();
-    } else {
-      flush_target_.reset();
-    }
+    UpdateFlushState(lk);
     // Mark the writer idle under the lock so any operation chained from a
     // callback sees an idle writer and is dispatched immediately, and
     // `state_` is never modified without holding `mu_`.

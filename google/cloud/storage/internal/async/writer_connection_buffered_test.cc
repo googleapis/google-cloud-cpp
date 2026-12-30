@@ -979,7 +979,7 @@ TEST(WriteConnectionBuffered, RejectsOffsetOverflowAtInt64Max) {
   static constexpr std::int64_t kMaxOffset =
       (std::numeric_limits<std::int64_t>::max)();
   auto make_at_limit_mock = [](AsyncSequencer<bool>& sequencer) {
-    auto persisted = std::make_shared<std::int64_t>(kMaxOffset - 1);
+    auto persisted = std::make_shared<std::int64_t>(kMaxOffset - 2);
     auto mock = std::make_unique<MockAsyncWriterConnection>();
     EXPECT_CALL(*mock, UploadId).WillRepeatedly(Return("test-upload-id"));
     EXPECT_CALL(*mock, PersistedState).WillRepeatedly([persisted] {
@@ -987,7 +987,7 @@ TEST(WriteConnectionBuffered, RejectsOffsetOverflowAtInt64Max) {
     });
     EXPECT_CALL(*mock, Flush)
         .WillOnce([&sequencer, persisted](storage::WritePayload const& p) {
-          EXPECT_EQ(p.size(), 1U);
+          EXPECT_EQ(p.size(), 2U);
           return sequencer.PushBack("Flush").then([persisted](future<bool>) {
             *persisted = kMaxOffset;
             return Status{};
@@ -1017,21 +1017,21 @@ TEST(WriteConnectionBuffered, RejectsOffsetOverflowAtInt64Max) {
         MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
                                      make_at_limit_mock(sequencer),
                                      TestOptions());
-    future<Status> first = connection->Flush(TestPayload(1));
+    future<Status> first = connection->Flush(TestPayload(2));
     std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
     ASSERT_EQ(next.second, "Flush");
-    future<Status> write = connection->Write(TestPayload(2));
+    future<Status> write = connection->Write(TestPayload(1));
     ASSERT_TRUE(write.is_ready());
-    expect_overflow(write.get(), kMaxOffset - 1, 1, 2);
-    future<Status> flush = connection->Flush(TestPayload(2));
+    expect_overflow(write.get(), kMaxOffset - 2, 2, 1);
+    future<Status> flush = connection->Flush(TestPayload(1));
     ASSERT_TRUE(flush.is_ready());
-    expect_overflow(flush.get(), kMaxOffset - 1, 1, 2);
+    expect_overflow(flush.get(), kMaxOffset - 2, 2, 1);
     next.first.set_value(true);
     ASSERT_TRUE(first.is_ready());
     EXPECT_STATUS_OK(first.get());
-    future<Status> at_max = connection->Flush(TestPayload(2));
+    future<Status> at_max = connection->Flush(TestPayload(1));
     ASSERT_TRUE(at_max.is_ready());
-    expect_overflow(at_max.get(), kMaxOffset, 0, 2);
+    expect_overflow(at_max.get(), kMaxOffset, 0, 1);
   }
   {
     AsyncSequencer<bool> sequencer;
@@ -1051,13 +1051,13 @@ TEST(WriteConnectionBuffered, RejectsOffsetOverflowAtInt64Max) {
     std::unique_ptr<storage::AsyncWriterConnection> connection =
         MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
                                      std::move(mock), TestOptions());
-    future<Status> first = connection->Flush(TestPayload(1));
+    future<Status> first = connection->Flush(TestPayload(2));
     std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
     ASSERT_EQ(next.second, "Flush");
     future<StatusOr<google::storage::v2::Object>> finalize =
-        connection->Finalize(TestPayload(2));
+        connection->Finalize(TestPayload(1));
     ASSERT_TRUE(finalize.is_ready());
-    expect_overflow(finalize.get().status(), kMaxOffset - 1, 1, 2);
+    expect_overflow(finalize.get().status(), kMaxOffset - 2, 2, 1);
     next.first.set_value(true);
     ASSERT_TRUE(first.is_ready());
     EXPECT_STATUS_OK(first.get());
@@ -1082,12 +1082,12 @@ TEST(WriteConnectionBuffered, RejectsOffsetOverflowAtInt64Max) {
     std::unique_ptr<storage::AsyncWriterConnection> connection =
         MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
                                      std::move(mock), TestOptions());
-    future<Status> first = connection->Flush(TestPayload(1));
+    future<Status> first = connection->Flush(TestPayload(2));
     std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
     ASSERT_EQ(next.second, "Flush");
-    future<Status> close = connection->Close(TestPayload(2));
+    future<Status> close = connection->Close(TestPayload(1));
     ASSERT_TRUE(close.is_ready());
-    expect_overflow(close.get(), kMaxOffset - 1, 1, 2);
+    expect_overflow(close.get(), kMaxOffset - 2, 2, 1);
     next.first.set_value(true);
     ASSERT_TRUE(first.is_ready());
     EXPECT_STATUS_OK(first.get());
@@ -1360,13 +1360,21 @@ TEST(WriteConnectionBuffered, MultiChunkFlushCompletesWithoutWaitingForExtra) {
           return Status{};
         });
       });
-  EXPECT_CALL(*mock, Flush).WillOnce([&](storage::WritePayload const& p) {
-    EXPECT_EQ(p.size(), kMaxChunk);
-    return sequencer.PushBack("Flush2").then([persisted](future<bool>) {
-      *persisted = static_cast<std::int64_t>(2 * kMaxChunk);
-      return Status{};
-    });
-  });
+  EXPECT_CALL(*mock, Flush)
+      .WillOnce([&](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), 16U);
+        return sequencer.PushBack("Flush0").then([persisted](future<bool>) {
+          *persisted = 16;
+          return Status{};
+        });
+      })
+      .WillOnce([&](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), kMaxChunk);
+        return sequencer.PushBack("Flush2").then([persisted](future<bool>) {
+          *persisted = 16 + static_cast<std::int64_t>(2 * kMaxChunk);
+          return Status{};
+        });
+      });
 
   MockFactory mock_factory;
   EXPECT_CALL(mock_factory, Call).Times(0);
@@ -1374,9 +1382,14 @@ TEST(WriteConnectionBuffered, MultiChunkFlushCompletesWithoutWaitingForExtra) {
       MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
                                    std::move(mock), TestOptions());
 
+  future<Status> init = connection->Flush(TestPayload(16));
   future<Status> flush = connection->Flush(TestPayload(2 * kMaxChunk));
-  ASSERT_FALSE(flush.is_ready());
   future<Status> extra = connection->Write(TestPayload(1));
+  ASSERT_FALSE(init.is_ready());
+  ASSERT_FALSE(flush.is_ready());
+  ReleaseSteps(sequencer, {"Flush0"});
+  ASSERT_TRUE(init.is_ready());
+  EXPECT_STATUS_OK(init.get());
   ReleaseSteps(sequencer, {"Write1"});
   ASSERT_FALSE(flush.is_ready());
   ReleaseSteps(sequencer, {"Flush2"});
@@ -1388,7 +1401,7 @@ TEST(WriteConnectionBuffered, MultiChunkFlushCompletesWithoutWaitingForExtra) {
   ReleaseSteps(sequencer, {"WriteExtra"});
   EXPECT_THAT(
       connection->PersistedState(),
-      VariantWith<std::int64_t>(static_cast<std::int64_t>(2 * kMaxChunk)));
+      VariantWith<std::int64_t>(16 + static_cast<std::int64_t>(2 * kMaxChunk)));
 }
 
 TEST(WriteConnectionBuffered, LwmFlushDoesNotStarveUnderSustainedWrites) {
@@ -1411,19 +1424,32 @@ TEST(WriteConnectionBuffered, LwmFlushDoesNotStarveUnderSustainedWrites) {
         EXPECT_EQ(p.size(), kMaxChunk);
         return sequencer.PushBack("Write3").then(
             [](future<bool>) { return Status{}; });
+      })
+      .WillOnce([&](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), 1U);
+        return sequencer.PushBack("WriteExtra").then([](future<bool>) {
+          return Status{};
+        });
       });
   EXPECT_CALL(*mock, Flush)
       .WillOnce([&](storage::WritePayload const& p) {
+        EXPECT_EQ(p.size(), 16U);
+        return sequencer.PushBack("Flush0").then([persisted](future<bool>) {
+          *persisted = 16;
+          return Status{};
+        });
+      })
+      .WillOnce([&](storage::WritePayload const& p) {
         EXPECT_EQ(p.size(), kMaxChunk);
         return sequencer.PushBack("Flush2").then([persisted](future<bool>) {
-          *persisted = static_cast<std::int64_t>(2 * kMaxChunk);
+          *persisted = 16 + static_cast<std::int64_t>(2 * kMaxChunk);
           return Status{};
         });
       })
       .WillOnce([&](storage::WritePayload const& p) {
         EXPECT_EQ(p.size(), kMaxChunk);
         return sequencer.PushBack("Flush4").then([persisted](future<bool>) {
-          *persisted = static_cast<std::int64_t>(4 * kMaxChunk);
+          *persisted = 16 + static_cast<std::int64_t>(4 * kMaxChunk);
           return Status{};
         });
       });
@@ -1434,19 +1460,30 @@ TEST(WriteConnectionBuffered, LwmFlushDoesNotStarveUnderSustainedWrites) {
       MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
                                    std::move(mock), TestOptions());
 
+  future<Status> init = connection->Flush(TestPayload(16));
+  ReleaseSteps(sequencer, {"Flush0"});
+  ASSERT_TRUE(init.is_ready());
+  EXPECT_STATUS_OK(init.get());
+
   future<Status> w1 = connection->Write(TestPayload(2 * kMaxChunk));
   future<Status> w2 = connection->Write(TestPayload(2 * kMaxChunk));
   ASSERT_FALSE(w1.is_ready());
   ASSERT_FALSE(w2.is_ready());
-  ReleaseSteps(sequencer, {"Write1", "Flush2", "Write3", "Flush4"});
+  ReleaseSteps(sequencer, {"Write1", "Flush2"});
+  future<Status> w3 = connection->Write(TestPayload(1));
+  ASSERT_FALSE(w3.is_ready());
+  ReleaseSteps(sequencer, {"Write3", "Flush4"});
 
   ASSERT_TRUE(w1.is_ready());
   EXPECT_STATUS_OK(w1.get());
   ASSERT_TRUE(w2.is_ready());
   EXPECT_STATUS_OK(w2.get());
+  ASSERT_TRUE(w3.is_ready());
+  EXPECT_STATUS_OK(w3.get());
+  ReleaseSteps(sequencer, {"WriteExtra"});
   EXPECT_THAT(
       connection->PersistedState(),
-      VariantWith<std::int64_t>(static_cast<std::int64_t>(4 * kMaxChunk)));
+      VariantWith<std::int64_t>(16 + static_cast<std::int64_t>(4 * kMaxChunk)));
 }
 
 std::unique_ptr<MockAsyncWriterConnection> MakeTwoChunkFailingMock(
@@ -1465,6 +1502,70 @@ std::unique_ptr<MockAsyncWriterConnection> MakeTwoChunkFailingMock(
             [](future<bool>) { return TransientError(); });
       });
   return mock;
+}
+
+TEST(WriteConnectionBuffered, LwmFlushResumeUpdatesTarget) {
+  static auto constexpr kMaxChunk = static_cast<std::size_t>(
+      google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+  AsyncSequencer<bool> sequencer;
+  std::unique_ptr<MockAsyncWriterConnection> mock =
+      MakeTwoChunkFailingMock(sequencer, kMaxChunk);
+  MockFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call)
+      .WillOnce([&] {
+        return sequencer.PushBack("Resume1").then([&](future<bool>) {
+          std::unique_ptr<MockAsyncWriterConnection> r =
+              MakeOffsetMock(static_cast<std::int64_t>(kMaxChunk));
+          EXPECT_CALL(*r, Write).Times(0);
+          EXPECT_CALL(*r, Flush).WillOnce([&](storage::WritePayload const& p) {
+            EXPECT_EQ(p.size(), kMaxChunk);
+            return sequencer.PushBack("Flush2").then(
+                [](future<bool>) { return TransientError(); });
+          });
+          return make_status_or(
+              std::unique_ptr<storage::AsyncWriterConnection>(std::move(r)));
+        });
+      })
+      .WillOnce([&] {
+        return sequencer.PushBack("Resume2").then([&](future<bool>) {
+          auto persisted = std::make_shared<std::int64_t>(
+              static_cast<std::int64_t>(2 * kMaxChunk));
+          auto r = std::make_unique<MockAsyncWriterConnection>();
+          EXPECT_CALL(*r, UploadId).WillRepeatedly(Return("test-upload-id"));
+          EXPECT_CALL(*r, PersistedState).WillRepeatedly([persisted] {
+            return MakePersistedState(*persisted);
+          });
+          EXPECT_CALL(*r, Write).WillOnce([&](storage::WritePayload const& p) {
+            EXPECT_EQ(p.size(), kMaxChunk);
+            return sequencer.PushBack("Write3").then(
+                [](future<bool>) { return Status{}; });
+          });
+          EXPECT_CALL(*r, Flush).WillOnce([&](storage::WritePayload const& p) {
+            EXPECT_EQ(p.size(), kMaxChunk);
+            return sequencer.PushBack("Flush4").then([persisted](future<bool>) {
+              *persisted = static_cast<std::int64_t>(4 * kMaxChunk);
+              return Status{};
+            });
+          });
+          return make_status_or(
+              std::unique_ptr<storage::AsyncWriterConnection>(std::move(r)));
+        });
+      });
+
+  std::unique_ptr<storage::AsyncWriterConnection> connection =
+      MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
+                                   std::move(mock), TestOptions());
+  future<Status> w1 = connection->Write(TestPayload(2 * kMaxChunk));
+  future<Status> w2 = connection->Write(TestPayload(2 * kMaxChunk));
+  ReleaseSteps(sequencer, {"Write1", "Flush1", "Resume1", "Flush2", "Resume2",
+                           "Write3", "Flush4"});
+  ASSERT_TRUE(w1.is_ready());
+  EXPECT_STATUS_OK(w1.get());
+  ASSERT_TRUE(w2.is_ready());
+  EXPECT_STATUS_OK(w2.get());
+  EXPECT_THAT(
+      connection->PersistedState(),
+      VariantWith<std::int64_t>(static_cast<std::int64_t>(4 * kMaxChunk)));
 }
 
 TEST(WriteConnectionBuffered, RejectsLiveFlushFastForwardAfterReplay) {
