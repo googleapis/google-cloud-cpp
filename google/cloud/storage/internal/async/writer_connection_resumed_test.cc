@@ -3411,6 +3411,28 @@ void VerifyFlushCallbackClose(storage::AsyncWriterConnection& connection,
       param.finalized_size, std::nullopt);
 }
 
+void VerifyFinalizeOnResumeResult(
+    storage::AsyncWriterConnection const& connection,
+    ResumedCloseFinalizedCase const& param, std::uint64_t expected_size,
+    bool with_finalize_time_and_handle,
+    future<StatusOr<google::storage::v2::Object>> finalize) {
+  ASSERT_TRUE(finalize.is_ready());
+  StatusOr<google::storage::v2::Object> res = finalize.get();
+  EXPECT_THAT(res, StatusIs(param.expected_code));
+  if (param.expected_code == StatusCode::kOk) {
+    google::storage::v2::Object expected = TestObject();
+    expected.set_size(param.finalized_size);
+    if (with_finalize_time_and_handle) {
+      expected.mutable_finalize_time()->set_seconds(1234567890);
+      ASSERT_TRUE(connection.WriteHandle().has_value());
+      EXPECT_EQ(connection.WriteHandle()->handle(), "initial-handle");
+    }
+    EXPECT_THAT(res, IsOkAndHolds(IsProtoEqual(expected)));
+  }
+  ExpectFinalizedSizeMetadata(res.status(), param.initial_offset, expected_size,
+                              param.finalized_size, std::nullopt);
+}
+
 class WriterConnectionResumedCloseFinalizedOnResumeTest
     : public ::testing::TestWithParam<ResumedCloseFinalizedCase> {};
 
@@ -3515,23 +3537,9 @@ TEST_P(WriterConnectionResumedCloseFinalizedOnResumeTest,
       unsent_write ? std::make_optional(param.initial_offset + 1024)
                    : std::nullopt;
   if (IsFinalizeTrigger(param.trigger)) {
-    ASSERT_TRUE(finalize.is_ready());
-    StatusOr<google::storage::v2::Object> res = finalize.get();
-    EXPECT_THAT(res, StatusIs(param.expected_code));
-    if (param.expected_code == StatusCode::kOk) {
-      google::storage::v2::Object expected = TestObject();
-      expected.set_size(param.finalized_size);
-      if (with_finalize_time_and_handle) {
-        expected.mutable_finalize_time()->set_seconds(1234567890);
-        ASSERT_TRUE(connection->WriteHandle().has_value());
-        EXPECT_EQ(connection->WriteHandle()->handle(), "initial-handle");
-      }
-      EXPECT_THAT(res, IsOkAndHolds(IsProtoEqual(expected)));
-    }
-    ExpectFinalizedSizeMetadata(res.status(), param.initial_offset,
-                                expected_size, param.finalized_size,
-                                std::nullopt);
-    return;
+    return VerifyFinalizeOnResumeResult(*connection, param, expected_size,
+                                        with_finalize_time_and_handle,
+                                        std::move(finalize));
   }
   if (IsFlushCallbackTrigger(param.trigger)) {
     ASSERT_TRUE(op.is_ready());

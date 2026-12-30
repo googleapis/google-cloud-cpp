@@ -522,7 +522,7 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirect) {
 
   Status const open_redirect =
       make_redirect("redirect-handle", 4321, "redirect-token");
-  Status const reconnect_redirect =
+  Status reconnect_redirect =
       make_redirect("redirect-handle-2", 5678, "redirect-token-2");
 
   // Simulate: (1) redirect on initial open, (2) persisted_size-only open +
@@ -556,9 +556,7 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirect) {
             });
         EXPECT_CALL(*stream, Finish).WillOnce([&sequencer, reconnect_redirect] {
           return sequencer.PushBack("Finish").then(
-              [reconnect_redirect](future<bool>) {
-                return reconnect_redirect;
-              });
+              [s = reconnect_redirect](future<bool>) { return s; });
         });
         return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
       })
