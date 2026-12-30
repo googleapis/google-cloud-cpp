@@ -72,6 +72,7 @@ bigtable_client_unit_tests = [
     "internal/retry_traits_test.cc",
     "internal/sessions/pool/metrics_collector_test.cc",
     "internal/sessions/pool/session_creation_budget_test.cc",
+    "internal/sessions/session/session_impl_test.cc",
     "internal/sessions/session/write_status_test.cc",
     "internal/sessions/sessions_options_test.cc",
     "internal/sessions/shim/client_directory_test.cc",
