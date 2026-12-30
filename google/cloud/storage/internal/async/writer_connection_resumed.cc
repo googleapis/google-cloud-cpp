@@ -118,6 +118,27 @@ Status ValidateFinalizedSize(std::int64_t buffer_offset,
   return internal::DataLossError(msg, std::move(info));
 }
 
+void UpdateResumeMetadata(
+    google::storage::v2::BidiWriteObjectRequest const& request,
+    google::storage::v2::BidiWriteObjectResponse const& response,
+    std::optional<google::storage::v2::BidiWriteHandle>& latest_write_handle,
+    std::optional<std::int64_t>& latest_generation) {
+  if (response.has_write_handle() &&
+      !response.write_handle().handle().empty()) {
+    latest_write_handle = response.write_handle();
+  } else if (request.has_append_object_spec() &&
+             request.append_object_spec().has_write_handle() &&
+             !request.append_object_spec().write_handle().handle().empty()) {
+    latest_write_handle = request.append_object_spec().write_handle();
+  }
+  if (response.has_resource() && response.resource().generation() != 0) {
+    latest_generation = response.resource().generation();
+  } else if (request.has_append_object_spec() &&
+             request.append_object_spec().generation() != 0) {
+    latest_generation = request.append_object_spec().generation();
+  }
+}
+
 bool IsPermanentFailure(Options const& options, Status const& status) {
   if (options.has<storage::AsyncRetryPolicyOption>() &&
       options.get<storage::AsyncRetryPolicyOption>() != nullptr) {
@@ -154,20 +175,8 @@ class AsyncWriterConnectionResumedState
       buffer_offset_ = std::get<std::int64_t>(state);
     }
     max_submitted_offset_ = buffer_offset_;
-    if (first_response.has_write_handle()) {
-      latest_write_handle_ = first_response.write_handle();
-    } else if (initial_request_.has_append_object_spec() &&
-               initial_request_.append_object_spec().has_write_handle()) {
-      latest_write_handle_ =
-          initial_request_.append_object_spec().write_handle();
-    }
-    if (first_response.has_resource() &&
-        first_response.resource().generation() != 0) {
-      latest_generation_ = first_response.resource().generation();
-    } else if (initial_request_.has_append_object_spec() &&
-               initial_request_.append_object_spec().generation() != 0) {
-      latest_generation_ = initial_request_.append_object_spec().generation();
-    }
+    UpdateResumeMetadata(initial_request_, first_response, latest_write_handle_,
+                         latest_generation_);
   }
 
   void Cancel() {
@@ -895,7 +904,8 @@ class AsyncWriterConnectionResumedState
     bool finalized = false;
     google::storage::v2::Object finalized_object;
 
-    if (response.has_resource() && !response.has_write_handle()) {
+    if (response.has_resource() && (response.resource().has_finalize_time() ||
+                                    !response.has_write_handle())) {
       finalized = true;
       finalized_object = response.resource();
     } else if (response.has_resource()) {
@@ -939,18 +949,8 @@ class AsyncWriterConnectionResumedState
                                  original_status);
     }
 
-    if (response.has_write_handle()) {
-      latest_write_handle_ = response.write_handle();
-    } else if (res->request.has_append_object_spec() &&
-               res->request.append_object_spec().has_write_handle()) {
-      latest_write_handle_ = res->request.append_object_spec().write_handle();
-    }
-    if (response.has_resource() && response.resource().generation() != 0) {
-      latest_generation_ = response.resource().generation();
-    } else if (res->request.has_append_object_spec() &&
-               res->request.append_object_spec().generation() != 0) {
-      latest_generation_ = res->request.append_object_spec().generation();
-    }
+    UpdateResumeMetadata(res->request, response, latest_write_handle_,
+                         latest_generation_);
 
     impl_ = std::make_unique<AsyncWriterConnectionImpl>(
         options_, initial_request_, std::move(stream), hash_function_,

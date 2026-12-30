@@ -459,31 +459,94 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirect) {
   AsyncSequencer<bool> sequencer;
   auto mock = std::make_shared<storage::testing::MockStorageStub>();
 
-  google::rpc::Status rpc_status;
-  rpc_status.set_code(static_cast<int>(StatusCode::kAborted));
-  rpc_status.set_message("redirect");
-  google::storage::v2::BidiWriteObjectRedirectedError redirect;
-  redirect.mutable_write_handle()->set_handle("redirect-handle");
-  redirect.set_routing_token("redirect-token");
-  redirect.set_generation(4321);
-  (void)rpc_status.add_details()->PackFrom(redirect);
-  std::string rpc_status_payload;
-  ASSERT_TRUE(rpc_status.SerializeToString(&rpc_status_payload));
-  Status status(StatusCode::kAborted, "redirect");
-  internal::SetPayload(status, internal::StatusPayloadGrpcProto(),
-                       rpc_status_payload);
-
-  // Simulate one redirect failure, then a transient data-write failure on the
-  // redirected stream, followed by a reconnect without redirect details.
-  EXPECT_CALL(*mock, AsyncBidiWriteObject)
-      .WillOnce([&] { return MakeErrorBidiWriteStream(sequencer, status); })
-      .WillOnce([&] {
+  auto make_redirect = [](std::string_view handle, std::int64_t generation,
+                          std::string_view routing_token) {
+    google::rpc::Status rpc_status;
+    rpc_status.set_code(static_cast<int>(StatusCode::kAborted));
+    rpc_status.set_message("redirect");
+    google::storage::v2::BidiWriteObjectRedirectedError redirect;
+    redirect.mutable_write_handle()->set_handle(std::string(handle));
+    redirect.set_routing_token(std::string(routing_token));
+    redirect.set_generation(generation);
+    (void)rpc_status.add_details()->PackFrom(redirect);
+    std::string rpc_status_payload;
+    EXPECT_TRUE(rpc_status.SerializeToString(&rpc_status_payload));
+    Status status(StatusCode::kAborted, "redirect");
+    internal::SetPayload(status, internal::StatusPayloadGrpcProto(),
+                         rpc_status_payload);
+    return status;
+  };
+  auto make_failing_data_stream =
+      [&sequencer](std::string_view expected_handle,
+                   std::int64_t expected_generation,
+                   std::string_view expected_routing_token) {
         auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-        EXPECT_CALL(*stream, Start).WillOnce([&] {
+        EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
           return sequencer.PushBack("Start");
         });
         EXPECT_CALL(*stream, Write)
-            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const& r,
+            .WillOnce([&sequencer, expected_handle, expected_generation,
+                       expected_routing_token](
+                          google::storage::v2::BidiWriteObjectRequest const& r,
+                          grpc::WriteOptions wopt) {
+              EXPECT_TRUE(r.state_lookup());
+              EXPECT_FALSE(wopt.is_last_message());
+              EXPECT_TRUE(r.has_append_object_spec());
+              EXPECT_EQ(r.append_object_spec().write_handle().handle(),
+                        expected_handle);
+              EXPECT_EQ(r.append_object_spec().generation(),
+                        expected_generation);
+              EXPECT_EQ(r.append_object_spec().routing_token(),
+                        expected_routing_token);
+              return sequencer.PushBack("Write(StateLookup)");
+            })
+            .WillOnce([&sequencer](
+                          google::storage::v2::BidiWriteObjectRequest const&,
+                          grpc::WriteOptions wopt) {
+              EXPECT_FALSE(wopt.is_last_message());
+              return sequencer.PushBack("Write(data)");
+            });
+        EXPECT_CALL(*stream, Read).WillOnce([&sequencer] {
+          return sequencer.PushBack("Read(PersistedSize)")
+              .then([](future<bool>) {
+                google::storage::v2::BidiWriteObjectResponse r;
+                r.set_persisted_size(1024);
+                return std::make_optional(std::move(r));
+              });
+        });
+        EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
+        EXPECT_CALL(*stream, Finish).WillOnce([&sequencer] {
+          return sequencer.PushBack("Finish").then(
+              [](future<bool>) { return TransientError(); });
+        });
+        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+      };
+
+  Status const open_redirect =
+      make_redirect("redirect-handle", 4321, "redirect-token");
+  Status const reconnect_redirect =
+      make_redirect("redirect-handle-2", 5678, "redirect-token-2");
+
+  // Simulate: (1) redirect on initial open, (2) persisted_size-only open +
+  // transient data-write failure, (3) reconnect hitting a second redirect,
+  // (4) persisted_size-only reconnect + transient data-write failure, and
+  // (5) plain reconnect verifying the second redirected handle & generation.
+  EXPECT_CALL(*mock, AsyncBidiWriteObject)
+      .WillOnce([&] {
+        return MakeErrorBidiWriteStream(sequencer, open_redirect);
+      })
+      .WillOnce([&] {
+        return make_failing_data_stream("redirect-handle", 4321,
+                                        "redirect-token");
+      })
+      .WillOnce([&] {
+        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
+          return sequencer.PushBack("Start");
+        });
+        EXPECT_CALL(*stream, Write)
+            .WillOnce([&sequencer](
+                          google::storage::v2::BidiWriteObjectRequest const& r,
                           grpc::WriteOptions wopt) {
               EXPECT_TRUE(r.state_lookup());
               EXPECT_FALSE(wopt.is_last_message());
@@ -491,32 +554,24 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirect) {
               EXPECT_EQ(r.append_object_spec().write_handle().handle(),
                         "redirect-handle");
               EXPECT_EQ(r.append_object_spec().generation(), 4321);
-              EXPECT_EQ(r.append_object_spec().routing_token(),
-                        "redirect-token");
+              EXPECT_EQ(r.append_object_spec().routing_token(), "");
               return sequencer.PushBack("Write(StateLookup)");
-            })
-            .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const&,
-                          grpc::WriteOptions wopt) {
-              EXPECT_FALSE(wopt.is_last_message());
-              return sequencer.PushBack("Write(data)");
             });
-        EXPECT_CALL(*stream, Read).WillOnce([&] {
-          return sequencer.PushBack("Read(PersistedSize)").then([](auto) {
-            google::storage::v2::BidiWriteObjectResponse r;
-            r.set_persisted_size(1024);
-            return std::make_optional(std::move(r));
-          });
-        });
-        EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
-        EXPECT_CALL(*stream, Finish).WillOnce([&] {
+        EXPECT_CALL(*stream, Finish).WillOnce([&sequencer, reconnect_redirect] {
           return sequencer.PushBack("Finish").then(
-              [](auto) { return TransientError(); });
+              [reconnect_redirect](future<bool>) {
+                return reconnect_redirect;
+              });
         });
         return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
       })
       .WillOnce([&] {
-        return MakeRedirectAppendStream(sequencer, 1024, "redirect-handle",
-                                        4321, "");
+        return make_failing_data_stream("redirect-handle-2", 5678,
+                                        "redirect-token-2");
+      })
+      .WillOnce([&] {
+        return MakeRedirectAppendStream(sequencer, 1024, "redirect-handle-2",
+                                        5678, "");
       });
 
   internal::AutomaticallyCreatedBackgroundThreads pool(1);
@@ -554,30 +609,39 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirect) {
   auto writer = *std::move(r);
   EXPECT_EQ(std::get<std::int64_t>(writer->PersistedState()), 1024);
 
-  // Write some data; fail the write transiently so the writer reconnects
-  // without redirect details and must retain generation 4321.
-  auto w1 = writer->Write(storage::WritePayload("some data"));
+  // Write some data; fail transiently so reconnect #1 redirects to a new
+  // handle and generation (returning only persisted_size), then fail a second
+  // write transiently so reconnect #2 must send the redirected handle and
+  // generation without redirect details.
+  auto step = [&](char const* name, bool ok) {
+    std::pair<promise<bool>, std::string> item = sequencer.PopFrontWithName();
+    EXPECT_EQ(item.second, name);
+    item.first.set_value(ok);
+  };
+  future<Status> w1 = writer->Write(storage::WritePayload("some data"));
   EXPECT_STATUS_OK(w1.get());
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Write(data)");
-  next.first.set_value(false);
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Finish");
-  next.first.set_value(true);
+  step("Write(data)", false);
+  step("Finish", true);
 
-  // Reconnect succeeds and replays the data.
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Start");
-  next.first.set_value(true);
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Write(StateLookup)");
-  next.first.set_value(true);
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Read(PersistedSize)");
-  next.first.set_value(true);
-  next = sequencer.PopFrontWithName();
-  EXPECT_EQ(next.second, "Write(data)");
-  next.first.set_value(true);
+  // Reconnect #1 attempt 1 sends initial redirected handle/generation and hits
+  // a second redirect on Write(StateLookup).
+  step("Start", true);
+  step("Write(StateLookup)", false);
+  step("Finish", true);
+
+  // Reconnect #1 retry opens with redirect #2 (persisted_size only) and fails
+  // its replayed data write transiently.
+  step("Start", true);
+  step("Write(StateLookup)", true);
+  step("Read(PersistedSize)", true);
+  step("Write(data)", false);
+  step("Finish", true);
+
+  // Plain reconnect #2 must send redirect #2's handle and generation.
+  step("Start", true);
+  step("Write(StateLookup)", true);
+  step("Read(PersistedSize)", true);
+  step("Write(data)", true);
 
   // Finalize the upload.
   auto w2 = writer->Finalize({});
