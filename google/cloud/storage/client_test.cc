@@ -155,7 +155,9 @@ class ClientTest : public ::testing::Test {
   ClientTest()
       : enable_tracing_("CLOUD_STORAGE_ENABLE_TRACING", {}),
         otel_tracing_("GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING", {}),
-        otel_metrics_("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", {}),
+        otel_metrics_("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", {}),
+        otel_debug_metrics_("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS",
+                            {}),
         endpoint_("CLOUD_STORAGE_EMULATOR_ENDPOINT", {}),
         old_endpoint_("CLOUD_STORAGE_TESTBENCH_ENDPOINT", {}),
         generator_(std::random_device{}()) {}
@@ -176,6 +178,7 @@ class ClientTest : public ::testing::Test {
   ScopedEnvironment enable_tracing_;
   ScopedEnvironment otel_tracing_;
   ScopedEnvironment otel_metrics_;
+  ScopedEnvironment otel_debug_metrics_;
   ScopedEnvironment endpoint_;
   ScopedEnvironment old_endpoint_;
   google::cloud::internal::DefaultPRNG generator_;
@@ -2458,8 +2461,9 @@ TEST_F(ClientTest, TracingWithEnv) {
 }
 
 TEST_F(ClientTest, OTelMetricsDefaultAndOption) {
-  ScopedEnvironment env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
-  ScopedEnvironment debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
+  ScopedEnvironment env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS",
+                        std::nullopt);
+  ScopedEnvironment debug_env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS",
                               std::nullopt);
   Options options = internal::DefaultOptions();
   EXPECT_FALSE(options.get<storage_experimental::EnableOTelMetricsOption>());
@@ -2481,8 +2485,8 @@ TEST_F(ClientTest, OTelMetricsDefaultAndOption) {
 
 TEST_F(ClientTest, OTelMetricsEnvVarOverridesOption) {
   {
-    ScopedEnvironment env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", "true");
-    ScopedEnvironment debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
+    ScopedEnvironment env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", "true");
+    ScopedEnvironment debug_env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS",
                                 std::nullopt);
     Options const options = internal::DefaultOptions();
     EXPECT_TRUE(options.get<storage_experimental::EnableOTelMetricsOption>());
@@ -2490,8 +2494,9 @@ TEST_F(ClientTest, OTelMetricsEnvVarOverridesOption) {
         options.get<storage_experimental::EnableOTelDebugMetricsOption>());
   }
   {
-    ScopedEnvironment env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
-    ScopedEnvironment debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
+    ScopedEnvironment env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS",
+                          std::nullopt);
+    ScopedEnvironment debug_env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS",
                                 "true");
     Options const options = internal::DefaultOptions();
     EXPECT_FALSE(options.get<storage_experimental::EnableOTelMetricsOption>());
@@ -2499,8 +2504,8 @@ TEST_F(ClientTest, OTelMetricsEnvVarOverridesOption) {
         options.get<storage_experimental::EnableOTelDebugMetricsOption>());
   }
   {
-    ScopedEnvironment env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", "true");
-    ScopedEnvironment debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
+    ScopedEnvironment env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", "true");
+    ScopedEnvironment debug_env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS",
                                 std::nullopt);
     Options const options = internal::DefaultOptions(
         Options{}
@@ -2511,8 +2516,9 @@ TEST_F(ClientTest, OTelMetricsEnvVarOverridesOption) {
         options.get<storage_experimental::EnableOTelDebugMetricsOption>());
   }
   {
-    ScopedEnvironment env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
-    ScopedEnvironment debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
+    ScopedEnvironment env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS",
+                          std::nullopt);
+    ScopedEnvironment debug_env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS",
                                 "true");
     Options const options = internal::DefaultOptions(
         Options{}
@@ -2523,8 +2529,8 @@ TEST_F(ClientTest, OTelMetricsEnvVarOverridesOption) {
         options.get<storage_experimental::EnableOTelDebugMetricsOption>());
   }
   {
-    ScopedEnvironment env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", "false");
-    ScopedEnvironment debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
+    ScopedEnvironment env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", "false");
+    ScopedEnvironment debug_env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS",
                                 "false");
     Options const options = internal::DefaultOptions(
         Options{}
@@ -2541,9 +2547,9 @@ TEST_F(ClientTest, OTelMetricsInvalidEnvVarIgnored) {
     for (bool const configured : {false, true}) {
       SCOPED_TRACE(std::string("val=") + val +
                    ", configured=" + (configured ? "true" : "false"));
-      ScopedEnvironment env("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", val);
-      ScopedEnvironment debug_env("GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS",
-                                  val);
+      ScopedEnvironment env("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", val);
+      ScopedEnvironment debug_env(
+          "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", val);
       Options const options = internal::DefaultOptions(
           Options{}
               .set<storage_experimental::EnableOTelMetricsOption>(configured)

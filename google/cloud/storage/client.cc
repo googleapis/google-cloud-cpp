@@ -865,9 +865,9 @@ Options DefaultOptions(Options opts) {
   }
 
   ApplyBoolEnvOption<storage_experimental::EnableOTelMetricsOption>(
-      o, "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS");
+      o, "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS");
   ApplyBoolEnvOption<storage_experimental::EnableOTelDebugMetricsOption>(
-      o, "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS");
+      o, "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS");
 
   auto project_id = GetEnv("GOOGLE_CLOUD_PROJECT");
   if (project_id.has_value()) {

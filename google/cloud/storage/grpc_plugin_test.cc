@@ -169,10 +169,10 @@ TEST(GrpcPluginTest, OTelStandardMetricsWiringAndOrdering) {
   ScopedEnvironment logging("CLOUD_STORAGE_ENABLE_TRACING", std::nullopt);
   ScopedEnvironment otel_tracing("GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING",
                                  std::nullopt);
-  ScopedEnvironment otel_metrics("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
+  ScopedEnvironment otel_metrics("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS",
                                  std::nullopt);
   ScopedEnvironment otel_debug_metrics(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", std::nullopt);
   ScopedEnvironment config("GOOGLE_CLOUD_CPP_STORAGE_GRPC_CONFIG",
                            std::nullopt);
   ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt);
@@ -252,10 +252,10 @@ TEST(GrpcPluginTest, OTelStandardMetricsFreshAuthorityWithoutInjectedProvider) {
   ScopedEnvironment logging("CLOUD_STORAGE_ENABLE_TRACING", std::nullopt);
   ScopedEnvironment otel_tracing("GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING",
                                  std::nullopt);
-  ScopedEnvironment otel_metrics("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
+  ScopedEnvironment otel_metrics("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS",
                                  std::nullopt);
   ScopedEnvironment otel_debug_metrics(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", std::nullopt);
   ScopedEnvironment config("GOOGLE_CLOUD_CPP_STORAGE_GRPC_CONFIG",
                            std::nullopt);
   ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT", std::nullopt);
