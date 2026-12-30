@@ -20,11 +20,16 @@
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/cord.h"
+#include <algorithm>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -63,6 +68,60 @@ Status MakeFastForwardError(std::string_view upload_id,
           .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
 }
 
+Status MakeNegativeOffsetError(std::int64_t resend_offset,
+                               std::int64_t persisted_size,
+                               internal::ErrorInfoBuilder eib) {
+  std::string const previous = std::to_string(resend_offset);
+  std::string const returned = std::to_string(persisted_size);
+  return internal::InternalError(
+      "server returned negative offset. This indicates a bug in the client"
+      " library or the service.",
+      std::move(eib)
+          .WithMetadata("gcloud-cpp.storage.resend_offset", previous)
+          .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
+}
+
+Status ValidateFinalizedSize(std::int64_t buffer_offset,
+                             std::size_t buffered_size,
+                             std::int64_t max_submitted_offset,
+                             std::int64_t finalized_size,
+                             internal::ErrorInfoBuilder eib) {
+  if (buffer_offset < 0 || finalized_size < 0) {
+    return MakeNegativeOffsetError(buffer_offset, finalized_size,
+                                   std::move(eib));
+  }
+  auto const offset_u64 = static_cast<std::uint64_t>(buffer_offset);
+  auto const buffered_u64 = static_cast<std::uint64_t>(buffered_size);
+  bool const is_too_small =
+      finalized_size < buffer_offset ||
+      static_cast<std::uint64_t>(finalized_size - buffer_offset) < buffered_u64;
+  bool const is_equal = finalized_size >= buffer_offset &&
+                        static_cast<std::uint64_t>(
+                            finalized_size - buffer_offset) == buffered_u64;
+  if (is_equal && finalized_size <= max_submitted_offset) return Status{};
+  char const* msg = "upload finalized with more bytes than buffered";
+  if (is_too_small) {
+    msg = "upload finalized before all buffered bytes were persisted";
+  } else if (is_equal) {
+    msg = "upload finalized with more bytes than submitted";
+  }
+  std::uint64_t const max_u64 = (std::numeric_limits<std::uint64_t>::max)();
+  std::string expected_str = buffered_u64 <= max_u64 - offset_u64
+                                 ? std::to_string(offset_u64 + buffered_u64)
+                                 : "overflow";
+  internal::ErrorInfoBuilder info =
+      std::move(eib)
+          .WithMetadata("gcloud-cpp.storage.expected_size",
+                        std::move(expected_str))
+          .WithMetadata("gcloud-cpp.storage.finalized_size",
+                        std::to_string(finalized_size));
+  if (is_equal) {
+    info.WithMetadata("gcloud-cpp.storage.submitted_size",
+                      std::to_string(max_submitted_offset));
+  }
+  return internal::DataLossError(msg, std::move(info));
+}
+
 bool IsPermanentFailure(Options const& options, Status const& status) {
   if (options.has<storage::AsyncRetryPolicyOption>() &&
       options.get<storage::AsyncRetryPolicyOption>() != nullptr) {
@@ -89,22 +148,31 @@ class AsyncWriterConnectionBufferedState
     closed_future_ = closed_.get_future();
     auto state = impl_->PersistedState();
     if (std::holds_alternative<google::storage::v2::Object>(state)) {
+      // Complete `closed_` under the same lock so a subsequent `Close()`
+      // returns immediately with the same error while `finalized_` keeps the
+      // object.
       SetFinalized(std::unique_lock<std::mutex>(mu_),
-                   std::get<google::storage::v2::Object>(std::move(state)));
-      cancelled_ = true;
-      resume_status_ = internal::CancelledError("upload already finalized",
-                                                GCP_ERROR_INFO());
+                   std::get<google::storage::v2::Object>(std::move(state)),
+                   internal::CancelledError("upload already finalized",
+                                            GCP_ERROR_INFO()));
       return;
     }
     buffer_offset_ = std::get<std::int64_t>(state);
+    max_submitted_offset_ = buffer_offset_;
   }
 
   void Cancel() {
     std::unique_lock<std::mutex> lk(mu_);
     cancelled_ = true;
-    auto impl = Impl(lk);
+    std::shared_ptr<storage::AsyncWriterConnection> impl = Impl(lk);
+    future<void> resume_future;
+    if (pending_resume_future_.valid()) {
+      resume_future = std::move(pending_resume_future_);
+      pending_resume_id_ = 0;
+    }
     lk.unlock();
-    return impl->Cancel();
+    impl->Cancel();
+    if (resume_future.valid()) resume_future.cancel();
   }
 
   std::string UploadId() const {
@@ -142,8 +210,29 @@ class AsyncWriterConnectionBufferedState
           internal::FailedPreconditionError(
               "Finalize() cannot be called after Close()", GCP_ERROR_INFO())));
     }
+    if (finalized_promise_completed_) {
+      if (!p.empty()) {
+        return make_ready_future(StatusOr<google::storage::v2::Object>(
+            resume_status_.ok()
+                ? internal::FailedPreconditionError("upload already finalized",
+                                                    GCP_ERROR_INFO())
+                : resume_status_));
+      }
+      finalize_called_ = true;
+      if (finalized_object_) {
+        return make_ready_future(
+            StatusOr<google::storage::v2::Object>(*finalized_object_));
+      }
+      if (!resume_status_.ok()) {
+        return make_ready_future(
+            StatusOr<google::storage::v2::Object>(resume_status_));
+      }
+      return std::move(finalized_future_);
+    }
     finalize_called_ = true;
-    resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    if (resume_status_.ok()) {
+      resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
+    }
     finalize_ = true;
     // `HandleNewData()` may invoke a callback synchronously that destroys the
     // connection and `*this`, so move `finalized_future_` before calling it.
@@ -164,6 +253,7 @@ class AsyncWriterConnectionBufferedState
           "Close() cannot be called after Finalize()", GCP_ERROR_INFO()));
     }
     close_called_ = true;
+    if (!resume_status_.ok()) return make_ready_future(resume_status_);
     resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
     close_ = true;
     // `HandleNewData()` may invoke a callback synchronously that destroys the
@@ -215,6 +305,20 @@ class AsyncWriterConnectionBufferedState
     virtual void Execute(Status status) = 0;
   };
 
+  // A callback and the status to deliver to it.
+  struct PendingNotification {
+    std::unique_ptr<BufferShrinkHandler> handler;
+    Status status;
+  };
+
+  // Per-thread queue for an active `DeliverNotifications()` call on this
+  // writer. Each entry points to the outermost call's stack-local deque for
+  // that thread and is accessed only while holding `mu_`.
+  struct ThreadNotificationQueue {
+    std::thread::id thread_id;
+    std::deque<PendingNotification>* queue;
+  };
+
   static std::unique_ptr<BufferShrinkHandler> MakeLwmWaiter(promise<Status> p) {
     struct Impl : public BufferShrinkHandler {
       promise<Status> p;
@@ -226,6 +330,51 @@ class AsyncWriterConnectionBufferedState
     return std::make_unique<Impl>(std::move(p));
   }
 
+  static std::unique_ptr<BufferShrinkHandler> MakeObjectWaiter(
+      promise<StatusOr<google::storage::v2::Object>> p,
+      StatusOr<google::storage::v2::Object> result) {
+    struct Impl : public BufferShrinkHandler {
+      promise<StatusOr<google::storage::v2::Object>> p;
+      StatusOr<google::storage::v2::Object> result;
+
+      Impl(promise<StatusOr<google::storage::v2::Object>> pr,
+           StatusOr<google::storage::v2::Object> r)
+          : p(std::move(pr)), result(std::move(r)) {}
+      ~Impl() override = default;
+      void Execute(Status) override { p.set_value(std::move(result)); }
+    };
+    return std::make_unique<Impl>(std::move(p), std::move(result));
+  }
+
+  void RecordSubmittedOffset(std::unique_lock<std::mutex> const& /* lk */,
+                             std::size_t payload_size) {
+    if (buffer_offset_ < 0) return;
+    auto const max_offset =
+        static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)());
+    auto const offset_u64 = static_cast<std::uint64_t>(buffer_offset_);
+    std::uint64_t const sent_u64 = static_cast<std::uint64_t>(write_offset_) +
+                                   static_cast<std::uint64_t>(payload_size);
+    std::int64_t const submitted_end =
+        sent_u64 <= max_offset - offset_u64
+            ? static_cast<std::int64_t>(offset_u64 + sent_u64)
+            : (std::numeric_limits<std::int64_t>::max)();
+    if (submitted_end > max_submitted_offset_) {
+      max_submitted_offset_ = submitted_end;
+    }
+  }
+
+  void RejectUnadoptedResume(
+      std::unique_lock<std::mutex> lk,
+      std::unique_ptr<storage::AsyncWriterConnection> unadopted,
+      Status const& status) {
+    // Release the unadopted connection outside `mu_` so its destructor starts
+    // `Cancel()`/`Finish()` before `SetError()` wakes any waiter callback.
+    lk.unlock();
+    unadopted.reset();
+    lk.lock();
+    SetError(std::move(lk), status);
+  }
+
   future<Status> HandleNewData(std::unique_lock<std::mutex> lk,
                                bool flush = false) {
     if (!resume_status_.ok()) return make_ready_future(resume_status_);
@@ -235,6 +384,11 @@ class AsyncWriterConnectionBufferedState
     // into a plain write. The explicit low-water mark check preserves the
     // existing behavior for an empty `Write()` when the low-water mark is 0.
     flush_ = flush || NeedsFlush(lk) || buffer_size >= buffer_size_lwm_;
+    if (flush_) {
+      if (!flush_target_) flush_target_ = buffer_size;
+    } else {
+      flush_target_.reset();
+    }
     auto result = make_ready_future(Status{});
     if (buffer_size >= buffer_size_hwm_) {
       auto p = promise<Status>();
@@ -258,44 +412,81 @@ class AsyncWriterConnectionBufferedState
    * the write loop.
    *
    * Callbacks may re-enter this class and complete another flush inline,
-   * which calls this function recursively. Notifications are delivered in
-   * FIFO order from the outermost call, so a flush future never completes
-   * before an earlier one and the recursion depth stays bounded.
+   * which calls this function recursively. Same-thread notifications are
+   * delivered in FIFO order from the outermost call, so an inline flush future
+   * never completes before an earlier one and the recursion depth stays
+   * bounded. Notifications arriving from a different thread while a callback
+   * is running are delivered directly and restart the write loop independently
+   * to avoid deadlock if that callback waits on the other thread, so a later
+   * operation completing cross-thread can overtake a queued earlier flush.
    */
   void NotifyAndStartWriting(
       std::unique_lock<std::mutex> lk,
       std::vector<std::unique_ptr<BufferShrinkHandler>> handlers,
       std::vector<promise<Status>> flushes, Status const& result) {
+    std::deque<PendingNotification> notifications;
     for (auto& h : handlers) {
-      pending_notifications_.push_back({std::move(h), Status{}});
+      notifications.push_back({std::move(h), Status{}});
     }
     for (auto& f : flushes) {
-      pending_notifications_.push_back({MakeLwmWaiter(std::move(f)), result});
+      notifications.push_back({MakeLwmWaiter(std::move(f)), result});
     }
-    // An outer call is draining the queue and will deliver these too.
-    if (notifying_) return;
-    notifying_ = true;
-    while (!pending_notifications_.empty()) {
-      auto n = std::move(pending_notifications_.front());
-      pending_notifications_.pop_front();
-      // The callback may re-enter this class and need the lock.
-      lk.unlock();
-      n.handler->Execute(std::move(n.status));
-      lk.lock();
+    DeliverNotifications(std::move(lk), std::move(notifications),
+                         /*start_writing=*/true);
+  }
+
+  void DeliverNotifications(std::unique_lock<std::mutex> lk,
+                            std::deque<PendingNotification> notifications,
+                            bool start_writing) {
+    std::thread::id const tid = std::this_thread::get_id();
+    for (ThreadNotificationQueue const& active : notifying_queues_) {
+      if (active.thread_id == tid) {
+        for (PendingNotification& n : notifications) {
+          active.queue->push_back(std::move(n));
+        }
+        if (start_writing) StartWriting(std::move(lk));
+        return;
+      }
     }
-    notifying_ = false;
+    if (!notifications.empty()) {
+      notifying_queues_.push_back(ThreadNotificationQueue{tid, &notifications});
+      while (!notifications.empty()) {
+        PendingNotification n = std::move(notifications.front());
+        notifications.pop_front();
+        // The callback may re-enter this class and need the lock.
+        lk.unlock();
+        n.handler->Execute(std::move(n.status));
+        lk.lock();
+      }
+      for (std::size_t i = 0; i < notifying_queues_.size(); ++i) {
+        if (notifying_queues_[i].thread_id == tid) {
+          notifying_queues_[i] = notifying_queues_.back();
+          notifying_queues_.pop_back();
+          break;
+        }
+      }
+    }
     // A no-op if a callback already restarted the write loop.
-    StartWriting(std::move(lk));
+    if (start_writing) StartWriting(std::move(lk));
   }
 
   void WriteLoop(std::unique_lock<std::mutex> lk) {
     writing_ = true;
     // If we are writing data, continue doing so.
     if (write_offset_ < resend_buffer_.size()) {
-      // Still data to write, determine the next chunk.
-      auto const n = resend_buffer_.size() - write_offset_;
-      auto payload = resend_buffer_.Subcord(write_offset_, n);
-      if (flush_) return FlushStep(std::move(lk), std::move(payload));
+      // Bound each call to one `BidiWriteObjectRequest` chunk so
+      // `RecordSubmittedOffset()` only advances for chunks actually submitted.
+      auto constexpr kMax = static_cast<std::size_t>(
+          google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+      std::size_t const remaining = resend_buffer_.size() - write_offset_;
+      std::size_t const n = (std::min)(remaining, kMax);
+      absl::Cord payload = resend_buffer_.Subcord(write_offset_, n);
+      bool const reaches_flush =
+          flush_ && (n == remaining ||
+                     (flush_target_ && write_offset_ + n >= *flush_target_));
+      if (reaches_flush) {
+        return FlushStep(std::move(lk), std::move(payload));
+      }
       return WriteStep(std::move(lk), std::move(payload));
     }
 
@@ -359,9 +550,10 @@ class AsyncWriterConnectionBufferedState
   }
 
   void FlushStep(std::unique_lock<std::mutex> lk, absl::Cord payload) {
+    std::size_t const size = payload.size();
+    RecordSubmittedOffset(lk, size);
     auto impl = Impl(lk);
     lk.unlock();
-    auto const size = payload.size();
     (void)impl->Flush(WritePayloadImpl::Make(std::move(payload)))
         .then([size, w = WeakFromThis()](auto f) {
           if (auto self = w.lock()) {
@@ -449,8 +641,15 @@ class AsyncWriterConnectionBufferedState
                       MakeFastForwardError(std::move(id), buffer_offset_,
                                            persisted_size, GCP_ERROR_INFO()));
     }
-    resend_buffer_.RemovePrefix(static_cast<std::size_t>(n));
+    auto const removed = static_cast<std::size_t>(n);
+    resend_buffer_.RemovePrefix(removed);
+    if (flush_target_) {
+      *flush_target_ = *flush_target_ > removed ? *flush_target_ - removed : 0;
+    }
     buffer_offset_ = persisted_size;
+    if (buffer_offset_ > max_submitted_offset_) {
+      max_submitted_offset_ = buffer_offset_;
+    }
     if (is_resume) {
       // Since the buffer has been modified to start exactly at the point of the
       // resume, the next write on this new stream should start from the
@@ -486,9 +685,10 @@ class AsyncWriterConnectionBufferedState
   }
 
   void WriteStep(std::unique_lock<std::mutex> lk, absl::Cord payload) {
+    std::size_t const size = payload.size();
+    RecordSubmittedOffset(lk, size);
     auto impl = Impl(lk);
     lk.unlock();
-    auto const size = payload.size();
     (void)impl->Write(WritePayloadImpl::Make(std::move(payload)))
         .then([size, w = WeakFromThis()](auto f) {
           if (auto self = w.lock()) return self->OnWrite(f.get(), size);
@@ -507,6 +707,7 @@ class AsyncWriterConnectionBufferedState
     // resume.
     bool was_finalizing;
     bool was_closing;
+    std::uint64_t resume_id = 0;
     {
       std::unique_lock<std::mutex> lk(mu_);
       was_finalizing = finalizing_;
@@ -520,64 +721,106 @@ class AsyncWriterConnectionBufferedState
       // Guard against concurrent resume attempts.
       if (resuming_) return;
       resuming_ = true;
+      resume_id = ++next_resume_id_;
     }
     // Pass the original status `s`, `was_finalizing`, and `was_closing` to the
     // callback.
-    factory_().then(
-        [s, was_finalizing, was_closing, w = WeakFromThis()](auto f) {
-          if (auto self = w.lock())
-            return self->OnResume(s, was_finalizing, was_closing, f.get());
+    internal::ImmutableOptions opts = internal::SaveCurrentOptions();
+    future<void> resume_future = factory_().then(
+        [s, was_finalizing, was_closing, resume_id, opts = std::move(opts),
+         w = WeakFromThis()](
+            future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+                f) {
+          internal::OptionsSpan span(opts);
+          if (std::shared_ptr<AsyncWriterConnectionBufferedState> self =
+                  w.lock()) {
+            return self->OnResume(resume_id, s, was_finalizing, was_closing,
+                                  f.get());
+          }
         });
+    std::unique_lock<std::mutex> lk(mu_);
+    if (resume_id <= last_completed_resume_id_) return;
+    if (cancelled_) {
+      lk.unlock();
+      if (resume_future.valid()) resume_future.cancel();
+      return;
+    }
+    if (resuming_) {
+      pending_resume_id_ = resume_id;
+      pending_resume_future_ = std::move(resume_future);
+    }
   }
 
   void OnResume(
-      Status const& original_status, bool was_finalizing, bool was_closing,
+      std::uint64_t resume_id, Status const& original_status,
+      bool was_finalizing, bool was_closing,
       StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> impl) {
     std::unique_lock<std::mutex> lk(mu_);
+    if (resume_id > last_completed_resume_id_) {
+      last_completed_resume_id_ = resume_id;
+    }
+    if (pending_resume_id_ == resume_id) {
+      pending_resume_future_ = future<void>{};
+      pending_resume_id_ = 0;
+    }
 
-    // Resume was *not* triggered by finalization or close failure.
     if (!impl) return SetError(std::move(lk), std::move(impl).status());
-    // On successful resume, immediately update the active connection.
-    impl_ = std::move(*impl);
-
-    auto state = impl_->PersistedState();
-    if (was_finalizing) {
-      // If resuming due to a finalization error, we *must* complete the
-      // finalized_ promise now, based on the resume attempt's outcome.
-      if (std::holds_alternative<google::storage::v2::Object>(state)) {
-        // Resume found the object is finalized. Success.
-        return SetFinalized(
-            std::move(lk),
-            std::get<google::storage::v2::Object>(std::move(state)));
+    if (cancelled_) {
+      return RejectUnadoptedResume(
+          std::move(lk), std::move(*impl),
+          internal::CancelledError("upload cancelled", GCP_ERROR_INFO()));
+    }
+    std::variant<std::int64_t, google::storage::v2::Object> state =
+        (*impl)->PersistedState();
+    if (std::holds_alternative<google::storage::v2::Object>(state)) {
+      google::storage::v2::Object object =
+          std::get<google::storage::v2::Object>(std::move(state));
+      // Validate before replacing `impl_` or clearing `resend_buffer_` whether
+      // Finalize()/Close() already ran, is queued, or arrives after reconnect.
+      Status size_status = ValidateFinalizedSize(
+          buffer_offset_, resend_buffer_.size(), max_submitted_offset_,
+          object.size(), GCP_ERROR_INFO());
+      if (!size_status.ok()) {
+        return RejectUnadoptedResume(std::move(lk), std::move(*impl),
+                                     size_status);
       }
+      impl_ = std::move(*impl);
+      if (was_finalizing) {
+        // Resume found the object is finalized. Success.
+        return SetFinalized(std::move(lk), std::move(object), std::nullopt);
+      }
+      if (was_closing || close_) {
+        return SetClosed(std::move(lk), Status{});
+      }
+      // No finalization step is active and Close() has not been requested yet.
+      // Record terminal state under the same lock before notifying waiters so a
+      // later first Close() completes immediately without touching `impl_`.
+      return SetFinalized(std::move(lk), std::move(object),
+                          internal::CancelledError("upload already finalized",
+                                                   GCP_ERROR_INFO()));
+    }
+
+    if (was_finalizing) {
       // Resume succeeded, but the object is still not finalized.
       // This means the original finalization attempt failed permanently.
       // Use the original status that triggered the resume. Reset finalizing_
       // before setting the error, as the attempt is now over.
       finalizing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
+      return RejectUnadoptedResume(std::move(lk), std::move(*impl),
+                                   original_status);
     }
 
     if (was_closing) {
-      // If resuming due to a close error, we must complete the
-      // closed_ promise now, based on the resume attempt's outcome.
-      if (std::holds_alternative<google::storage::v2::Object>(state)) {
-        // Resume found the object is finalized (which implies closed). Success.
-        return SetClosed(std::move(lk), Status{});
-      }
       // Resume succeeded, but the object is still not finalized/closed.
       // This means the original close attempt failed permanently.
       // Use the original status that triggered the resume. Reset closing_
       // before setting the error, as the attempt is now over.
       closing_ = false;
-      return SetError(std::move(lk), std::move(original_status));
+      return RejectUnadoptedResume(std::move(lk), std::move(*impl),
+                                   original_status);
     }
 
-    if (std::holds_alternative<google::storage::v2::Object>(state)) {
-      // Found finalized object (maybe finalized concurrently or resumed).
-      return SetFinalized(std::move(lk), std::get<google::storage::v2::Object>(
-                                             std::move(state)));
-    }
+    impl_ = std::move(*impl);
     // Regular resume succeeded, object not finalized. Continue writing.
     OnQuery(std::move(lk), std::get<std::int64_t>(state), /*is_resume=*/true);
   }
@@ -585,33 +828,74 @@ class AsyncWriterConnectionBufferedState
   void SetFinalized(std::unique_lock<std::mutex> lk,
                     StatusOr<google::storage::v2::Object> r) {
     if (!r) return SetError(std::move(lk), std::move(r).status());
-    SetFinalized(std::move(lk), *std::move(r));
+    SetFinalized(std::move(lk), *std::move(r), std::nullopt);
   }
 
   void SetFinalized(std::unique_lock<std::mutex> lk,
-                    google::storage::v2::Object object) {
+                    google::storage::v2::Object object,
+                    std::optional<Status> terminal_close_status) {
+    finalized_object_ = object;
     resend_buffer_.Clear();
     writing_ = false;
     finalize_ = false;
     finalizing_ = false;  // Reset finalizing flag
     flush_ = false;
+    flush_target_.reset();
     resuming_ = false;  // Reset resuming flag
+    Status close_status;
+    bool complete_closed = false;
+    promise<Status> closed_to_complete;
+    if (terminal_close_status) {
+      close_status = *std::move(terminal_close_status);
+      resume_status_ = close_status;
+      cancelled_ = true;
+      if (!closed_promise_completed_) {
+        closed_promise_completed_ = true;
+        closed_to_complete = std::move(closed_);
+        complete_closed = true;
+      }
+    }
     // Check if the promise has already been completed.
     if (finalized_promise_completed_) {
-      // Since the lock is passed by value, no explicit unlock is needed.
+      if (complete_closed) {
+        std::deque<PendingNotification> notifications;
+        notifications.push_back({MakeLwmWaiter(std::move(closed_to_complete)),
+                                 std::move(close_status)});
+        return DeliverNotifications(std::move(lk), std::move(notifications),
+                                    /*start_writing=*/false);
+      }
       return;
     }
     // Mark the promise as completed *before* moving it.
     finalized_promise_completed_ = true;
     auto handlers = ClearHandlers(lk);
     // Also clear any pending flush promises on success.
-    auto pending_flushes = std::move(pending_flush_promises_);
-    auto p = std::move(finalized_);  // Move the member promise
-    lk.unlock();
-    // Notify handlers and pending flushes *after* releasing the lock.
-    for (auto& h : handlers) h->Execute(Status{});
-    for (auto& pf : pending_flushes) pf.p.set_value(Status{});  // Success
-    p.set_value(std::move(object));  // Set value on the moved promise
+    std::vector<promise<Status>> pending_flushes;
+    pending_flushes.reserve(pending_flush_promises_.size());
+    for (auto& pf : pending_flush_promises_) {
+      pending_flushes.push_back(std::move(pf.p));
+    }
+    pending_flush_promises_.clear();
+    promise<StatusOr<google::storage::v2::Object>> p = std::move(finalized_);
+    // Complete `closed_` before handlers and flushes so a re-entrant `Close()`
+    // sees a ready future, and queue same-thread notifications through
+    // `DeliverNotifications()` so inline finalized reconnects stay FIFO behind
+    // earlier flushes.
+    std::deque<PendingNotification> notifications;
+    if (complete_closed) {
+      notifications.push_back({MakeLwmWaiter(std::move(closed_to_complete)),
+                               std::move(close_status)});
+    }
+    for (auto& h : handlers) {
+      notifications.push_back({std::move(h), Status{}});
+    }
+    for (auto& f : pending_flushes) {
+      notifications.push_back({MakeLwmWaiter(std::move(f)), Status{}});
+    }
+    notifications.push_back(
+        {MakeObjectWaiter(std::move(p), std::move(object)), Status{}});
+    DeliverNotifications(std::move(lk), std::move(notifications),
+                         /*start_writing=*/false);
   }
 
   void SetClosed(std::unique_lock<std::mutex> lk, Status const& status) {
@@ -620,6 +904,7 @@ class AsyncWriterConnectionBufferedState
     close_ = false;
     closing_ = false;
     flush_ = false;
+    flush_target_.reset();
     resuming_ = false;
     // Check if the promise has already been completed.
     if (closed_promise_completed_) {
@@ -629,13 +914,20 @@ class AsyncWriterConnectionBufferedState
     closed_promise_completed_ = true;
     auto handlers = ClearHandlers(lk);
     // Also clear any pending flush promises on success.
-    auto pending_flushes = std::move(pending_flush_promises_);
-    auto p = std::move(closed_);  // Move the member promise.
-    lk.unlock();
-    // Notify handlers and pending flushes after releasing the lock.
-    for (auto& h : handlers) h->Execute(status);
-    for (auto& pf : pending_flushes) pf.p.set_value(status);
-    p.set_value(status);  // Set value on the moved promise.
+    std::deque<PendingFlush> pending_flushes =
+        std::move(pending_flush_promises_);
+    pending_flush_promises_.clear();
+    promise<Status> p = std::move(closed_);  // Move the member promise.
+    std::deque<PendingNotification> notifications;
+    for (auto& h : handlers) {
+      notifications.push_back({std::move(h), status});
+    }
+    for (auto& pf : pending_flushes) {
+      notifications.push_back({MakeLwmWaiter(std::move(pf.p)), status});
+    }
+    notifications.push_back({MakeLwmWaiter(std::move(p)), status});
+    DeliverNotifications(std::move(lk), std::move(notifications),
+                         /*start_writing=*/false);
   }
 
   void SetFlushed(std::unique_lock<std::mutex> lk, Status const& result) {
@@ -658,6 +950,16 @@ class AsyncWriterConnectionBufferedState
     // Keep flushing while `NeedsFlush()` holds, so any high-water mark waiters
     // not released above are released by a later flush.
     flush_ = NeedsFlush(lk);
+    if (!flush_) {
+      flush_target_.reset();
+    } else if (!pending_flush_promises_.empty()) {
+      std::int64_t const target = pending_flush_promises_.front().target_offset;
+      flush_target_ = target > buffer_offset_
+                          ? static_cast<std::size_t>(target - buffer_offset_)
+                          : 0;
+    } else {
+      flush_target_ = resend_buffer_.size();
+    }
     // Mark the writer idle under the lock so any operation chained from a
     // callback sees an idle writer and is dispatched immediately, and
     // `writing_` is never modified without holding `mu_`.
@@ -674,11 +976,14 @@ class AsyncWriterConnectionBufferedState
     close_ = false;
     closing_ = false;  // Reset closing flag
     flush_ = false;
+    flush_target_.reset();
     resuming_ = false;  // Reset resuming flag
 
     // Always clear handlers and pending flushes on error.
     auto handlers = ClearHandlers(lk);
-    auto pending_flushes = std::move(pending_flush_promises_);
+    std::deque<PendingFlush> pending_flushes =
+        std::move(pending_flush_promises_);
+    pending_flush_promises_.clear();
 
     // Check if the finalized promise has already been completed.
     bool complete_finalized = false;
@@ -698,21 +1003,25 @@ class AsyncWriterConnectionBufferedState
       complete_closed = true;
     }
 
-    lk.unlock();  // Release lock before notifying
-
-    // Notify handlers first.
-    for (auto& h : handlers) h->Execute(status);
-    // Set error on all pending flush promises.
-    for (auto& pf : pending_flushes) {
-      pf.p.set_value(status);
+    std::deque<PendingNotification> notifications;
+    for (auto& h : handlers) {
+      notifications.push_back({std::move(h), status});
     }
-    // Set error on the moved promises *once*.
+    for (auto& pf : pending_flushes) {
+      notifications.push_back({MakeLwmWaiter(std::move(pf.p)), status});
+    }
     if (complete_finalized) {
-      finalized_to_complete.set_value(status);
+      notifications.push_back(
+          {MakeObjectWaiter(std::move(finalized_to_complete),
+                            StatusOr<google::storage::v2::Object>(status)),
+           Status{}});
     }
     if (complete_closed) {
-      closed_to_complete.set_value(status);
+      notifications.push_back(
+          {MakeLwmWaiter(std::move(closed_to_complete)), status});
     }
+    DeliverNotifications(std::move(lk), std::move(notifications),
+                         /*start_writing=*/false);
   }
 
   std::shared_ptr<storage::AsyncWriterConnection> Impl(
@@ -809,8 +1118,15 @@ class AsyncWriterConnectionBufferedState
   // If true, all data should be uploaded with `Flush()`.
   bool flush_ = false;
 
+  // Offset within `resend_buffer_` that ends the current flush batch so later
+  // writes do not slide the flush boundary forward.
+  std::optional<std::size_t> flush_target_;
+
   // The offset for the first byte in the resend_buffer_.
   std::int64_t buffer_offset_ = 0;
+
+  // The highest end offset submitted on any stream across attempts.
+  std::int64_t max_submitted_offset_ = 0;
 
   // The offset in `resend_buffer_` for the last `impl_->Write()` call.
   std::size_t write_offset_ = 0;
@@ -824,18 +1140,9 @@ class AsyncWriterConnectionBufferedState
   //   small enough.
   std::vector<std::unique_ptr<BufferShrinkHandler>> flush_handlers_;
 
-  // A callback and the status to deliver to it.
-  struct PendingNotification {
-    std::unique_ptr<BufferShrinkHandler> handler;
-    Status status;
-  };
-
-  // Callbacks awaiting delivery, oldest first. See `NotifyAndStartWriting()`.
-  std::deque<PendingNotification> pending_notifications_;
-
-  // True while a `NotifyAndStartWriting()` call is draining
-  // `pending_notifications_`. Nested calls must only enqueue.
-  bool notifying_ = false;
+  // Active per-thread notification queues on this writer. Nested calls on the
+  // same thread append to that thread's queue; see `NotifyAndStartWriting()`.
+  std::vector<ThreadNotificationQueue> notifying_queues_;
 
   // True if the writing loop is activate.
   bool writing_ = false;
@@ -852,6 +1159,11 @@ class AsyncWriterConnectionBufferedState
   // True if the resume loop is running. Prevents re-entry.
   bool resuming_ = false;
 
+  std::uint64_t next_resume_id_ = 0;
+  std::uint64_t last_completed_resume_id_ = 0;
+  std::uint64_t pending_resume_id_ = 0;
+  future<void> pending_resume_future_;
+
   // Tracks if the `Finalize()` method has been called.
   // This is distinct from `finalize_` (which tracks if a finalize operation is
   // pending in the write loop) and `finalized_promise_completed_` (which tracks
@@ -864,6 +1176,10 @@ class AsyncWriterConnectionBufferedState
 
   // Tracks if the `Close()` method has been called.
   bool close_called_ = false;
+
+  // Cached finalized object so a re-entrant `Finalize({})` can return
+  // immediately while earlier queued notifications are still draining.
+  std::optional<google::storage::v2::Object> finalized_object_;
 };
 
 /**
