@@ -22,6 +22,7 @@
 #include <netinet/in.h>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -30,6 +31,8 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -42,8 +45,8 @@ namespace testing_util {
  * Serves the same HTTP response on each loopback connection.
  *
  * Supply a complete HTTP/1.1 response, including headers and body. The server
- * reads through the end of the request headers and closes the connection after
- * replying. It does not parse request bodies or support persistent connections.
+ * replies as soon as it receives the headers, then briefly drains any remaining
+ * request data. It does not parse bodies or support persistent connections.
  *
  * Defined only on POSIX platforms (guarded with `#ifndef _WIN32`); callers
  * must guard uses accordingly. The constructor starts a background thread
@@ -70,9 +73,11 @@ class LoopbackHttpServer {
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = 0;
+    int const listen_flags = fcntl(listen_fd_, F_GETFL, 0);
     if (bind(listen_fd_, reinterpret_cast<struct sockaddr*>(&addr),
              sizeof(addr)) != 0 ||
-        listen(listen_fd_, 8) != 0) {
+        listen(listen_fd_, 8) != 0 || listen_flags < 0 ||
+        fcntl(listen_fd_, F_SETFL, listen_flags | O_NONBLOCK) != 0) {
       close(listen_fd_);
       listen_fd_ = -1;
       return;
@@ -90,19 +95,6 @@ class LoopbackHttpServer {
 
   ~LoopbackHttpServer() {
     stop_.store(true);
-    if (port_ != 0) {
-      int const wake_fd = socket(AF_INET, SOCK_STREAM, 0);
-      if (wake_fd >= 0) {
-        struct sockaddr_in addr;
-        std::memset(&addr, 0, sizeof(addr));
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        addr.sin_port = htons(port_);
-        (void)connect(wake_fd, reinterpret_cast<struct sockaddr*>(&addr),
-                      sizeof(addr));
-        close(wake_fd);
-      }
-    }
     if (server_thread_.joinable()) server_thread_.join();
     if (listen_fd_ >= 0) close(listen_fd_);
   }
@@ -123,54 +115,88 @@ class LoopbackHttpServer {
   }
 
  private:
+  using Clock = std::chrono::steady_clock;
+
+  // Check for teardown even when a peer stops sending or receiving. Readiness
+  // can change after poll(), so the socket operations must not block either.
+  bool WaitFor(int fd, std::int16_t events, Clock::time_point deadline) const {
+    pollfd socket_event{fd, events, 0};
+    while (!stop_.load() && Clock::now() < deadline) {
+      int const ready = poll(&socket_event, 1, /*timeout=*/10);
+      if (ready > 0) return true;
+      if (ready < 0 && errno != EINTR) return false;
+    }
+    return false;
+  }
+
+  static bool CanRetry() {
+    return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK;
+  }
+
+  std::string ReadRequestHeaders(int client_fd) const {
+    std::string req;
+    char buf[4096];
+    while (!absl::StrContains(req, "\r\n\r\n") &&
+           WaitFor(client_fd, POLLIN, Clock::time_point::max())) {
+      ssize_t const n = recv(client_fd, buf, sizeof(buf), MSG_DONTWAIT);
+      if (n < 0 && CanRetry()) continue;
+      if (n <= 0) break;
+      req.append(buf, static_cast<std::size_t>(n));
+    }
+    return req;
+  }
+
+  void WriteResponse(int client_fd) const {
+#ifdef SO_NOSIGPIPE
+    int const no_sigpipe = 1;
+    setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
+               sizeof(no_sigpipe));
+#endif
+#ifdef MSG_NOSIGNAL
+    int const send_flags = MSG_NOSIGNAL | MSG_DONTWAIT;
+#else
+    int const send_flags = MSG_DONTWAIT;
+#endif
+    std::size_t written = 0;
+    while (written < response_.size() &&
+           WaitFor(client_fd, POLLOUT, Clock::time_point::max())) {
+      ssize_t const n = send(client_fd, response_.data() + written,
+                             response_.size() - written, send_flags);
+      if (n < 0 && CanRetry()) continue;
+      if (n <= 0) break;
+      written += static_cast<std::size_t>(n);
+    }
+  }
+
+  void DrainRequest(int client_fd) const {
+    // Signal the end of the response before waiting for the peer's EOF. One
+    // deadline for the whole drain lets the next client proceed even if the
+    // first keeps sending (RFC 9112, section 9.6).
+    Clock::time_point const deadline = Clock::now() + std::chrono::seconds(1);
+    while (shutdown(client_fd, SHUT_WR) != 0) {
+      if (errno != EINTR || stop_.load() || Clock::now() >= deadline) return;
+    }
+    char buf[4096];
+    while (WaitFor(client_fd, POLLIN, deadline)) {
+      ssize_t const n = recv(client_fd, buf, sizeof(buf), MSG_DONTWAIT);
+      if (n < 0 && CanRetry()) continue;
+      if (n <= 0) return;
+    }
+  }
+
   void Serve() {
-    for (;;) {
+    while (WaitFor(listen_fd_, POLLIN, Clock::time_point::max())) {
       int const client_fd = accept(listen_fd_, nullptr, nullptr);
-      if (client_fd < 0) {
-        if (errno == EINTR) continue;
-        break;
-      }
-      if (stop_.load()) {
-        close(client_fd);
-        break;
-      }
+      if (client_fd < 0 && CanRetry()) continue;
+      if (client_fd < 0) break;
       connection_count_.fetch_add(1);
-      std::string req;
-      char buf[4096];
-      while (!absl::StrContains(req, "\r\n\r\n")) {
-        ssize_t const n = read(client_fd, buf, sizeof(buf));
-        if (n < 0) {
-          if (errno == EINTR) continue;
-          break;
-        }
-        if (n == 0) break;
-        req.append(buf, static_cast<std::size_t>(n));
-      }
+      std::string req = ReadRequestHeaders(client_fd);
       {
         std::scoped_lock<std::mutex> lk(mu_);
         last_request_ = std::move(req);
       }
-#ifdef SO_NOSIGPIPE
-      int const no_sigpipe = 1;
-      setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
-                 sizeof(no_sigpipe));
-#endif
-#ifdef MSG_NOSIGNAL
-      int const send_flags = MSG_NOSIGNAL;
-#else
-      int const send_flags = 0;
-#endif
-      std::size_t written = 0;
-      while (written < response_.size()) {
-        ssize_t const n = send(client_fd, response_.data() + written,
-                               response_.size() - written, send_flags);
-        if (n < 0) {
-          if (errno == EINTR) continue;
-          break;
-        }
-        if (n == 0) break;
-        written += static_cast<std::size_t>(n);
-      }
+      WriteResponse(client_fd);
+      DrainRequest(client_fd);
       close(client_fd);
     }
   }

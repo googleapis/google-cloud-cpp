@@ -43,12 +43,15 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
+#include "absl/types/span.h"
 #include <opentelemetry/context/runtime_context.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -142,6 +145,32 @@ StatusOr<ReturnType> ParseFromRestResponse(
   if (!payload.ok()) return std::move(payload).status();
   http_response.payload = std::move(*payload);
   return ReturnType::FromHttpResponse(http_response);
+}
+
+// The status for an HTTP 308 that is not the progress of an upload. It has the
+// HTTP status code and no text from the response.
+Status UnexpectedResumeIncomplete() {
+  return rest::AsStatus(rest::HttpStatusCode::kResumeIncomplete, std::string{});
+}
+
+Status UnexpectedResumeIncomplete(std::uint64_t committed_size,
+                                  UploadChunkRequest const& chunk) {
+  return Status(StatusCode::kFailedPrecondition,
+                absl::StrCat("Received HTTP status code: 308; committed size=",
+                             committed_size, ", offset=", chunk.offset(),
+                             ", payload size=", chunk.payload_size()),
+                ErrorInfo{{}, {}, {{"http_status_code", "308"}}});
+}
+
+// Discards an accepted 308 body in small chunks so the connection can be reused
+// without buffering the response in memory.
+Status DrainPayload(std::unique_ptr<rest::HttpPayload> payload) {
+  std::array<char, 4096> buffer;
+  while (true) {
+    StatusOr<std::size_t> n = payload->Read(absl::MakeSpan(buffer));
+    if (!n.ok()) return std::move(n).status();
+    if (*n == 0) return {};
+  }
 }
 
 template <typename Parser>
@@ -436,6 +465,74 @@ Status RestStub::ValidateUploadSessionUrl(
   return google::cloud::internal::InvalidArgumentError(
       "upload session URL origin does not match configured endpoint",
       GCP_ERROR_INFO());
+}
+
+// An HTTP 308 reply to a resumable upload request reports how many bytes the
+// service has committed. The upload always continues on the session URL, so
+// the reply is progress only when it is consistent with that session and, for
+// a request that sent data, with the bytes in that request.
+StatusOr<QueryResumableUploadResponse> RestStub::ParseUploadResponse(
+    StatusOr<std::unique_ptr<rest::RestResponse>> response,
+    UploadChunkRequest const* chunk) const {
+  if (!response.ok() ||
+      (*response)->StatusCode() != rest::HttpStatusCode::kResumeIncomplete) {
+    return ParseFromRestResponse<QueryResumableUploadResponse>(
+        std::move(response));
+  }
+
+  std::multimap<std::string, std::string> headers = (*response)->Headers();
+  bool has_location = false;
+  for (auto const& [name, value] : headers) {
+    if (name != "location") continue;
+    has_location = true;
+    // Return without reading the payload: a reply that points away from the
+    // session is not a result of this upload.
+    if (!ValidateUploadSessionUrl(value).ok()) {
+      return UnexpectedResumeIncomplete();
+    }
+  }
+
+  // The request that finalizes an upload has no data left to send, so it
+  // either completes the upload or fails, regardless of Range or payload.
+  if (chunk != nullptr && chunk->last_chunk() && chunk->payload_size() == 0) {
+    return UnexpectedResumeIncomplete();
+  }
+
+  // HTTP 308 replies carry progress in headers only. Validate them before
+  // reading the payload so a body read error does not turn a rejected 308 into
+  // a retryable error.
+  StatusOr<QueryResumableUploadResponse> result =
+      QueryResumableUploadResponse::FromHttpResponse(
+          HttpResponse{rest::HttpStatusCode::kResumeIncomplete, std::string{},
+                       std::move(headers)});
+  if (!result.ok()) return result;
+
+  // Without a `Range` nothing is known to be committed. A final chunk needs
+  // progress or metadata, and a `Location` header without `Range` is not
+  // evidence of upload progress even on an allowed origin.
+  if (chunk != nullptr && !result->committed_size.has_value() &&
+      (chunk->last_chunk() || has_location)) {
+    return UnexpectedResumeIncomplete();
+  }
+  // A request that sent data must move the committed size past its offset and
+  // within the uploaded bytes; a non-final empty request can only confirm its
+  // offset.
+  if (chunk != nullptr && result->committed_size.has_value()) {
+    bool const out_of_range =
+        chunk->payload_size() == 0
+            ? *result->committed_size != chunk->offset()
+            : (*result->committed_size <= chunk->offset() ||
+               *result->committed_size - chunk->offset() >
+                   chunk->payload_size());
+    if (out_of_range) {
+      return UnexpectedResumeIncomplete(*result->committed_size, *chunk);
+    }
+  }
+
+  // Drain the body on accepted 308 replies so pooled connections can be reused.
+  Status drained = DrainPayload(std::move(**response).ExtractPayload());
+  if (!drained.ok()) return drained;
+  return result;
 }
 
 RestStub::RestStub(Options options)
@@ -1154,20 +1251,13 @@ StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
   builder.AddHeader("Content-Range", "bytes */*");
   builder.AddHeader("Content-Type", "application/octet-stream");
 
-  auto failure_predicate = [](rest::HttpStatusCode code) {
-    return (code != rest::HttpStatusCode::kResumeIncomplete &&
-            code >= rest::HttpStatusCode::kMinNotSuccess);
-  };
-
   std::optional<google::cloud::internal::OptionsSpan> const session_span =
       MaybeResumableUploadSessionSpan(
           options_.get<storage_experimental::EnableOTelMetricsOption>(),
           options);
-  StatusOr<QueryResumableUploadResponse> result =
-      ParseFromRestResponse<QueryResumableUploadResponse>(
-          storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
-                                    {}),
-          failure_predicate);
+  StatusOr<QueryResumableUploadResponse> result = ParseUploadResponse(
+      storage_rest_client_->Put(context, std::move(builder).BuildRequest(), {}),
+      nullptr);
   if (!result.ok()) {
     MaybeRecordHttpStall(debug_metrics_, result.status(),
                          options.get<rest::TransferStallTimeoutOption>(),
@@ -1234,20 +1324,14 @@ StatusOr<QueryResumableUploadResponse> RestStub::UploadChunk(
     }
   }
 
-  auto failure_predicate = [](rest::HttpStatusCode code) {
-    return (code != rest::HttpStatusCode::kResumeIncomplete &&
-            code >= rest::HttpStatusCode::kMinNotSuccess);
-  };
-
   std::optional<google::cloud::internal::OptionsSpan> const session_span =
       MaybeResumableUploadSessionSpan(
           options_.get<storage_experimental::EnableOTelMetricsOption>(),
           options);
-  StatusOr<QueryResumableUploadResponse> result =
-      ParseFromRestResponse<QueryResumableUploadResponse>(
-          storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
-                                    request.payload()),
-          failure_predicate);
+  StatusOr<QueryResumableUploadResponse> result = ParseUploadResponse(
+      storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
+                                request.payload()),
+      &request);
   if (!result.ok()) {
     MaybeRecordHttpStall(debug_metrics_, result.status(),
                          options.get<rest::TransferStallTimeoutOption>(),

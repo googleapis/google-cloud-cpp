@@ -13,11 +13,13 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/rest/stub.h"
+#include "google/cloud/storage/client.h"
 #include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/sign_blob_requests.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/common_options.h"
@@ -31,6 +33,7 @@
 #include "google/cloud/testing_util/mock_rest_response.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
+#include "google/cloud/universe_domain_options.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
 #include <opentelemetry/common/key_value_iterable.h>
@@ -63,6 +66,7 @@ using ::google::cloud::rest_internal::HttpStatusCode;
 using ::google::cloud::rest_internal::RestContext;
 using ::google::cloud::rest_internal::RestRequest;
 using ::google::cloud::storage::testing::canonical_errors::PermanentError;
+using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
 using ::google::cloud::testing_util::MockRestClient;
@@ -82,6 +86,7 @@ using ::testing::Pair;
 using ::testing::ResultOf;
 using ::testing::Return;
 using ::testing::StrictMock;
+using ::testing::UnorderedElementsAre;
 
 class NoOpHashFunction : public HashFunction {
  public:
@@ -1552,9 +1557,18 @@ INSTANTIATE_TEST_SUITE_P(
             Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
             "https://storage.googleapis.com:0/upload", "malformed"},
         RejectSessionUrlCase{
+            "Port65536",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:65536/upload", "malformed"},
+        RejectSessionUrlCase{
             "PortOutOfRange",
             Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
             "https://storage.googleapis.com:65979/upload", "malformed"},
+        RejectSessionUrlCase{
+            "PortOverflow",
+            Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
+            "https://storage.googleapis.com:99999999999999999999/upload",
+            "malformed"},
         RejectSessionUrlCase{
             "NonNumericPort",
             Options{}.set<RestEndpointOption>("https://storage.googleapis.com"),
@@ -1807,6 +1821,14 @@ INSTANTIATE_TEST_SUITE_P(
             "Ipv6WithPort",
             Options{}.set<RestEndpointOption>("http://[::1]:8080"),
             "http://[::1]:8080/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "LowestPort",
+            Options{}.set<RestEndpointOption>("http://localhost:1"),
+            "http://localhost:1/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "HighestPort",
+            Options{}.set<RestEndpointOption>("http://localhost:65535"),
+            "http://localhost:65535/upload/storage/v1/b/bucket/o"},
         AcceptSessionUrlCase{"Ipv6DefaultPort",
                              Options{}.set<RestEndpointOption>("http://[::1]"),
                              "http://[::1]/upload/storage/v1/b/bucket/o"},
@@ -1825,6 +1847,12 @@ INSTANTIATE_TEST_SUITE_P(
                 .set<RestEndpointOption>("https://proxy.example")
                 .set<AuthorityOption>("storage.example"),
             "https://storage.example/upload/storage/v1/b/bucket/o"},
+        AcceptSessionUrlCase{
+            "EmptyAuthorityOption",
+            Options{}
+                .set<RestEndpointOption>("https://storage.googleapis.com")
+                .set<AuthorityOption>(""),
+            "https://storage.googleapis.com/upload/storage/v1/b/bucket/o"},
         AcceptSessionUrlCase{
             "HttpEndpointExplicitAuthorityOption",
             Options{}
@@ -2064,6 +2092,265 @@ void ExpectHttpCallWithPath(StrictMock<MockRestClient>& mock, HttpVerb verb,
       break;
   }
 }
+
+constexpr std::string_view kUploadEndpoint = "https://storage.googleapis.com";
+constexpr std::string_view kUploadSession =
+    "https://storage.googleapis.com/upload/storage/v1/b/test-bucket/o"
+    "?uploadType=resumable&upload_id=test-only-upload-id";
+// A relative session path, valid for every endpoint in the session URL cases.
+constexpr std::string_view kRelativeUploadSession =
+    "upload/test-only-upload-id";
+
+// The error for an HTTP 308 with a disallowed Location. The
+// message is fixed, so it has no text from the response.
+Matcher<Status const&> RejectedUploadResponse() {
+  return AllOf(StatusIs(StatusCode::kFailedPrecondition,
+                        "Received HTTP status code: 308"),
+               ResultOf(
+                   "error metadata",
+                   [](Status const& s) { return s.error_info().metadata(); },
+                   UnorderedElementsAre(Pair("http_status_code", "308"))));
+}
+
+// Both operations check the same response headers. A relative request URL
+// keeps request validation independent of the origin under test.
+void CheckUploadLocations(RestStub& stub, MockRestClient& mock,
+                          std::multimap<std::string, std::string> headers,
+                          StatusCode expected) {
+  headers.emplace("range", "bytes=0-99");
+  EXPECT_CALL(mock, Put(ExpectedContext(), _, _))
+      .Times(2)
+      .WillRepeatedly(
+          [headers,
+           expected]() -> std::unique_ptr<rest_internal::RestResponse> {
+            auto response = std::make_unique<MockRestResponse>();
+            EXPECT_CALL(*response, StatusCode)
+                .WillRepeatedly(Return(HttpStatusCode::kResumeIncomplete));
+            EXPECT_CALL(*response, Headers).WillRepeatedly(Return(headers));
+            ON_CALL(std::move(*response), ExtractPayload).WillByDefault([] {
+              return MakeMockHttpPayloadSuccess(std::string{});
+            });
+            EXPECT_CALL(std::move(*response), ExtractPayload)
+                .Times(expected == StatusCode::kOk ? 1 : 0);
+            return response;
+          });
+  auto check =
+      [expected](StatusOr<QueryResumableUploadResponse> const& result) {
+        if (expected != StatusCode::kOk) {
+          EXPECT_THAT(result.status(), RejectedUploadResponse());
+          return;
+        }
+        ASSERT_THAT(result, IsOk());
+        EXPECT_EQ(result->committed_size, 100);
+      };
+  RestContext context = TestContext();
+  check(stub.QueryResumableUpload(
+      context, TestOptions(),
+      QueryResumableUploadRequest(std::string(kRelativeUploadSession))));
+  std::string const payload(100, 'A');
+  check(stub.UploadChunk(
+      context, TestOptions(),
+      UploadChunkRequest(std::string(kRelativeUploadSession), 0, {{payload}},
+                         CreateNullHashFunction())));
+}
+
+/// @test An HTTP 308 whose Location is outside the configured endpoint is an
+/// error for status queries and chunk uploads, even with a valid Range.
+TEST_P(MismatchedSessionUrlOriginTest, UploadResponseRejectsLocation) {
+  auto mock = std::make_shared<MockRestClient>();
+  RestStub stub(GetParam().options, mock, mock);
+  CheckUploadLocations(stub, *mock, {{"location", GetParam().url}},
+                       StatusCode::kFailedPrecondition);
+}
+
+/// @test An HTTP 308 whose Location is on the configured endpoint reports its
+/// Range as upload progress.
+TEST_P(MatchingSessionUrlOriginTest, UploadResponseAcceptsLocation) {
+  auto mock = std::make_shared<MockRestClient>();
+  RestStub stub(GetParam().options, mock, mock);
+  CheckUploadLocations(stub, *mock, {{"location", GetParam().session_url}},
+                       StatusCode::kOk);
+}
+
+struct UploadEndpointEnvCase {
+  std::string case_name;
+  std::optional<std::string> emulator;
+  std::optional<std::string> testbench;
+  std::optional<std::string> accepted_location;
+  std::string rejected_location;
+};
+
+class UploadResponseEndpointEnvTest
+    : public ::testing::TestWithParam<UploadEndpointEnvCase> {};
+
+/// @test The endpoint set through the environment decides which Location
+/// values an HTTP 308 may carry, and the decision is fixed at construction.
+TEST_P(UploadResponseEndpointEnvTest, EnvironmentEndpointDecidesLocation) {
+  testing_util::ScopedEnvironment emulator_env(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", GetParam().emulator);
+  testing_util::ScopedEnvironment testbench_env(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", GetParam().testbench);
+  auto mock = std::make_shared<MockRestClient>();
+  RestStub stub(Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)),
+                mock, mock);
+  // Changing the environment after construction must not alter validation.
+  testing_util::ScopedEnvironment updated_emulator(
+      "CLOUD_STORAGE_EMULATOR_ENDPOINT", "http://localhost:9999");
+  testing_util::ScopedEnvironment updated_testbench(
+      "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+
+  if (GetParam().accepted_location.has_value()) {
+    CheckUploadLocations(stub, *mock,
+                         {{"location", *GetParam().accepted_location}},
+                         StatusCode::kOk);
+  }
+  CheckUploadLocations(stub, *mock,
+                       {{"location", GetParam().rejected_location}},
+                       StatusCode::kFailedPrecondition);
+}
+
+std::vector<UploadEndpointEnvCase> MakeUploadEndpointEnvCases() {
+  std::vector<UploadEndpointEnvCase> cases{
+      {"Emulator", "http://localhost:9000", std::nullopt,
+       "http://localhost:9000/upload", "https://storage.googleapis.com/upload"},
+      {"SchemelessEmulator", "localhost:9000", std::nullopt,
+       "http://localhost:9000/upload", "https://localhost:9000/upload"},
+      {"Testbench", std::nullopt, "http://localhost:9100",
+       "http://localhost:9100/upload", "https://storage.googleapis.com/upload"},
+      {"EmulatorBeforeTestbench", "http://localhost:9000",
+       "http://localhost:9100", "http://localhost:9000/upload",
+       "http://localhost:9100/upload"},
+  };
+#ifndef _WIN32
+  // Windows _putenv_s(name, "") unsets the variable instead of setting it to an
+  // empty string.
+  cases.push_back(
+      UploadEndpointEnvCase{"EmptyEmulator", "", std::nullopt, std::nullopt,
+                            "https://storage.googleapis.com/upload"});
+#endif
+  return cases;
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubTest, UploadResponseEndpointEnvTest,
+    ::testing::ValuesIn(MakeUploadEndpointEnvCases()),
+    [](::testing::TestParamInfo<UploadEndpointEnvCase> const& info) {
+      return info.param.case_name;
+    });
+
+struct UploadUniverseDomainCase {
+  std::string case_name;
+  std::optional<std::string> env_value;
+  Options options;
+  std::string accepted_location;
+  std::string rejected_location;
+};
+
+class UploadResponseUniverseDomainTest
+    : public ::testing::TestWithParam<UploadUniverseDomainCase> {
+ private:
+  UploadSessionUrlEnvScope env_scope_;
+};
+
+/// @test Universe domain options and environment variables resolve the
+/// endpoint origin used to check HTTP 308 Location headers.
+TEST_P(UploadResponseUniverseDomainTest, UniverseDomainDecidesLocation) {
+  testing_util::ScopedEnvironment ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                         GetParam().env_value);
+  Options const resolved = DefaultOptions(GetParam().options);
+  auto mock = std::make_shared<MockRestClient>();
+  RestStub stub(resolved, mock, mock);
+  CheckUploadLocations(stub, *mock,
+                       {{"location", GetParam().accepted_location}},
+                       StatusCode::kOk);
+  CheckUploadLocations(stub, *mock,
+                       {{"location", GetParam().rejected_location}},
+                       StatusCode::kFailedPrecondition);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubTest, UploadResponseUniverseDomainTest,
+    ::testing::Values(
+        UploadUniverseDomainCase{
+            "OptionOnly", std::nullopt,
+            Options{}.set<google::cloud::internal::UniverseDomainOption>(
+                "my-ud.net"),
+            "https://storage.my-ud.net/upload",
+            "https://storage.googleapis.com/upload"},
+        UploadUniverseDomainCase{"EnvUnsetDefault", std::nullopt, Options{},
+                                 "https://storage.googleapis.com/upload",
+                                 "https://storage.my-ud.net/upload"},
+        UploadUniverseDomainCase{
+            "EnvEmptyUsesOption", "",
+            Options{}.set<google::cloud::internal::UniverseDomainOption>(
+                "my-ud.net"),
+            "https://storage.my-ud.net/upload",
+            "https://storage.googleapis.com/upload"},
+        UploadUniverseDomainCase{
+            "EnvOverridesOption", "env-ud.net",
+            Options{}.set<google::cloud::internal::UniverseDomainOption>(
+                "opt-ud.net"),
+            "https://storage.env-ud.net/upload",
+            "https://storage.opt-ud.net/upload"},
+        UploadUniverseDomainCase{
+            "ExplicitEndpointOverridesEnv", "env-ud.net",
+            Options{}.set<RestEndpointOption>("https://custom-storage.example"),
+            "https://custom-storage.example/upload",
+            "https://storage.env-ud.net/upload"}),
+    [](::testing::TestParamInfo<UploadUniverseDomainCase> const& info) {
+      return info.param.case_name;
+    });
+
+struct UploadResponseLocationsCase {
+  std::string case_name;
+  std::multimap<std::string, std::string> headers;
+  StatusCode code;
+};
+
+class UploadResponseLocationsTest
+    : public ::testing::TestWithParam<UploadResponseLocationsCase> {
+ private:
+  UploadSessionUrlEnvScope env_scope_;
+};
+
+/// @test Every Location value in an HTTP 308 is checked, and a value on the
+/// configured endpoint does not change the reported progress.
+TEST_P(UploadResponseLocationsTest, ChecksEachLocation) {
+  auto mock = std::make_shared<MockRestClient>();
+  RestStub stub(Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)),
+                mock, mock);
+  CheckUploadLocations(stub, *mock, GetParam().headers, GetParam().code);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RestStubTest, UploadResponseLocationsTest,
+    ::testing::Values(
+        UploadResponseLocationsCase{"SessionUrl",
+                                    {{"location", std::string(kUploadSession)}},
+                                    StatusCode::kOk},
+        UploadResponseLocationsCase{"SessionUrlTwice",
+                                    {{"location", std::string(kUploadSession)},
+                                     {"location", std::string(kUploadSession)}},
+                                    StatusCode::kOk},
+        UploadResponseLocationsCase{
+            "OtherPathOnEndpoint",
+            {{"location", "https://storage.googleapis.com/other"}},
+            StatusCode::kOk},
+        UploadResponseLocationsCase{
+            "Empty", {{"location", ""}}, StatusCode::kOk},
+        UploadResponseLocationsCase{
+            "OnEndpointThenOffEndpoint",
+            {{"location", std::string(kUploadSession)},
+             {"location", "https://other.example/upload"}},
+            StatusCode::kFailedPrecondition},
+        UploadResponseLocationsCase{
+            "OffEndpointThenOnEndpoint",
+            {{"location", "https://other.example/upload"},
+             {"location", std::string(kUploadSession)}},
+            StatusCode::kFailedPrecondition}),
+    [](::testing::TestParamInfo<UploadResponseLocationsCase> const& info) {
+      return info.param.case_name;
+    });
 
 struct SingleSegmentSiteCase {
   std::string name;

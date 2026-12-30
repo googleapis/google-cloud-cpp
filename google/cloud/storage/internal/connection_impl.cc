@@ -138,6 +138,17 @@ Status RetryError(Status const& status, RetryPolicy const& retry_policy,
                                                  retry_policy.IsExhausted());
 }
 
+struct UploadRoundProgress {
+  bool after_error_recovery;
+  bool after_missing_size;
+  std::uint64_t previous_size;
+  std::uint64_t reported_size;
+  std::uint64_t expected_size;
+  int error_count;
+  int upload_count;
+  int reset_count;
+};
+
 Status MissingCommittedSize(int error_count, int upload_count, int reset_count,
                             Status last_status) {
   if (error_count > 0) return last_status;
@@ -149,9 +160,23 @@ Status MissingCommittedSize(int error_count, int upload_count, int reset_count,
                                                         GCP_ERROR_INFO());
 }
 
+Status NoProgressStatus(int error_count, int upload_count,
+                        std::uint64_t committed_size,
+                        std::uint64_t expected_committed_size,
+                        Status last_status) {
+  if (error_count > 0) return last_status;
+  std::ostringstream os;
+  os << "All requests (" << upload_count << ") have succeeded, but made no"
+     << " forward progress. The expected committed size is "
+     << expected_committed_size << " and the current committed size is "
+     << committed_size;
+  return google::cloud::internal::DeadlineExceededError(std::move(os).str(),
+                                                        GCP_ERROR_INFO());
+}
+
 Status PartialWriteStatus(int error_count, int upload_count,
-                          std::int64_t committed_size,
-                          std::int64_t expected_committed_size,
+                          std::uint64_t committed_size,
+                          std::uint64_t expected_committed_size,
                           Status last_status) {
   if (error_count > 0) return last_status;
   std::ostringstream os;
@@ -161,6 +186,66 @@ Status PartialWriteStatus(int error_count, int upload_count,
      << committed_size;
   return google::cloud::internal::DeadlineExceededError(std::move(os).str(),
                                                         GCP_ERROR_INFO());
+}
+
+// Consults `retry_policy` on `status`; if another attempt is allowed, logs the
+// retry, backs off, and returns OK. Otherwise returns the terminal retry error.
+Status RetryOrFailUpload(
+    Status const& status, std::string_view upload_session_url,
+    RetryPolicy& retry_policy, BackoffPolicy& backoff_policy,
+    std::function<void(std::chrono::milliseconds)> const& sleeper,
+    int& retry_attempt, char const* function_name) {
+  if (!UploadChunkOnFailure(retry_policy, status)) {
+    return RetryError(status, retry_policy, function_name);
+  }
+  // `UploadChunkRequest` does not carry the bucket or object name, only the
+  // resumable session URL. That URL is the only stable identifier for the
+  // upload, but its `upload_id` is a bearer capability, so it is redacted
+  // before it reaches the log.
+  std::string const resource =
+      storage_internal::RetryLogUploadResource(upload_session_url);
+  storage_internal::LogTransientRetry("UploadChunk", resource, status,
+                                      ++retry_attempt);
+  sleeper(backoff_policy.OnCompletion());
+  return {};
+}
+
+// Checks whether an incomplete upload round advanced the committed size.
+// Status queries after an already-counted error do not consume a second retry.
+// When no new bytes are committed, refreshes `last_status` with the stall
+// reason and charges one retry; otherwise records a fallback partial-write
+// status in case the retry policy expires before the next attempt.
+Status CheckUploadProgress(
+    UploadRoundProgress const& progress, std::string_view upload_session_url,
+    RetryPolicy& retry_policy, BackoffPolicy& backoff_policy,
+    std::function<void(std::chrono::milliseconds)> const& sleeper,
+    Status& last_status, int& retry_attempt, char const* function_name) {
+  if (progress.after_error_recovery ||
+      progress.reported_size > progress.previous_size) {
+    last_status = PartialWriteStatus(
+        progress.error_count, progress.upload_count, progress.reported_size,
+        progress.expected_size, std::move(last_status));
+    return {};
+  }
+  last_status =
+      progress.after_missing_size
+          ? MissingCommittedSize(progress.error_count, progress.upload_count,
+                                 progress.reset_count, std::move(last_status))
+          : NoProgressStatus(progress.error_count, progress.upload_count,
+                             progress.reported_size, progress.expected_size,
+                             std::move(last_status));
+  return RetryOrFailUpload(last_status, upload_session_url, retry_policy,
+                           backoff_policy, sleeper, retry_attempt,
+                           function_name);
+}
+
+QueryResumableUploadRequest MakeUploadStatusQuery(
+    UploadChunkRequest const& request) {
+  QueryResumableUploadRequest query(request.upload_session_url());
+  query.set_multiple_options(request.GetOption<QuotaUser>(),
+                             request.GetOption<UserIp>(),
+                             request.GetOption<UserProject>());
+  return query;
 }
 
 auto constexpr kIdempotencyTokenHeader = "x-goog-gcs-idempotency-token";
@@ -767,10 +852,11 @@ StatusOr<EmptyResponse> StorageConnectionImpl::DeleteResumableUpload(
 // as part of the retry loop.
 //
 // To simplify the loop we keep a pointer to the current "operation" that the
-// retry loop is trying to get to succeed. First we try an upload, if that
-// fails (a transient failure, or a 0-committed-bytes success) we switch to
-// trying the ResetSession() operation until it succeeds, at which point we
-// can start the upload operations again.
+// retry loop is trying to get to succeed. First we try an upload (`upload`).
+// On a transient upload error we switch to `reset` (the retrying status query),
+// and on a size-less upload reply we switch to `query_once` (a single-attempt
+// status query governed by the outer upload retry budget) until a query
+// succeeds, at which point we return to `upload`.
 //
 StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
     UploadChunkRequest const& request) {
@@ -786,9 +872,9 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
   auto retry_policy = current_retry_policy();
   auto backoff_policy = current_backoff_policy();
 
-  // `operation` represents the RPC we will make. In the happy case it is just
-  // calls to `upload()`, but on a transient error we switch to calling
-  // `ResetSession()` until there is a successful result.
+  // `operation` represents the RPC we will make. In the happy case it points
+  // to `upload`; recovery switches to `reset` after an upload error or
+  // `query_once` after a size-less reply until a query succeeds.
   using Action =
       std::function<StatusOr<QueryResumableUploadResponse>(std::uint64_t)>;
 
@@ -804,13 +890,22 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
                                   request.RemainingChunk(committed_size));
       });
   int reset_count = 0;
-  auto reset = Action([&reset_count, &request, this](std::uint64_t) {
-    QueryResumableUploadRequest query(request.upload_session_url());
-    query.set_multiple_options(request.GetOption<QuotaUser>(),
-                               request.GetOption<UserIp>(),
-                               request.GetOption<UserProject>());
+  std::string query_idempotency_token;
+  auto query_once = Action([&reset_count, &query_idempotency_token, &current,
+                            &request, this](std::uint64_t) {
+    // After a size-less upload reply, send a single status query so the
+    // outer upload loop owns retry and backoff accounting.
+    rest_internal::RestContext context(current);
+    context.AddHeader(kIdempotencyTokenHeader, query_idempotency_token);
     ++reset_count;
-    return this->QueryResumableUpload(query);
+    return stub_->QueryResumableUpload(context, current,
+                                       MakeUploadStatusQuery(request));
+  });
+  auto reset = Action([&reset_count, &request, this](std::uint64_t) {
+    // After a failed upload has already consumed an outer retry, delegate to
+    // the retrying status query to preserve its established recovery budget.
+    ++reset_count;
+    return this->QueryResumableUpload(MakeUploadStatusQuery(request));
   });
 
   auto* operation = &upload;
@@ -819,6 +914,13 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
       request.offset() + request.payload_size();
 
   int error_count = 0;
+  int retry_attempt = 0;
+  // True from an upload response with neither a committed size nor object
+  // metadata until the result of the following status query is evaluated.
+  bool committed_size_unknown = false;
+  // True after an RPC failure has been counted by the outer retry policy, so
+  // the following status query confirming the offset is not counted again.
+  bool after_error_recovery = false;
 
   while (!retry_policy->IsExhausted()) {
     auto result = (*operation)(committed_size);
@@ -828,22 +930,12 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
       // retrying.  If so, we backoff, and switch to calling
       // QueryResumableUpload().
       last_status = std::move(result).status();
-      if (!UploadChunkOnFailure(*retry_policy, last_status)) {
-        return RetryError(std::move(last_status), *retry_policy, __func__);
-      }
-
-      // `UploadChunkRequest` does not carry the bucket or object name, only the
-      // resumable session URL. That URL is the only stable identifier for the
-      // upload, but its `upload_id` is a bearer capability, so it is redacted
-      // before it reaches the log.
-      std::string const resource = storage_internal::RetryLogUploadResource(
-          request.upload_session_url());
-      storage_internal::LogTransientRetry("UploadChunk", resource, last_status,
-                                          error_count);
-
-      auto delay = backoff_policy->OnCompletion();
-      sleeper(delay);
-      operation = &reset;
+      Status retry_status = RetryOrFailUpload(
+          last_status, request.upload_session_url(), *retry_policy,
+          *backoff_policy, sleeper, retry_attempt, __func__);
+      if (!retry_status.ok()) return retry_status;
+      after_error_recovery = true;
+      if (operation != &query_once) operation = &reset;
       continue;
     }
 
@@ -861,12 +953,14 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
     if (!result->committed_size.has_value()) {
       last_status = MissingCommittedSize(error_count, upload_count, reset_count,
                                          std::move(last_status));
-      if (operation != &reset) {
-        operation = &reset;
+      if (operation == &upload) {
+        committed_size_unknown = true;
+        query_idempotency_token = MakeIdempotencyToken();
+        operation = &query_once;
         continue;
       }
-      // When a reset returns a response without a committed size we can safely
-      // treat that as 0.
+      // When a status query returns a response without a committed size we can
+      // safely treat that as 0.
       result->committed_size = 0;
     }
 
@@ -877,27 +971,33 @@ StatusOr<QueryResumableUploadResponse> StorageConnectionImpl::UploadChunk(
         ValidateCommittedSize(request, *result, expected_committed_size);
     if (!validate.ok()) return validate;
 
-    if (committed_size != *result->committed_size) {
-      // A partial write is a sign of progress. We reset the backoff policy.
-      // Otherwise we would unnecessarily delay the next upload.
+    // On a full non-final write (including a confirmed 0-byte chunk), return
+    // immediately before stall accounting.
+    if (*result->committed_size == expected_committed_size &&
+        !request.last_chunk()) {
+      return result;
+    }
+
+    UploadRoundProgress const progress{
+        /*.after_error_recovery=*/std::exchange(after_error_recovery, false),
+        /*.after_missing_size=*/std::exchange(committed_size_unknown, false),
+        /*.previous_size=*/committed_size,
+        /*.reported_size=*/*result->committed_size,
+        /*.expected_size=*/expected_committed_size,
+        /*.error_count=*/error_count,
+        /*.upload_count=*/upload_count,
+        /*.reset_count=*/reset_count};
+    Status progress_status = CheckUploadProgress(
+        progress, request.upload_session_url(), *retry_policy, *backoff_policy,
+        sleeper, last_status, retry_attempt, __func__);
+    if (!progress_status.ok()) return progress_status;
+
+    if (*result->committed_size > committed_size) {
+      // Forward progress resets the backoff policy so we do not unnecessarily
+      // delay the next upload.
       backoff_policy = current_backoff_policy();
-      committed_size = *result->committed_size;
     }
-
-    if (committed_size != expected_committed_size || request.last_chunk()) {
-      // If we still have to send data, restart the loop. On the last chunk,
-      // even if the service reports all the data as received, we need to keep
-      // "finalizing" the object until the object metadata is returned. Note
-      // that if we had the object metadata we would have already exited this
-      // function.
-      last_status =
-          PartialWriteStatus(error_count, upload_count, committed_size,
-                             expected_committed_size, std::move(last_status));
-      continue;
-    }
-
-    // On a full write we can return immediately.
-    return result;
+    committed_size = *result->committed_size;
   }
   return RetryError(last_status, *retry_policy, __func__);
 }
