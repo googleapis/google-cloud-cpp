@@ -846,7 +846,8 @@ TEST(ConnectionTracing, AppendableObjectUploadFinalizedAndNull) {
   struct Case {
     char const* name;
     bool resume;
-    std::optional<google::storage::v2::Object> object;
+    std::optional<std::variant<std::int64_t, google::storage::v2::Object>>
+        state;
     bool expect_wrapped;
   };
   std::vector<Case> const cases = {
@@ -854,6 +855,8 @@ TEST(ConnectionTracing, AppendableObjectUploadFinalizedAndNull) {
       {"resume-finalized", true, finalized, false},
       {"start-unfinalized", false, unfinalized, true},
       {"resume-unfinalized", true, unfinalized, true},
+      {"start-offset", false, std::int64_t{42}, true},
+      {"resume-offset", true, std::int64_t{42}, true},
       {"start-null", false, std::nullopt, false},
       {"resume-null", true, std::nullopt, false},
   };
@@ -882,10 +885,10 @@ TEST(ConnectionTracing, AppendableObjectUploadFinalizedAndNull) {
             .then(expect_no_context);
 
     storage::AsyncWriterConnection* raw_ptr = nullptr;
-    if (tc.object.has_value()) {
+    if (tc.state.has_value()) {
       auto mock_writer = std::make_unique<MockAsyncWriterConnection>();
       raw_ptr = mock_writer.get();
-      EXPECT_CALL(*mock_writer, PersistedState).WillOnce(Return(*tc.object));
+      EXPECT_CALL(*mock_writer, PersistedState).WillOnce(Return(*tc.state));
       if (tc.expect_wrapped) {
         EXPECT_CALL(*mock_writer, Finalize)
             .WillOnce(Return(ByMove(make_ready_future(
