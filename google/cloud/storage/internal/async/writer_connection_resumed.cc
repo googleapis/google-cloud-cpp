@@ -18,13 +18,17 @@
 #include "google/cloud/storage/internal/async/writer_connection_impl.h"
 #include "google/cloud/future.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/cord.h"
+#include <algorithm>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -33,6 +37,19 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
+
+Status MakeNegativeOffsetError(std::int64_t resend_offset,
+                               std::int64_t persisted_size,
+                               internal::ErrorInfoBuilder eib) {
+  auto const previous = std::to_string(resend_offset);
+  auto const returned = std::to_string(persisted_size);
+  return internal::InternalError(
+      "server returned negative offset. This indicates a bug in the client"
+      " library or the service.",
+      std::move(eib)
+          .WithMetadata("gcloud-cpp.storage.resend_offset", previous)
+          .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
+}
 
 Status MakeRewindError(std::int64_t resend_offset, std::int64_t persisted_size,
                        internal::ErrorInfoBuilder eib) {
@@ -57,6 +74,21 @@ Status MakeFastForwardError(std::int64_t resend_offset,
       std::move(eib)
           .WithMetadata("gcloud-cpp.storage.resend_offset", previous)
           .WithMetadata("gcloud-cpp.storage.persisted_size", returned));
+}
+
+Status MakeOffsetOverflowError(std::int64_t resend_offset,
+                               std::size_t buffered_size,
+                               std::size_t payload_size,
+                               internal::ErrorInfoBuilder eib) {
+  return internal::OutOfRangeError(
+      "upload offset would overflow int64_t",
+      std::move(eib)
+          .WithMetadata("gcloud-cpp.storage.resend_offset",
+                        std::to_string(resend_offset))
+          .WithMetadata("gcloud-cpp.storage.buffered_size",
+                        std::to_string(buffered_size))
+          .WithMetadata("gcloud-cpp.storage.payload_size",
+                        std::to_string(payload_size)));
 }
 
 bool IsPermanentFailure(Options const& options, Status const& status) {
@@ -95,6 +127,7 @@ class AsyncWriterConnectionResumedState
     } else {
       buffer_offset_ = std::get<std::int64_t>(state);
     }
+    max_submitted_offset_ = buffer_offset_;
     if (first_response_.has_write_handle()) {
       latest_write_handle_ = first_response_.write_handle();
     } else if (initial_request_.has_append_object_spec() &&
@@ -131,6 +164,10 @@ class AsyncWriterConnectionResumedState
     // Check before appending so rejected payloads are not retained in
     // `resend_buffer_`; `HandleNewData()` only runs after the append.
     if (!resume_status_.ok()) return make_ready_future(resume_status_);
+    if (!CanBufferPayload(lk, p.size())) {
+      return make_ready_future(MakeOffsetOverflowError(
+          buffer_offset_, resend_buffer_.size(), p.size(), GCP_ERROR_INFO()));
+    }
     resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
     return HandleNewData(std::move(lk));
   }
@@ -147,6 +184,15 @@ class AsyncWriterConnectionResumedState
       return make_ready_future(StatusOr<google::storage::v2::Object>(
           internal::FailedPreconditionError(
               "Finalize() cannot be called after Close()", GCP_ERROR_INFO())));
+    }
+    if (finalized_promise_completed_) {
+      finalize_called_ = true;
+      return std::move(finalized_future_);
+    }
+    if (!CanBufferPayload(lk, p.size())) {
+      return make_ready_future(StatusOr<google::storage::v2::Object>(
+          MakeOffsetOverflowError(buffer_offset_, resend_buffer_.size(),
+                                  p.size(), GCP_ERROR_INFO())));
     }
     finalize_called_ = true;
     resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
@@ -165,6 +211,10 @@ class AsyncWriterConnectionResumedState
     // `HandleNewData()` returns a separate future without starting the write
     // loop, which would leave a newly queued promise unresolved.
     if (!resume_status_.ok()) return make_ready_future(resume_status_);
+    if (!CanBufferPayload(lk, p.size())) {
+      return make_ready_future(MakeOffsetOverflowError(
+          buffer_offset_, resend_buffer_.size(), p.size(), GCP_ERROR_INFO()));
+    }
     promise<Status> current_flush_promise;
     auto f = current_flush_promise.get_future();
     resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
@@ -188,6 +238,14 @@ class AsyncWriterConnectionResumedState
     if (finalize_called_) {
       return make_ready_future(internal::FailedPreconditionError(
           "Close() cannot be called after Finalize()", GCP_ERROR_INFO()));
+    }
+    if (closed_promise_completed_) {
+      close_called_ = true;
+      return std::move(closed_future_);
+    }
+    if (!CanBufferPayload(lk, p.size())) {
+      return make_ready_future(MakeOffsetOverflowError(
+          buffer_offset_, resend_buffer_.size(), p.size(), GCP_ERROR_INFO()));
     }
     close_called_ = true;
     resend_buffer_.Append(WritePayloadImpl::GetImpl(p));
@@ -241,6 +299,11 @@ class AsyncWriterConnectionResumedState
     // into a plain write. The explicit low-water mark check preserves the
     // existing behavior for an empty `Write()` when the low-water mark is 0.
     flush_ = flush || NeedsFlush(lk) || buffer_size >= buffer_size_lwm_;
+    if (flush_) {
+      if (!flush_target_.has_value()) flush_target_ = buffer_size;
+    } else {
+      flush_target_.reset();
+    }
     auto result = make_ready_future(Status{});
     if (buffer_size >= buffer_size_hwm_) {
       auto p = promise<Status>();
@@ -302,10 +365,22 @@ class AsyncWriterConnectionResumedState
     // If we are writing data, continue doing so.
     if (has_data) {
       state_ = State::kWriting;
-      // Still data to write, determine the next chunk.
-      auto const n = resend_buffer_.size() - write_offset_;
-      auto payload = resend_buffer_.Subcord(write_offset_, n);
-      if (flush_) return FlushStep(std::move(lk), std::move(payload));
+      // Send at most one `BidiWriteObjectRequest` chunk at a time so
+      // `max_submitted_offset_` never advances past a chunk whose `Write()`
+      // has not been submitted yet.
+      auto constexpr kMaxChunk = static_cast<std::size_t>(
+          google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+      std::size_t const remaining = resend_buffer_.size() - write_offset_;
+      std::size_t const n = (std::min)(remaining, kMaxChunk);
+      absl::Cord payload = resend_buffer_.Subcord(write_offset_, n);
+      bool const reaches_flush =
+          (flush_target_.has_value() && write_offset_ + n >= *flush_target_) ||
+          (!pending_flush_promises_.empty() && buffer_offset_ >= 0 &&
+           buffer_offset_ + static_cast<std::int64_t>(write_offset_ + n) >=
+               pending_flush_promises_.front().target_offset);
+      if (flush_ && (n == remaining || reaches_flush)) {
+        return FlushStep(std::move(lk), std::move(payload));
+      }
       return WriteStep(std::move(lk), std::move(payload));
     }
 
@@ -375,9 +450,10 @@ class AsyncWriterConnectionResumedState
   }
 
   void FlushStep(std::unique_lock<std::mutex> lk, absl::Cord payload) {
+    std::size_t const size = payload.size();
+    RecordSubmittedOffset(lk, size);
     auto impl = Impl(lk);
     lk.unlock();
-    auto const size = payload.size();
     (void)impl->Flush(WritePayloadImpl::Make(std::move(payload)))
         .then([size, w = WeakFromThis()](auto f) {
           if (auto self = w.lock()) {
@@ -450,23 +526,65 @@ class AsyncWriterConnectionResumedState
     return !pending_flush_promises_.empty() || HasUnsentDataAtOrAboveLwm(lk);
   }
 
+  bool CanBufferPayload(std::unique_lock<std::mutex> const& /* lk */,
+                        std::size_t payload_size) const {
+    auto const max_offset =
+        static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)());
+    std::uint64_t const remaining =
+        buffer_offset_ < 0
+            ? max_offset
+            : max_offset - static_cast<std::uint64_t>(buffer_offset_);
+    auto const buffered = static_cast<std::uint64_t>(resend_buffer_.size());
+    auto const incoming = static_cast<std::uint64_t>(payload_size);
+    return incoming <= remaining && buffered <= remaining - incoming;
+  }
+
+  void RecordSubmittedOffset(std::unique_lock<std::mutex> const& /* lk */,
+                             std::size_t payload_size) {
+    if (buffer_offset_ < 0) return;
+    std::int64_t const submitted_end =
+        buffer_offset_ +
+        static_cast<std::int64_t>(write_offset_ + payload_size);
+    if (submitted_end > max_submitted_offset_) {
+      max_submitted_offset_ = submitted_end;
+    }
+  }
+
+  Status ValidatePersistedOffset(std::unique_lock<std::mutex> const& /* lk */,
+                                 std::int64_t persisted_size, bool is_resume,
+                                 internal::ErrorInfoBuilder eib) const {
+    // Reject negative offsets before checking order or subtracting, so signed
+    // arithmetic cannot overflow and negative seeds cannot drop buffered bytes.
+    if (buffer_offset_ < 0 || persisted_size < 0) {
+      return MakeNegativeOffsetError(buffer_offset_, persisted_size,
+                                     std::move(eib));
+    }
+    if (persisted_size < buffer_offset_) {
+      return MakeRewindError(buffer_offset_, persisted_size, std::move(eib));
+    }
+    // Live flush acknowledgements must stay within what the current stream has
+    // submitted; resumes may reflect bytes submitted on earlier attempts.
+    std::int64_t const max_offset =
+        is_resume ? max_submitted_offset_
+                  : buffer_offset_ + static_cast<std::int64_t>(write_offset_);
+    if (persisted_size > max_offset ||
+        persisted_size - buffer_offset_ >
+            static_cast<std::int64_t>(resend_buffer_.size())) {
+      return MakeFastForwardError(buffer_offset_, persisted_size,
+                                  std::move(eib));
+    }
+    return Status{};
+  }
+
   void OnQuery(std::unique_lock<std::mutex> lk, std::int64_t persisted_size,
                bool is_resume = false) {
+    Status status = ValidatePersistedOffset(lk, persisted_size, is_resume,
+                                            GCP_ERROR_INFO());
+    if (!status.ok()) return SetError(std::move(lk), std::move(status));
+    auto const n = persisted_size - buffer_offset_;
     auto handle = impl_->WriteHandle();
     if (handle) {
       latest_write_handle_ = *std::move(handle);
-    }
-
-    if (persisted_size < buffer_offset_) {
-      return SetError(
-          std::move(lk),
-          MakeRewindError(buffer_offset_, persisted_size, GCP_ERROR_INFO()));
-    }
-    auto const n = persisted_size - buffer_offset_;
-    if (n > static_cast<std::int64_t>(resend_buffer_.size())) {
-      return SetError(std::move(lk),
-                      MakeFastForwardError(buffer_offset_, persisted_size,
-                                           GCP_ERROR_INFO()));
     }
     resend_buffer_.RemovePrefix(static_cast<std::size_t>(n));
     buffer_offset_ = persisted_size;
@@ -476,17 +594,19 @@ class AsyncWriterConnectionResumedState
       // beginning of this truncated buffer.
       write_offset_ = 0;
     } else {
-      // While rare, it is possible that n >= write_offset_ (i.e. the server has
-      // persisted more than we have sent) if, for example, multiple clients
-      // resume the same upload. If that is the case, all the bytes covered by
-      // write_offset_ have been flushed and we can reset it to 0.
-      if (static_cast<std::size_t>(n) >= write_offset_) {
-        write_offset_ = 0;
-      } else {
-        write_offset_ -= static_cast<std::size_t>(n);
-      }
+      write_offset_ -= static_cast<std::size_t>(n);
     }
     if (is_resume) {
+      if (flush_target_.has_value()) {
+        auto const removed = static_cast<std::size_t>(n);
+        if (removed < *flush_target_) {
+          *flush_target_ -= removed;
+        } else if (HasUnsentDataAtOrAboveLwm(lk)) {
+          flush_target_ = resend_buffer_.size();
+        } else {
+          flush_target_.reset();
+        }
+      }
       // We are resuming. The pending flush promises (if any) should not be
       // satisfied yet, because we haven't actually flushed the data on the new
       // connection. The `WriteLoop` will trigger a flush (potentially empty)
@@ -504,9 +624,10 @@ class AsyncWriterConnectionResumedState
   }
 
   void WriteStep(std::unique_lock<std::mutex> lk, absl::Cord payload) {
+    std::size_t const size = payload.size();
+    RecordSubmittedOffset(lk, size);
     auto impl = Impl(lk);
     lk.unlock();
-    auto const size = payload.size();
     (void)impl->Write(WritePayloadImpl::Make(std::move(payload)))
         .then([size, w = WeakFromThis()](auto f) {
           if (auto self = w.lock()) return self->OnWrite(f.get(), size);
@@ -572,11 +693,6 @@ class AsyncWriterConnectionResumedState
   void OnResume(Status const& original_status, bool was_finalizing,
                 bool was_closing, StatusOr<WriteObject::WriteResult> res) {
     std::unique_lock<std::mutex> lk(mu_);
-    // Update write_handle from any resume response that contains it.
-    if (res && res->first_response.has_write_handle()) {
-      latest_write_handle_ = res->first_response.write_handle();
-    }
-
     if (!res) {
       // Resume attempt failed. SetError will complete everything.
       return SetError(std::move(lk), std::move(res).status());
@@ -607,10 +723,34 @@ class AsyncWriterConnectionResumedState
     }
 
     if (finalized) {
+      std::int64_t const size = finalized_object.size();
+      if (buffer_offset_ < 0 || size < 0) {
+        return RejectInvalidResume(
+            std::move(lk), std::move(res->stream),
+            MakeNegativeOffsetError(buffer_offset_, size, GCP_ERROR_INFO()));
+      }
+      if (size > max_submitted_offset_) {
+        return RejectInvalidResume(
+            std::move(lk), std::move(res->stream),
+            MakeFastForwardError(buffer_offset_, size, GCP_ERROR_INFO()));
+      }
       if (was_closing) {
         return SetClosed(std::move(lk), Status{});
       }
       return SetFinalized(std::move(lk), std::move(finalized_object));
+    }
+
+    // Validate before updating `latest_write_handle_` or overwriting `impl_` so
+    // an invalid response preserves the previous connection and state.
+    Status status =
+        ValidatePersistedOffset(lk, persisted_offset,
+                                /*is_resume=*/true, GCP_ERROR_INFO());
+    if (!status.ok()) {
+      return RejectInvalidResume(std::move(lk), std::move(res->stream),
+                                 std::move(status));
+    }
+    if (first_res.has_write_handle()) {
+      latest_write_handle_ = first_res.write_handle();
     }
 
     // Handle failure if we expected finalization/closing but didn't get it.
@@ -643,6 +783,7 @@ class AsyncWriterConnectionResumedState
     finalize_ = false;
     finalizing_ = false;  // Reset finalizing flag
     flush_ = false;
+    flush_target_.reset();
     // Check if the promise has already been completed.
     if (finalized_promise_completed_) {
       lk.unlock();  // Release lock before returning
@@ -667,6 +808,7 @@ class AsyncWriterConnectionResumedState
     close_ = false;
     closing_ = false;
     flush_ = false;
+    flush_target_.reset();
     // Check if the promise has already been completed.
     if (closed_promise_completed_) {
       lk.unlock();  // Release lock before returning
@@ -705,12 +847,38 @@ class AsyncWriterConnectionResumedState
     // Keep flushing while `NeedsFlush()` holds, so any high-water mark waiters
     // not released above are released by a later flush.
     flush_ = NeedsFlush(lk);
+    if (flush_) {
+      flush_target_ = resend_buffer_.size();
+    } else {
+      flush_target_.reset();
+    }
     // Mark the writer idle under the lock so any operation chained from a
     // callback sees an idle writer and is dispatched immediately, and
     // `state_` is never modified without holding `mu_`.
     state_ = State::kIdle;
     NotifyAndStartWriting(std::move(lk), std::move(handlers),
                           std::move(flushes_to_complete), result);
+  }
+
+  void RejectInvalidResume(std::unique_lock<std::mutex> lk,
+                           std::unique_ptr<WriteObject::StreamingRpc> rpc,
+                           Status status) {
+    if (!rpc) return SetError(std::move(lk), std::move(status));
+    // Keep `state_ == State::kResuming` until `Finish()` completes so no
+    // concurrent operation starts before callers observe the error.
+    lk.unlock();
+    auto stream = std::shared_ptr<WriteObject::StreamingRpc>(std::move(rpc));
+    stream->Cancel();
+    (void)stream->Finish().then(
+        [self = shared_from_this(), stream,
+         opts = internal::SaveCurrentOptions(),
+         status = std::move(status)](future<Status>) mutable {
+          // Extend the lifetime until Finish() completes, but not any longer.
+          stream.reset();
+          internal::OptionsSpan span(opts);
+          self->SetError(std::unique_lock<std::mutex>(self->mu_),
+                         std::move(status));
+        });
   }
 
   void SetError(std::unique_lock<std::mutex> lk, Status const& status) {
@@ -721,6 +889,7 @@ class AsyncWriterConnectionResumedState
     close_ = false;
     closing_ = false;  // Reset closing flag
     flush_ = false;
+    flush_target_.reset();
 
     // Always clear handlers and pending flushes on error.
     auto handlers = ClearHandlers(lk);
@@ -853,8 +1022,15 @@ class AsyncWriterConnectionResumedState
   // If true, all data should be uploaded with `Flush()`.
   bool flush_ = true;
 
+  // Offset in `resend_buffer_` that triggers the current flush boundary so
+  // later `Write()` calls do not starve an LWM flush.
+  std::optional<std::size_t> flush_target_;
+
   // The offset for the first byte in the resend_buffer_.
   std::int64_t buffer_offset_ = 0;
+
+  // Highest upload offset ever submitted to `impl_` across attempts.
+  std::int64_t max_submitted_offset_ = 0;
 
   // The offset in `resend_buffer_` for the last `impl_->Write()` call.
   std::size_t write_offset_ = 0;
