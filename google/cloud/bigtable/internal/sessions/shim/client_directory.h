@@ -98,12 +98,10 @@ class ClientDirectory {
   /// `Clear()` calls. Returns a pointer to the newly inserted entry (valid
   /// until `Clear()` or destruction), or `nullptr` if `size() >= max_entries()`
   /// or an entry with the same normalized key is already present.
-  Entry const* Insert(std::string table_name, int permission, Value value,
-                      std::string app_profile_id) {
+  Entry const* Insert(std::string table_name, int permission,
+                      std::string app_profile_id, Value value) {
     if (entries_.size() >= max_entries_) return nullptr;
-    if (app_profile_id.empty()) {
-      app_profile_id = std::string(kDefaultAppProfileId);
-    }
+    if (app_profile_id.empty()) app_profile_id = kDefaultAppProfileId;
     std::size_t const h = Hash(table_name, app_profile_id, permission);
     if (FindInTable(*live_, table_name, permission, app_profile_id, h) !=
         nullptr) {
@@ -115,7 +113,7 @@ class ClientDirectory {
       }
       Publish(live_->capacity * 2);
     }
-    auto entry = std::make_unique<Entry>(
+    auto entry = std::make_unique<Entry const>(
         Entry{std::move(table_name), std::move(app_profile_id), permission,
               std::move(value), h});
     Entry const* raw = entry.get();
@@ -124,12 +122,12 @@ class ClientDirectory {
     return raw;
   }
 
-  /// Visits every entry in insertion order. Safe to call concurrently with
-  /// `Find()` and `capacity()`; callers must serialize it with `Insert()` and
-  /// `Clear()`.
+  /// Visits every entry (as `Entry const&`) in insertion order. Safe to call
+  /// concurrently with `Find()` and `capacity()`; callers must serialize it
+  /// with `Insert()` and `Clear()`.
   template <typename F>
   void ForEach(F&& f) const {
-    for (std::unique_ptr<Entry> const& e : entries_) f(*e);
+    for (std::unique_ptr<Entry const> const& e : entries_) f(*e);
   }
 
   /// Returns the number of stored entries. Callers must serialize it with
@@ -222,7 +220,7 @@ class ClientDirectory {
 
   void Publish(std::size_t capacity) {
     auto t = std::make_unique<Table>(capacity);
-    for (std::unique_ptr<Entry> const& e : entries_) Place(*t, e.get());
+    for (std::unique_ptr<Entry const> const& e : entries_) Place(*t, e.get());
     Table* raw = t.get();
     tables_.push_back(std::move(t));
     live_ = raw;
@@ -233,7 +231,7 @@ class ClientDirectory {
   std::atomic<Table const*> current_{nullptr};
   Table* live_ = nullptr;
   std::vector<std::unique_ptr<Table>> tables_;
-  std::vector<std::unique_ptr<Entry>> entries_;
+  std::vector<std::unique_ptr<Entry const>> entries_;
 };
 
 }  // namespace shim

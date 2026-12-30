@@ -19,6 +19,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace google {
@@ -39,7 +40,7 @@ TEST(ClientDirectoryTest, InsertFindAndDefaultAppProfileNormalization) {
   EXPECT_EQ(dir.Find("t1", 1, "default"), nullptr);
   EXPECT_EQ(dir.Find("t1", 1, ""), nullptr);
 
-  IntEntry const* e1 = dir.Insert("t1", 1, 42, "");
+  IntEntry const* e1 = dir.Insert("t1", 1, "", 42);
   ASSERT_NE(e1, nullptr);
   EXPECT_EQ(e1->table_name, "t1");
   EXPECT_EQ(e1->app_profile_id, "default");
@@ -55,9 +56,9 @@ TEST(ClientDirectoryTest, InsertFindAndDefaultAppProfileNormalization) {
 
 TEST(ClientDirectoryTest, DistinguishesAppProfilesAndPermissions) {
   ClientDirectory<int> dir;
-  IntEntry const* ea = dir.Insert("t1", 1, 100, "profile-a");
-  IntEntry const* eb = dir.Insert("t1", 1, 200, "profile-b");
-  IntEntry const* ec = dir.Insert("t1", 2, 300, "profile-a");
+  IntEntry const* ea = dir.Insert("t1", 1, "profile-a", 100);
+  IntEntry const* eb = dir.Insert("t1", 1, "profile-b", 200);
+  IntEntry const* ec = dir.Insert("t1", 2, "profile-a", 300);
   ASSERT_NE(ea, nullptr);
   ASSERT_NE(eb, nullptr);
   ASSERT_NE(ec, nullptr);
@@ -70,11 +71,11 @@ TEST(ClientDirectoryTest, DistinguishesAppProfilesAndPermissions) {
 
 TEST(ClientDirectoryTest, RejectsDuplicateKeysAfterNormalization) {
   ClientDirectory<int> dir;
-  IntEntry const* e1 = dir.Insert("t1", 1, 42, "");
+  IntEntry const* e1 = dir.Insert("t1", 1, "", 42);
   ASSERT_NE(e1, nullptr);
 
-  EXPECT_EQ(dir.Insert("t1", 1, 99, "default"), nullptr);
-  EXPECT_EQ(dir.Insert("t1", 1, 100, ""), nullptr);
+  EXPECT_EQ(dir.Insert("t1", 1, "default", 99), nullptr);
+  EXPECT_EQ(dir.Insert("t1", 1, "", 100), nullptr);
   EXPECT_EQ(dir.size(), 1U);
 
   IntEntry const* found = dir.Find("t1", 1, "default");
@@ -85,17 +86,17 @@ TEST(ClientDirectoryTest, RejectsDuplicateKeysAfterNormalization) {
 TEST(ClientDirectoryTest, EnforcesBoundedMaxEntriesCap) {
   ClientDirectory<int> zero_dir(/*max_entries=*/0);
   EXPECT_EQ(zero_dir.max_entries(), 0U);
-  EXPECT_EQ(zero_dir.Insert("t0", 1, 0, "default"), nullptr);
+  EXPECT_EQ(zero_dir.Insert("t0", 1, "default", 0), nullptr);
   EXPECT_EQ(zero_dir.size(), 0U);
   EXPECT_EQ(zero_dir.Find("t0", 1, "default"), nullptr);
 
   ClientDirectory<int> dir(/*max_entries=*/4);
   for (int i = 0; i < 4; ++i) {
-    ASSERT_NE(dir.Insert("table-" + std::to_string(i), 1, i, "default"),
+    ASSERT_NE(dir.Insert("table-" + std::to_string(i), 1, "default", i),
               nullptr);
   }
   EXPECT_EQ(dir.size(), 4U);
-  EXPECT_EQ(dir.Insert("table-overflow", 1, 99, "default"), nullptr);
+  EXPECT_EQ(dir.Insert("table-overflow", 1, "default", 99), nullptr);
   EXPECT_EQ(dir.size(), 4U);
 }
 
@@ -106,7 +107,7 @@ TEST(ClientDirectoryTest, GrowthPreservesEntryPointersAndLoadFactor) {
   std::vector<IntEntry const*> inserted;
   inserted.reserve(kCount);
   for (int i = 0; i < kCount; ++i) {
-    IntEntry const* e = dir.Insert("t-" + std::to_string(i), i % 3, i, "prof");
+    IntEntry const* e = dir.Insert("t-" + std::to_string(i), i % 3, "prof", i);
     ASSERT_NE(e, nullptr);
     inserted.push_back(e);
     EXPECT_LE(dir.size() * 2, dir.capacity());
@@ -122,13 +123,15 @@ TEST(ClientDirectoryTest, ForEachClearAndReuse) {
   ClientDirectory<int> dir;
   std::size_t const initial_capacity = dir.capacity();
   for (int i = 0; i < 20; ++i) {
-    ASSERT_NE(dir.Insert("t-" + std::to_string(i), 1, i, "default"), nullptr);
+    ASSERT_NE(dir.Insert("t-" + std::to_string(i), 1, "default", i), nullptr);
   }
   EXPECT_GT(dir.capacity(), initial_capacity);
 
   std::vector<int> first_three;
   std::size_t visited = 0;
-  dir.ForEach([&](IntEntry const& entry) {
+  dir.ForEach([&](auto& entry) {
+    static_assert(std::is_const_v<std::remove_reference_t<decltype(entry)>>,
+                  "ForEach must expose entries as const");
     if (visited < 3) first_three.push_back(entry.value);
     ++visited;
   });
@@ -139,8 +142,11 @@ TEST(ClientDirectoryTest, ForEachClearAndReuse) {
   EXPECT_EQ(dir.size(), 0U);
   EXPECT_EQ(dir.capacity(), initial_capacity);
   EXPECT_EQ(dir.Find("t-0", 1, "default"), nullptr);
+  std::size_t visited_after_clear = 0;
+  dir.ForEach([&](IntEntry const&) { ++visited_after_clear; });
+  EXPECT_EQ(visited_after_clear, 0U);
 
-  IntEntry const* reinserted = dir.Insert("t-0", 1, 777, "default");
+  IntEntry const* reinserted = dir.Insert("t-0", 1, "default", 777);
   ASSERT_NE(reinserted, nullptr);
   EXPECT_EQ(dir.size(), 1U);
   EXPECT_EQ(dir.Find("t-0", 1, "default"), reinserted);
@@ -150,25 +156,30 @@ TEST(ClientDirectoryTest, ForEachClearAndReuse) {
 TEST(ClientDirectoryTest, SupportsMoveOnlyValues) {
   ClientDirectory<std::unique_ptr<int>> dir;
   ClientDirectory<std::unique_ptr<int>>::Entry const* e =
-      dir.Insert("t1", 1, std::make_unique<int>(7), "default");
+      dir.Insert("t1", 1, "default", std::make_unique<int>(7));
   ASSERT_NE(e, nullptr);
   ASSERT_NE(e->value, nullptr);
   EXPECT_EQ(*e->value, 7);
 }
 
-void RunReader(ClientDirectory<int> const& dir,
+void RunReader(ClientDirectory<int> const& dir, IntEntry const* baseline,
                std::vector<std::string> const& keys, std::atomic<int>& started,
                std::atomic<bool> const& stop) {
+  std::size_t prev_capacity = dir.capacity();
+  EXPECT_GE(prev_capacity, 16U);
   started.fetch_add(1, std::memory_order_release);
-  while (!stop.load(std::memory_order_acquire)) {
+  do {
+    EXPECT_EQ(dir.Find("baseline", 1, "prof"), baseline);
     for (std::size_t i = 0; i < keys.size(); ++i) {
       IntEntry const* e = dir.Find(keys[i], 1, "prof");
       if (e != nullptr) {
         EXPECT_EQ(e->value, static_cast<int>(i) * 10);
       }
     }
-    EXPECT_GE(dir.capacity(), 16U);
-  }
+    std::size_t const cap = dir.capacity();
+    EXPECT_GE(cap, prev_capacity);
+    prev_capacity = cap;
+  } while (!stop.load(std::memory_order_acquire));
 }
 
 TEST(ClientDirectoryTest, ConcurrentReadersWhileGrowingNeverCrashOrCorrupt) {
@@ -181,12 +192,15 @@ TEST(ClientDirectoryTest, ConcurrentReadersWhileGrowingNeverCrashOrCorrupt) {
   }
 
   ClientDirectory<int> dir;
+  IntEntry const* baseline = dir.Insert("baseline", 1, "prof", -1);
+  ASSERT_NE(baseline, nullptr);
   std::atomic<int> started{0};
   std::atomic<bool> stop{false};
   std::vector<std::thread> readers;
   readers.reserve(kReaders);
   for (int r = 0; r < kReaders; ++r) {
-    readers.emplace_back([&] { RunReader(dir, keys, started, stop); });
+    readers.emplace_back(
+        [&] { RunReader(dir, baseline, keys, started, stop); });
   }
   while (started.load(std::memory_order_acquire) < kReaders) {
     std::this_thread::yield();
@@ -194,13 +208,14 @@ TEST(ClientDirectoryTest, ConcurrentReadersWhileGrowingNeverCrashOrCorrupt) {
 
   // Use EXPECT_NE so a failure still stops and joins all reader threads.
   for (std::size_t i = 0; i < kCount; ++i) {
-    EXPECT_NE(dir.Insert(keys[i], 1, static_cast<int>(i) * 10, "prof"),
+    EXPECT_NE(dir.Insert(keys[i], 1, "prof", static_cast<int>(i) * 10),
               nullptr);
   }
   stop.store(true, std::memory_order_release);
   for (std::thread& t : readers) t.join();
 
-  EXPECT_EQ(dir.size(), kCount);
+  EXPECT_EQ(dir.size(), kCount + 1);
+  EXPECT_EQ(dir.Find("baseline", 1, "prof"), baseline);
   for (std::size_t i = 0; i < kCount; ++i) {
     IntEntry const* e = dir.Find(keys[i], 1, "prof");
     ASSERT_NE(e, nullptr);
