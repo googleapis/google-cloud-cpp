@@ -304,6 +304,37 @@ struct EnableClientConfigurationPollingOption {
   using Type = bool;
 };
 
+/**
+ * Option to enable the Cloud Bigtable Sessions bidirectional streaming
+ * transport for eligible data-plane operations (`ReadRow`, `AsyncReadRow`,
+ * `Apply`, and `AsyncApply`).
+ *
+ * By default, Sessions are disabled unless enabled via this option or an
+ * environment variable. Precedence is:
+ * 1. `GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS`
+ * 2. `CBT_ENABLE_SESSIONS`
+ * 3. `EnableSessionsOption`
+ *
+ * Environment variables use exact case-sensitive matching for `"true"`, `"1"`,
+ * `"false"`, and `"0"`. Setting either variable to `"false"` or `"0"` overrides
+ * an explicit `EnableSessionsOption(true)`. Empty values are ignored; non-empty
+ * unrecognized values log a warning and fall through to the next source.
+ *
+ * When Sessions are enabled and none of `GrpcBackgroundThreadPoolSizeOption`,
+ * `GrpcCompletionQueueOption`, or `GrpcBackgroundThreadsFactoryOption` is set,
+ * `GrpcBackgroundThreadPoolSizeOption` defaults to
+ * `std::clamp(std::thread::hardware_concurrency() / 3, 4, 8)`.
+ *
+ * Unlike DirectPath, Sessions remain enabled when explicitly opted in even if
+ * `BIGTABLE_EMULATOR_HOST` is set, allowing end-to-end testing against local
+ * gRPC servers or emulators.
+ *
+ * @ingroup google-cloud-bigtable-options
+ */
+struct EnableSessionsOption {
+  using Type = bool;
+};
+
 }  // namespace experimental
 
 /// The complete list of options accepted by `bigtable::*Client`
@@ -409,7 +440,8 @@ using DataPolicyOptionList =
                MetricsPeriodOption,
                experimental::DynamicChannelPoolSizingPolicyOption,
                experimental::DirectPathInitializationModeOption,
-               experimental::EnableClientConfigurationPollingOption>;
+               experimental::EnableClientConfigurationPollingOption,
+               experimental::EnableSessionsOption>;
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable
