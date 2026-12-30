@@ -1692,7 +1692,7 @@ TEST_F(GrpcClientTest, ConstructorUnsetsInternalMetricsOptions) {
               opentelemetry::nostd::shared_ptr<
                   opentelemetry::metrics::MeterProvider>(provider))
           .set<StandardOperationMetricsOption>(StandardOperationMetrics{});
-  GrpcStub const stub(opts);
+  GrpcStub const stub(opts, /*debug_metrics=*/nullptr);
   EXPECT_FALSE(stub.options().has<OTelMeterProviderOption>());
   EXPECT_FALSE(stub.options().has<StandardOperationMetricsOption>());
 

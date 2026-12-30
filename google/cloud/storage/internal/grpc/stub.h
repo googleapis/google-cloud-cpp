@@ -39,7 +39,6 @@ class StorageStub;
 
 class GrpcStub : public GenericStub {
  public:
-  explicit GrpcStub(Options opts);
   explicit GrpcStub(Options opts,
                     std::shared_ptr<DebugRequestMetrics> debug_metrics);
   explicit GrpcStub(

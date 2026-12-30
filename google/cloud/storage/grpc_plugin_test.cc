@@ -36,7 +36,6 @@
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/metrics/meter.h>
 #include <opentelemetry/metrics/meter_provider.h>
-#include <opentelemetry/metrics/provider.h>
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/string_view.h>
@@ -276,28 +275,6 @@ TEST(GrpcPluginTest, OTelStandardMetricsWiringAndOrdering) {
   EXPECT_FALSE(disabled_impl->options().has<StandardOperationMetricsOption>());
   EXPECT_FALSE(disabled_impl->options().has<OTelMeterProviderOption>());
 }
-
-class ScopedGlobalMeterProvider {
- public:
-  explicit ScopedGlobalMeterProvider(
-      opentelemetry::nostd::shared_ptr<
-          opentelemetry::metrics::MeterProvider> const& next)
-      : prev_(opentelemetry::metrics::Provider::GetMeterProvider()) {
-    opentelemetry::metrics::Provider::SetMeterProvider(next);
-  }
-  ~ScopedGlobalMeterProvider() {
-    opentelemetry::metrics::Provider::SetMeterProvider(prev_);
-  }
-
-  ScopedGlobalMeterProvider(ScopedGlobalMeterProvider const&) = delete;
-  ScopedGlobalMeterProvider& operator=(ScopedGlobalMeterProvider const&) =
-      delete;
-  ScopedGlobalMeterProvider(ScopedGlobalMeterProvider&&) = delete;
-  ScopedGlobalMeterProvider& operator=(ScopedGlobalMeterProvider&&) = delete;
-
- private:
-  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider> prev_;
-};
 
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 class InMemoryMetricReader : public opentelemetry::sdk::metrics::MetricReader {
@@ -546,7 +523,7 @@ TEST(GrpcPluginTest, MakeGrpcDebugRequestMetricsResolution) {
 
   auto global_provider = std::make_shared<StrictMock<MockMeterProvider>>();
   EXPECT_CALL(*global_provider, GetMeter).Times(0);
-  ScopedGlobalMeterProvider const guard{
+  storage::testing::ScopedGlobalMeterProvider const guard{
       opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
           global_provider)};
 
@@ -799,7 +776,7 @@ TEST(GrpcPluginTest, OTelDebugMetricsWiring) {
   {
     auto global_provider = std::make_shared<StrictMock<MockMeterProvider>>();
     EXPECT_CALL(*global_provider, GetMeter).Times(0);
-    ScopedGlobalMeterProvider const guard{
+    storage::testing::ScopedGlobalMeterProvider const guard{
         opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
             global_provider)};
 
@@ -824,6 +801,53 @@ TEST(GrpcPluginTest, OTelDebugMetricsWiring) {
     EXPECT_FALSE(
         ineligible_impl->options().has<StandardOperationMetricsOption>());
     EXPECT_FALSE(ineligible_impl->options().has<OTelMeterProviderOption>());
+  }
+
+  // 4. `GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS` enables debug metrics
+  // when the option is unset and disables them even when the option is `true`.
+  {
+    ScopedEnvironment const enable_env(
+        "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", "true");
+    auto provider = std::make_shared<MockMeterProvider>();
+    EXPECT_CALL(*provider, GetMeter)
+        .Times(1)
+        .WillOnce(Return(
+            opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+    Client env_enabled = MakeGrpcClient(
+        base()
+            .set<storage_experimental::EnableOTelMetricsOption>(false)
+            .set<OTelMeterProviderOption>(
+                opentelemetry::nostd::shared_ptr<
+                    opentelemetry::metrics::MeterProvider>(provider)));
+    std::shared_ptr<internal::StorageConnection> const env_enabled_impl =
+        ClientImplDetails::GetConnection(env_enabled);
+    ASSERT_THAT(env_enabled_impl, NotNull());
+    EXPECT_THAT(env_enabled_impl->InspectStackStructure(),
+                ElementsAre("GrpcStub", "StorageConnectionImpl"));
+    EXPECT_FALSE(
+        env_enabled_impl->options().has<StandardOperationMetricsOption>());
+    EXPECT_FALSE(env_enabled_impl->options().has<OTelMeterProviderOption>());
+  }
+  {
+    ScopedEnvironment const disable_env(
+        "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", "false");
+    auto provider = std::make_shared<StrictMock<MockMeterProvider>>();
+    EXPECT_CALL(*provider, GetMeter).Times(0);
+    Client env_disabled = MakeGrpcClient(
+        base()
+            .set<storage_experimental::EnableOTelMetricsOption>(false)
+            .set<storage_experimental::EnableOTelDebugMetricsOption>(true)
+            .set<OTelMeterProviderOption>(
+                opentelemetry::nostd::shared_ptr<
+                    opentelemetry::metrics::MeterProvider>(provider)));
+    std::shared_ptr<internal::StorageConnection> const env_disabled_impl =
+        ClientImplDetails::GetConnection(env_disabled);
+    ASSERT_THAT(env_disabled_impl, NotNull());
+    EXPECT_THAT(env_disabled_impl->InspectStackStructure(),
+                ElementsAre("GrpcStub", "StorageConnectionImpl"));
+    EXPECT_FALSE(
+        env_disabled_impl->options().has<StandardOperationMetricsOption>());
+    EXPECT_FALSE(env_disabled_impl->options().has<OTelMeterProviderOption>());
   }
 }
 
