@@ -71,7 +71,7 @@ while IFS= read -r -d $'\0' option_defaults_cc; do
       endpoint="\"<location>-${endpoint:1:-1}\""
     fi
   fi
-  make_connection_re='Make.*?Connection()'
+  make_connection_re='Make.*?Connection(Rest)?'
   make_connection=$(grep -Pom1 "${make_connection_re}" "${connection_h}")
   env_var=("")
   env_var+=("- \`${variable}=...\` overrides the")

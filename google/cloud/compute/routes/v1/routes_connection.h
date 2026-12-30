@@ -171,7 +171,7 @@ class RoutesLimitedTimeRetryPolicy : public RoutesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `RoutesClient`.
  *
- * To create a concrete instance, see `MakeRoutesConnection()`.
+ * To create a concrete instance, see `MakeRoutesConnectionRest()`.
  *
  * For mocking, see `compute_routes_v1_mocks::MockRoutesConnection`.
  */

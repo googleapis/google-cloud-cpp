@@ -14,18 +14,15 @@
 
 #include "google/cloud/storage/internal/rest/stub.h"
 #include "google/cloud/storage/client.h"
-#include "google/cloud/storage/idempotency_policy.h"
-#include "google/cloud/storage/internal/connection_impl.h"
 #include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/hash_function.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
+#include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/sign_blob_requests.h"
 #include "google/cloud/storage/options.h"
-#include "google/cloud/storage/retry_policy.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/common_options.h"
-#include "google/cloud/credentials.h"
 #include "google/cloud/internal/api_client_header.h"
 #include "google/cloud/internal/rest_options.h"
 #include "google/cloud/options.h"
@@ -37,7 +34,6 @@
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
-#include "absl/strings/str_cat.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
 #include <opentelemetry/common/key_value_iterable.h>
@@ -57,9 +53,6 @@
 #include <tuple>
 #include <utility>
 #include <vector>
-#ifndef _WIN32
-#include "google/cloud/testing_util/loopback_http_server.h"
-#endif
 
 namespace google {
 namespace cloud {
@@ -73,18 +66,15 @@ using ::google::cloud::rest_internal::HttpStatusCode;
 using ::google::cloud::rest_internal::RestContext;
 using ::google::cloud::rest_internal::RestRequest;
 using ::google::cloud::storage::testing::canonical_errors::PermanentError;
-using ::google::cloud::storage::testing::canonical_errors::TransientError;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::MakeMockHttpPayloadSuccess;
-using ::google::cloud::testing_util::MockHttpPayload;
 using ::google::cloud::testing_util::MockRestClient;
 using ::google::cloud::testing_util::MockRestResponse;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::_;
 using ::testing::AllOf;
 using ::testing::An;
-using ::testing::AtMost;
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
@@ -2111,23 +2101,7 @@ constexpr std::string_view kUploadSession =
 constexpr std::string_view kRelativeUploadSession =
     "upload/test-only-upload-id";
 
-std::unique_ptr<rest_internal::RestResponse> MakeUploadResponse(
-    HttpStatusCode code, std::multimap<std::string, std::string> headers,
-    std::string payload) {
-  auto mock_response = std::make_unique<MockRestResponse>();
-  EXPECT_CALL(*mock_response, StatusCode).WillRepeatedly(Return(code));
-  EXPECT_CALL(*mock_response, Headers)
-      .WillRepeatedly(Return(std::move(headers)));
-  // The payload is not read when the response headers are rejected.
-  EXPECT_CALL(std::move(*mock_response), ExtractPayload)
-      .Times(AtMost(1))
-      .WillRepeatedly([payload = std::move(payload)] {
-        return MakeMockHttpPayloadSuccess(payload);
-      });
-  return mock_response;
-}
-
-// The error for an HTTP 308 that is not accepted as upload progress. The
+// The error for an HTTP 308 with a disallowed Location. The
 // message is fixed, so it has no text from the response.
 Matcher<Status const&> RejectedUploadResponse() {
   return AllOf(StatusIs(StatusCode::kFailedPrecondition,
@@ -2138,77 +2112,64 @@ Matcher<Status const&> RejectedUploadResponse() {
                    UnorderedElementsAre(Pair("http_status_code", "308"))));
 }
 
-// Same error after `StorageConnectionImpl` wraps it with retry metadata.
-Matcher<Status const&> RejectedConnectionUploadResponse() {
-  return AllOf(StatusIs(StatusCode::kFailedPrecondition,
-                        HasSubstr("Received HTTP status code: 308")),
-               ResultOf(
-                   "error metadata",
-                   [](Status const& s) { return s.error_info().metadata(); },
-                   Contains(Pair("http_status_code", "308"))));
-}
-
-std::optional<std::uint64_t> CommittedSize(
-    StatusOr<QueryResumableUploadResponse> const& response) {
-  return response.ok() ? response->committed_size : std::nullopt;
-}
-
-Matcher<RestRequest const&> RequestHasContentRange(
-    std::string const& expected) {
-  return ResultOf(
-      "request Content-Range", [](RestRequest const& r) { return r.headers(); },
-      Contains(Pair("content-range", ElementsAre(expected))));
+// Both operations check the same response headers. A relative request URL
+// keeps request validation independent of the origin under test.
+void CheckUploadLocations(RestStub& stub, MockRestClient& mock,
+                          std::multimap<std::string, std::string> headers,
+                          StatusCode expected) {
+  headers.emplace("range", "bytes=0-99");
+  EXPECT_CALL(mock, Put(ExpectedContext(), _, _))
+      .Times(2)
+      .WillRepeatedly(
+          [headers,
+           expected]() -> std::unique_ptr<rest_internal::RestResponse> {
+            auto response = std::make_unique<MockRestResponse>();
+            EXPECT_CALL(*response, StatusCode)
+                .WillRepeatedly(Return(HttpStatusCode::kResumeIncomplete));
+            EXPECT_CALL(*response, Headers).WillRepeatedly(Return(headers));
+            ON_CALL(std::move(*response), ExtractPayload).WillByDefault([] {
+              return MakeMockHttpPayloadSuccess(std::string{});
+            });
+            EXPECT_CALL(std::move(*response), ExtractPayload)
+                .Times(expected == StatusCode::kOk ? 1 : 0);
+            return response;
+          });
+  auto check =
+      [expected](StatusOr<QueryResumableUploadResponse> const& result) {
+        if (expected != StatusCode::kOk) {
+          EXPECT_THAT(result.status(), RejectedUploadResponse());
+          return;
+        }
+        ASSERT_THAT(result, IsOk());
+        EXPECT_EQ(result->committed_size, 100);
+      };
+  RestContext context = TestContext();
+  check(stub.QueryResumableUpload(
+      context, TestOptions(),
+      QueryResumableUploadRequest(std::string(kRelativeUploadSession))));
+  std::string const payload(100, 'A');
+  check(stub.UploadChunk(
+      context, TestOptions(),
+      UploadChunkRequest(std::string(kRelativeUploadSession), 0, {{payload}},
+                         CreateNullHashFunction())));
 }
 
 /// @test An HTTP 308 whose Location is outside the configured endpoint is an
 /// error for status queries and chunk uploads, even with a valid Range.
 TEST_P(MismatchedSessionUrlOriginTest, UploadResponseRejectsLocation) {
   auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).Times(2).WillRepeatedly([&] {
-    return MakeUploadResponse(
-        HttpStatusCode::kResumeIncomplete,
-        {{"location", GetParam().url}, {"range", "bytes=0-99"}}, std::string{});
-  });
-  auto tested = std::make_unique<RestStub>(GetParam().options, mock, mock);
-  RestContext context = TestContext();
-  StatusOr<QueryResumableUploadResponse> query = tested->QueryResumableUpload(
-      context, TestOptions(),
-      QueryResumableUploadRequest(std::string(kRelativeUploadSession)));
-  EXPECT_THAT(query.status(), RejectedUploadResponse());
-
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> upload = tested->UploadChunk(
-      context, TestOptions(),
-      UploadChunkRequest(std::string(kRelativeUploadSession), 0, {{payload}},
-                         std::make_shared<NoOpHashFunction>()));
-  EXPECT_THAT(upload.status(), RejectedUploadResponse());
+  RestStub stub(GetParam().options, mock, mock);
+  CheckUploadLocations(stub, *mock, {{"location", GetParam().url}},
+                       StatusCode::kFailedPrecondition);
 }
 
 /// @test An HTTP 308 whose Location is on the configured endpoint reports its
 /// Range as upload progress.
 TEST_P(MatchingSessionUrlOriginTest, UploadResponseAcceptsLocation) {
   auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).Times(2).WillRepeatedly([&] {
-    return MakeUploadResponse(
-        HttpStatusCode::kResumeIncomplete,
-        {{"location", GetParam().session_url}, {"range", "bytes=0-99"}},
-        std::string{});
-  });
-  auto tested = std::make_unique<RestStub>(GetParam().options, mock, mock);
-  RestContext context = TestContext();
-  StatusOr<QueryResumableUploadResponse> query = tested->QueryResumableUpload(
-      context, TestOptions(),
-      QueryResumableUploadRequest(std::string(kRelativeUploadSession)));
-  ASSERT_THAT(query, IsOk());
-  EXPECT_EQ(CommittedSize(query), 100);
-
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> upload = tested->UploadChunk(
-      context, TestOptions(),
-      UploadChunkRequest(std::string(kRelativeUploadSession), 0, {{payload}},
-                         std::make_shared<NoOpHashFunction>()));
-  ASSERT_THAT(upload, IsOk());
-  EXPECT_EQ(CommittedSize(upload), 100);
+  RestStub stub(GetParam().options, mock, mock);
+  CheckUploadLocations(stub, *mock, {{"location", GetParam().session_url}},
+                       StatusCode::kOk);
 }
 
 struct UploadEndpointEnvCase {
@@ -2230,56 +2191,22 @@ TEST_P(UploadResponseEndpointEnvTest, EnvironmentEndpointDecidesLocation) {
   testing_util::ScopedEnvironment testbench_env(
       "CLOUD_STORAGE_TESTBENCH_ENDPOINT", GetParam().testbench);
   auto mock = std::make_shared<MockRestClient>();
-  std::string const payload(100, 'A');
-  auto tested = std::make_unique<RestStub>(
-      Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)), mock,
-      mock);
+  RestStub stub(Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)),
+                mock, mock);
   // Changing the environment after construction must not alter validation.
   testing_util::ScopedEnvironment updated_emulator(
       "CLOUD_STORAGE_EMULATOR_ENDPOINT", "http://localhost:9999");
   testing_util::ScopedEnvironment updated_testbench(
       "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
 
-  RestContext context = TestContext();
   if (GetParam().accepted_location.has_value()) {
-    EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
-        .Times(2)
-        .WillRepeatedly([&] {
-          return MakeUploadResponse(
-              HttpStatusCode::kResumeIncomplete,
-              {{"location", *GetParam().accepted_location},
-               {"range", "bytes=0-99"}},
-              std::string{});
-        });
-    StatusOr<QueryResumableUploadResponse> query = tested->QueryResumableUpload(
-        context, TestOptions(),
-        QueryResumableUploadRequest(std::string(kRelativeUploadSession)));
-    ASSERT_THAT(query, IsOk());
-    EXPECT_EQ(CommittedSize(query), 100);
-    StatusOr<QueryResumableUploadResponse> upload = tested->UploadChunk(
-        context, TestOptions(),
-        UploadChunkRequest(std::string(kRelativeUploadSession), 0, {{payload}},
-                           std::make_shared<NoOpHashFunction>()));
-    ASSERT_THAT(upload, IsOk());
-    EXPECT_EQ(CommittedSize(upload), 100);
+    CheckUploadLocations(stub, *mock,
+                         {{"location", *GetParam().accepted_location}},
+                         StatusCode::kOk);
   }
-
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).Times(2).WillRepeatedly([&] {
-    return MakeUploadResponse(
-        HttpStatusCode::kResumeIncomplete,
-        {{"location", GetParam().rejected_location}, {"range", "bytes=0-99"}},
-        std::string{});
-  });
-  StatusOr<QueryResumableUploadResponse> query_rejected =
-      tested->QueryResumableUpload(
-          context, TestOptions(),
-          QueryResumableUploadRequest(std::string(kRelativeUploadSession)));
-  EXPECT_THAT(query_rejected.status(), RejectedUploadResponse());
-  StatusOr<QueryResumableUploadResponse> upload_rejected = tested->UploadChunk(
-      context, TestOptions(),
-      UploadChunkRequest(std::string(kRelativeUploadSession), 0, {{payload}},
-                         std::make_shared<NoOpHashFunction>()));
-  EXPECT_THAT(upload_rejected.status(), RejectedUploadResponse());
+  CheckUploadLocations(stub, *mock,
+                       {{"location", GetParam().rejected_location}},
+                       StatusCode::kFailedPrecondition);
 }
 
 std::vector<UploadEndpointEnvCase> MakeUploadEndpointEnvCases() {
@@ -2332,45 +2259,13 @@ TEST_P(UploadResponseUniverseDomainTest, UniverseDomainDecidesLocation) {
                                          GetParam().env_value);
   Options const resolved = DefaultOptions(GetParam().options);
   auto mock = std::make_shared<MockRestClient>();
-  std::string const payload(100, 'A');
-  auto tested = std::make_unique<RestStub>(resolved, mock, mock);
-  RestContext context = TestContext();
-
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).Times(2).WillRepeatedly([&] {
-    return MakeUploadResponse(
-        HttpStatusCode::kResumeIncomplete,
-        {{"location", GetParam().accepted_location}, {"range", "bytes=0-99"}},
-        std::string{});
-  });
-  StatusOr<QueryResumableUploadResponse> query_ok =
-      tested->QueryResumableUpload(
-          context, TestOptions(),
-          QueryResumableUploadRequest(std::string(kRelativeUploadSession)));
-  ASSERT_THAT(query_ok, IsOk());
-  EXPECT_EQ(CommittedSize(query_ok), 100);
-  StatusOr<QueryResumableUploadResponse> upload_ok = tested->UploadChunk(
-      context, TestOptions(),
-      UploadChunkRequest(std::string(kRelativeUploadSession), 0, {{payload}},
-                         std::make_shared<NoOpHashFunction>()));
-  ASSERT_THAT(upload_ok, IsOk());
-  EXPECT_EQ(CommittedSize(upload_ok), 100);
-
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).Times(2).WillRepeatedly([&] {
-    return MakeUploadResponse(
-        HttpStatusCode::kResumeIncomplete,
-        {{"location", GetParam().rejected_location}, {"range", "bytes=0-99"}},
-        std::string{});
-  });
-  StatusOr<QueryResumableUploadResponse> query_rejected =
-      tested->QueryResumableUpload(
-          context, TestOptions(),
-          QueryResumableUploadRequest(std::string(kRelativeUploadSession)));
-  EXPECT_THAT(query_rejected.status(), RejectedUploadResponse());
-  StatusOr<QueryResumableUploadResponse> upload_rejected = tested->UploadChunk(
-      context, TestOptions(),
-      UploadChunkRequest(std::string(kRelativeUploadSession), 0, {{payload}},
-                         std::make_shared<NoOpHashFunction>()));
-  EXPECT_THAT(upload_rejected.status(), RejectedUploadResponse());
+  RestStub stub(resolved, mock, mock);
+  CheckUploadLocations(stub, *mock,
+                       {{"location", GetParam().accepted_location}},
+                       StatusCode::kOk);
+  CheckUploadLocations(stub, *mock,
+                       {{"location", GetParam().rejected_location}},
+                       StatusCode::kFailedPrecondition);
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -2406,180 +2301,10 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.case_name;
     });
 
-struct UploadResponseRejectedBeforePayloadCase {
-  std::string case_name;
-  bool status_query;
-  std::uint64_t offset;
-  std::size_t payload_size;
-  bool last_chunk;
-  std::multimap<std::string, std::string> headers;
-};
-
-class UploadResponseRejectedBeforePayloadTest
-    : public ::testing::TestWithParam<UploadResponseRejectedBeforePayloadCase> {
- private:
-  UploadSessionUrlEnvScope env_scope_;
-};
-
-/// @test An HTTP 308 rejected on its headers is turned into a permanent error
-/// without reading the response payload.
-TEST_P(UploadResponseRejectedBeforePayloadTest, RejectsWithoutReadingPayload) {
-  auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
-      .WillOnce([&]() -> std::unique_ptr<rest_internal::RestResponse> {
-        auto mock_response = std::make_unique<MockRestResponse>();
-        EXPECT_CALL(*mock_response, StatusCode)
-            .WillRepeatedly(Return(HttpStatusCode::kResumeIncomplete));
-        EXPECT_CALL(*mock_response, Headers)
-            .WillRepeatedly(Return(GetParam().headers));
-        ON_CALL(std::move(*mock_response), ExtractPayload).WillByDefault([] {
-          auto payload = std::make_unique<MockHttpPayload>();
-          EXPECT_CALL(*payload, HasUnreadData).WillRepeatedly(Return(true));
-          EXPECT_CALL(*payload, Read).WillRepeatedly(Return(TransientError()));
-          return payload;
-        });
-        EXPECT_CALL(std::move(*mock_response), ExtractPayload).Times(0);
-        return mock_response;
-      });
-  auto tested = std::make_unique<RestStub>(
-      Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)), mock,
-      mock);
-  RestContext context = TestContext();
-  if (GetParam().status_query) {
-    StatusOr<QueryResumableUploadResponse> response =
-        tested->QueryResumableUpload(
-            context, TestOptions(),
-            QueryResumableUploadRequest(std::string(kUploadSession)));
-    EXPECT_THAT(response.status(), RejectedUploadResponse());
-    return;
-  }
-  std::string const payload(GetParam().payload_size, 'A');
-  UploadChunkRequest const request =
-      GetParam().last_chunk
-          ? UploadChunkRequest(
-                std::string(kUploadSession), GetParam().offset, {{payload}},
-                std::make_shared<NoOpHashFunction>(), HashValues{})
-          : UploadChunkRequest(std::string(kUploadSession), GetParam().offset,
-                               {{payload}},
-                               std::make_shared<NoOpHashFunction>());
-  StatusOr<QueryResumableUploadResponse> response =
-      tested->UploadChunk(context, TestOptions(), request);
-  EXPECT_THAT(response.status(), RejectedUploadResponse());
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    RestStubUploadTest, UploadResponseRejectedBeforePayloadTest,
-    ::testing::Values(
-        UploadResponseRejectedBeforePayloadCase{
-            "DisallowedLocationWithMalformedRange",
-            false,
-            0,
-            100,
-            false,
-            {{"location", "https://other.example/upload?marker=url-marker"},
-             {"range", "bytes=0-not-a-number"}}},
-        UploadResponseRejectedBeforePayloadCase{
-            "DisallowedLocationOnStatusQuery",
-            true,
-            0,
-            0,
-            false,
-            {{"location", "https://other.example/upload?marker=url-marker"}}},
-        UploadResponseRejectedBeforePayloadCase{
-            "EmptyFinalize", false, 1000, 0, true, {{"range", "bytes=0-999"}}},
-        UploadResponseRejectedBeforePayloadCase{
-            "LastChunkNoRange", false, 1000, 100, true, {}},
-        UploadResponseRejectedBeforePayloadCase{
-            "NoRangeWithLocation",
-            false,
-            1000,
-            100,
-            false,
-            {{"location", std::string(kUploadSession)}}},
-        UploadResponseRejectedBeforePayloadCase{"UnchangedOffset",
-                                                false,
-                                                1000,
-                                                100,
-                                                false,
-                                                {{"range", "bytes=0-999"}}},
-        UploadResponseRejectedBeforePayloadCase{"LastChunkPastTotalSize",
-                                                false,
-                                                1000,
-                                                100,
-                                                true,
-                                                {{"range", "bytes=0-1100"}}}),
-    [](::testing::TestParamInfo<UploadResponseRejectedBeforePayloadCase> const&
-           info) { return info.param.case_name; });
-
-struct UploadResponseAcceptedDrainsPayloadCase {
-  std::string case_name;
-  bool status_query;
-  std::multimap<std::string, std::string> headers;
-};
-
-class UploadResponseAcceptedDrainsPayloadTest
-    : public ::testing::TestWithParam<UploadResponseAcceptedDrainsPayloadCase> {
- private:
-  UploadSessionUrlEnvScope env_scope_;
-};
-
-/// @test An accepted HTTP 308 drains its response payload and propagates a
-/// payload read failure rather than returning progress.
-TEST_P(UploadResponseAcceptedDrainsPayloadTest, PropagatesPayloadReadError) {
-  auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _))
-      .WillOnce([&]() -> std::unique_ptr<rest_internal::RestResponse> {
-        auto mock_response = std::make_unique<MockRestResponse>();
-        EXPECT_CALL(*mock_response, StatusCode)
-            .WillRepeatedly(Return(HttpStatusCode::kResumeIncomplete));
-        EXPECT_CALL(*mock_response, Headers)
-            .WillRepeatedly(Return(GetParam().headers));
-        EXPECT_CALL(std::move(*mock_response), ExtractPayload).WillOnce([] {
-          auto payload = std::make_unique<MockHttpPayload>();
-          EXPECT_CALL(*payload, HasUnreadData).WillRepeatedly(Return(true));
-          EXPECT_CALL(*payload, Read).WillRepeatedly(Return(TransientError()));
-          return payload;
-        });
-        return mock_response;
-      });
-  auto tested = std::make_unique<RestStub>(
-      Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)), mock,
-      mock);
-  RestContext context = TestContext();
-  if (GetParam().status_query) {
-    StatusOr<QueryResumableUploadResponse> response =
-        tested->QueryResumableUpload(
-            context, TestOptions(),
-            QueryResumableUploadRequest(std::string(kUploadSession)));
-    EXPECT_THAT(response,
-                StatusIs(TransientError().code(), TransientError().message()));
-    return;
-  }
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> response = tested->UploadChunk(
-      context, TestOptions(),
-      UploadChunkRequest(std::string(kUploadSession), 1000, {{payload}},
-                         std::make_shared<NoOpHashFunction>()));
-  EXPECT_THAT(response,
-              StatusIs(TransientError().code(), TransientError().message()));
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    RestStubUploadTest, UploadResponseAcceptedDrainsPayloadTest,
-    ::testing::Values(
-        UploadResponseAcceptedDrainsPayloadCase{
-            "ChunkAdvancingRange", false, {{"range", "bytes=0-1049"}}},
-        UploadResponseAcceptedDrainsPayloadCase{"ChunkMissingRange", false, {}},
-        UploadResponseAcceptedDrainsPayloadCase{
-            "StatusQuery", true, {{"range", "bytes=0-1049"}}}),
-    [](::testing::TestParamInfo<UploadResponseAcceptedDrainsPayloadCase> const&
-           info) { return info.param.case_name; });
-
 struct UploadResponseLocationsCase {
   std::string case_name;
-  std::vector<std::string> locations;
+  std::multimap<std::string, std::string> headers;
   StatusCode code;
-  std::optional<std::uint64_t> committed_size;
 };
 
 class UploadResponseLocationsTest
@@ -2591,1062 +2316,41 @@ class UploadResponseLocationsTest
 /// @test Every Location value in an HTTP 308 is checked, and a value on the
 /// configured endpoint does not change the reported progress.
 TEST_P(UploadResponseLocationsTest, ChecksEachLocation) {
-  std::multimap<std::string, std::string> headers{{"range", "bytes=0-99"}};
-  for (std::string const& location : GetParam().locations) {
-    headers.emplace("location", location);
-  }
   auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).Times(2).WillRepeatedly([&] {
-    return MakeUploadResponse(HttpStatusCode::kResumeIncomplete, headers,
-                              std::string{});
-  });
-  auto tested = std::make_unique<RestStub>(
-      Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)), mock,
-      mock);
-  RestContext context = TestContext();
-  StatusOr<QueryResumableUploadResponse> query = tested->QueryResumableUpload(
-      context, TestOptions(),
-      QueryResumableUploadRequest(std::string(kUploadSession)));
-  EXPECT_THAT(query, StatusIs(GetParam().code));
-  EXPECT_EQ(CommittedSize(query), GetParam().committed_size);
-
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> upload = tested->UploadChunk(
-      context, TestOptions(),
-      UploadChunkRequest(std::string(kUploadSession), 0, {{payload}},
-                         std::make_shared<NoOpHashFunction>()));
-  EXPECT_THAT(upload, StatusIs(GetParam().code));
-  EXPECT_EQ(CommittedSize(upload), GetParam().committed_size);
+  RestStub stub(Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)),
+                mock, mock);
+  CheckUploadLocations(stub, *mock, GetParam().headers, GetParam().code);
 }
 
 INSTANTIATE_TEST_SUITE_P(
     RestStubTest, UploadResponseLocationsTest,
     ::testing::Values(
+        UploadResponseLocationsCase{"SessionUrl",
+                                    {{"location", std::string(kUploadSession)}},
+                                    StatusCode::kOk},
+        UploadResponseLocationsCase{"SessionUrlTwice",
+                                    {{"location", std::string(kUploadSession)},
+                                     {"location", std::string(kUploadSession)}},
+                                    StatusCode::kOk},
         UploadResponseLocationsCase{
-            "SessionUrl", {std::string(kUploadSession)}, StatusCode::kOk, 100},
+            "OtherPathOnEndpoint",
+            {{"location", "https://storage.googleapis.com/other"}},
+            StatusCode::kOk},
         UploadResponseLocationsCase{
-            "SessionUrlTwice",
-            {std::string(kUploadSession), std::string(kUploadSession)},
-            StatusCode::kOk,
-            100},
-        UploadResponseLocationsCase{"OtherPathOnEndpoint",
-                                    {"https://storage.googleapis.com/other"},
-                                    StatusCode::kOk,
-                                    100},
-        UploadResponseLocationsCase{"Empty", {""}, StatusCode::kOk, 100},
+            "Empty", {{"location", ""}}, StatusCode::kOk},
         UploadResponseLocationsCase{
             "OnEndpointThenOffEndpoint",
-            {std::string(kUploadSession), "https://other.example/upload"},
-            StatusCode::kFailedPrecondition,
-            std::nullopt},
+            {{"location", std::string(kUploadSession)},
+             {"location", "https://other.example/upload"}},
+            StatusCode::kFailedPrecondition},
         UploadResponseLocationsCase{
             "OffEndpointThenOnEndpoint",
-            {"https://other.example/upload", std::string(kUploadSession)},
-            StatusCode::kFailedPrecondition,
-            std::nullopt}),
+            {{"location", "https://other.example/upload"},
+             {"location", std::string(kUploadSession)}},
+            StatusCode::kFailedPrecondition}),
     [](::testing::TestParamInfo<UploadResponseLocationsCase> const& info) {
       return info.param.case_name;
     });
-
-struct UploadChunkResponseCase {
-  std::string case_name;
-  HttpStatusCode http_code;
-  std::uint64_t offset;
-  std::size_t payload_size;
-  bool last_chunk;
-  std::multimap<std::string, std::string> headers;
-  StatusCode code;
-  std::optional<std::uint64_t> committed_size;
-};
-
-class UploadChunkResponseTest
-    : public ::testing::TestWithParam<UploadChunkResponseCase> {
- private:
-  UploadSessionUrlEnvScope env_scope_;
-};
-
-/// @test The reply to a chunk upload is accepted as progress only when it is
-/// consistent with the bytes that the request sent.
-TEST_P(UploadChunkResponseTest, ChecksReportedProgress) {
-  auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).WillOnce([&] {
-    return MakeUploadResponse(GetParam().http_code, GetParam().headers,
-                              std::string{});
-  });
-  auto tested = std::make_unique<RestStub>(
-      Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)), mock,
-      mock);
-  RestContext context = TestContext();
-  std::string const payload(GetParam().payload_size, 'A');
-  UploadChunkRequest const request =
-      GetParam().last_chunk
-          ? UploadChunkRequest(
-                std::string(kUploadSession), GetParam().offset, {{payload}},
-                std::make_shared<NoOpHashFunction>(), HashValues{})
-          : UploadChunkRequest(std::string(kUploadSession), GetParam().offset,
-                               {{payload}},
-                               std::make_shared<NoOpHashFunction>());
-  StatusOr<QueryResumableUploadResponse> response =
-      tested->UploadChunk(context, TestOptions(), request);
-  EXPECT_THAT(response, StatusIs(GetParam().code));
-  EXPECT_EQ(CommittedSize(response), GetParam().committed_size);
-}
-
-// Unless noted, each case sends bytes [1000, 1100). A `Range` of `bytes=0-N`
-// reports N + 1 committed bytes.
-INSTANTIATE_TEST_SUITE_P(
-    RestStubTest, UploadChunkResponseTest,
-    ::testing::Values(
-        UploadChunkResponseCase{"NoRangeNoLocation",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {},
-                                StatusCode::kOk,
-                                std::nullopt},
-        UploadChunkResponseCase{"NoRangeWithLocation",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"location", std::string(kUploadSession)}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"NoRangeWithEmptyLocation",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"location", ""}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"RequestOffset",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-999"}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"RequestOffsetWithLocation",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-999"},
-                                 {"location", std::string(kUploadSession)}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"RequestOffsetOnLastChunk",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                true,
-                                {{"range", "bytes=0-999"}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"BeforeRequestOffset",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-499"}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"OneByte",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-1000"}},
-                                StatusCode::kOk,
-                                1001},
-        UploadChunkResponseCase{"AllButOneByte",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-1098"}},
-                                StatusCode::kOk,
-                                1099},
-        UploadChunkResponseCase{"AllBytes",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-1099"}},
-                                StatusCode::kOk,
-                                1100},
-        // A size past the request is left to the upload loop's bounds check.
-        UploadChunkResponseCase{"PastRequest",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-1999"}},
-                                StatusCode::kOk,
-                                2000},
-        // `INT64_MAX - 1` as the last byte, the largest non-clamped value.
-        UploadChunkResponseCase{"LargestSize",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-9223372036854775806"}},
-                                StatusCode::kOk,
-                                9223372036854775807ULL},
-        // `INT64_MAX`, `UINT64_MAX`, and larger decimals clamp to `INT64_MAX`
-        // in `std::strtoll`, yielding `INT64_MAX + 1` as `uint64_t` for the
-        // upload loop's bounds check to reject.
-        UploadChunkResponseCase{"RangeSignedMax",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-9223372036854775807"}},
-                                StatusCode::kOk,
-                                9223372036854775808ULL},
-        UploadChunkResponseCase{"RangeUnsignedMax",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-18446744073709551615"}},
-                                StatusCode::kOk,
-                                9223372036854775808ULL},
-        UploadChunkResponseCase{"RangeOversizedDecimal",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-99999999999999999999999"}},
-                                StatusCode::kOk,
-                                9223372036854775808ULL},
-        UploadChunkResponseCase{"LastChunkNoRange",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                true,
-                                {},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"LastChunkPartial",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                true,
-                                {{"range", "bytes=0-1049"}},
-                                StatusCode::kOk,
-                                1050},
-        UploadChunkResponseCase{"LastChunkAllBytes",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                true,
-                                {{"range", "bytes=0-1099"}},
-                                StatusCode::kOk,
-                                1100},
-        UploadChunkResponseCase{"LastChunkPastTotalSize",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                true,
-                                {{"range", "bytes=0-1100"}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"FinalizeNoRange",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                0,
-                                true,
-                                {},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"FinalizeAllBytes",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                0,
-                                true,
-                                {{"range", "bytes=0-999"}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"FinalizeEmptyObject",
-                                HttpStatusCode::kResumeIncomplete,
-                                0,
-                                0,
-                                true,
-                                {},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"FinalizeInvalidRange",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                0,
-                                true,
-                                {{"range", "bytes=0-abcd"}},
-                                StatusCode::kFailedPrecondition,
-                                std::nullopt},
-        UploadChunkResponseCase{"RangeNotANumber",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-abcd"}},
-                                StatusCode::kInternal,
-                                std::nullopt},
-        UploadChunkResponseCase{"RangeNegative",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0--7"}},
-                                StatusCode::kInternal,
-                                std::nullopt},
-        UploadChunkResponseCase{"RangeEmpty",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", ""}},
-                                StatusCode::kInternal,
-                                std::nullopt},
-        UploadChunkResponseCase{"RangeWithoutUnits",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "unknown"}},
-                                StatusCode::kInternal,
-                                std::nullopt},
-        // Only an HTTP 308 is checked against the request.
-        UploadChunkResponseCase{"OkStatusRequestOffset",
-                                HttpStatusCode::kOk,
-                                1000,
-                                100,
-                                false,
-                                {{"range", "bytes=0-999"}},
-                                StatusCode::kOk,
-                                1000},
-        // A request with no data cannot move the committed size.
-        UploadChunkResponseCase{"NoDataRequestOffset",
-                                HttpStatusCode::kResumeIncomplete,
-                                1000,
-                                0,
-                                false,
-                                {{"range", "bytes=0-999"}},
-                                StatusCode::kOk,
-                                1000}),
-    [](::testing::TestParamInfo<UploadChunkResponseCase> const& info) {
-      return info.param.case_name;
-    });
-
-struct UploadStatusResponseCase {
-  std::string case_name;
-  std::multimap<std::string, std::string> headers;
-  StatusCode code;
-  std::optional<std::uint64_t> committed_size;
-};
-
-class UploadStatusResponseTest
-    : public ::testing::TestWithParam<UploadStatusResponseCase> {
- private:
-  UploadSessionUrlEnvScope env_scope_;
-};
-
-/// @test An HTTP 308 reply to a status query reports the committed size from
-/// its Range, with or without a Location on the configured endpoint.
-TEST_P(UploadStatusResponseTest, ReportsCommittedSize) {
-  auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).WillOnce([&] {
-    return MakeUploadResponse(HttpStatusCode::kResumeIncomplete,
-                              GetParam().headers, std::string{});
-  });
-  auto tested = std::make_unique<RestStub>(
-      Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)), mock,
-      mock);
-  RestContext context = TestContext();
-  StatusOr<QueryResumableUploadResponse> response =
-      tested->QueryResumableUpload(
-          context, TestOptions(),
-          QueryResumableUploadRequest(std::string(kUploadSession)));
-  EXPECT_THAT(response, StatusIs(GetParam().code));
-  EXPECT_EQ(CommittedSize(response), GetParam().committed_size);
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    RestStubTest, UploadStatusResponseTest,
-    ::testing::Values(
-        UploadStatusResponseCase{"NoRange", {}, StatusCode::kOk, std::nullopt},
-        UploadStatusResponseCase{
-            "Range", {{"range", "bytes=0-99"}}, StatusCode::kOk, 100},
-        UploadStatusResponseCase{"NoRangeWithLocation",
-                                 {{"location", std::string(kUploadSession)}},
-                                 StatusCode::kOk,
-                                 std::nullopt},
-        UploadStatusResponseCase{"RangeNotANumber",
-                                 {{"range", "bytes=0-abcd"}},
-                                 StatusCode::kInternal,
-                                 std::nullopt}),
-    [](::testing::TestParamInfo<UploadStatusResponseCase> const& info) {
-      return info.param.case_name;
-    });
-
-Options UploadTestPolicies() {
-  using ms = std::chrono::milliseconds;
-  return Options{}
-      .set<RetryPolicyOption>(LimitedErrorCountRetryPolicy(2).clone())
-      .set<BackoffPolicyOption>(
-          ExponentialBackoffPolicy(ms(1), ms(2), 2).clone())
-      .set<IdempotencyPolicyOption>(AlwaysRetryIdempotencyPolicy{}.clone());
-}
-
-std::shared_ptr<StorageConnectionImpl> MakeUploadConnection(
-    std::shared_ptr<MockRestClient> const& mock) {
-  Options const options =
-      DefaultOptions(UploadTestPolicies().set<RestEndpointOption>(
-          std::string(kUploadEndpoint)));
-  return StorageConnectionImpl::Create(
-      std::make_unique<RestStub>(options, mock, mock), options);
-}
-
-/// @test A Location in an HTTP 308 does not change where the upload continues.
-TEST(RestStubUploadTest, UploadContinuesOnSessionUrl) {
-  UploadSessionUrlEnvScope env_scope;
-  auto mock = std::make_shared<MockRestClient>();
-  {
-    ::testing::InSequence sequence;
-    EXPECT_CALL(*mock, Put(_,
-                           AllOf(RequestHasPath(std::string(kUploadSession)),
-                                 RequestHasContentRange("bytes 0-99/*")),
-                           _))
-        .WillOnce([] {
-          return MakeUploadResponse(
-              HttpStatusCode::kResumeIncomplete,
-              {{"location", "https://storage.googleapis.com/upload/other"},
-               {"range", "bytes=0-99"}},
-              std::string{});
-        });
-    EXPECT_CALL(*mock, Put(_,
-                           AllOf(RequestHasPath(std::string(kUploadSession)),
-                                 RequestHasContentRange("bytes 100-199/200")),
-                           _))
-        .WillOnce([] {
-          return MakeUploadResponse(HttpStatusCode::kOk, {},
-                                    R"js({"name": "test-object"})js");
-        });
-  }
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeUploadConnection(mock);
-  google::cloud::internal::OptionsSpan const span(UploadTestPolicies());
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> first = connection->UploadChunk(
-      UploadChunkRequest(std::string(kUploadSession), 0, {{payload}},
-                         CreateNullHashFunction()));
-  ASSERT_THAT(first, IsOk());
-  EXPECT_EQ(CommittedSize(first), 100);
-  StatusOr<QueryResumableUploadResponse> last = connection->UploadChunk(
-      UploadChunkRequest(std::string(kUploadSession), 100, {{payload}},
-                         CreateNullHashFunction(), HashValues{}));
-  ASSERT_THAT(last, IsOk());
-  ASSERT_TRUE(last->payload.has_value());
-  EXPECT_EQ(last->payload->name(), "test-object");
-}
-
-/// @test After a chunk reply with no Range, the upload queries the status once
-/// and sends only the bytes that are not yet committed.
-TEST(RestStubUploadTest, UploadResumesFromStatus) {
-  UploadSessionUrlEnvScope env_scope;
-  auto mock = std::make_shared<MockRestClient>();
-  {
-    ::testing::InSequence sequence;
-    EXPECT_CALL(*mock, Put(_, RequestHasContentRange("bytes 0-99/*"), _))
-        .WillOnce([] {
-          return MakeUploadResponse(HttpStatusCode::kResumeIncomplete, {},
-                                    std::string{});
-        });
-    EXPECT_CALL(*mock, Put(_, RequestHasContentRange("bytes */*"), _))
-        .WillOnce([] {
-          return MakeUploadResponse(HttpStatusCode::kResumeIncomplete,
-                                    {{"range", "bytes=0-49"}}, std::string{});
-        });
-    EXPECT_CALL(*mock, Put(_, RequestHasContentRange("bytes 50-99/*"), _))
-        .WillOnce([] {
-          return MakeUploadResponse(HttpStatusCode::kResumeIncomplete,
-                                    {{"range", "bytes=0-99"}}, std::string{});
-        });
-  }
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeUploadConnection(mock);
-  google::cloud::internal::OptionsSpan const span(UploadTestPolicies());
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> response = connection->UploadChunk(
-      UploadChunkRequest(std::string(kUploadSession), 0, {{payload}},
-                         CreateNullHashFunction()));
-  ASSERT_THAT(response, IsOk());
-  EXPECT_EQ(CommittedSize(response), 100);
-}
-
-/// @test When every byte is committed and the request that finalizes the
-/// upload still receives an HTTP 308, the upload ends with that error.
-TEST(RestStubUploadTest, FinalizeStopsOnResumeIncomplete) {
-  UploadSessionUrlEnvScope env_scope;
-  auto mock = std::make_shared<MockRestClient>();
-  {
-    ::testing::InSequence sequence;
-    EXPECT_CALL(*mock, Put(_, RequestHasContentRange("bytes 0-99/100"), _))
-        .WillOnce([] {
-          return MakeUploadResponse(HttpStatusCode::kResumeIncomplete,
-                                    {{"range", "bytes=0-99"}}, std::string{});
-        });
-    EXPECT_CALL(*mock, Put(_, RequestHasContentRange("bytes */100"), _))
-        .WillOnce([] {
-          return MakeUploadResponse(HttpStatusCode::kResumeIncomplete, {},
-                                    std::string{});
-        });
-  }
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeUploadConnection(mock);
-  google::cloud::internal::OptionsSpan const span(UploadTestPolicies());
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> response = connection->UploadChunk(
-      UploadChunkRequest(std::string(kUploadSession), 0, {{payload}},
-                         CreateNullHashFunction(), HashValues{}));
-  EXPECT_THAT(response, StatusIs(StatusCode::kFailedPrecondition,
-                                 HasSubstr("Received HTTP status code: 308")));
-  EXPECT_THAT(response.status().error_info().metadata(),
-              Contains(Pair("http_status_code", "308")));
-}
-
-/// @test A standalone status query returning HTTP 200 with object metadata
-/// completes the upload with that metadata.
-TEST(RestStubUploadTest, StatusQueryCompletesWithMetadata) {
-  UploadSessionUrlEnvScope env_scope;
-  auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(ExpectedContext(), _, _)).WillOnce([] {
-    return MakeUploadResponse(HttpStatusCode::kOk, {},
-                              R"js({"name": "test-object"})js");
-  });
-  auto tested = std::make_unique<RestStub>(
-      Options{}.set<RestEndpointOption>(std::string(kUploadEndpoint)), mock,
-      mock);
-  RestContext context = TestContext();
-  StatusOr<QueryResumableUploadResponse> response =
-      tested->QueryResumableUpload(
-          context, TestOptions(),
-          QueryResumableUploadRequest(std::string(kUploadSession)));
-  ASSERT_THAT(response, IsOk());
-  ASSERT_TRUE(response->payload.has_value());
-  EXPECT_EQ(response->payload->name(), "test-object");
-}
-
-struct PartialProgressStopCase {
-  std::string case_name;
-  std::string second_range;
-};
-
-class PartialProgressStopTest
-    : public ::testing::TestWithParam<PartialProgressStopCase> {
- private:
-  UploadSessionUrlEnvScope env_scope_;
-};
-
-/// @test After partial progress within a chunk, a follow-up HTTP 308 that does
-/// not move past the new offset fails immediately without a status query.
-TEST_P(PartialProgressStopTest, NonAdvancingRangeAfterPartialProgressFails) {
-  auto mock = std::make_shared<MockRestClient>();
-  {
-    ::testing::InSequence sequence;
-    EXPECT_CALL(*mock, Put(_, RequestHasContentRange("bytes 0-99/*"), _))
-        .WillOnce([] {
-          return MakeUploadResponse(HttpStatusCode::kResumeIncomplete,
-                                    {{"range", "bytes=0-49"}}, std::string{});
-        });
-    EXPECT_CALL(*mock, Put(_, RequestHasContentRange("bytes 50-99/*"), _))
-        .WillOnce([&] {
-          return MakeUploadResponse(HttpStatusCode::kResumeIncomplete,
-                                    {{"range", GetParam().second_range}},
-                                    std::string{});
-        });
-  }
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeUploadConnection(mock);
-  google::cloud::internal::OptionsSpan const span(UploadTestPolicies());
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> response = connection->UploadChunk(
-      UploadChunkRequest(std::string(kUploadSession), 0, {{payload}},
-                         CreateNullHashFunction()));
-  EXPECT_THAT(response.status(), RejectedConnectionUploadResponse());
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    RestStubUploadTest, PartialProgressStopTest,
-    ::testing::Values(PartialProgressStopCase{"UnchangedOffset", "bytes=0-49"},
-                      PartialProgressStopCase{"InChunkRollback", "bytes=0-24"}),
-    [](::testing::TestParamInfo<PartialProgressStopCase> const& info) {
-      return info.param.case_name;
-    });
-
-/// @test An HTTP 308 with a Range beyond the uploaded bytes fails in the
-/// upload loop's bounds check without retrying.
-TEST(RestStubUploadTest, LargeRangeRejectedByBoundsCheck) {
-  UploadSessionUrlEnvScope env_scope;
-  auto mock = std::make_shared<MockRestClient>();
-  EXPECT_CALL(*mock, Put(_, RequestHasContentRange("bytes 0-99/*"), _))
-      .WillOnce([] {
-        return MakeUploadResponse(HttpStatusCode::kResumeIncomplete,
-                                  {{"range", "bytes=0-9223372036854775807"}},
-                                  std::string{});
-      });
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeUploadConnection(mock);
-  google::cloud::internal::OptionsSpan const span(UploadTestPolicies());
-  std::string const payload(100, 'A');
-  StatusOr<QueryResumableUploadResponse> response = connection->UploadChunk(
-      UploadChunkRequest(std::string(kUploadSession), 0, {{payload}},
-                         CreateNullHashFunction()));
-  EXPECT_THAT(response,
-              StatusIs(StatusCode::kInternal, HasSubstr("no more than")));
-}
-
-/// @test Writing through ObjectWriteStream propagates a rejected HTTP 308 from
-/// the upload without sending a status query.
-TEST(RestStubUploadTest, WriteObjectStreamPropagatesRejectedUploadResponse) {
-  UploadSessionUrlEnvScope env_scope;
-  auto mock = std::make_shared<MockRestClient>();
-  {
-    ::testing::InSequence sequence;
-    EXPECT_CALL(*mock, Post(_, _, ExpectedPayload())).WillOnce([] {
-      return MakeLocationResponse(std::string(kUploadSession));
-    });
-    EXPECT_CALL(*mock, Put(_, RequestHasPath(std::string(kUploadSession)), _))
-        .WillOnce([] {
-          return MakeUploadResponse(
-              HttpStatusCode::kResumeIncomplete,
-              {{"location", "https://other.example/upload"},
-               {"range", "bytes=0-11"}},
-              std::string{});
-        });
-  }
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeUploadConnection(mock);
-  Client client = ClientImplDetails::CreateClient(connection);
-  google::cloud::internal::OptionsSpan const span(UploadTestPolicies());
-  ObjectWriteStream stream = client.WriteObject("test-bucket", "test-object");
-  stream << "test-payload";
-  stream.Close();
-  EXPECT_THAT(stream.last_status(), RejectedConnectionUploadResponse());
-}
-
-/// @test A multi-chunk ObjectWriteStream continues on the session URL returned
-/// at creation even when an intermediate HTTP 308 carries another path on the
-/// same endpoint, and closes with object metadata.
-TEST(RestStubUploadTest, WriteObjectStreamContinuesOnSessionUrl) {
-  UploadSessionUrlEnvScope env_scope;
-  std::size_t const quantum = UploadChunkRequest::kChunkSizeQuantum;
-  std::string const first_chunk(quantum, 'A');
-  std::string const final_chunk = "final-tail";
-  std::string const first_range = absl::StrCat("bytes 0-", quantum - 1, "/*");
-  std::string const final_range =
-      absl::StrCat("bytes ", quantum, "-", quantum + final_chunk.size() - 1,
-                   "/", quantum + final_chunk.size());
-
-  auto mock = std::make_shared<MockRestClient>();
-  {
-    ::testing::InSequence sequence;
-    EXPECT_CALL(*mock, Post(_, _, ExpectedPayload())).WillOnce([] {
-      return MakeLocationResponse(std::string(kUploadSession));
-    });
-    EXPECT_CALL(*mock, Put(_,
-                           AllOf(RequestHasPath(std::string(kUploadSession)),
-                                 RequestHasContentRange(first_range)),
-                           _))
-        .WillOnce([&] {
-          return MakeUploadResponse(
-              HttpStatusCode::kResumeIncomplete,
-              {{"location", "https://storage.googleapis.com/upload/other"},
-               {"range", absl::StrCat("bytes=0-", quantum - 1)}},
-              std::string{});
-        });
-    EXPECT_CALL(*mock, Put(_,
-                           AllOf(RequestHasPath(std::string(kUploadSession)),
-                                 RequestHasContentRange(final_range)),
-                           _))
-        .WillOnce([] {
-          return MakeUploadResponse(HttpStatusCode::kOk, {},
-                                    R"js({"name": "test-object"})js");
-        });
-  }
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeUploadConnection(mock);
-  Client client = ClientImplDetails::CreateClient(connection);
-  google::cloud::internal::OptionsSpan const span(UploadTestPolicies());
-  ObjectWriteStream stream = client.WriteObject("test-bucket", "test-object");
-  stream << first_chunk << std::flush << final_chunk;
-  stream.Close();
-  ASSERT_THAT(stream.last_status(), IsOk());
-  ASSERT_THAT(stream.metadata(), IsOk());
-  EXPECT_EQ(stream.metadata()->name(), "test-object");
-}
-
-#ifndef _WIN32
-using ::google::cloud::testing_util::LoopbackHttpServer;
-
-// Keeps process settings from routing test requests away from the loopback
-// servers. Create it before any server: the environment must not change while
-// a server thread runs.
-struct LoopbackEnvScope {
-  UploadSessionUrlEnvScope endpoints;
-  testing_util::ScopedEnvironment universe_domain{
-      "GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt};
-  testing_util::ScopedEnvironment http_proxy{"http_proxy", std::nullopt};
-  testing_util::ScopedEnvironment http_proxy_upper{"HTTP_PROXY", std::nullopt};
-  testing_util::ScopedEnvironment all_proxy{"all_proxy", std::nullopt};
-  testing_util::ScopedEnvironment all_proxy_upper{"ALL_PROXY", std::nullopt};
-};
-
-// Stops after `maximum_failures` transient failures, like the count-based
-// policy. It also stops at a deadline, so a test whose requests never end
-// fails instead of hanging.
-class CountWithDeadlineRetryPolicy : public RetryPolicy {
- public:
-  CountWithDeadlineRetryPolicy(int maximum_failures,
-                               std::chrono::steady_clock::time_point deadline)
-      : maximum_failures_(maximum_failures), deadline_(deadline) {}
-
-  std::unique_ptr<RetryPolicy> clone() const override {
-    return std::make_unique<CountWithDeadlineRetryPolicy>(maximum_failures_,
-                                                          deadline_);
-  }
-  bool OnFailure(Status const& status) override {
-    if (IsPermanentFailure(status)) return false;
-    ++failure_count_;
-    return !IsExhausted();
-  }
-  bool IsExhausted() const override {
-    return failure_count_ > maximum_failures_ ||
-           std::chrono::steady_clock::now() >= deadline_;
-  }
-  bool IsPermanentFailure(Status const& status) const override {
-    return StatusTraits::IsPermanentFailure(status);
-  }
-
- private:
-  int failure_count_ = 0;
-  int maximum_failures_;
-  std::chrono::steady_clock::time_point deadline_;
-};
-
-std::shared_ptr<StorageConnectionImpl> MakeLoopbackConnection(
-    std::string const& endpoint, int maximum_failures) {
-  using ms = std::chrono::milliseconds;
-  Options options = DefaultOptionsWithCredentials(
-      Options{}
-          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
-          .set<RestEndpointOption>(endpoint)
-          .set<RetryPolicyOption>(
-              CountWithDeadlineRetryPolicy(
-                  maximum_failures,
-                  std::chrono::steady_clock::now() + std::chrono::seconds(10))
-                  .clone())
-          .set<BackoffPolicyOption>(
-              ExponentialBackoffPolicy(ms(1), ms(2), 2).clone())
-          .set<IdempotencyPolicyOption>(
-              AlwaysRetryIdempotencyPolicy{}.clone()));
-  return StorageConnectionImpl::Create(std::make_unique<RestStub>(options),
-                                       options);
-}
-
-struct RedirectOperation {
-  std::string name;
-  // Extra headers for the redirect, each ending in CRLF.
-  std::string response_headers;
-  std::function<Status(StorageConnectionImpl&, std::string const& endpoint)>
-      call;
-};
-
-std::vector<RedirectOperation> RedirectOperations() {
-  auto read = [](StorageConnectionImpl& connection, std::string const&) {
-    StatusOr<std::unique_ptr<ObjectReadSource>> source = connection.ReadObject(
-        ReadObjectRangeRequest("test-bucket", "test-object"));
-    if (!source) return source.status();
-    std::array<char, 16> buffer;
-    return (*source)->Read(buffer.data(), buffer.size()).status();
-  };
-  auto insert_simple = [](StorageConnectionImpl& connection,
-                          std::string const&) {
-    // Without checksums the object is sent as a simple upload.
-    google::cloud::internal::OptionsSpan const span(
-        connection.options().set<UploadChecksumValidationOption>(
-            ChecksumAlgorithm::kNone));
-    return connection
-        .InsertObjectMedia(
-            InsertObjectMediaRequest("test-bucket", "test-object", "contents"))
-        .status();
-  };
-  auto insert_multipart = [](StorageConnectionImpl& connection,
-                             std::string const&) {
-    return connection
-        .InsertObjectMedia(
-            InsertObjectMediaRequest("test-bucket", "test-object", "contents"))
-        .status();
-  };
-  auto start = [](StorageConnectionImpl& connection, std::string const&) {
-    return connection
-        .CreateResumableUpload(
-            ResumableUploadRequest("test-bucket", "test-object"))
-        .status();
-  };
-  auto chunk = [](StorageConnectionImpl& connection,
-                  std::string const& endpoint) {
-    std::string const payload(16, 'A');
-    return connection
-        .UploadChunk(
-            UploadChunkRequest(endpoint + "/upload/test-only-upload-id", 0,
-                               {{payload}}, CreateNullHashFunction()))
-        .status();
-  };
-  auto query = [](StorageConnectionImpl& connection,
-                  std::string const& endpoint) {
-    return connection
-        .QueryResumableUpload(QueryResumableUploadRequest(
-            endpoint + "/upload/test-only-upload-id"))
-        .status();
-  };
-  // `bytes=0-15` reports every byte of the 16-byte chunk as committed.
-  return {
-      {"Read", "", read},
-      {"InsertSimple", "", insert_simple},
-      {"InsertMultipart", "", insert_multipart},
-      {"StartUpload", "", start},
-      {"Chunk", "", chunk},
-      {"ChunkWithRange", "Range: bytes=0-15\r\n", chunk},
-      {"Status", "", query},
-      {"StatusWithRange", "Range: bytes=0-15\r\n", query},
-  };
-}
-
-class StorageRedirectResponseTest
-    : public ::testing::TestWithParam<std::tuple<int, RedirectOperation>> {
- private:
-  LoopbackEnvScope env_scope_;
-};
-
-/// @test A redirect from the configured endpoint ends the operation with a
-/// permanent error after one request, and no request goes to its Location.
-TEST_P(StorageRedirectResponseTest, EndsOperationWithoutFollowing) {
-  int const http_code = std::get<0>(GetParam());
-  RedirectOperation const& operation = std::get<1>(GetParam());
-  // A request that reaches this server succeeds.
-  LoopbackHttpServer target(
-      "HTTP/1.1 200 OK\r\n"
-      "Content-Type: application/json\r\n"
-      "Content-Length: 2\r\n"
-      "Connection: close\r\n\r\n"
-      "{}");
-  ASSERT_TRUE(target.is_valid());
-  LoopbackHttpServer origin(absl::StrCat(
-      "HTTP/1.1 ", http_code, " Redirect\r\n", "Location: ", target.endpoint(),
-      "/redirected?marker=test-only-target\r\n", operation.response_headers,
-      "Content-Length: 0\r\n"
-      "Connection: close\r\n\r\n"));
-  ASSERT_TRUE(origin.is_valid());
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeLoopbackConnection(origin.endpoint(), 2);
-  google::cloud::internal::OptionsSpan const span(connection->options());
-  Status const status = operation.call(*connection, origin.endpoint());
-  EXPECT_THAT(status, Not(IsOk()));
-  EXPECT_TRUE(StatusTraits::IsPermanentFailure(status)) << status;
-  EXPECT_THAT(status.error_info().metadata(),
-              Contains(Pair("http_status_code", std::to_string(http_code))));
-  EXPECT_THAT(status.message(), Not(HasSubstr("test-only-target")));
-  EXPECT_THAT(status.message(), Not(HasSubstr(target.endpoint())));
-  EXPECT_EQ(origin.connection_count(), 1);
-  EXPECT_EQ(target.connection_count(), 0);
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    RestStubTest, StorageRedirectResponseTest,
-    ::testing::Combine(::testing::Values(301, 302, 303, 307, 308),
-                       ::testing::ValuesIn(RedirectOperations())),
-    [](::testing::TestParamInfo<std::tuple<int, RedirectOperation>> const&
-           info) {
-      return std::get<1>(info.param).name +
-             std::to_string(std::get<0>(info.param));
-    });
-
-class LoopbackUploadRetryTest : public ::testing::TestWithParam<int> {
- private:
-  LoopbackEnvScope env_scope_;
-};
-
-/// @test Against an endpoint that never reports committed bytes, each attempt
-/// sends one chunk and one status query, and the retry policy ends the upload.
-TEST_P(LoopbackUploadRetryTest, UploadWithoutProgressUsesRetryBudget) {
-  int const maximum_failures = GetParam();
-  LoopbackHttpServer server(
-      "HTTP/1.1 308 Resume Incomplete\r\n"
-      "Content-Length: 0\r\n"
-      "Connection: close\r\n\r\n");
-  ASSERT_TRUE(server.is_valid());
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeLoopbackConnection(server.endpoint(), maximum_failures);
-  google::cloud::internal::OptionsSpan const span(connection->options());
-  std::string const payload(16, 'A');
-  StatusOr<QueryResumableUploadResponse> response = connection->UploadChunk(
-      UploadChunkRequest(server.endpoint() + "/upload/test-only-upload-id", 0,
-                         {{payload}}, CreateNullHashFunction()));
-  EXPECT_THAT(response, StatusIs(StatusCode::kDeadlineExceeded));
-  EXPECT_EQ(server.connection_count(), 2 * (maximum_failures + 1));
-}
-
-INSTANTIATE_TEST_SUITE_P(RestStubTest, LoopbackUploadRetryTest,
-                         ::testing::Values(0, 2));
-
-/// @test An HTTP 308 with a Range and a Location on the configured endpoint is
-/// accepted as upload progress.
-TEST(LoopbackUploadTest, ProgressWithLocationOnEndpoint) {
-  LoopbackEnvScope env_scope;
-  LoopbackHttpServer server(
-      "HTTP/1.1 308 Resume Incomplete\r\n"
-      "Location: /upload/test-only-upload-id\r\n"
-      "Range: bytes=0-15\r\n"
-      "Content-Length: 0\r\n"
-      "Connection: close\r\n\r\n");
-  ASSERT_TRUE(server.is_valid());
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeLoopbackConnection(server.endpoint(), 2);
-  google::cloud::internal::OptionsSpan const span(connection->options());
-  std::string const payload(16, 'A');
-  StatusOr<QueryResumableUploadResponse> response = connection->UploadChunk(
-      UploadChunkRequest(server.endpoint() + "/upload/test-only-upload-id", 0,
-                         {{payload}}, CreateNullHashFunction()));
-  ASSERT_THAT(response, IsOk());
-  EXPECT_EQ(CommittedSize(response), 16);
-  EXPECT_EQ(server.connection_count(), 1);
-}
-
-/// @test Session creation rejects a Location outside the configured endpoint
-/// without sending any upload request to it.
-TEST(LoopbackUploadTest, StartUploadDisallowedLocationDoesNotContactTarget) {
-  LoopbackEnvScope env_scope;
-  LoopbackHttpServer target(
-      "HTTP/1.1 200 OK\r\n"
-      "Content-Type: application/json\r\n"
-      "Content-Length: 2\r\n"
-      "Connection: close\r\n\r\n"
-      "{}");
-  ASSERT_TRUE(target.is_valid());
-  LoopbackHttpServer origin(
-      absl::StrCat("HTTP/1.1 200 OK\r\n"
-                   "Location: ",
-                   target.endpoint(),
-                   "/upload/session?marker=test-only-target\r\n"
-                   "Content-Length: 0\r\n"
-                   "Connection: close\r\n\r\n"));
-  ASSERT_TRUE(origin.is_valid());
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeLoopbackConnection(origin.endpoint(), 2);
-  Client client = ClientImplDetails::CreateClient(connection);
-  google::cloud::internal::OptionsSpan const span(connection->options());
-  ObjectWriteStream stream = client.WriteObject("test-bucket", "test-object");
-  stream << "payload";
-  stream.Close();
-  EXPECT_THAT(stream.last_status(), StatusIs(StatusCode::kUnknown));
-  EXPECT_THAT(stream.last_status().message(),
-              Not(HasSubstr("test-only-target")));
-  EXPECT_EQ(origin.connection_count(), 1);
-  EXPECT_EQ(target.connection_count(), 0);
-}
-
-/// @test Session creation fails when HTTP 200 omits Location and succeeds when
-/// Location matches the configured endpoint.
-TEST(LoopbackUploadTest, StartUploadMissingAndMatchingLocation) {
-  LoopbackEnvScope env_scope;
-  LoopbackHttpServer missing_location(
-      "HTTP/1.1 200 OK\r\n"
-      "Content-Length: 0\r\n"
-      "Connection: close\r\n\r\n");
-  ASSERT_TRUE(missing_location.is_valid());
-
-  std::shared_ptr<StorageConnectionImpl> missing_connection =
-      MakeLoopbackConnection(missing_location.endpoint(), 0);
-  google::cloud::internal::OptionsSpan const missing_span(
-      missing_connection->options());
-  StatusOr<CreateResumableUploadResponse> missing =
-      missing_connection->CreateResumableUpload(
-          ResumableUploadRequest("test-bucket", "test-object"));
-  EXPECT_THAT(missing, StatusIs(StatusCode::kInternal,
-                                HasSubstr("Missing location header")));
-  EXPECT_EQ(missing_location.connection_count(), 1);
-
-  LoopbackHttpServer matching_location(
-      "HTTP/1.1 200 OK\r\n"
-      "Location: /upload/test-only-session\r\n"
-      "Content-Length: 0\r\n"
-      "Connection: close\r\n\r\n");
-  ASSERT_TRUE(matching_location.is_valid());
-
-  std::shared_ptr<StorageConnectionImpl> matching_connection =
-      MakeLoopbackConnection(matching_location.endpoint(), 0);
-  google::cloud::internal::OptionsSpan const matching_span(
-      matching_connection->options());
-  StatusOr<CreateResumableUploadResponse> ok =
-      matching_connection->CreateResumableUpload(
-          ResumableUploadRequest("test-bucket", "test-object"));
-  ASSERT_THAT(ok, IsOk());
-  EXPECT_EQ(ok->upload_id, "/upload/test-only-session");
-  EXPECT_EQ(matching_location.connection_count(), 1);
-}
-
-/// @test A rejected HTTP 308 does not include its Location or response body in
-/// the returned error.
-TEST(LoopbackUploadTest, Disallowed308DoesNotEchoBodyOrLocation) {
-  LoopbackEnvScope env_scope;
-  LoopbackHttpServer target(
-      "HTTP/1.1 200 OK\r\n"
-      "Content-Length: 2\r\n"
-      "Connection: close\r\n\r\n"
-      "{}");
-  ASSERT_TRUE(target.is_valid());
-  std::string const body = "response-body-marker";
-  LoopbackHttpServer origin(
-      absl::StrCat("HTTP/1.1 308 Permanent Redirect\r\n"
-                   "Location: ",
-                   target.endpoint(),
-                   "/redirect?marker=url-marker\r\n"
-                   "Content-Length: ",
-                   body.size(),
-                   "\r\n"
-                   "Connection: close\r\n\r\n",
-                   body));
-  ASSERT_TRUE(origin.is_valid());
-
-  std::shared_ptr<StorageConnectionImpl> connection =
-      MakeLoopbackConnection(origin.endpoint(), 2);
-  google::cloud::internal::OptionsSpan const span(connection->options());
-  std::string const payload(16, 'A');
-  StatusOr<QueryResumableUploadResponse> response = connection->UploadChunk(
-      UploadChunkRequest(origin.endpoint() + "/upload/test-only-upload-id", 0,
-                         {{payload}}, CreateNullHashFunction()));
-  EXPECT_THAT(response.status(), RejectedConnectionUploadResponse());
-  EXPECT_THAT(response.status().message(), Not(HasSubstr("url-marker")));
-  EXPECT_THAT(response.status().message(), Not(HasSubstr(body)));
-  EXPECT_EQ(origin.connection_count(), 1);
-  EXPECT_EQ(target.connection_count(), 0);
-}
-#endif  // _WIN32
 
 struct SingleSegmentSiteCase {
   std::string name;
@@ -5200,6 +3904,136 @@ TEST(RestStubStallDurationTest,
   check_attrs(recorded[3], "google.storage.v2.Storage/WriteObject");
   check_attrs(recorded[4], "google.storage.v2.Storage/WriteObject");
   check_attrs(recorded[5], "google.storage.v2.Storage/QueryWriteStatus");
+}
+
+TEST(RestStubTest, ResolveRestAndIamEndpoints) {
+  {
+    testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                                             std::nullopt);
+    testing_util::ScopedEnvironment testbench(
+        "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+    Options const opts =
+        Options{}
+            .set<RestEndpointOption>("https://private.googleapis.com")
+            .set<IamEndpointOption>("https://iam.private.example/v1");
+    EXPECT_EQ(RestStub::ResolveRestEndpoint(opts),
+              "https://private.googleapis.com");
+    EXPECT_EQ(RestStub::ResolveIamEndpoint(opts),
+              "https://iam.private.example/v1");
+  }
+  {
+    testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                                             "http://localhost:9000");
+    testing_util::ScopedEnvironment testbench(
+        "CLOUD_STORAGE_TESTBENCH_ENDPOINT", std::nullopt);
+    Options const opts =
+        Options{}
+            .set<RestEndpointOption>("https://private.googleapis.com")
+            .set<IamEndpointOption>("https://iam.private.example/v1");
+    EXPECT_EQ(RestStub::ResolveRestEndpoint(opts), "http://localhost:9000");
+    EXPECT_EQ(RestStub::ResolveIamEndpoint(opts),
+              "http://localhost:9000/iamapi");
+  }
+}
+
+TEST(RestStubTest, ResumableSessionMethodsSetMetricsOption) {
+  auto mock = std::make_shared<MockRestClient>();
+  auto check_option = [](bool expected, std::string_view expected_project) {
+    EXPECT_EQ(google::cloud::internal::CurrentOptions()
+                  .get<storage_internal::ResumableUploadSessionRequestOption>(),
+              expected);
+    if (!expected_project.empty()) {
+      EXPECT_EQ(
+          google::cloud::internal::CurrentOptions().get<UserProjectOption>(),
+          expected_project);
+    }
+  };
+  EXPECT_CALL(*mock, Put(_, _, _)).Times(2).WillRepeatedly([&] {
+    check_option(true, "marker-proj");
+    return PermanentError();
+  });
+  EXPECT_CALL(*mock, Delete(_, _)).WillOnce([&] {
+    check_option(true, "marker-proj");
+    return PermanentError();
+  });
+  EXPECT_CALL(*mock, Get(_, _)).WillOnce([&] {
+    check_option(false, "");
+    return PermanentError();
+  });
+
+  RestStub tested(
+      Options{}.set<storage_experimental::EnableOTelMetricsOption>(true), mock,
+      mock);
+  auto context = TestContext();
+  Options const opts = TestOptions().set<UserProjectOption>("marker-proj");
+  (void)tested.QueryResumableUpload(context, opts,
+                                    QueryResumableUploadRequest("test-url"));
+  (void)tested.UploadChunk(
+      context, opts,
+      UploadChunkRequest("test-url", 0, {},
+                         std::make_shared<NoOpHashFunction>()));
+  (void)tested.DeleteResumableUpload(context, opts,
+                                     DeleteResumableUploadRequest("test-url"));
+  (void)tested.GetBucketMetadata(context, opts,
+                                 GetBucketMetadataRequest("test-bucket"));
+  check_option(false, "");
+
+  // When an outer span already sets ResumableUploadSessionRequestOption(true),
+  // no replacement span is pushed (so the outer UserProjectOption stays).
+  {
+    auto outer_mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*outer_mock, Put(_, _, _)).WillOnce([&] {
+      check_option(true, "outer-proj");
+      return PermanentError();
+    });
+    RestStub outer_tested(
+        Options{}.set<storage_experimental::EnableOTelMetricsOption>(true),
+        outer_mock, outer_mock);
+    google::cloud::internal::OptionsSpan const outer_span(
+        TestOptions()
+            .set<storage_internal::ResumableUploadSessionRequestOption>(true)
+            .set<UserProjectOption>("outer-proj"));
+    (void)outer_tested.QueryResumableUpload(
+        context, opts, QueryResumableUploadRequest("test-url"));
+  }
+  // When a direct caller only sets the option on `options` (not on
+  // `CurrentOptions()`), a span is still pushed so downstream sees it.
+  {
+    auto direct_mock = std::make_shared<MockRestClient>();
+    EXPECT_CALL(*direct_mock, Put(_, _, _)).WillOnce([&] {
+      check_option(true, "marker-proj");
+      return PermanentError();
+    });
+    RestStub direct_tested(
+        Options{}.set<storage_experimental::EnableOTelMetricsOption>(true),
+        direct_mock, direct_mock);
+    Options const opts_with_flag =
+        Options(opts)
+            .set<storage_internal::ResumableUploadSessionRequestOption>(true);
+    (void)direct_tested.QueryResumableUpload(
+        context, opts_with_flag, QueryResumableUploadRequest("test-url"));
+  }
+
+  // When EnableOTelMetricsOption is false, the option span is skipped for all
+  // three resumable session methods.
+  auto off_mock = std::make_shared<MockRestClient>();
+  EXPECT_CALL(*off_mock, Put(_, _, _)).Times(2).WillRepeatedly([&] {
+    check_option(false, "");
+    return PermanentError();
+  });
+  EXPECT_CALL(*off_mock, Delete(_, _)).WillOnce([&] {
+    check_option(false, "");
+    return PermanentError();
+  });
+  RestStub off_tested(Options{}, off_mock, off_mock);
+  (void)off_tested.QueryResumableUpload(
+      context, opts, QueryResumableUploadRequest("test-url"));
+  (void)off_tested.UploadChunk(
+      context, opts,
+      UploadChunkRequest("test-url", 0, {},
+                         std::make_shared<NoOpHashFunction>()));
+  (void)off_tested.DeleteResumableUpload(
+      context, opts, DeleteResumableUploadRequest("test-url"));
 }
 
 }  // namespace

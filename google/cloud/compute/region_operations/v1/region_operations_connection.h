@@ -173,7 +173,7 @@ class RegionOperationsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `RegionOperationsClient`.
  *
- * To create a concrete instance, see `MakeRegionOperationsConnection()`.
+ * To create a concrete instance, see `MakeRegionOperationsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_operations_v1_mocks::MockRegionOperationsConnection`.

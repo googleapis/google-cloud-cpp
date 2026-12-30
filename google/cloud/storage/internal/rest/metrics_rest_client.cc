@@ -15,6 +15,7 @@
 #include "google/cloud/storage/internal/rest/metrics_rest_client.h"
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/http_attempt_timing_metrics.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
 #include "google/cloud/storage/internal/network_metrics.h"
@@ -26,6 +27,7 @@
 #include "google/cloud/internal/rest_context.h"
 #include "google/cloud/internal/rest_request.h"
 #include "google/cloud/internal/rest_response.h"
+#include "google/cloud/options.h"
 #include "google/cloud/status.h"
 #include "google/cloud/status_or.h"
 #include "absl/strings/match.h"
@@ -145,8 +147,8 @@ constexpr RouteRule kRouteRules[] = {
 
 std::string_view InferStorageOperation(
     std::string_view method, std::string_view url_template,
-    rest_internal::RestRequest const& request) {
-  if (url_template == kUploadTemplate) {
+    rest_internal::RestRequest const& request, bool is_resumable_session) {
+  if (url_template == kUploadTemplate || is_resumable_session) {
     return method == "DELETE" ? "CancelResumableWrite" : "WriteObject";
   }
   if (url_template == "/storage/v1/b/{bucket}/o/{object}" && method == "GET") {
@@ -227,12 +229,13 @@ void RecordHttpNetworkTimings(NetworkMetrics const& network_metrics,
 std::string ComputeHttpStatusErrorType(std::string_view method,
                                        rest_internal::HttpStatusCode code,
                                        std::string_view url_template,
-                                       std::string body) {
+                                       std::string body,
+                                       bool is_resumable_session) {
   if (code >= rest_internal::kMinSuccess &&
       code < rest_internal::kMinNotSuccess) {
     return "OK";
   }
-  if (url_template == kUploadTemplate) {
+  if (url_template == kUploadTemplate || is_resumable_session) {
     if (method == "PUT" && code == rest_internal::kResumeIncomplete) {
       return "OK";
     }
@@ -310,14 +313,35 @@ struct HttpAttemptState {
   rest_internal::HttpStatusCode raw_status_code = rest_internal::kOk;
   std::int64_t http_status_code = 0;
   bool server_reached = true;
+  bool is_resumable_session = false;
   std::chrono::steady_clock::time_point start;
   opentelemetry::context::Context ctx;
   bool recorded = false;
+  bool active_request = false;
+
+  ~HttpAttemptState() { DecrementActiveOnce(); }
+
+  void DecrementActiveOnce() {
+    if (!active_request) return;
+    active_request = false;
+    config.debug_request_metrics->DecrementHttpActiveRequests(operation, ctx);
+  }
+
+  bool HasStandardRecorders() const {
+    return config.attempt_metrics != nullptr ||
+           config.attempt_timing_metrics != nullptr ||
+           config.http_attempt_timing_metrics != nullptr ||
+           config.server_unreached_metrics != nullptr;
+  }
 
   void RecordOnce(std::string_view final_error_type,
                   bool is_retryable_failure) {
     if (recorded) return;
     recorded = true;
+    if (!HasStandardRecorders()) {
+      DecrementActiveOnce();
+      return;
+    }
     std::chrono::steady_clock::duration const elapsed =
         std::chrono::steady_clock::now() - start;
     if (config.http_attempt_timing_metrics) {
@@ -337,6 +361,7 @@ struct HttpAttemptState {
       config.server_unreached_metrics->RecordHttpServerUnreached(
           {operation, final_error_type, kCloudPath}, ctx);
     }
+    DecrementActiveOnce();
   }
 };
 
@@ -348,10 +373,20 @@ class MetricsHttpPayload : public rest_internal::HttpPayload {
 
   ~MetricsHttpPayload() override { RecordWithErrorBody(); }
 
-  bool HasUnreadData() const override { return child_->HasUnreadData(); }
+  bool HasUnreadData() const override {
+    bool const has_unread = child_->HasUnreadData();
+    if (!has_unread) state_->DecrementActiveOnce();
+    return has_unread;
+  }
 
   StatusOr<std::size_t> Read(absl::Span<char> buffer) override {
     StatusOr<std::size_t> result = child_->Read(buffer);
+    if (!state_->HasStandardRecorders()) {
+      if (!result || *result == 0 || !child_->HasUnreadData()) {
+        state_->RecordOnce("OK", /*is_retryable_failure=*/false);
+      }
+      return result;
+    }
     if (!result) {
       if (state_->initial_error_type != "OK") {
         RecordWithErrorBody();
@@ -383,7 +418,7 @@ class MetricsHttpPayload : public rest_internal::HttpPayload {
     if (state_->initial_error_type != "OK" && !error_body_.empty()) {
       std::string const body_error_type = ComputeHttpStatusErrorType(
           state_->method, state_->raw_status_code, state_->url_template,
-          std::move(error_body_));
+          std::move(error_body_), state_->is_resumable_session);
       if (body_error_type == "CHECKSUM_MISMATCH") {
         state_->RecordOnce(body_error_type, state_->initial_is_retryable);
         return;
@@ -498,13 +533,14 @@ class MetricsRestClient : public rest_internal::RestClient {
       std::string_view method, bool has_request_body,
       rest_internal::RestContext& context,
       rest_internal::RestRequest const& request, Fn&& fn) {
-    std::chrono::steady_clock::time_point const start =
-        std::chrono::steady_clock::now();
     opentelemetry::context::Context const ctx =
         opentelemetry::context::RuntimeContext::GetCurrent();
+    bool const is_resumable_session =
+        google::cloud::internal::CurrentOptions()
+            .get<ResumableUploadSessionRequestOption>();
     std::string url_template = ComputeUrlTemplate(request.path());
-    std::string_view const operation =
-        InferStorageOperation(method, url_template, request);
+    std::string_view const operation = InferStorageOperation(
+        method, url_template, request, is_resumable_session);
     std::string idempotency_token = ExtractIdempotencyToken(context);
 
     if (config_.attempt_metrics) {
@@ -523,12 +559,6 @@ class MetricsRestClient : public rest_internal::RestClient {
       context.reset_connect_time();
       context.reset_appconnect_time();
     }
-
-    StatusOr<std::unique_ptr<rest_internal::RestResponse>> response =
-        std::forward<Fn>(fn)();
-    std::chrono::steady_clock::duration const headers_elapsed =
-        std::chrono::steady_clock::now() - start;
-
     auto state = std::make_unique<HttpAttemptState>();
     state->config = config_;
     state->retry_tracker = retry_tracker_;
@@ -536,8 +566,27 @@ class MetricsRestClient : public rest_internal::RestClient {
     state->url_template = std::move(url_template);
     state->operation = operation;
     state->idempotency_token = std::move(idempotency_token);
-    state->start = start;
     state->ctx = ctx;
+    state->is_resumable_session = is_resumable_session;
+    if (config_.debug_request_metrics) {
+      config_.debug_request_metrics->IncrementHttpActiveRequests(
+          state->operation, ctx);
+      state->active_request = true;
+    }
+    bool const has_standard = state->HasStandardRecorders();
+    std::chrono::steady_clock::time_point const start =
+        has_standard ? std::chrono::steady_clock::now()
+                     : std::chrono::steady_clock::time_point{};
+    state->start = start;
+
+    StatusOr<std::unique_ptr<rest_internal::RestResponse>> response =
+        std::forward<Fn>(fn)();
+    if (!has_standard) {
+      return FinishWithoutStandardMetrics(context, ctx, std::move(state),
+                                          std::move(response));
+    }
+    std::chrono::steady_clock::duration const headers_elapsed =
+        std::chrono::steady_clock::now() - start;
 
     if (!response) {
       std::string const error_type = ComputeErrorType(response.status());
@@ -580,9 +629,10 @@ class MetricsRestClient : public rest_internal::RestClient {
     bool const is_resumable_init =
         method == "POST" &&
         HasQueryParameterValue(request, "uploadType", "resumable");
-    bool const is_data_upload = has_request_body &&
-                                state->url_template == kUploadTemplate &&
-                                !is_resumable_init;
+    bool const is_data_upload =
+        has_request_body &&
+        (state->url_template == kUploadTemplate || is_resumable_session) &&
+        !is_resumable_init;
     if (config_.attempt_timing_metrics && !is_data_upload) {
       config_.attempt_timing_metrics->RecordHttpTtfb({operation, kCloudPath},
                                                      headers_elapsed, ctx);
@@ -592,13 +642,46 @@ class MetricsRestClient : public rest_internal::RestClient {
     state->raw_status_code = status_code;
     state->http_status_code = static_cast<std::int64_t>(status_code);
     state->initial_error_type = ComputeHttpStatusErrorType(
-        method, status_code, state->url_template, "");
+        method, status_code, state->url_template, "", is_resumable_session);
     state->initial_is_retryable =
         state->initial_error_type != "OK" &&
         IsRetryableFailure(rest_internal::AsStatus(status_code, ""));
     state->server_reached = state->initial_error_type == "OK" ||
                             HasStorageServerHeader((*response)->Headers());
 
+    return std::unique_ptr<rest_internal::RestResponse>(
+        std::make_unique<MetricsRestResponse>(*std::move(response),
+                                              std::move(state)));
+  }
+
+  StatusOr<std::unique_ptr<rest_internal::RestResponse>>
+  FinishWithoutStandardMetrics(
+      rest_internal::RestContext const& context,
+      opentelemetry::context::Context const& ctx,
+      std::unique_ptr<HttpAttemptState> state,
+      StatusOr<std::unique_ptr<rest_internal::RestResponse>> response) const {
+    if (!response) {
+      if (config_.network_metrics) {
+        std::string const error_type = ComputeErrorType(response.status());
+        bool const connect_phase_error =
+            error_type == "CONNECTION_ERROR" &&
+            IsConnectPhaseCurlError(response.status());
+        RecordHttpNetworkTimings(*config_.network_metrics, context, error_type,
+                                 connect_phase_error, ctx);
+      }
+      state->RecordOnce("OK", /*is_retryable_failure=*/false);
+      return response;
+    }
+    if (!*response) {
+      state->RecordOnce("OK", /*is_retryable_failure=*/false);
+      return response;
+    }
+    if (config_.network_metrics) {
+      RecordHttpNetworkTimings(*config_.network_metrics, context,
+                               /*error_type=*/"",
+                               /*connect_phase_error=*/false, ctx);
+    }
+    if (!config_.debug_request_metrics) return response;
     return std::unique_ptr<rest_internal::RestResponse>(
         std::make_unique<MetricsRestResponse>(*std::move(response),
                                               std::move(state)));
@@ -617,7 +700,7 @@ std::shared_ptr<rest_internal::RestClient> MakeMetricsRestClient(
   if (!child) return nullptr;
   if (!config.attempt_metrics && !config.attempt_timing_metrics &&
       !config.http_attempt_timing_metrics && !config.server_unreached_metrics &&
-      !config.network_metrics) {
+      !config.network_metrics && !config.debug_request_metrics) {
     return child;
   }
   return std::make_shared<MetricsRestClient>(std::move(child),

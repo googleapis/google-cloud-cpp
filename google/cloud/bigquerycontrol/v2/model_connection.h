@@ -172,7 +172,7 @@ class ModelServiceLimitedTimeRetryPolicy : public ModelServiceRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ModelServiceClient`.
  *
- * To create a concrete instance, see `MakeModelServiceConnection()`.
+ * To create a concrete instance, see `MakeModelServiceConnectionRest()`.
  *
  * For mocking, see `bigquerycontrol_v2_mocks::MockModelServiceConnection`.
  */

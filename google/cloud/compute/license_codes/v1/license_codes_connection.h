@@ -171,7 +171,7 @@ class LicenseCodesLimitedTimeRetryPolicy : public LicenseCodesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `LicenseCodesClient`.
  *
- * To create a concrete instance, see `MakeLicenseCodesConnection()`.
+ * To create a concrete instance, see `MakeLicenseCodesConnectionRest()`.
  *
  * For mocking, see
  * `compute_license_codes_v1_mocks::MockLicenseCodesConnection`.

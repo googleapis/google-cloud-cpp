@@ -41,8 +41,20 @@
 #include <utility>
 #include <vector>
 #ifndef _WIN32
+#include "google/cloud/future.h"
 #include "google/cloud/internal/http_payload.h"
 #include "google/cloud/testing_util/loopback_http_server.h"
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <cerrno>
+#include <charconv>
+#include <cstddef>
+#include <future>
+#include <system_error>
+#include <thread>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
 #endif
 
 namespace google {
@@ -631,6 +643,123 @@ TEST(CurlRestClientTest, RejectsInvalidContextRequestHostUserAgentAndAuth) {
 #ifndef _WIN32
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::LoopbackHttpServer;
+
+class LoopbackHttpServerTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(server_->is_valid());
+    ASSERT_THAT(fd_, ::testing::Ge(0));
+    timeval const timeout{5, 0};
+    ASSERT_THAT(
+        setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)),
+        ::testing::Eq(0));
+    ASSERT_THAT(
+        setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)),
+        ::testing::Eq(0));
+#ifdef SO_NOSIGPIPE
+    int const no_sigpipe = 1;
+    ASSERT_THAT(setsockopt(fd_, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
+                           sizeof(no_sigpipe)),
+                ::testing::Eq(0));
+#endif
+    std::string const endpoint = server_->endpoint();
+    std::string::size_type const colon = endpoint.rfind(':');
+    ASSERT_THAT(colon, ::testing::Ne(std::string::npos));
+    std::uint16_t port = 0;
+    char const* const end = endpoint.data() + endpoint.size();
+    std::from_chars_result const parsed =
+        std::from_chars(endpoint.data() + colon + 1, end, port);
+    ASSERT_THAT(parsed.ec, ::testing::Eq(std::errc{}));
+    ASSERT_THAT(parsed.ptr, ::testing::Eq(end));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(port);
+    ASSERT_THAT(connect(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)),
+                ::testing::Eq(0));
+  }
+
+  void TearDown() override {
+    if (fd_ >= 0) close(fd_);
+  }
+
+  std::size_t Send(std::string_view bytes) const {
+#ifdef MSG_NOSIGNAL
+    int const flags = MSG_NOSIGNAL;
+#else
+    int const flags = 0;
+#endif
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point const deadline = Clock::now() + std::chrono::seconds(5);
+    std::size_t const size = bytes.size();
+    while (!bytes.empty() && Clock::now() < deadline) {
+      ssize_t const n = send(fd_, bytes.data(), bytes.size(), flags);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) break;
+      bytes.remove_prefix(static_cast<std::size_t>(n));
+    }
+    return size - bytes.size();
+  }
+
+  void ExpectResponseBeforeBody(std::string const& headers) const {
+    ASSERT_THAT(Send(headers), ::testing::Eq(headers.size()));
+    constexpr std::string_view kResponse =
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+    std::string response;
+    response.reserve(kResponse.size());
+    char buf[kResponse.size()];
+    while (response.size() < kResponse.size()) {
+      ssize_t const n = recv(fd_, buf, kResponse.size() - response.size(), 0);
+      if (n < 0 && errno == EINTR) continue;
+      ASSERT_THAT(n, ::testing::Gt(0));
+      response.append(buf, static_cast<std::size_t>(n));
+    }
+    EXPECT_THAT(response, ::testing::Eq(kResponse));
+    // EOF separates the request headers and body without relying on timing.
+    ssize_t eof = -1;
+    do {
+      eof = recv(fd_, buf, 1, 0);
+    } while (eof < 0 && errno == EINTR);
+    ASSERT_THAT(eof, ::testing::Eq(0));
+    EXPECT_THAT(server_->last_request(), ::testing::Eq(headers));
+  }
+
+  std::optional<LoopbackHttpServer> server_{std::in_place};
+  int const fd_ = socket(AF_INET, SOCK_STREAM, 0);
+};
+
+/// @test A client can finish sending a PUT body after the response ends.
+TEST_F(LoopbackHttpServerTest, ReceivesBodyAfterResponse) {
+  // A small write could fit in the local send buffer even after a full close.
+  int const send_buffer = 16 * 1024;
+  ASSERT_THAT(
+      setsockopt(fd_, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer)),
+      ::testing::Eq(0));
+  std::string const body(256 * 1024, 'a');
+  ASSERT_NO_FATAL_FAILURE(ExpectResponseBeforeBody(
+      "PUT / HTTP/1.1\r\nHost: localhost\r\nContent-Length: " +
+      std::to_string(body.size()) + "\r\n\r\n"));
+  EXPECT_THAT(Send(body), ::testing::Eq(body.size()));
+  EXPECT_THAT(shutdown(fd_, SHUT_WR), ::testing::Eq(0));
+}
+
+/// @test Teardown does not depend on the client finishing its POST.
+TEST_F(LoopbackHttpServerTest, StopsWithClientStillConnected) {
+  ASSERT_NO_FATAL_FAILURE(ExpectResponseBeforeBody(
+      "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\n"));
+  promise<void> stopped;
+  future<void> ready = stopped.get_future();
+  std::optional<LoopbackHttpServer>& server = server_;
+  std::thread teardown([&server, &stopped] {
+    server.reset();
+    stopped.set_value();
+  });
+  EXPECT_THAT(ready.wait_for(std::chrono::seconds(5)),
+              ::testing::Eq(std::future_status::ready));
+  // Release a blocked reader even if teardown missed its deadline.
+  (void)shutdown(fd_, SHUT_WR);
+  teardown.join();
+}
 
 /// @test A test can configure status, headers, and body across connections.
 TEST(CurlRestClientTest, ReadsConfiguredLoopbackResponse) {

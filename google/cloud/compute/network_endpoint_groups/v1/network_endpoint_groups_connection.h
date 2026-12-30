@@ -184,7 +184,8 @@ class NetworkEndpointGroupsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `NetworkEndpointGroupsClient`.
  *
- * To create a concrete instance, see `MakeNetworkEndpointGroupsConnection()`.
+ * To create a concrete instance, see
+ * `MakeNetworkEndpointGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_network_endpoint_groups_v1_mocks::MockNetworkEndpointGroupsConnection`.

@@ -179,7 +179,7 @@ class RegionHealthSourcesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionHealthSourcesClient`.
  *
- * To create a concrete instance, see `MakeRegionHealthSourcesConnection()`.
+ * To create a concrete instance, see `MakeRegionHealthSourcesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_health_sources_v1_mocks::MockRegionHealthSourcesConnection`.

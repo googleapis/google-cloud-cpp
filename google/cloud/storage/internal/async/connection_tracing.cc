@@ -20,6 +20,7 @@
 #include "google/cloud/storage/internal/async/rewriter_connection_tracing.h"
 #include "google/cloud/storage/internal/async/writer_connection_tracing.h"
 #include "google/cloud/storage/internal/bucket_metadata_cache.h"
+#include "google/cloud/storage/internal/metrics_connection.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/version.h"
@@ -282,7 +283,9 @@ class AsyncConnectionTracing : public storage::AsyncConnection {
         BucketMetadataCache::NormalizeBucketName(bucket_name);
     request.set_name(std::string(kProjectBucketPrefix) +
                      normalized_bucket_name);
-    GetBucketParams params{std::move(request), options};
+    Options fetch_options = options;
+    fetch_options.set<SuppressOperationMetricsOption>(true);
+    GetBucketParams params{std::move(request), std::move(fetch_options)};
 
     impl_->GetBucket(std::move(params))
         .then([cache = cache_, bucket_name, guard = std::move(guard)](

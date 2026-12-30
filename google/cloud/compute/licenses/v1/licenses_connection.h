@@ -172,7 +172,7 @@ class LicensesLimitedTimeRetryPolicy : public LicensesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `LicensesClient`.
  *
- * To create a concrete instance, see `MakeLicensesConnection()`.
+ * To create a concrete instance, see `MakeLicensesConnectionRest()`.
  *
  * For mocking, see `compute_licenses_v1_mocks::MockLicensesConnection`.
  */

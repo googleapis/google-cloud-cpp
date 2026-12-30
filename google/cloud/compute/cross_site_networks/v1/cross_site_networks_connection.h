@@ -176,7 +176,7 @@ class CrossSiteNetworksLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `CrossSiteNetworksClient`.
  *
- * To create a concrete instance, see `MakeCrossSiteNetworksConnection()`.
+ * To create a concrete instance, see `MakeCrossSiteNetworksConnectionRest()`.
  *
  * For mocking, see
  * `compute_cross_site_networks_v1_mocks::MockCrossSiteNetworksConnection`.

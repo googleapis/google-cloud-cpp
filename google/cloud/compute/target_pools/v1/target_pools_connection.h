@@ -174,7 +174,7 @@ class TargetPoolsLimitedTimeRetryPolicy : public TargetPoolsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `TargetPoolsClient`.
  *
- * To create a concrete instance, see `MakeTargetPoolsConnection()`.
+ * To create a concrete instance, see `MakeTargetPoolsConnectionRest()`.
  *
  * For mocking, see `compute_target_pools_v1_mocks::MockTargetPoolsConnection`.
  */

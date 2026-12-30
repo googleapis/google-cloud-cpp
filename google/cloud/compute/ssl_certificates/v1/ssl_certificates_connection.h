@@ -176,7 +176,7 @@ class SslCertificatesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SslCertificatesClient`.
  *
- * To create a concrete instance, see `MakeSslCertificatesConnection()`.
+ * To create a concrete instance, see `MakeSslCertificatesConnectionRest()`.
  *
  * For mocking, see
  * `compute_ssl_certificates_v1_mocks::MockSslCertificatesConnection`.

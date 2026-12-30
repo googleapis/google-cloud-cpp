@@ -173,7 +173,7 @@ class GlobalOperationsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `GlobalOperationsClient`.
  *
- * To create a concrete instance, see `MakeGlobalOperationsConnection()`.
+ * To create a concrete instance, see `MakeGlobalOperationsConnectionRest()`.
  *
  * For mocking, see
  * `compute_global_operations_v1_mocks::MockGlobalOperationsConnection`.

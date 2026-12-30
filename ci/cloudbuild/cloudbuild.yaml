@@ -144,7 +144,7 @@ steps:
   ]
 
   # Remove the image created by this build.
-- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:faeccdf2bae2d31b85b6510a9bc1d9165869a560661c4482bd656df3addfdafa'
+- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:294ba69f9b084ee67c41cc6ebaa26a3db58fb511077cd5a5f8c4db9834492248'
   id: 'remove-image'
   allowFailure: true
   entrypoint: 'bash'
@@ -156,7 +156,7 @@ steps:
 
   # Cancels in-progress builds for previous commits in the current PR so we can
   # free up resources to start running the builds for the new commit.
-- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:faeccdf2bae2d31b85b6510a9bc1d9165869a560661c4482bd656df3addfdafa'
+- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk@sha256:294ba69f9b084ee67c41cc6ebaa26a3db58fb511077cd5a5f8c4db9834492248'
   id: 'cancel-in-progress-builds-for-PR'
   allowFailure: true
   waitFor: [ '-' ]

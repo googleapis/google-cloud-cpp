@@ -176,7 +176,7 @@ class InstantSnapshotsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `InstantSnapshotsClient`.
  *
- * To create a concrete instance, see `MakeInstantSnapshotsConnection()`.
+ * To create a concrete instance, see `MakeInstantSnapshotsConnectionRest()`.
  *
  * For mocking, see
  * `compute_instant_snapshots_v1_mocks::MockInstantSnapshotsConnection`.
