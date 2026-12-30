@@ -172,7 +172,7 @@ class SqlEventsServiceLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SqlEventsServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlEventsServiceConnection()`.
+ * To create a concrete instance, see `MakeSqlEventsServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlEventsServiceConnection`.
  */

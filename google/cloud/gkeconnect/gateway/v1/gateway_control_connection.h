@@ -171,7 +171,7 @@ class GatewayControlLimitedTimeRetryPolicy : public GatewayControlRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `GatewayControlClient`.
  *
- * To create a concrete instance, see `MakeGatewayControlConnection()`.
+ * To create a concrete instance, see `MakeGatewayControlConnectionRest()`.
  *
  * For mocking, see `gkeconnect_gateway_v1_mocks::MockGatewayControlConnection`.
  */

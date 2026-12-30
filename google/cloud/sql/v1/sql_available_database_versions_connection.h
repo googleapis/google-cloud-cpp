@@ -190,7 +190,7 @@ class SqlAvailableDatabaseVersionsServiceLimitedTimeRetryPolicy
  * that use objects of type `SqlAvailableDatabaseVersionsServiceClient`.
  *
  * To create a concrete instance, see
- * `MakeSqlAvailableDatabaseVersionsServiceConnection()`.
+ * `MakeSqlAvailableDatabaseVersionsServiceConnectionRest()`.
  *
  * For mocking, see
  * `sql_v1_mocks::MockSqlAvailableDatabaseVersionsServiceConnection`.

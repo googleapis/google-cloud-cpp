@@ -175,7 +175,7 @@ class StoragePoolsLimitedTimeRetryPolicy : public StoragePoolsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `StoragePoolsClient`.
  *
- * To create a concrete instance, see `MakeStoragePoolsConnection()`.
+ * To create a concrete instance, see `MakeStoragePoolsConnectionRest()`.
  *
  * For mocking, see
  * `compute_storage_pools_v1_mocks::MockStoragePoolsConnection`.

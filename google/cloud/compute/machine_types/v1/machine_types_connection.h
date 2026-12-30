@@ -172,7 +172,7 @@ class MachineTypesLimitedTimeRetryPolicy : public MachineTypesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `MachineTypesClient`.
  *
- * To create a concrete instance, see `MakeMachineTypesConnection()`.
+ * To create a concrete instance, see `MakeMachineTypesConnectionRest()`.
  *
  * For mocking, see
  * `compute_machine_types_v1_mocks::MockMachineTypesConnection`.

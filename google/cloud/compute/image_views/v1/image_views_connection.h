@@ -171,7 +171,7 @@ class ImageViewsLimitedTimeRetryPolicy : public ImageViewsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ImageViewsClient`.
  *
- * To create a concrete instance, see `MakeImageViewsConnection()`.
+ * To create a concrete instance, see `MakeImageViewsConnectionRest()`.
  *
  * For mocking, see `compute_image_views_v1_mocks::MockImageViewsConnection`.
  */

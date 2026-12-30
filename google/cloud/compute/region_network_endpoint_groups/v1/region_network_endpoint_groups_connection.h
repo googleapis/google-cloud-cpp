@@ -194,7 +194,7 @@ class RegionNetworkEndpointGroupsLimitedTimeRetryPolicy
  * objects of type `RegionNetworkEndpointGroupsClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionNetworkEndpointGroupsConnection()`.
+ * `MakeRegionNetworkEndpointGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_network_endpoint_groups_v1_mocks::MockRegionNetworkEndpointGroupsConnection`.

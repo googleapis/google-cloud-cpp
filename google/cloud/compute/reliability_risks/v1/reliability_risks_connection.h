@@ -173,7 +173,7 @@ class ReliabilityRisksLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ReliabilityRisksClient`.
  *
- * To create a concrete instance, see `MakeReliabilityRisksConnection()`.
+ * To create a concrete instance, see `MakeReliabilityRisksConnectionRest()`.
  *
  * For mocking, see
  * `compute_reliability_risks_v1_mocks::MockReliabilityRisksConnection`.

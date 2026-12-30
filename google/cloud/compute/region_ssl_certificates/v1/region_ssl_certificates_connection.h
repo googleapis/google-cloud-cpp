@@ -184,7 +184,8 @@ class RegionSslCertificatesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionSslCertificatesClient`.
  *
- * To create a concrete instance, see `MakeRegionSslCertificatesConnection()`.
+ * To create a concrete instance, see
+ * `MakeRegionSslCertificatesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_ssl_certificates_v1_mocks::MockRegionSslCertificatesConnection`.

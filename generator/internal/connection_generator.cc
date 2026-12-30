@@ -222,7 +222,13 @@ class $limited_time_retry_policy_name$ : public $retry_policy_name$ {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `$client_class_name$`.
  *
- * To create a concrete instance, see `Make$connection_class_name$()`.
+ * To create a concrete instance, see)""");
+  if (HasGenerateGrpcTransport()) {
+    HeaderPrint(" `Make$connection_class_name$()`.");
+  } else {
+    HeaderPrint(" `Make$connection_class_name$Rest()`.");
+  }
+  HeaderPrint(R"""(
  *
  * For mocking, see `$product_namespace$_mocks::$mock_connection_class_name$`.
  */

@@ -173,7 +173,7 @@ class NetworkProfilesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `NetworkProfilesClient`.
  *
- * To create a concrete instance, see `MakeNetworkProfilesConnection()`.
+ * To create a concrete instance, see `MakeNetworkProfilesConnectionRest()`.
  *
  * For mocking, see
  * `compute_network_profiles_v1_mocks::MockNetworkProfilesConnection`.

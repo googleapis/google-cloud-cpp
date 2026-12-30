@@ -176,7 +176,7 @@ class RegionSnapshotsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `RegionSnapshotsClient`.
  *
- * To create a concrete instance, see `MakeRegionSnapshotsConnection()`.
+ * To create a concrete instance, see `MakeRegionSnapshotsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_snapshots_v1_mocks::MockRegionSnapshotsConnection`.

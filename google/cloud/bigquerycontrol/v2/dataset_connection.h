@@ -172,7 +172,7 @@ class DatasetServiceLimitedTimeRetryPolicy : public DatasetServiceRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `DatasetServiceClient`.
  *
- * To create a concrete instance, see `MakeDatasetServiceConnection()`.
+ * To create a concrete instance, see `MakeDatasetServiceConnectionRest()`.
  *
  * For mocking, see `bigquerycontrol_v2_mocks::MockDatasetServiceConnection`.
  */

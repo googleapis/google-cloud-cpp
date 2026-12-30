@@ -173,7 +173,7 @@ class CloudFtpLimitedTimeRetryPolicy : public CloudFtpRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `CloudFtpClient`.
  *
- * To create a concrete instance, see `MakeCloudFtpConnection()`.
+ * To create a concrete instance, see `MakeCloudFtpConnectionRest()`.
  *
  * For mocking, see `ftp_v1_mocks::MockCloudFtpConnection`.
  */
