@@ -84,6 +84,8 @@ Options DefaultOptionsAsync(Options opts) {
               kDefaultMaxStreamsPerDescriptor)
           .set<storage_experimental::BidiStreamBudgetOption>(
               kDefaultBidiStreamBudget)
+          .set<storage_experimental::IdleSecondaryStreamTimeoutOption>(
+              kDefaultIdleSecondaryStreamTimeout)
           .set<MultiStreamScaleOutRangeThresholdOption>(
               kDefaultMultiStreamScaleOutRangeThreshold)
           .set<MultiStreamScaleOutBytesThresholdOption>(

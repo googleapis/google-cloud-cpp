@@ -19,6 +19,7 @@
 #include "google/cloud/options.h"
 #include "google/cloud/version.h"
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -71,6 +72,8 @@ struct RewriteClientMethodOption {
 
 inline constexpr std::size_t kDefaultMaxStreamsPerDescriptor = 4;
 inline constexpr std::size_t kDefaultBidiStreamBudget = 64;
+inline constexpr std::chrono::milliseconds kDefaultIdleSecondaryStreamTimeout{
+    15000};
 inline constexpr std::size_t kDefaultMultiStreamScaleOutRangeThreshold = 4;
 inline constexpr std::int64_t kDefaultMultiStreamScaleOutBytesThreshold =
     16 * 1024 * 1024L;
@@ -96,9 +99,9 @@ inline std::size_t EffectiveMaxStreamsPerDescriptor(Options const& options) {
   if (!options.has<storage_experimental::MaxStreamsPerDescriptorOption>()) {
     return kDefaultMaxStreamsPerDescriptor;
   }
-  return (std::max)(
-      std::size_t{1},
-      options.get<storage_experimental::MaxStreamsPerDescriptorOption>());
+  return (std::max)(std::size_t{1},
+                    options.get<
+                        storage_experimental::MaxStreamsPerDescriptorOption>());
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

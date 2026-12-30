@@ -2005,6 +2005,16 @@ TEST_F(OpenHedgingWiringTest, FeatureHeaderSetOnlyOnHedgedOpenAttempts) {
       // Call 2 after `MaxTotalHedgesOption(1)` is exhausted (MSO false).
       .WillOnce(capture_metadata_then([] { return MakeImmediateStream(702); }));
   ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(500));
+  // Opening the standby MSO stream drains it to idle and arms the 1s idle
+  // sweep timer; match it after `ExpectHedgeTimers` so GoogleMock checks it
+  // first without interfering with the 500ms hedge timer expectation.
+  EXPECT_CALL(*mock_cq_, MakeRelativeTimer(std::chrono::nanoseconds(
+                             std::chrono::milliseconds(1000))))
+      .WillRepeatedly([](std::chrono::nanoseconds) {
+        return make_ready_future(
+            StatusOr<std::chrono::system_clock::time_point>(
+                internal::CancelledError("test-only", GCP_ERROR_INFO())));
+      });
 
   std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
       Options{}
