@@ -48,9 +48,10 @@ class ServerUnreachedMetrics;
 /// hedges, independent subsequent streams, clean reopens, and unbuffered
 /// resumable uploads generate a fresh token per stream open.
 /// On the sync path, `ReadObject` omits `GrpcAttemptIdempotencyTokenOption`
-/// because `RetryObjectReadSource::MakeChild()` starts from a fresh
-/// `RestContext` on each resume; `UploadChunk` omits the header, and ACL
-/// mutations via `Modify*AccessControl` start from a fresh `RestContext`.
+/// because `RetryObjectReadSource::MakeChild()` invokes the read factory again
+/// on each resume, generating a new idempotency token each time; `UploadChunk`
+/// omits the header, and ACL mutations via `Modify*AccessControl` generate a
+/// new token per step.
 struct GrpcAttemptIdempotencyTokenOption {
   using Type = std::string;
 };

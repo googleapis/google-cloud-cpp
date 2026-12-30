@@ -312,7 +312,9 @@ using ::google::cloud::internal::MakeBackgroundThreadsFactory;
 GrpcStub::GrpcStub(Options opts)
     : options_(std::move(opts)),
       otel_metrics_enabled_(
-          options_.get<storage_experimental::EnableOTelMetricsOption>()),
+          options_.get<storage_experimental::EnableOTelMetricsOption>() &&
+          options_.has<OTelMeterProviderOption>() &&
+          options_.get<OTelMeterProviderOption>()),
       background_(MakeBackgroundThreadsFactory(options_)()),
       iam_stub_(CreateStorageIamStub(background_->cq(), options_)) {
   std::tie(refresh_, stub_) = CreateStorageStub(background_->cq(), options_);
@@ -621,8 +623,8 @@ GrpcStub::ReadObject(rest_internal::RestContext& context,
   auto proto_request = ToProto(request);
   if (!proto_request) return std::move(proto_request).status();
   // Sync `ReadObject` intentionally omits `GrpcAttemptIdempotencyTokenOption`
-  // because `RetryObjectReadSource::MakeChild()` starts from a fresh
-  // `RestContext` on each resume.
+  // because `RetryObjectReadSource::MakeChild()` invokes the read factory
+  // again on each resume, generating a new idempotency token each time.
   std::optional<Options> const effective_options =
       OptionsWithoutOverriddenUserProject(options, request);
   auto stream = stub_->ReadObject(

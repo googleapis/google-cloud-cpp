@@ -220,6 +220,7 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
       make_clean_resume_stream_(std::move(factories.make_clean_resume_stream)),
       make_subsequent_stream_(std::move(factories.make_subsequent_stream)),
       make_resume_stream_(std::move(factories.make_resume_stream)),
+      make_retry_token_(std::move(factories.make_retry_token)),
       read_object_spec_(std::move(read_object_spec)),
       options_(std::move(options)),
       has_initial_read_ranges_(options_.has<ReadRangesOption>()),
@@ -1300,26 +1301,35 @@ void ObjectDescriptorImpl::Resume(
   // separate factory for them; see the constructor. Everything else -- this
   // failure, a per-range error, a subsequent stream, or a re-open carrying
   // queued ranges -- reports the retries it makes while reconnecting.
+  bool const silent_idle_reopen =
+      (status.ok() || kind == ResumeKind::kSelfCancelled) &&
+      request.read_ranges().empty();
   OpenStreamFactory const* factory = &make_stream_;
-  if ((status.ok() || kind == ResumeKind::kSelfCancelled) &&
-      request.read_ranges().empty() && make_clean_resume_stream_) {
+  if (silent_idle_reopen && make_clean_resume_stream_) {
     factory = &make_clean_resume_stream_;
   }
   std::string resume_token;
   if (report) {
+    if (it->stream->retry_token.empty() && make_retry_token_) {
+      it->stream->retry_token = make_retry_token_();
+    }
     resume_token = it->stream->retry_token;
   } else {
-    // Drop the previous stream's token so a failed non-reported reopen cannot
-    // fall back to `OnFinish()` and attribute retries to an already-closed
-    // stream.
-    it->stream->retry_token.clear();
+    // Drop the previous stream's token and mint a fresh ID for this reopen so
+    // a failed reopen whose retry policy resumes via `OnFinish()` correlates
+    // with this reopen rather than reusing the closed stream's ID or minting a
+    // third ID.
+    it->stream->retry_token =
+        make_retry_token_ ? make_retry_token_() : std::string{};
+    resume_token = it->stream->retry_token;
   }
   lk.unlock();
   done_ranges.clear();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
   future<StatusOr<OpenStreamResult>> pending_open =
       (make_resume_stream_ && !resume_token.empty())
-          ? make_resume_stream_(std::move(request), std::move(resume_token))
+          ? make_resume_stream_(std::move(request), std::move(resume_token),
+                                /*report_retries=*/!silent_idle_reopen)
           : (*factory)(std::move(request));
   TrackPendingOpen(
       std::move(pending_open),

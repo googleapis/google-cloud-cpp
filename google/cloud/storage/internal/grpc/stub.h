@@ -57,6 +57,7 @@ class GrpcStub : public GenericStub {
 
   Options options() const override;
   google::cloud::CompletionQueue cq() const { return background_->cq(); }
+  bool otel_metrics_enabled() const { return otel_metrics_enabled_; }
 
   StatusOr<storage::internal::ListBucketsResponse> ListBuckets(
       rest_internal::RestContext& context, Options const& options,

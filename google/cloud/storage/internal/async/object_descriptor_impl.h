@@ -110,6 +110,7 @@ struct OpenStreamFactories {
   OpenStreamFactory make_clean_resume_stream;
   OpenStreamFactory make_subsequent_stream;
   ResumeStreamFactory make_resume_stream;
+  RetryTokenGenerator make_retry_token;
 };
 
 class ObjectDescriptorImpl
@@ -326,10 +327,14 @@ class ObjectDescriptorImpl
   // Used only by `MakeSubsequentStream()`. May be empty, in which case
   // `make_stream_` is used.
   OpenStreamFactory make_subsequent_stream_;
-  // Used only when resuming a failed stream after a transient stream-level
-  // failure, preserving that stream's retry tracking token. May be empty, in
-  // which case `make_stream_` is used.
+  // Used when resuming or reopening a stream with an explicit retry tracking
+  // token. May be empty, in which case `make_stream_` or
+  // `make_clean_resume_stream_` is used.
   ResumeStreamFactory make_resume_stream_;
+  // Mints a fresh retry tracking token for non-retry reopens (such as clean
+  // closes or per-range error reopens) so a subsequent transient failure retry
+  // of that reopen correlates with it. May be empty when metrics are disabled.
+  RetryTokenGenerator make_retry_token_;
 
   mutable std::mutex mu_;
   std::condition_variable delivery_cv_;

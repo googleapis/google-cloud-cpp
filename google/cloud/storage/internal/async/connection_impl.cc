@@ -344,18 +344,18 @@ ResumeStreamFactory MakeResumeStreamFactory(
     bool otel_metrics_enabled,
     std::shared_ptr<google::cloud::internal::InvocationIdGenerator>
         id_generator,
-    char const* function_name, OpenLogging logging, std::uint32_t features) {
+    char const* function_name, std::uint32_t features) {
   return ResumeStreamFactory(
       [stub = std::move(stub), cq = std::move(cq), retry = std::move(retry),
        backoff = std::move(backoff), current = std::move(current),
        otel_metrics_enabled, id_generator = std::move(id_generator),
-       function_name, logging,
-       features](google::storage::v2::BidiReadObjectRequest request,
-                 std::string resume_token) {
+       function_name, features](google::storage::v2::BidiReadObjectRequest req,
+                                std::string resume_token, bool report_retries) {
         return RunOpenStreamAttempt(
             stub, cq, retry, backoff, current, otel_metrics_enabled,
-            id_generator, function_name, logging, features, std::move(request),
-            std::move(resume_token));
+            id_generator, function_name,
+            report_retries ? OpenLogging::kEnabled : OpenLogging::kDisabled,
+            features, std::move(req), std::move(resume_token));
       });
 }
 
@@ -406,12 +406,22 @@ int MaxOpenHedges(Options const& current,
 AsyncConnectionImpl::AsyncConnectionImpl(
     CompletionQueue cq, std::shared_ptr<GrpcChannelRefresh> refresh,
     std::shared_ptr<StorageStub> stub, Options options)
+    : AsyncConnectionImpl(std::move(cq), std::move(refresh), std::move(stub),
+                          std::move(options),
+                          /*otel_metrics_enabled=*/false) {
+  otel_metrics_enabled_ =
+      options_.get<storage_experimental::EnableOTelMetricsOption>();
+}
+
+AsyncConnectionImpl::AsyncConnectionImpl(
+    CompletionQueue cq, std::shared_ptr<GrpcChannelRefresh> refresh,
+    std::shared_ptr<StorageStub> stub, Options options,
+    bool otel_metrics_enabled)
     : cq_(std::move(cq)),
       refresh_(std::move(refresh)),
       stub_(std::move(stub)),
       options_(std::move(options)),
-      otel_metrics_enabled_(
-          options_.get<storage_experimental::EnableOTelMetricsOption>()),
+      otel_metrics_enabled_(otel_metrics_enabled),
       invocation_id_generator_(
           std::make_shared<google::cloud::internal::InvocationIdGenerator>()) {
   if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
@@ -541,10 +551,6 @@ AsyncConnectionImpl::Open(OpenParams p) {
   // resumes.
   OpenStreamFactory factory =
       make_factory(OpenLogging::kEnabled, base_features);
-  ResumeStreamFactory resume_factory = MakeResumeStreamFactory(
-      stub_, cq_, retry, backoff, current, otel_metrics_enabled_,
-      invocation_id_generator_, function_name, OpenLogging::kEnabled,
-      base_features);
   // Subsequent multi-stream opens intersect the user's retry policy with a
   // small error-count cap so a range parked on an opening placeholder fails
   // over to an established stream promptly on transient open errors.
@@ -580,7 +586,14 @@ AsyncConnectionImpl::Open(OpenParams p) {
   factories.make_stream = std::move(factory);
   factories.make_clean_resume_stream = std::move(clean_resume_factory);
   factories.make_subsequent_stream = std::move(subsequent_factory);
-  factories.make_resume_stream = std::move(resume_factory);
+  if (otel_metrics_enabled_) {
+    factories.make_resume_stream = MakeResumeStreamFactory(
+        stub_, cq_, retry, backoff, current, otel_metrics_enabled_,
+        invocation_id_generator_, function_name, base_features);
+    factories.make_retry_token = [id_generator = invocation_id_generator_] {
+      return id_generator->MakeInvocationId();
+    };
+  }
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
   return pending.then([cq = cq_, rp = std::move(resume_policy),
                        factories = std::move(factories),
@@ -1237,6 +1250,10 @@ std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
       provider = EnableGrpcMetrics(options);
   StandardOperationMetrics metrics =
       AttachGrpcStandardOperationMetrics(options, std::move(provider));
+  bool const otel_metrics_enabled =
+      options.get<storage_experimental::EnableOTelMetricsOption>() &&
+      options.has<OTelMeterProviderOption>() &&
+      options.get<OTelMeterProviderOption>();
   auto p = CreateStorageStub(cq, options);
   // Neither option is read after `CreateStorageStub()`; drop them so
   // `AsyncClient` does not copy them onto every per-RPC `Options` snapshot.
@@ -1245,9 +1262,9 @@ std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
   // `AsyncClient` wraps the returned connection in `AsyncConnectionTracing`,
   // so metrics sit inside tracing and capture the active operation span.
   return MakeMetricsAsyncConnection(
-      std::make_shared<AsyncConnectionImpl>(std::move(cq), std::move(p.first),
-                                            std::move(p.second),
-                                            std::move(options)),
+      std::make_shared<AsyncConnectionImpl>(
+          std::move(cq), std::move(p.first), std::move(p.second),
+          std::move(options), otel_metrics_enabled),
       std::move(metrics.operation_metrics), std::move(metrics.payload_metrics));
 }
 

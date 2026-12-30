@@ -149,7 +149,9 @@ using OpenStreamFactory = std::function<future<StatusOr<OpenStreamResult>>(
     google::storage::v2::BidiReadObjectRequest)>;
 
 using ResumeStreamFactory = std::function<future<StatusOr<OpenStreamResult>>(
-    google::storage::v2::BidiReadObjectRequest, std::string)>;
+    google::storage::v2::BidiReadObjectRequest, std::string, bool)>;
+
+using RetryTokenGenerator = std::function<std::string()>;
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

@@ -62,12 +62,17 @@ class AsyncConnectionImpl
                                std::shared_ptr<GrpcChannelRefresh> refresh,
                                std::shared_ptr<StorageStub> stub,
                                Options options);
+  explicit AsyncConnectionImpl(CompletionQueue cq,
+                               std::shared_ptr<GrpcChannelRefresh> refresh,
+                               std::shared_ptr<StorageStub> stub,
+                               Options options, bool otel_metrics_enabled);
   ~AsyncConnectionImpl() override = default;
 
   AsyncConnectionImpl(AsyncConnectionImpl const&) = delete;
   AsyncConnectionImpl& operator=(AsyncConnectionImpl const&) = delete;
 
   Options options() const override { return options_; }
+  bool otel_metrics_enabled() const { return otel_metrics_enabled_; }
 
   future<StatusOr<google::storage::v2::Bucket>> GetBucket(
       GetBucketParams p) override;

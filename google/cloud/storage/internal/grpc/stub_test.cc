@@ -1678,24 +1678,54 @@ TEST_F(GrpcClientTest, UserProjectOptionForwardedForUnsupportedRequests) {
 }
 
 TEST_F(GrpcClientTest, ConstructorUnsetsInternalMetricsOptions) {
-  auto provider = std::make_shared<testing_util::MockMeterProvider>();
-  EXPECT_CALL(*provider, GetMeter).Times(0);
-  Options const opts =
-      DefaultOptionsGrpc(
-          Options{}
-              .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials())
-              .set<EndpointOption>("localhost:1")
-              .set<GrpcNumChannelsOption>(1)
-              .set<GrpcBackgroundThreadPoolSizeOption>(1))
-          .set<storage_experimental::EnableGrpcMetricsOption>(false)
+  auto base_opts = [] {
+    return DefaultOptionsGrpc(Options{}
+                                  .set<GrpcCredentialOption>(
+                                      grpc::InsecureChannelCredentials())
+                                  .set<EndpointOption>("localhost:1")
+                                  .set<GrpcNumChannelsOption>(1)
+                                  .set<GrpcBackgroundThreadPoolSizeOption>(1))
+        .set<storage_experimental::EnableGrpcMetricsOption>(false);
+  };
+
+  auto unused_provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*unused_provider, GetMeter).Times(0);
+  GrpcStub const disabled(
+      base_opts()
           .set<storage_experimental::EnableOTelMetricsOption>(false)
           .set<OTelMeterProviderOption>(
               opentelemetry::nostd::shared_ptr<
-                  opentelemetry::metrics::MeterProvider>(provider))
-          .set<StandardOperationMetricsOption>(StandardOperationMetrics{});
-  GrpcStub const stub(opts);
-  EXPECT_FALSE(stub.options().has<OTelMeterProviderOption>());
-  EXPECT_FALSE(stub.options().has<StandardOperationMetricsOption>());
+                  opentelemetry::metrics::MeterProvider>(unused_provider))
+          .set<StandardOperationMetricsOption>(StandardOperationMetrics{}));
+  EXPECT_FALSE(disabled.options().has<OTelMeterProviderOption>());
+  EXPECT_FALSE(disabled.options().has<StandardOperationMetricsOption>());
+  EXPECT_FALSE(disabled.otel_metrics_enabled());
+
+  GrpcStub const null_provider(
+      base_opts()
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>{}));
+  EXPECT_FALSE(null_provider.otel_metrics_enabled());
+
+  GrpcStub const unset_provider(
+      base_opts().set<storage_experimental::EnableOTelMetricsOption>(true));
+  EXPECT_FALSE(unset_provider.otel_metrics_enabled());
+
+  auto provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .Times(2)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+  GrpcStub const enabled(
+      base_opts()
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(provider)));
+  EXPECT_FALSE(enabled.options().has<OTelMeterProviderOption>());
+  EXPECT_TRUE(enabled.otel_metrics_enabled());
 }
 
 TEST_F(GrpcClientTest, PropagatesAttemptIdempotencyTokenWhenMetricsEnabled) {

@@ -17,6 +17,7 @@
 #include "google/cloud/storage/async/object_descriptor_connection.h"
 #include "google/cloud/storage/async/options.h"
 #include "google/cloud/storage/async/reader_connection.h"
+#include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/async/rewriter_connection.h"
 #include "google/cloud/storage/async/writer_connection.h"
@@ -592,7 +593,10 @@ TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionStandardMetricsWiring) {
                   opentelemetry::nostd::shared_ptr<
                       opentelemetry::metrics::MeterProvider>{}));
   ASSERT_THAT(null_provider, ::testing::NotNull());
-  EXPECT_NE(dynamic_cast<AsyncConnectionImpl*>(null_provider.get()), nullptr);
+  auto* null_provider_impl =
+      dynamic_cast<AsyncConnectionImpl*>(null_provider.get());
+  ASSERT_THAT(null_provider_impl, ::testing::NotNull());
+  EXPECT_FALSE(null_provider_impl->otel_metrics_enabled());
   EXPECT_FALSE(null_provider->options().has<StandardOperationMetricsOption>());
 
   auto unused_provider = std::make_shared<MockMeterProvider>();
@@ -606,8 +610,35 @@ TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionStandardMetricsWiring) {
                   opentelemetry::nostd::shared_ptr<
                       opentelemetry::metrics::MeterProvider>(unused_provider)));
   ASSERT_THAT(disabled, ::testing::NotNull());
-  EXPECT_NE(dynamic_cast<AsyncConnectionImpl*>(disabled.get()), nullptr);
+  auto* disabled_impl = dynamic_cast<AsyncConnectionImpl*>(disabled.get());
+  ASSERT_THAT(disabled_impl, ::testing::NotNull());
+  EXPECT_FALSE(disabled_impl->otel_metrics_enabled());
   EXPECT_FALSE(disabled->options().has<StandardOperationMetricsOption>());
+
+  // With an already-empty `StandardOperationMetricsOption` and a non-null
+  // `OTelMeterProviderOption`, `MakeAsyncConnection` returns the unwrapped
+  // `AsyncConnectionImpl` with token tracking enabled for `StorageMetricsStub`.
+  auto attempt_only_provider = std::make_shared<MockMeterProvider>();
+  EXPECT_CALL(*attempt_only_provider, GetMeter)
+      .Times(2)
+      .WillRepeatedly(Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>{}));
+  std::shared_ptr<storage::AsyncConnection> const attempt_only =
+      MakeAsyncConnection(
+          pool.cq(),
+          base()
+              .set<storage_experimental::EnableOTelMetricsOption>(true)
+              .set<OTelMeterProviderOption>(
+                  opentelemetry::nostd::shared_ptr<
+                      opentelemetry::metrics::MeterProvider>(
+                      attempt_only_provider))
+              .set<StandardOperationMetricsOption>(StandardOperationMetrics{}));
+  ASSERT_THAT(attempt_only, ::testing::NotNull());
+  auto* attempt_only_impl =
+      dynamic_cast<AsyncConnectionImpl*>(attempt_only.get());
+  ASSERT_THAT(attempt_only_impl, ::testing::NotNull());
+  EXPECT_TRUE(attempt_only_impl->otel_metrics_enabled());
+  EXPECT_FALSE(attempt_only->options().has<OTelMeterProviderOption>());
 
   // AttachGrpcStandardOperationMetrics snapshots OTelMeterProviderOption even
   // when null, and preserves an already-attached
@@ -1169,8 +1200,12 @@ TEST_F(AsyncConnectionImplTest,
   ASSERT_EQ(open_tokens.size(), 3U);
   EXPECT_EQ(open_tokens[0], open_tokens[1]);
   EXPECT_NE(open_tokens[1], open_tokens[2]);
+}
 
-  // Hedged `Open` dispatches each branch with a distinct tracking token.
+TEST_F(AsyncConnectionImplTest,
+       PropagatesDistinctAttemptTokensAcrossHedgedOpenBranches) {
+  testing_util::ScopedEnvironment const env(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
   auto hedge_mock = std::make_shared<storage::testing::MockStorageStub>();
   auto mock_cq = std::make_shared<testing_util::MockCompletionQueueImpl>();
   EXPECT_CALL(*mock_cq, MakeRelativeTimer).WillRepeatedly([] {
@@ -1227,7 +1262,12 @@ TEST_F(AsyncConnectionImplTest,
       StatusIs(PermanentError().code()));
   ASSERT_EQ(hedge_tokens.size(), 2U);
   EXPECT_NE(hedge_tokens[0], hedge_tokens[1]);
+}
 
+TEST_F(AsyncConnectionImplTest,
+       PropagatesFreshAttemptTokenOnSubsequentOpenStream) {
+  testing_util::ScopedEnvironment const env(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
   // `MakeSubsequentStream()` outlives `AsyncConnectionImpl` safely via the
   // shared ID generator and mints a fresh tracking token per subsequent open.
   AsyncSequencer<bool> subsequent_seq;
@@ -1314,10 +1354,14 @@ TEST_F(AsyncConnectionImplTest,
   descriptor.reset();
   parked_read.first.set_value(false);
   active_range.reset();
+}
 
-  // Transient stream failure on an open descriptor preserves the failed
-  // stream's tracking token on resume, while a clean close reopens with a
-  // fresh token.
+TEST_F(AsyncConnectionImplTest, PropagatesAttemptTokenAcrossOpenStreamResumes) {
+  testing_util::ScopedEnvironment const env(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+  // Transient stream failure preserves the failed stream's tracking token on
+  // resume; a clean close reopens with a fresh token, and a resume-policy
+  // retry after that clean reopen fails transiently reuses the reopen's token.
   AsyncSequencer<bool> resume_seq;
   auto resume_mock = std::make_shared<storage::testing::MockStorageStub>();
   std::vector<std::string> resume_tokens;
@@ -1384,7 +1428,22 @@ TEST_F(AsyncConnectionImplTest,
         return stream;
       })
       // Stream 3 (clean idle reopen): gets a fresh token distinct from Stream
-      // 1/2.
+      // 1/2, then fails transiently so the resume policy retries it.
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    google::cloud::internal::ImmutableOptions const& options) {
+        resume_tokens.push_back(CheckInProcessToken(*context, options));
+        auto stream =
+            std::make_unique<storage::testing::MockAsyncBidiReadObjectStream>();
+        EXPECT_CALL(*stream, Start).WillOnce([] {
+          return make_ready_future(false);
+        });
+        EXPECT_CALL(*stream, Finish).WillOnce([] {
+          return make_ready_future(TransientError());
+        });
+        return stream;
+      })
+      // Stream 4 (retry of the failed clean reopen): reuses Stream 3's token.
       .WillOnce([&](CompletionQueue const&,
                     std::shared_ptr<grpc::ClientContext> const& context,
                     google::cloud::internal::ImmutableOptions const& options) {
@@ -1399,13 +1458,23 @@ TEST_F(AsyncConnectionImplTest,
         });
         return stream;
       });
+  auto resume_cq = std::make_shared<testing_util::MockCompletionQueueImpl>();
+  EXPECT_CALL(*resume_cq, RunAsyncOrInline)
+      .WillRepeatedly(
+          [](std::unique_ptr<google::cloud::internal::RunAsyncBase> f) {
+            f->exec();
+          });
   Options const resume_opts = TestOptions(
       Options{}
           .set<storage_experimental::EnableOTelMetricsOption>(true)
           .set<storage_experimental::EnableReadHedgingOption>(false)
-          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(0)));
-  std::shared_ptr<storage::AsyncConnection> resume_conn = MakeAsyncConnection(
-      CompletionQueue(subsequent_cq), resume_mock, resume_opts);
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(0))
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+          .set<storage::ResumePolicyOption>(
+              storage::LimitedErrorCountResumePolicy(2)));
+  std::shared_ptr<storage::AsyncConnection> resume_conn =
+      MakeAsyncConnection(CompletionQueue(resume_cq), resume_mock, resume_opts);
   StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> resume_opened =
       resume_conn
           ->Open({google::storage::v2::BidiReadObjectSpec{}, resume_opts})
@@ -1420,10 +1489,15 @@ TEST_F(AsyncConnectionImplTest,
   EXPECT_EQ(r2.second, "Read(2)");
   r2.first.set_value(false);
   resume_descriptor.reset();
-  ASSERT_EQ(resume_tokens.size(), 3U);
+  ASSERT_EQ(resume_tokens.size(), 4U);
   EXPECT_EQ(resume_tokens[0], resume_tokens[1]);
   EXPECT_NE(resume_tokens[1], resume_tokens[2]);
+  EXPECT_EQ(resume_tokens[2], resume_tokens[3]);
+}
 
+TEST_F(AsyncConnectionImplTest, OmitsAttemptTokenOnOpenWhenMetricsDisabled) {
+  testing_util::ScopedEnvironment const env(
+      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
   // Metrics-disabled client ignores per-call `EnableOTelMetricsOption(true)`
   // on `Open()`.
   auto disabled_open_mock =
@@ -1443,6 +1517,11 @@ TEST_F(AsyncConnectionImplTest,
         });
         return stream;
       });
+  internal::AutomaticallyCreatedBackgroundThreads pool(1);
+  Options const call_opts = TestOptions(
+      Options{}
+          .set<storage_experimental::EnableOTelMetricsOption>(true)
+          .set<storage_experimental::EnableReadHedgingOption>(false));
   Options const disabled_open_opts = TestOptions(
       Options{}
           .set<storage_experimental::EnableOTelMetricsOption>(false)

@@ -14957,8 +14957,8 @@ TEST(ObjectDescriptorImpl,
 TEST(ObjectDescriptorImpl,
      SubsequentStreamTransientFailureResumesWithStoredRetryToken) {
   using MockResumeFactory =
-      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(Request,
-                                                                 std::string)>;
+      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(
+          Request, std::string, bool)>;
   AsyncSequencer<bool> sequencer;
 
   auto stream1 = std::make_unique<MockStream>();
@@ -14990,8 +14990,8 @@ TEST(ObjectDescriptorImpl,
                          Response{}, "subseq-tok"}));
   });
   MockResumeFactory make_resume;
-  EXPECT_CALL(make_resume, Call(_, Eq("subseq-tok")))
-      .WillOnce([](Request const&, std::string const&) {
+  EXPECT_CALL(make_resume, Call(_, Eq("subseq-tok"), true))
+      .WillOnce([](Request const&, std::string const&, bool) {
         return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
       });
 
@@ -15024,8 +15024,8 @@ TEST(ObjectDescriptorImpl,
 
 TEST(ObjectDescriptorImpl, ChainedTransientResumesPropagateReturnedRetryToken) {
   using MockResumeFactory =
-      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(Request,
-                                                                 std::string)>;
+      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(
+          Request, std::string, bool)>;
   AsyncSequencer<bool> sequencer;
 
   auto stream1 = std::make_unique<MockStream>();
@@ -15049,14 +15049,14 @@ TEST(ObjectDescriptorImpl, ChainedTransientResumesPropagateReturnedRetryToken) {
   MockFactory make_stream;
   EXPECT_CALL(make_stream, Call).Times(0);
   MockResumeFactory make_resume;
-  EXPECT_CALL(make_resume, Call(_, Eq("init-tok")))
-      .WillOnce([&](Request const&, std::string const&) {
+  EXPECT_CALL(make_resume, Call(_, Eq("init-tok"), true))
+      .WillOnce([&](Request const&, std::string const&, bool) {
         return make_ready_future(make_status_or(
             OpenStreamResult{std::make_shared<OpenStream>(std::move(stream2)),
                              Response{}, "resumed-tok"}));
       });
-  EXPECT_CALL(make_resume, Call(_, Eq("resumed-tok")))
-      .WillOnce([](Request const&, std::string const&) {
+  EXPECT_CALL(make_resume, Call(_, Eq("resumed-tok"), true))
+      .WillOnce([](Request const&, std::string const&, bool) {
         return make_ready_future(StatusOr<OpenStreamResult>(PermanentError()));
       });
 
@@ -15079,10 +15079,62 @@ TEST(ObjectDescriptorImpl, ChainedTransientResumesPropagateReturnedRetryToken) {
   read2.first.set_value(false);
 }
 
+TEST(ObjectDescriptorImpl, FailedCleanReopenRetainsNewRetryTokenOnRetry) {
+  using MockResumeFactory =
+      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(
+          Request, std::string, bool)>;
+  AsyncSequencer<bool> sequencer;
+
+  auto stream1 = std::make_unique<MockStream>();
+  EXPECT_CALL(*stream1, Read).WillOnce([&sequencer] {
+    return sequencer.PushBack("Read[1]").then(
+        [](future<bool>) { return std::optional<Response>{}; });
+  });
+  EXPECT_CALL(*stream1, Finish).WillOnce(Return(make_ready_future(Status{})));
+  EXPECT_CALL(*stream1, Cancel).Times(AtMost(1));
+
+  MockFactory make_stream;
+  EXPECT_CALL(make_stream, Call).Times(0);
+  MockFactory make_clean_resume;
+  EXPECT_CALL(make_clean_resume, Call).Times(0);
+  ::testing::MockFunction<std::string()> make_retry_token;
+  EXPECT_CALL(make_retry_token, Call).WillOnce(Return("reopen-tok"));
+  MockResumeFactory make_resume;
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(make_resume, Call(_, Eq("reopen-tok"), false))
+        .WillOnce([](Request const&, std::string const&, bool) {
+          return make_ready_future(
+              StatusOr<OpenStreamResult>(TransientError()));
+        });
+    EXPECT_CALL(make_resume, Call(_, Eq("reopen-tok"), true))
+        .WillOnce([](Request const&, std::string const&, bool) {
+          return make_ready_future(
+              StatusOr<OpenStreamResult>(PermanentError()));
+        });
+  }
+
+  OpenStreamFactories factories;
+  factories.make_stream = make_stream.AsStdFunction();
+  factories.make_clean_resume_stream = make_clean_resume.AsStdFunction();
+  factories.make_resume_stream = make_resume.AsStdFunction();
+  factories.make_retry_token = make_retry_token.AsStdFunction();
+
+  auto tested = std::make_shared<ObjectDescriptorImpl>(
+      IdleCompletionQueue(), storage::LimitedErrorCountResumePolicy(1)(),
+      std::move(factories), google::storage::v2::BidiReadObjectSpec{},
+      std::make_shared<OpenStream>(std::move(stream1)), Options{},
+      [] { return true; }, "init-tok");
+  tested->Start(Response{});
+  std::pair<promise<bool>, std::string> read1 = sequencer.PopFrontWithName();
+  EXPECT_EQ(read1.second, "Read[1]");
+  read1.first.set_value(false);
+}
+
 TEST(ObjectDescriptorImpl, FailedCleanReopenDoesNotReuseStaleRetryToken) {
   using MockResumeFactory =
-      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(Request,
-                                                                 std::string)>;
+      ::testing::MockFunction<future<StatusOr<OpenStreamResult>>(
+          Request, std::string, bool)>;
   AsyncSequencer<bool> sequencer;
 
   auto stream1 = std::make_unique<MockStream>();
