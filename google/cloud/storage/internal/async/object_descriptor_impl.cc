@@ -64,6 +64,41 @@ void CancelUnusedOpen(future<StatusOr<OpenStreamResult>> pending) {
       [](future<StatusOr<OpenStreamResult>> f) { CloseUnusedStream(f.get()); });
 }
 
+// Updates `*retry_token` under the descriptor's mutex and returns the retry
+// tracking token to use for a stream resume or reopen.
+std::string NextResumeToken(std::string* retry_token,
+                            RetryTokenGenerator const& make_retry_token,
+                            bool report) {
+  if (report) {
+    if (retry_token->empty() && make_retry_token) {
+      *retry_token = make_retry_token();
+    }
+    return *retry_token;
+  }
+  // Drop the previous stream's token and mint a fresh ID for this reopen so a
+  // failed reopen whose retry policy resumes via `OnFinish()` correlates with
+  // this reopen rather than reusing the closed stream's ID or minting a third
+  // ID.
+  *retry_token = make_retry_token ? make_retry_token() : std::string{};
+  return *retry_token;
+}
+
+future<StatusOr<OpenStreamResult>> StartResumeOpen(
+    OpenStreamFactory const& make_stream,
+    OpenStreamFactory const& make_clean_resume_stream,
+    ResumeStreamFactory const& make_resume_stream,
+    google::storage::v2::BidiReadObjectRequest request,
+    std::string resume_token, bool silent_idle_reopen) {
+  if (make_resume_stream && !resume_token.empty()) {
+    return make_resume_stream(std::move(request), std::move(resume_token),
+                              /*report_retries=*/!silent_idle_reopen);
+  }
+  if (silent_idle_reopen && make_clean_resume_stream) {
+    return make_clean_resume_stream(std::move(request));
+  }
+  return make_stream(std::move(request));
+}
+
 enum class InitialReadRangesCacheStatus {
   kNone,
   kMiss,
@@ -185,8 +220,8 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
-    // Empty clean-resume and subsequent-stream factories fall back to
-    // `make_stream` so every open behaves the same way.
+    // Empty clean-resume, subsequent-stream, and retry-resume factories fall
+    // back to `make_stream` so every open behaves the same way.
     : ObjectDescriptorImpl(
           std::move(cq), std::move(resume_policy),
           [&make_stream] {
@@ -203,17 +238,31 @@ ObjectDescriptorImpl::ObjectDescriptorImpl(
     google::storage::v2::BidiReadObjectSpec read_object_spec,
     std::shared_ptr<OpenStream> stream, Options options,
     std::function<bool()> transport_ok)
+    : ObjectDescriptorImpl(std::move(cq), std::move(resume_policy),
+                           std::move(factories), std::move(read_object_spec),
+                           std::move(stream), std::move(options),
+                           std::move(transport_ok), std::string{}) {}
+
+ObjectDescriptorImpl::ObjectDescriptorImpl(
+    CompletionQueue cq, std::unique_ptr<storage::ResumePolicy> resume_policy,
+    OpenStreamFactories factories,
+    google::storage::v2::BidiReadObjectSpec read_object_spec,
+    std::shared_ptr<OpenStream> stream, Options options,
+    std::function<bool()> transport_ok, std::string initial_retry_token)
     : cq_(std::move(cq)),
       resume_policy_prototype_(std::move(resume_policy)),
       make_stream_(std::move(factories.make_stream)),
       make_clean_resume_stream_(std::move(factories.make_clean_resume_stream)),
       make_subsequent_stream_(std::move(factories.make_subsequent_stream)),
+      make_resume_stream_(std::move(factories.make_resume_stream)),
+      make_retry_token_(std::move(factories.make_retry_token)),
       read_object_spec_(std::move(read_object_spec)),
       options_(std::move(options)),
       has_initial_read_ranges_(options_.has<ReadRangesOption>()),
       transport_ok_(std::move(transport_ok)) {
   auto initial_read_stream = std::make_shared<ReadStream>(
       std::move(stream), resume_policy_prototype_->clone());
+  initial_read_stream->retry_token = std::move(initial_retry_token);
   // Notify the resume policy that the initial stream was established
   // successfully.
   initial_read_stream->resume_policy->OnStartSuccess();
@@ -545,6 +594,7 @@ void ObjectDescriptorImpl::OnSubsequentStream(
   }
 
   placeholder->stream = std::move(stream_result->stream);
+  placeholder->retry_token = std::move(stream_result->retry_token);
   placeholder->opening = false;
   placeholder->resume_policy->OnStartSuccess();
   std::shared_ptr<OpenStream> new_stream = placeholder->stream;
@@ -1286,16 +1336,18 @@ void ObjectDescriptorImpl::Resume(
   // separate factory for them; see the constructor. Everything else -- this
   // failure, a per-range error, a subsequent stream, or a re-open carrying
   // queued ranges -- reports the retries it makes while reconnecting.
-  OpenStreamFactory const* factory = &make_stream_;
-  if ((status.ok() || kind == ResumeKind::kSelfCancelled) &&
-      request.read_ranges().empty() && make_clean_resume_stream_) {
-    factory = &make_clean_resume_stream_;
-  }
+  bool const silent_idle_reopen =
+      (status.ok() || kind == ResumeKind::kSelfCancelled) &&
+      request.read_ranges().empty();
+  std::string resume_token =
+      NextResumeToken(&it->stream->retry_token, make_retry_token_, report);
   lk.unlock();
   done_ranges.clear();
   if (report) LogTransientRetry("Open/resume", resource, status, attempt);
   TrackPendingOpen(
-      (*factory)(std::move(request)),
+      StartResumeOpen(make_stream_, make_clean_resume_stream_,
+                      make_resume_stream_, std::move(request),
+                      std::move(resume_token), silent_idle_reopen),
       [read_stream, current_stream](ObjectDescriptorImpl& self,
                                     StatusOr<OpenStreamResult> result) {
         self.OnResume(read_stream, current_stream, std::move(result));
@@ -1331,6 +1383,7 @@ void ObjectDescriptorImpl::OnResume(
   // reconnects.
   std::shared_ptr<ReadStream> new_read_stream = std::make_shared<ReadStream>(
       std::move(result->stream), std::move(it->stream->resume_policy));
+  new_read_stream->retry_token = std::move(result->retry_token);
   new_read_stream->resume_policy->OnStartSuccess();
   new_read_stream->write_pending = false;
   new_read_stream->read_pending = false;

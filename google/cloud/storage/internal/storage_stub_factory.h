@@ -35,6 +35,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 using BaseStorageStubFactory =
     std::function<std::shared_ptr<StorageStub>(std::shared_ptr<grpc::Channel>)>;
 
+/// Returns true if standard OpenTelemetry client metrics are enabled and backed
+/// by a non-null `OTelMeterProviderOption` in @p options.
+bool OTelMetricsEnabled(Options const& options);
+
 /// Used in testing to create decorated mocks.
 std::pair<std::vector<std::shared_ptr<grpc::Channel>>,
           std::shared_ptr<StorageStub>>

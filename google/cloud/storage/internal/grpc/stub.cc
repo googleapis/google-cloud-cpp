@@ -25,6 +25,7 @@
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/grpc/default_options.h"
+#include "google/cloud/storage/internal/grpc/metrics_stub.h"
 #include "google/cloud/storage/internal/grpc/object_access_control_parser.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/object_read_source.h"
@@ -49,6 +50,7 @@
 #include <chrono>
 #include <cinttypes>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -284,13 +286,21 @@ CloseWriteObjectStream(
 }
 
 // Invokes `stub_call` with `UserProjectOption` unset when `request` sets
-// `storage::UserProject`, avoiding an `Options` copy when neither overrides.
+// `storage::UserProject` and with `GrpcAttemptIdempotencyTokenOption` set from
+// `context` when OpenTelemetry metrics are enabled, copying `options` at most
+// once (and not at all when neither applies).
 template <typename Request, typename StubCall>
-decltype(auto) CallWithEffectiveOptions(Options const& options,
-                                        Request const& request,
-                                        StubCall&& stub_call) {
-  std::optional<Options> const effective_options =
+decltype(auto) CallWithEffectiveOptions(
+    bool otel_metrics_enabled, rest_internal::RestContext const& context,
+    Options const& options, Request const& request, StubCall&& stub_call) {
+  std::optional<Options> effective_options =
       OptionsWithoutOverriddenUserProject(options, request);
+  if (std::optional<std::string_view> const token =
+          AttemptIdempotencyToken(otel_metrics_enabled, context)) {
+    if (!effective_options) effective_options.emplace(options);
+    effective_options->set<GrpcAttemptIdempotencyTokenOption>(
+        std::string(*token));
+  }
   return std::forward<StubCall>(stub_call)(
       effective_options ? *effective_options : options);
 }
@@ -301,6 +311,7 @@ using ::google::cloud::internal::MakeBackgroundThreadsFactory;
 
 GrpcStub::GrpcStub(Options opts)
     : options_(std::move(opts)),
+      otel_metrics_enabled_(OTelMetricsEnabled(options_)),
       background_(MakeBackgroundThreadsFactory(options_)()),
       iam_stub_(CreateStorageIamStub(background_->cq(), options_)) {
   std::tie(refresh_, stub_) = CreateStorageStub(background_->cq(), options_);
@@ -319,6 +330,8 @@ GrpcStub::GrpcStub(
     std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> iam,
     Options opts, std::shared_ptr<DebugRequestMetrics> debug_metrics)
     : options_(std::move(opts)),
+      otel_metrics_enabled_(
+          options_.get<storage_experimental::EnableOTelMetricsOption>()),
       background_(MakeBackgroundThreadsFactory(options_)()),
       stub_(std::move(stub)),
       iam_stub_(std::move(iam)),
@@ -334,9 +347,10 @@ StatusOr<storage::internal::ListBucketsResponse> GrpcStub::ListBuckets(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->ListBuckets(ctx, opts, proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->ListBuckets(ctx, opts, proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response);
 }
@@ -349,9 +363,10 @@ StatusOr<storage::BucketMetadata> GrpcStub::CreateBucket(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->CreateBucket(ctx, opts, proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->CreateBucket(ctx, opts, proto);
+                               });
   if (response) return FromProto(*response, options);
   // GCS returns kFailedPrecondition when the bucket already exists. I filed
   // a bug to change this to kAborted, for consistency with JSON.  In either
@@ -381,9 +396,10 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteBucket(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto status =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->DeleteBucket(ctx, opts, proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->DeleteBucket(ctx, opts, proto);
+                               });
   if (!status.ok()) return status;
   return storage::internal::EmptyResponse{};
 }
@@ -396,9 +412,10 @@ StatusOr<storage::BucketMetadata> GrpcStub::UpdateBucket(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->UpdateBucket(ctx, opts, proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->UpdateBucket(ctx, opts, proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -419,9 +436,10 @@ StatusOr<storage::NativeIamPolicy> GrpcStub::GetNativeBucketIamPolicy(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->GetIamPolicy(ctx, opts, proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->GetIamPolicy(ctx, opts, proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response);
 }
@@ -434,9 +452,10 @@ StatusOr<storage::NativeIamPolicy> GrpcStub::SetNativeBucketIamPolicy(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->SetIamPolicy(ctx, opts, proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->SetIamPolicy(ctx, opts, proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response);
 }
@@ -449,8 +468,9 @@ GrpcStub::TestBucketIamPermissions(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+  auto response = CallWithEffectiveOptions(
+      otel_metrics_enabled_, context, options, request,
+      [&](Options const& opts) {
         return stub_->TestIamPermissions(ctx, opts, proto);
       });
   if (!response) return std::move(response).status();
@@ -464,8 +484,9 @@ StatusOr<storage::BucketMetadata> GrpcStub::LockBucketRetentionPolicy(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+  auto response = CallWithEffectiveOptions(
+      otel_metrics_enabled_, context, options, request,
+      [&](Options const& opts) {
         return stub_->LockBucketRetentionPolicy(ctx, opts, proto);
       });
   if (!response) return std::move(response).status();
@@ -497,7 +518,7 @@ StatusOr<storage::ObjectMetadata> GrpcStub::InsertObjectMedia(
   ApplyRestContextHeaders(*ctx, context);
   ApplyRoutingHeaders(*ctx, request);
   auto stream = CallWithEffectiveOptions(
-      options, request,
+      otel_metrics_enabled_, context, options, request,
       [&](Options const& opts) { return stub_->WriteObject(ctx, opts); });
 
   auto const settings =
@@ -568,9 +589,10 @@ StatusOr<storage::ObjectMetadata> GrpcStub::CopyObject(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->RewriteObject(ctx, opts, *proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->RewriteObject(ctx, opts, *proto);
+                               });
   if (!response) return std::move(response).status();
   if (!response->done()) {
     return google::cloud::internal::OutOfRangeError(
@@ -597,10 +619,13 @@ GrpcStub::ReadObject(rest_internal::RestContext& context,
   ApplyRestContextHeaders(*ctx, context);
   auto proto_request = ToProto(request);
   if (!proto_request) return std::move(proto_request).status();
-  auto stream =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->ReadObject(ctx, opts, *proto_request);
-      });
+  // Sync `ReadObject` intentionally omits `GrpcAttemptIdempotencyTokenOption`
+  // because `RetryObjectReadSource::MakeChild()` invokes the read factory
+  // again on each resume, generating a new idempotency token each time.
+  std::optional<Options> const effective_options =
+      OptionsWithoutOverriddenUserProject(options, request);
+  auto stream = stub_->ReadObject(
+      ctx, effective_options ? *effective_options : options, *proto_request);
 
   // The default timer source is a no-op. It does not set a timer, and always
   // returns an indication that the timer was cancelled.  `GrpcObjectReadSource`
@@ -640,9 +665,10 @@ StatusOr<storage::internal::ListObjectsResponse> GrpcStub::ListObjects(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->ListObjects(ctx, opts, proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->ListObjects(ctx, opts, proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -655,9 +681,10 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteObject(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->DeleteObject(ctx, opts, proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->DeleteObject(ctx, opts, proto);
+                               });
   if (!response.ok()) return response;
   return storage::internal::EmptyResponse{};
 }
@@ -671,9 +698,10 @@ StatusOr<storage::ObjectMetadata> GrpcStub::UpdateObject(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->UpdateObject(ctx, opts, *proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->UpdateObject(ctx, opts, *proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -686,7 +714,11 @@ StatusOr<storage::ObjectMetadata> GrpcStub::MoveObject(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response = stub_->MoveObject(ctx, options, *proto);
+  auto response =
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->MoveObject(ctx, opts, *proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -708,9 +740,10 @@ StatusOr<storage::ObjectMetadata> GrpcStub::ComposeObject(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->ComposeObject(ctx, opts, *proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->ComposeObject(ctx, opts, *proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -724,9 +757,10 @@ StatusOr<storage::internal::RewriteObjectResponse> GrpcStub::RewriteObject(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->RewriteObject(ctx, opts, *proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->RewriteObject(ctx, opts, *proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -740,9 +774,10 @@ StatusOr<storage::ObjectMetadata> GrpcStub::RestoreObject(
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
   auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-        return stub_->RestoreObject(ctx, opts, *proto);
-      });
+      CallWithEffectiveOptions(otel_metrics_enabled_, context, options, request,
+                               [&](Options const& opts) {
+                                 return stub_->RestoreObject(ctx, opts, *proto);
+                               });
   if (!response) return std::move(response).status();
   return FromProto(*response, options);
 }
@@ -758,8 +793,9 @@ GrpcStub::CreateResumableUpload(
   std::chrono::seconds const stall_timeout =
       ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+  auto response = CallWithEffectiveOptions(
+      otel_metrics_enabled_, context, options, request,
+      [&](Options const& opts) {
         return stub_->StartResumableWrite(ctx, opts, *proto_request);
       });
   if (!response.ok()) {
@@ -781,8 +817,9 @@ GrpcStub::QueryResumableUpload(
   std::chrono::seconds const stall_timeout =
       ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+  auto response = CallWithEffectiveOptions(
+      otel_metrics_enabled_, context, options, request,
+      [&](Options const& opts) {
         return stub_->QueryWriteStatus(ctx, opts, ToProto(request));
       });
   if (!response) {
@@ -800,8 +837,9 @@ StatusOr<storage::internal::EmptyResponse> GrpcStub::DeleteResumableUpload(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  auto response =
-      CallWithEffectiveOptions(options, request, [&](Options const& opts) {
+  auto response = CallWithEffectiveOptions(
+      otel_metrics_enabled_, context, options, request,
+      [&](Options const& opts) {
         return stub_->CancelResumableWrite(ctx, opts, ToProto(request));
       });
   if (!response) return std::move(response).status();
@@ -832,7 +870,7 @@ StatusOr<storage::internal::QueryResumableUploadResponse> GrpcStub::UploadChunk(
   ApplyRestContextHeaders(*ctx, context);
   ApplyRoutingHeaders(*ctx, request);
   auto stream = CallWithEffectiveOptions(
-      options, request,
+      otel_metrics_enabled_, context, options, request,
       [&](Options const& opts) { return stub_->WriteObject(ctx, opts); });
 
   auto splitter = SplitObjectWriteData<ContentType>(request.payload());
@@ -1299,9 +1337,9 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::GetBucketMetadataImpl(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  return CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-    return stub_->GetBucket(ctx, opts, proto);
-  });
+  return CallWithEffectiveOptions(
+      otel_metrics_enabled_, context, options, request,
+      [&](Options const& opts) { return stub_->GetBucket(ctx, opts, proto); });
 }
 
 StatusOr<google::storage::v2::Bucket> GrpcStub::PatchBucketImpl(
@@ -1312,9 +1350,11 @@ StatusOr<google::storage::v2::Bucket> GrpcStub::PatchBucketImpl(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  return CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-    return stub_->UpdateBucket(ctx, opts, *proto);
-  });
+  return CallWithEffectiveOptions(otel_metrics_enabled_, context, options,
+                                  request, [&](Options const& opts) {
+                                    return stub_->UpdateBucket(ctx, opts,
+                                                               *proto);
+                                  });
 }
 
 StatusOr<google::storage::v2::Object> GrpcStub::GetObjectMetadataImpl(
@@ -1324,9 +1364,9 @@ StatusOr<google::storage::v2::Object> GrpcStub::GetObjectMetadataImpl(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  return CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-    return stub_->GetObject(ctx, opts, proto);
-  });
+  return CallWithEffectiveOptions(
+      otel_metrics_enabled_, context, options, request,
+      [&](Options const& opts) { return stub_->GetObject(ctx, opts, proto); });
 }
 
 StatusOr<google::storage::v2::Object> GrpcStub::PatchObjectImpl(
@@ -1337,9 +1377,11 @@ StatusOr<google::storage::v2::Object> GrpcStub::PatchObjectImpl(
   grpc::ClientContext ctx;
   ApplyQueryParameters(ctx, options, request);
   ApplyRestContextHeaders(ctx, context);
-  return CallWithEffectiveOptions(options, request, [&](Options const& opts) {
-    return stub_->UpdateObject(ctx, opts, *proto);
-  });
+  return CallWithEffectiveOptions(otel_metrics_enabled_, context, options,
+                                  request, [&](Options const& opts) {
+                                    return stub_->UpdateObject(ctx, opts,
+                                                               *proto);
+                                  });
 }
 
 StatusOr<google::storage::v2::Bucket> GrpcStub::ModifyBucketAccessControl(

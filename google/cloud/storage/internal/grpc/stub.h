@@ -57,6 +57,7 @@ class GrpcStub : public GenericStub {
 
   Options options() const override;
   google::cloud::CompletionQueue cq() const { return background_->cq(); }
+  bool otel_metrics_enabled() const { return otel_metrics_enabled_; }
 
   StatusOr<storage::internal::ListBucketsResponse> ListBuckets(
       rest_internal::RestContext& context, Options const& options,
@@ -295,6 +296,7 @@ class GrpcStub : public GenericStub {
       DefaultObjectAclUpdater const& updater);
 
   Options options_;
+  bool otel_metrics_enabled_;
   std::unique_ptr<google::cloud::BackgroundThreads> background_;
   std::shared_ptr<storage_internal::GrpcChannelRefresh> refresh_;
   std::shared_ptr<storage_internal::StorageStub> stub_;
