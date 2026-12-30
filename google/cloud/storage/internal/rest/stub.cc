@@ -68,11 +68,8 @@ using ::google::cloud::internal::GetEnv;
 namespace {
 
 std::optional<google::cloud::internal::OptionsSpan>
-MaybeResumableUploadSessionSpan(Options const& stub_options,
-                                Options const& options) {
-  if ((!stub_options.get<storage_experimental::EnableOTelMetricsOption>() &&
-       !stub_options
-            .get<storage_experimental::EnableOTelDebugMetricsOption>()) ||
+MaybeResumableUploadSessionSpan(bool metrics_enabled, Options const& options) {
+  if (!metrics_enabled ||
       google::cloud::internal::CurrentOptions()
           .get<storage_internal::ResumableUploadSessionRequestOption>()) {
     return std::nullopt;
@@ -1163,7 +1160,9 @@ StatusOr<QueryResumableUploadResponse> RestStub::QueryResumableUpload(
   };
 
   std::optional<google::cloud::internal::OptionsSpan> const session_span =
-      MaybeResumableUploadSessionSpan(options_, options);
+      MaybeResumableUploadSessionSpan(
+          options_.get<storage_experimental::EnableOTelMetricsOption>(),
+          options);
   StatusOr<QueryResumableUploadResponse> result =
       ParseFromRestResponse<QueryResumableUploadResponse>(
           storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
@@ -1194,7 +1193,9 @@ StatusOr<EmptyResponse> RestStub::DeleteResumableUpload(
   };
 
   std::optional<google::cloud::internal::OptionsSpan> const session_span =
-      MaybeResumableUploadSessionSpan(options_, options);
+      MaybeResumableUploadSessionSpan(
+          options_.get<storage_experimental::EnableOTelMetricsOption>(),
+          options);
   return ReturnEmptyResponse(
       storage_rest_client_->Delete(context, std::move(builder).BuildRequest()),
       failure_predicate);
@@ -1239,7 +1240,9 @@ StatusOr<QueryResumableUploadResponse> RestStub::UploadChunk(
   };
 
   std::optional<google::cloud::internal::OptionsSpan> const session_span =
-      MaybeResumableUploadSessionSpan(options_, options);
+      MaybeResumableUploadSessionSpan(
+          options_.get<storage_experimental::EnableOTelMetricsOption>(),
+          options);
   StatusOr<QueryResumableUploadResponse> result =
       ParseFromRestResponse<QueryResumableUploadResponse>(
           storage_rest_client_->Put(context, std::move(builder).BuildRequest(),
