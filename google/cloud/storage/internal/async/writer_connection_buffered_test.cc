@@ -1540,13 +1540,15 @@ TEST(WriteConnectionBuffered, LwmFlushResumeUpdatesTarget) {
             return sequencer.PushBack("Write3").then(
                 [](future<bool>) { return Status{}; });
           });
-          EXPECT_CALL(*r, Flush).WillOnce([&](storage::WritePayload const& p) {
-            EXPECT_EQ(p.size(), kMaxChunk);
-            return sequencer.PushBack("Flush4").then([persisted](future<bool>) {
-              *persisted = static_cast<std::int64_t>(4 * kMaxChunk);
-              return Status{};
-            });
-          });
+          EXPECT_CALL(*r, Flush)
+              .WillOnce([&, persisted](storage::WritePayload const& p) {
+                EXPECT_EQ(p.size(), kMaxChunk);
+                return sequencer.PushBack("Flush4").then(
+                    [persisted](future<bool>) {
+                      *persisted = static_cast<std::int64_t>(4 * kMaxChunk);
+                      return Status{};
+                    });
+              });
           return make_status_or(
               std::unique_ptr<storage::AsyncWriterConnection>(std::move(r)));
         });

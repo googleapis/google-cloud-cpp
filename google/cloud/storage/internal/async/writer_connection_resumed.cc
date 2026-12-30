@@ -526,15 +526,6 @@ class AsyncWriterConnectionResumedState
     return !pending_flush_promises_.empty() || HasUnsentDataAtOrAboveLwm(lk);
   }
 
-  void UpdateFlushState(std::unique_lock<std::mutex> const& lk) {
-    flush_ = NeedsFlush(lk);
-    if (flush_) {
-      flush_target_ = resend_buffer_.size();
-    } else {
-      flush_target_.reset();
-    }
-  }
-
   bool CanBufferPayload(std::unique_lock<std::mutex> const& /* lk */,
                         std::size_t payload_size) const {
     auto const max_offset =
@@ -610,8 +601,10 @@ class AsyncWriterConnectionResumedState
         auto const removed = static_cast<std::size_t>(n);
         if (removed < *flush_target_) {
           *flush_target_ -= removed;
+        } else if (HasUnsentDataAtOrAboveLwm(lk)) {
+          flush_target_ = resend_buffer_.size();
         } else {
-          UpdateFlushState(lk);
+          flush_target_.reset();
         }
       }
       // We are resuming. The pending flush promises (if any) should not be
@@ -853,7 +846,12 @@ class AsyncWriterConnectionResumedState
     }
     // Keep flushing while `NeedsFlush()` holds, so any high-water mark waiters
     // not released above are released by a later flush.
-    UpdateFlushState(lk);
+    flush_ = NeedsFlush(lk);
+    if (flush_) {
+      flush_target_ = resend_buffer_.size();
+    } else {
+      flush_target_.reset();
+    }
     // Mark the writer idle under the lock so any operation chained from a
     // callback sees an idle writer and is dispatched immediately, and
     // `state_` is never modified without holding `mu_`.
