@@ -182,6 +182,163 @@ TEST(OptionsTest, EnableSessionsOptionInDataPolicyOptionList) {
   EXPECT_TRUE(opts.get<bigtable::experimental::EnableSessionsOption>());
 }
 
+TEST(MergeOptions, NonPositiveDeadlineClampsToEpoch) {
+  auto const modern_now =
+      std::chrono::system_clock::time_point{std::chrono::seconds(1700000000)};
+  auto const epoch = std::chrono::system_clock::time_point{};
+
+  struct TestCase {
+    std::chrono::system_clock::time_point now;
+    std::chrono::milliseconds deadline;
+  };
+  TestCase const cases[] = {
+      {modern_now, std::chrono::milliseconds::zero()},
+      {modern_now, std::chrono::milliseconds(-1)},
+      {modern_now, std::chrono::milliseconds::min()},
+      {epoch, std::chrono::milliseconds::zero()},
+      {epoch, std::chrono::milliseconds(-500)},
+      {epoch, std::chrono::seconds(-1)},
+      {epoch - std::chrono::seconds(10), std::chrono::seconds(-1)},
+  };
+
+  for (auto const& tc : cases) {
+    SCOPED_TRACE(testing::Message()
+                 << "now=" << tc.now.time_since_epoch().count()
+                 << ", deadline=" << tc.deadline.count());
+    auto now_fn = [now = tc.now] { return now; };
+    auto merged = MergeOptions(Options{}.set<DeadlineOption>(tc.deadline),
+                               Options{}, now_fn);
+    ASSERT_TRUE(merged.has<GrpcSetupOption>());
+    grpc::ClientContext context;
+    merged.get<GrpcSetupOption>()(context);
+    EXPECT_THAT(context.deadline(), Eq(epoch));
+    EXPECT_THAT(context.raw_deadline().tv_sec, Eq(0));
+    EXPECT_THAT(context.raw_deadline().tv_nsec, Eq(0));
+  }
+}
+
+TEST(MergeOptions, ClampsDeadlineNearAndAboveMax) {
+  using ms = std::chrono::milliseconds;
+  using us = std::chrono::microseconds;
+  auto const modern_now =
+      std::chrono::system_clock::time_point{std::chrono::seconds(1700000000)};
+  auto const max_tp = std::chrono::system_clock::time_point::max();
+
+  struct TestCase {
+    std::chrono::system_clock::time_point now;
+    std::chrono::milliseconds deadline;
+    std::chrono::system_clock::time_point expected;
+  };
+  TestCase const cases[] = {
+      {modern_now, ms::max(), max_tp},
+      {max_tp - ms(10), ms(10), max_tp},
+      {max_tp - ms(10), ms(11), max_tp},
+      {max_tp - us(500), ms(1), max_tp},
+      {max_tp - us(1500), ms(1), max_tp - us(500)},
+      {max_tp, ms(1), max_tp},
+  };
+
+  for (auto const& tc : cases) {
+    SCOPED_TRACE(testing::Message()
+                 << "now=" << tc.now.time_since_epoch().count()
+                 << ", deadline=" << tc.deadline.count());
+    auto now_fn = [now = tc.now] { return now; };
+    auto merged = MergeOptions(Options{}.set<DeadlineOption>(tc.deadline),
+                               Options{}, now_fn);
+    ASSERT_TRUE(merged.has<GrpcSetupOption>());
+    grpc::ClientContext context;
+    merged.get<GrpcSetupOption>()(context);
+    EXPECT_THAT(context.deadline(), Eq(tc.expected));
+  }
+}
+
+TEST(MergeOptions, PreEpochClockWithPositiveDeadline) {
+  using ms = std::chrono::milliseconds;
+  using sec = std::chrono::seconds;
+  auto const epoch = std::chrono::system_clock::time_point{};
+  auto const min_tp = std::chrono::system_clock::time_point::min();
+  auto const max_tp = std::chrono::system_clock::time_point::max();
+  auto const max_from_epoch =
+      std::chrono::duration_cast<std::chrono::milliseconds>(max_tp - epoch);
+
+  struct TestCase {
+    std::chrono::system_clock::time_point now;
+    std::chrono::milliseconds deadline;
+    std::chrono::system_clock::time_point expected;
+  };
+  TestCase const cases[] = {
+      {epoch - sec(10), sec(3), epoch},
+      {epoch - ms(500), ms(200), epoch},
+      {epoch - sec(10), sec(15), epoch + sec(5)},
+      {epoch - sec(10), ms::max(), max_tp},
+      {min_tp, sec(10), epoch},
+      {min_tp, max_from_epoch + sec(10), (min_tp + max_from_epoch) + sec(10)},
+      {min_tp, ms::max(), max_tp},
+  };
+
+  for (auto const& tc : cases) {
+    SCOPED_TRACE(testing::Message()
+                 << "now=" << tc.now.time_since_epoch().count()
+                 << ", deadline=" << tc.deadline.count());
+    auto now_fn = [now = tc.now] { return now; };
+    auto merged = MergeOptions(Options{}.set<DeadlineOption>(tc.deadline),
+                               Options{}, now_fn);
+    ASSERT_TRUE(merged.has<GrpcSetupOption>());
+    grpc::ClientContext context;
+    merged.get<GrpcSetupOption>()(context);
+    EXPECT_THAT(context.deadline(), Eq(tc.expected));
+  }
+}
+
+TEST(MergeOptions, ClampingPreservesExistingGrpcSetupOptionAndChaining) {
+  auto const modern_now =
+      std::chrono::system_clock::time_point{std::chrono::seconds(1700000000)};
+  auto const epoch = std::chrono::system_clock::time_point{};
+  auto const max_tp = std::chrono::system_clock::time_point::max();
+  auto now_fn = [modern_now] { return modern_now; };
+
+  auto setup_fn = [&](grpc::ClientContext& context) {
+    context.set_compression_algorithm(GRPC_COMPRESS_GZIP);
+    context.set_deadline(modern_now + std::chrono::seconds(10));
+  };
+
+  struct TestCase {
+    std::chrono::milliseconds deadline;
+    std::chrono::system_clock::time_point expected;
+  };
+  TestCase const cases[] = {
+      {std::chrono::milliseconds::min(), epoch},
+      {std::chrono::seconds(-1), epoch},
+      {std::chrono::milliseconds::max(), max_tp},
+  };
+
+  for (auto const& tc : cases) {
+    SCOPED_TRACE(testing::Message() << "deadline=" << tc.deadline.count());
+    auto merged =
+        MergeOptions(Options{}.set<DeadlineOption>(tc.deadline),
+                     Options{}.set<GrpcSetupOption>(setup_fn), now_fn);
+    ASSERT_TRUE(merged.has<GrpcSetupOption>());
+    grpc::ClientContext context;
+    merged.get<GrpcSetupOption>()(context);
+    EXPECT_THAT(context.compression_algorithm(), Eq(GRPC_COMPRESS_GZIP));
+    EXPECT_THAT(context.deadline(), Eq(tc.expected));
+  }
+
+  // Chained MergeOptions: outer valid deadline overrides inner extreme
+  // deadline without evaluating overflowing arithmetic in the inner callback.
+  auto inner = MergeOptions(
+      Options{}.set<DeadlineOption>(std::chrono::milliseconds::max()),
+      Options{}.set<GrpcSetupOption>(setup_fn), now_fn);
+  auto outer =
+      MergeOptions(Options{}.set<DeadlineOption>(std::chrono::seconds(5)),
+                   std::move(inner), now_fn);
+  ASSERT_TRUE(outer.has<GrpcSetupOption>());
+  grpc::ClientContext context;
+  outer.get<GrpcSetupOption>()(context);
+  EXPECT_THAT(context.compression_algorithm(), Eq(GRPC_COMPRESS_GZIP));
+  EXPECT_THAT(context.deadline(), Eq(modern_now + std::chrono::seconds(5)));
+}
+
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable_internal
