@@ -649,18 +649,26 @@ TEST(AsyncClient, ResumeAppendableObjectUploadFinalized) {
   finalized.mutable_finalize_time()->set_nanos(0);
 
   struct Case {
-    std::variant<std::int64_t, google::storage::v2::Object> state;
+    char const* name;
+    std::optional<std::variant<std::int64_t, google::storage::v2::Object>>
+        state;
     bool expected_valid;
   };
   std::vector<Case> const cases = {
-      {std::int64_t{42}, true},
-      {unfinalized, true},
-      {finalized, false},
+      {"null-writer", std::nullopt, false},
+      {"offset", std::int64_t{42}, true},
+      {"unfinalized-object", unfinalized, true},
+      {"finalized-object", finalized, false},
   };
   for (Case const& tc : cases) {
+    SCOPED_TRACE(tc.name);
     auto make_writer = [&](AsyncConnection::AppendableUploadParams const&) {
+      if (!tc.state.has_value()) {
+        return make_ready_future(
+            make_status_or(std::unique_ptr<AsyncWriterConnection>{}));
+      }
       auto writer = std::make_unique<MockAsyncWriterConnection>();
-      EXPECT_CALL(*writer, PersistedState).WillRepeatedly(Return(tc.state));
+      EXPECT_CALL(*writer, PersistedState).WillRepeatedly(Return(*tc.state));
       return make_ready_future(make_status_or(
           std::unique_ptr<AsyncWriterConnection>(std::move(writer))));
     };

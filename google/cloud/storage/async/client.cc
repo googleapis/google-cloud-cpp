@@ -36,12 +36,13 @@ using ::google::cloud::internal::MakeBackgroundThreadsFactory;
 namespace {
 
 AsyncToken MakeAppendableUploadToken(AsyncWriterConnection* w) {
+  if (!w) return AsyncToken{};
   std::variant<std::int64_t, google::storage::v2::Object> const persisted =
       w->PersistedState();
   bool const finalized =
       std::holds_alternative<google::storage::v2::Object>(persisted) &&
       std::get<google::storage::v2::Object>(persisted).has_finalize_time();
-  return finalized ? AsyncToken() : storage_internal::MakeAsyncToken(w);
+  return finalized ? AsyncToken{} : storage_internal::MakeAsyncToken(w);
 }
 
 }  // namespace

@@ -492,10 +492,9 @@ class AsyncClient {
    *
    * @snippet{doc} async/client.h create-and-write-appendable-object
    *
-   * @note If the service responds successfully with finalized object metadata
-   *     (for example when resuming via `append_object_spec` with a
-   *     `write_handle`), this returns an invalid `AsyncToken`. Callers should
-   *     check `#AsyncToken::valid()` before writing and use
+   * @note If the service responds successfully with finalized object metadata,
+   *     this returns an invalid `AsyncToken`. Callers should check
+   *     `#AsyncToken::valid()` before writing and use
    *     `#AsyncWriter::PersistedState()` to read the finalized object metadata.
    *
    * @param request the request contents, it must include the bucket name and
