@@ -71,6 +71,21 @@ StatusOr<Options> MergeConfiguredUniverseDomain(Options cred_options,
   return cred_options;
 }
 
+Options DecorateOptions(Options effective, Options const& caller_options) {
+  if (caller_options
+          .has<oauth2_internal::RefreshCredentialsDecoratorOption>()) {
+    effective.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+        caller_options
+            .get<oauth2_internal::RefreshCredentialsDecoratorOption>());
+  }
+  return effective;
+}
+
+Options WithoutRefreshDecorator(Options options) {
+  options.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
+  return options;
+}
+
 }  // namespace
 
 std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
@@ -85,6 +100,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
       [](Options const& opts) {
         Options rest_opts = opts;
         rest_opts.unset<UnifiedCredentialsOption>();
+        rest_opts.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
         return MakeDefaultRestClient("", std::move(rest_opts));
       },
       options);
@@ -123,12 +139,16 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         result = MakeErrorCredentials(std::move(effective_options).status());
         return;
       }
+      Options const decorate_options =
+          DecorateOptions(*effective_options, options_);
+      Options const inner_options =
+          WithoutRefreshDecorator(*std::move(effective_options));
       StatusOr<std::shared_ptr<oauth2_internal::Credentials>> credentials =
           google::cloud::oauth2_internal::GoogleDefaultCredentials(
-              *effective_options, client_factory_);
+              inner_options, client_factory_);
       if (credentials) {
         result = Decorate(*std::move(credentials), std::move(client_factory_),
-                          *effective_options);
+                          decorate_options);
         return;
       }
       result = MakeErrorCredentials(std::move(credentials).status());
@@ -166,7 +186,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         }
       }
       result = std::make_shared<oauth2_internal::AccessTokenCredentials>(
-          cfg.access_token(), cfg.options());
+          cfg.access_token(), WithoutRefreshDecorator(cfg.options()));
     }
 
     void visit(ImpersonateServiceAccountConfig const& cfg) override {
@@ -183,14 +203,16 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         result = MakeErrorCredentials(std::move(effective_options).status());
         return;
       }
+      Options const decorate_options =
+          DecorateOptions(*effective_options, options_);
       ImpersonateServiceAccountConfig const effective_cfg(
           cfg.base_credentials(), cfg.target_service_account(),
-          *effective_options);
+          WithoutRefreshDecorator(*std::move(effective_options)));
       result = std::make_shared<
           oauth2_internal::ImpersonateServiceAccountCredentials>(
           effective_cfg, client_factory_);
       result = Decorate(std::move(result), std::move(client_factory_),
-                        *effective_options);
+                        decorate_options);
     }
 
     void visit(ServiceAccountConfig const& cfg) override {
@@ -200,23 +222,26 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         result = MakeErrorCredentials(std::move(effective_options).status());
         return;
       }
+      Options const decorate_options =
+          DecorateOptions(*effective_options, options_);
+      Options const inner_options =
+          WithoutRefreshDecorator(*std::move(effective_options));
       StatusOr<std::shared_ptr<oauth2_internal::Credentials>> creds;
       if (cfg.file_path().has_value()) {
         creds = oauth2_internal::CreateServiceAccountCredentialsFromFilePath(
-            *cfg.file_path(), *effective_options, client_factory_);
+            *cfg.file_path(), inner_options, client_factory_);
       } else if (cfg.json_object().has_value()) {
         creds =
             oauth2_internal::CreateServiceAccountCredentialsFromJsonContents(
-                *cfg.json_object(), *effective_options, client_factory_);
+                *cfg.json_object(), inner_options, client_factory_);
       } else {
-        creds = MakeErrorCredentials(internal::InternalError(
+        creds = internal::InternalError(
             "ServiceAccountConfig has neither json_object nor file_path",
-            GCP_ERROR_INFO()));
+            GCP_ERROR_INFO());
       }
 
       if (creds.ok()) {
-        result =
-            Decorate(*creds, std::move(client_factory_), *effective_options);
+        result = Decorate(*creds, std::move(client_factory_), decorate_options);
       } else {
         result = MakeErrorCredentials(std::move(creds).status());
       }
@@ -236,11 +261,14 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         result = MakeErrorCredentials(std::move(info).status());
         return;
       }
+      Options const decorate_options =
+          DecorateOptions(*effective_options, options_);
       auto creds =
           std::make_shared<oauth2_internal::ExternalAccountCredentials>(
-              *std::move(info), client_factory_, *effective_options);
+              *std::move(info), client_factory_,
+              WithoutRefreshDecorator(*std::move(effective_options)));
       result = Decorate(std::move(creds), std::move(client_factory_),
-                        *effective_options);
+                        decorate_options);
     }
 
     void visit(ApiKeyConfig const& cfg) override {
@@ -255,14 +283,18 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         result = MakeErrorCredentials(std::move(effective_options).status());
         return;
       }
+      Options const decorate_options =
+          DecorateOptions(*effective_options, options_);
       auto creds = std::make_shared<
           google::cloud::oauth2_internal::ComputeEngineCredentials>(
-          *effective_options, client_factory_);
+          WithoutRefreshDecorator(*std::move(effective_options)),
+          client_factory_);
       result = Decorate(std::move(creds), std::move(client_factory_),
-                        *effective_options);
+                        decorate_options);
     }
     void visit(GDCHServiceAccountConfig const& cfg) override {
-      auto options = cfg.options();
+      Options const decorate_options = DecorateOptions(cfg.options(), options_);
+      Options const options = WithoutRefreshDecorator(cfg.options());
       StatusOr<std::unique_ptr<oauth2_internal::Credentials>> creds;
       if (cfg.file_path().has_value()) {
         creds =
@@ -282,7 +314,7 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         result = MakeErrorCredentials(std::move(creds).status());
       } else {
         result = Decorate(*std::move(creds), std::move(client_factory_),
-                          std::move(options));
+                          decorate_options);
       }
     }
 
@@ -299,10 +331,13 @@ std::shared_ptr<oauth2_internal::Credentials> MapCredentials(
         result = MakeErrorCredentials(std::move(info).status());
         return;
       }
+      Options const decorate_options =
+          DecorateOptions(*effective_options, options_);
       auto creds = std::make_shared<oauth2_internal::AuthorizedUserCredentials>(
-          *info, *effective_options, client_factory_);
+          *info, WithoutRefreshDecorator(*std::move(effective_options)),
+          client_factory_);
       result = Decorate(std::move(creds), std::move(client_factory_),
-                        *effective_options);
+                        decorate_options);
     }
 
    private:

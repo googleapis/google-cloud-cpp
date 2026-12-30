@@ -19,6 +19,7 @@
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/internal/oauth2_credential_constants.h"
 #include "google/cloud/internal/oauth2_credentials.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/oauth2_universe_domain.h"
 #include "google/cloud/internal/rest_response.h"
 #include "google/cloud/internal/rest_retry_loop.h"
@@ -200,6 +201,7 @@ ComputeEngineCredentials::ComputeEngineCredentials(
       client_factory_(std::move(client_factory)),
       service_account_email_(std::move(service_account_email)) {
   options_.unset<UnifiedCredentialsOption>();
+  options_.unset<RefreshCredentialsDecoratorOption>();
 }
 
 StatusOr<AccessToken> ComputeEngineCredentials::GetToken(
@@ -283,6 +285,7 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveUniverseDomain(
       options, internal::MergeOptions(
                    options_, UniverseDomainDefaultPolicyOptions(options_)));
   merged_options.unset<UnifiedCredentialsOption>();
+  merged_options.unset<RefreshCredentialsDecoratorOption>();
   auto client = client_factory_(merged_options);
   rest_internal::RestRequest request;
   request.SetPath(absl::StrCat(internal::GceMetadataScheme(), "://",
@@ -367,6 +370,7 @@ StatusOr<std::string> ComputeEngineCredentials::RetrieveProjectId(
 
   Options merged_options = internal::MergeOptions(options, options_);
   merged_options.unset<UnifiedCredentialsOption>();
+  merged_options.unset<RefreshCredentialsDecoratorOption>();
   auto client = client_factory_(merged_options);
   auto request =
       rest_internal::RestRequest{}
