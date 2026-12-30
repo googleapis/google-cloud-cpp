@@ -126,10 +126,11 @@ std::shared_ptr<RetryingVRpc> RetryingVRpc::Execute(
     ScheduleFn scheduler) {
   ::google::cloud::bigtable_internal::sessions::internal::LogVerbose(
       2, "RetryingVRpc",
-      absl::StrCat("Execute - Provisioning retry pipeline, max_attempts: ",
-                   options.max_attempts,
-                   ", idempotent: ", options.is_idempotent,
-                   ", has_scheduler: ", scheduler != nullptr));
+      absl::StrCat(
+          "Execute - Provisioning retry pipeline, max_attempts: ",
+          options.max_attempts,
+          ", idempotent: ", options.is_idempotent ? "true" : "false",
+          ", has_scheduler: ", scheduler != nullptr ? "true" : "false"));
   std::shared_ptr<RetryingVRpc> interceptor =
       Create(std::move(factory), std::move(user_callback), std::move(options),
              std::move(scheduler));
@@ -297,10 +298,11 @@ void RetryingVRpc::HandleAttemptResult(
 
   ::google::cloud::bigtable_internal::sessions::internal::LogVerbose(
       2, "RetryingVRpc",
-      absl::StrCat("HandleAttemptResult - Attempt ", attempt,
-                   " completed, ok: ", result.ok(), ", code: ",
-                   google::cloud::StatusCodeToString(result.status().code()),
-                   ", message: ", result.status().message()));
+      absl::StrCat(
+          "HandleAttemptResult - Attempt ", attempt,
+          " completed, ok: ", result.ok() ? "true" : "false",
+          ", code: ", google::cloud::StatusCodeToString(result.status().code()),
+          ", message: ", result.status().message()));
 
   if (result.ok()) {
     Fulfill(std::move(result));
