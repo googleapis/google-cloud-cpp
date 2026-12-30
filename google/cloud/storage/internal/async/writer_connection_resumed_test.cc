@@ -4865,7 +4865,7 @@ TEST(WriterConnectionResumed, ReconnectRedirectSkipsEmptyRequestHandle) {
         EXPECT_EQ(request.append_object_spec().routing_token(),
                   "redirect-token");
         return sequencer.PushBack("Resume1").then(
-            [request = std::move(request)](future<bool>) mutable {
+            [req = std::move(request)](future<bool>) mutable {
               auto stream = std::make_unique<MockStream>();
               EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
               EXPECT_CALL(*stream, Write).WillOnce([] {
@@ -4874,7 +4874,7 @@ TEST(WriterConnectionResumed, ReconnectRedirectSkipsEmptyRequestHandle) {
               EXPECT_CALL(*stream, Finish).WillOnce([] {
                 return make_ready_future(TransientError());
               });
-              request.mutable_append_object_spec()
+              req.mutable_append_object_spec()
                   ->mutable_write_handle()
                   ->clear_handle();
               google::storage::v2::BidiWriteObjectResponse response;
@@ -4882,7 +4882,7 @@ TEST(WriterConnectionResumed, ReconnectRedirectSkipsEmptyRequestHandle) {
               return StatusOr<WriteObject::WriteResult>(
                   WriteObject::WriteResult{std::move(stream),
                                            std::move(response),
-                                           std::move(request)});
+                                           std::move(req)});
             });
       })
       .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const& req) {
