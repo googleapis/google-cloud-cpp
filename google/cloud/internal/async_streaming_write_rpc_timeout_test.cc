@@ -278,6 +278,63 @@ TEST(AsyncStreamingWriteRpcTimeout, GetRequestMetadata) {
   EXPECT_THAT(actual.trailers, ElementsAreArray(expected.trailers));
 }
 
+TEST(AsyncStreamingWriteRpcTimeout,
+     WriteCompletesWithoutWaitingForCancelledTimer) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Write(42, _)).WillOnce([&] {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kWriteTimeout)))
+      .WillOnce([&](auto) {
+        return sequencer.PushBack("MakeRelativeTimer").then(MakeTimerStatus);
+      });
+
+  CompletionQueue cq(mock_cq);
+  TestedStream uut(cq, kStartTimeout, kWriteTimeout, std::move(mock));
+
+  auto result = uut.Write(42, grpc::WriteOptions{});
+  auto timer = sequencer.PopFrontWithName();
+  auto write = sequencer.PopFrontWithName();
+  write.first.set_value(true);
+  EXPECT_TRUE(result.is_ready());
+  EXPECT_TRUE(result.get());
+  timer.first.set_value(false);
+}
+
+TEST(AsyncStreamingWriteRpcTimeout,
+     LateTimerExpirationDoesNotCancelAfterCompletion) {
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_unique<MockStream>();
+  EXPECT_CALL(*mock, Write(42, _)).WillOnce([&] {
+    return sequencer.PushBack("Write");
+  });
+  EXPECT_CALL(*mock, Cancel).Times(0);
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq,
+              MakeRelativeTimer(std::chrono::nanoseconds(kWriteTimeout)))
+      .WillOnce([&](auto) {
+        return sequencer.PushBack("MakeRelativeTimer").then(MakeTimerStatus);
+      });
+
+  CompletionQueue cq(mock_cq);
+  TestedStream uut(cq, kStartTimeout, kWriteTimeout, std::move(mock));
+
+  auto result = uut.Write(42, grpc::WriteOptions{});
+  auto timer = sequencer.PopFrontWithName();
+  auto write = sequencer.PopFrontWithName();
+  write.first.set_value(true);
+  EXPECT_TRUE(result.is_ready());
+  EXPECT_TRUE(result.get());
+  // Timer races and reports expiration after the write already completed.
+  timer.first.set_value(true);
+}
+
 }  // namespace
 }  // namespace internal
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

@@ -18,8 +18,10 @@
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/internal/async_streaming_write_rpc.h"
 #include "google/cloud/version.h"
+#include <atomic>
 #include <chrono>
 #include <memory>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -94,72 +96,75 @@ class AsyncStreamingWriteRpcTimeout
 
     std::weak_ptr<State> WeakFromThis() { return this->shared_from_this(); }
 
+    struct Watchdog {
+      future<bool> timer;
+      std::shared_ptr<std::atomic<bool>> done;
+    };
+
+    future<bool> OnComplete(Watchdog watchdog, bool ok) {
+      bool const timed_out =
+          watchdog.done &&
+          watchdog.done->exchange(true, std::memory_order_acq_rel);
+      watchdog.timer.cancel();
+      if (!timed_out) return make_ready_future(ok);
+      return watchdog.timer.then([ok](auto f) { return !f.get() && ok; });
+    }
+
     future<bool> Start() {
-      auto watchdog = CreateWatchdog(start_timeout);
+      Watchdog watchdog = CreateWatchdog(start_timeout);
       return child->Start().then(
           [watchdog = std::move(watchdog), w = WeakFromThis()](auto f) mutable {
             if (auto self = w.lock()) {
-              return self->OnStart(std::move(watchdog), f.get());
+              return self->OnComplete(std::move(watchdog), f.get());
             }
+            if (watchdog.done) {
+              watchdog.done->store(true, std::memory_order_release);
+            }
+            watchdog.timer.cancel();
             return make_ready_future(false);
           });
-    }
-
-    future<bool> OnStart(future<bool> watchdog, bool start) {
-      watchdog.cancel();
-      return watchdog.then([w = WeakFromThis(), start](auto f) {
-        auto expired = f.get();
-        return !expired && start;
-      });
     }
 
     future<bool> Write(Request const& request, grpc::WriteOptions wo) {
-      auto watchdog = CreateWatchdog(per_write_timeout);
+      Watchdog watchdog = CreateWatchdog(per_write_timeout);
       return child->Write(request, std::move(wo))
           .then([wd = std::move(watchdog), w = WeakFromThis()](auto f) mutable {
             if (auto self = w.lock()) {
-              return self->OnWrite(std::move(wd), f.get());
+              return self->OnComplete(std::move(wd), f.get());
             }
+            if (wd.done) wd.done->store(true, std::memory_order_release);
+            wd.timer.cancel();
             return make_ready_future(false);
           });
-    }
-
-    future<bool> OnWrite(future<bool> watchdog, bool write) {
-      watchdog.cancel();
-      return watchdog.then([w = WeakFromThis(), write](auto f) mutable {
-        auto expired = f.get();
-        return !expired && write;
-      });
     }
 
     future<bool> WritesDone() {
-      auto watchdog = CreateWatchdog(per_write_timeout);
+      Watchdog watchdog = CreateWatchdog(per_write_timeout);
       return child->WritesDone().then(
           [wd = std::move(watchdog), w = WeakFromThis()](auto f) mutable {
             if (auto self = w.lock()) {
-              return self->OnWritesDone(std::move(wd), f.get());
+              return self->OnComplete(std::move(wd), f.get());
             }
+            if (wd.done) wd.done->store(true, std::memory_order_release);
+            wd.timer.cancel();
             return make_ready_future(false);
           });
     }
 
-    future<bool> OnWritesDone(future<bool> watchdog, bool done) {
-      watchdog.cancel();
-      return watchdog.then([w = WeakFromThis(), done](auto f) mutable {
-        auto expired = f.get();
-        return !expired && done;
-      });
-    }
-
-    future<bool> CreateWatchdog(std::chrono::milliseconds timeout) {
+    Watchdog CreateWatchdog(std::chrono::milliseconds timeout) {
       if (timeout == std::chrono::milliseconds(0)) {
-        return make_ready_future(false);
+        return {make_ready_future(false), nullptr};
       }
 
-      return cq.MakeRelativeTimer(timeout).then([w = WeakFromThis()](auto f) {
-        if (auto self = w.lock()) return self->OnTimer(f.get().ok());
+      auto done = std::make_shared<std::atomic<bool>>(false);
+      auto timer = cq.MakeRelativeTimer(timeout).then([w = WeakFromThis(),
+                                                       done](auto f) {
+        if (f.get().ok() && !done->exchange(true, std::memory_order_acq_rel)) {
+          if (auto self = w.lock()) return self->OnTimer(true);
+        }
         return false;
       });
+      return {std::move(timer), std::move(done)};
     }
 
     bool OnTimer(bool expired) {
