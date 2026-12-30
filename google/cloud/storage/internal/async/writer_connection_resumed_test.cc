@@ -579,7 +579,7 @@ TEST(WriteConnectionResumed, ResumeKeepsWriteHandleWhenRedirectOmitsIt) {
   google::storage::v2::BidiWriteObjectRedirectedError redirect;
   redirect.set_routing_token("redirect-token");
   (void)rpc_status.add_details()->PackFrom(redirect);
-  auto const redirect_status = MakeStatusFromRpcError(rpc_status);
+  auto redirect_status = MakeStatusFromRpcError(rpc_status);
 
   EXPECT_CALL(*mock, PersistedState)
       .WillRepeatedly(Return(MakePersistedState(0)));
@@ -649,7 +649,7 @@ TEST(WriteConnectionResumed, ResumeUsesWriteHandleAndGenerationFromRedirect) {
   redirect.set_generation(67890);
   redirect.set_routing_token("redirect-token");
   (void)rpc_status.add_details()->PackFrom(redirect);
-  auto const redirect_status = MakeStatusFromRpcError(rpc_status);
+  auto redirect_status = MakeStatusFromRpcError(rpc_status);
 
   EXPECT_CALL(*mock, PersistedState)
       .WillRepeatedly(Return(MakePersistedState(0)));
