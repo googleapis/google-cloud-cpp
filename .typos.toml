@@ -77,6 +77,8 @@ afe = "afe"
 
 [default]
 extend-ignore-re = [
+  # Bigtable Application Frontend telemetry identifier.
+  "afe_location",
   # Bigtable peer info Application Frontend ID fallback header.
   "bigtable-peer-info-afe-id",
 ]
