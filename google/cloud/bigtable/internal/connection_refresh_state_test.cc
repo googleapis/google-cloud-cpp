@@ -316,52 +316,6 @@ TEST(ConnectionRefreshState,
   }
 }
 
-TEST(ConnectionRefreshState,
-     ScheduleStubRefreshDefaultsUnsetAndEmptyAppProfileId) {
-  std::string const instance_name = "projects/my-project/instances/my-instance";
-  for (internal::ImmutableOptions const& immutable_options : {
-           internal::ImmutableOptions{},
-           internal::MakeImmutableOptions(Options{}),
-           internal::MakeImmutableOptions(
-               Options{}.set<bigtable::AppProfileIdOption>("")),
-       }) {
-    auto fake_cq_impl =
-        std::make_shared<testing_util::FakeCompletionQueueImpl>();
-    auto refresh_state = std::make_shared<ConnectionRefreshState>(
-        fake_cq_impl, std::chrono::milliseconds(1),
-        std::chrono::milliseconds(2));
-
-    auto mock_stub = std::make_shared<MockBigtableStub>();
-    EXPECT_CALL(*mock_stub, AsyncPingAndWarm)
-        .WillOnce([&](CompletionQueue&,
-                      std::shared_ptr<grpc::ClientContext> const&,
-                      internal::ImmutableOptions const&,
-                      google::bigtable::v2::PingAndWarmRequest const& request,
-                      std::shared_ptr<OperationContext> const&) {
-          EXPECT_THAT(request.name(), Eq(instance_name));
-          EXPECT_THAT(request.app_profile_id(), Eq("default"));
-          return make_ready_future(
-              make_status_or(google::bigtable::v2::PingAndWarmResponse{}));
-        });
-
-    MockFunction<void(Status const&)> mock_fn;
-    EXPECT_CALL(mock_fn, Call).WillOnce([](Status const& s) {
-      EXPECT_THAT(s, IsOk());
-    });
-
-    ScheduleStubRefresh(fake_cq_impl, refresh_state, mock_stub,
-                        immutable_options, instance_name,
-                        mock_fn.AsStdFunction());
-    ASSERT_EQ(fake_cq_impl->size(), 1U);
-    fake_cq_impl->SimulateCompletion(true);
-
-    refresh_state->timers().CancelAll();
-    while (!fake_cq_impl->empty()) {
-      fake_cq_impl->SimulateCompletion(false);
-    }
-  }
-}
-
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable_internal
 }  // namespace cloud

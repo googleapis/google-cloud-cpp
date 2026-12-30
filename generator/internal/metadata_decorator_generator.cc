@@ -24,6 +24,7 @@
 #include "absl/strings/str_split.h"
 #include <google/protobuf/descriptor.h>
 #include <algorithm>
+#include <set>
 #include <string_view>
 
 namespace google {
@@ -33,9 +34,16 @@ namespace {
 
 enum ContextType { kPointer, kReference };
 
-std::string SetMetadataText(google::protobuf::MethodDescriptor const& method,
-                            ContextType context_type,
-                            std::string_view options) {
+std::set<std::string> ParseEmitEmptyRoutingParams(VarsDictionary const& vars) {
+  auto it = vars.find("emit_empty_routing_params");
+  if (it == vars.end() || it->second.empty()) return {};
+  return absl::StrSplit(it->second, ',', absl::SkipEmpty());
+}
+
+std::string SetMetadataText(
+    google::protobuf::MethodDescriptor const& method, ContextType context_type,
+    std::string_view options,
+    std::set<std::string> const& emit_empty_routing_params) {
   std::string const context = context_type == kPointer ? "*context" : "context";
 
   auto info = ParseExplicitRoutingHeader(method);
@@ -55,6 +63,7 @@ std::string SetMetadataText(google::protobuf::MethodDescriptor const& method,
   std::string text;
   text += "  std::vector<std::string> params;\n";
   text += "  params.reserve(" + std::to_string(info.size()) + ");\n\n";
+  bool always_non_empty = false;
   for (auto const& kv : info) {
     // In the simplest (and probably most common) cases where no regular
     // expression matching is needed for a given routing parameter key, we skip
@@ -62,6 +71,13 @@ std::string SetMetadataText(google::protobuf::MethodDescriptor const& method,
     if (std::all_of(
             kv.second.begin(), kv.second.end(),
             [](RoutingParameter const& rp) { return rp.pattern == "(.*)"; })) {
+      bool const emit_empty = emit_empty_routing_params.find(kv.first) !=
+                              emit_empty_routing_params.end();
+      if (emit_empty && kv.second.size() == 1) {
+        text += "  params.push_back(absl::StrCat(\"" + kv.first + "=\", internal::UrlEncode(request." + kv.second.front().field_name + "())));\n\n";
+        always_non_empty = true;
+        continue;
+      }
       auto const* sep = "  ";
       for (auto const& rp : kv.second){
         text += sep;
@@ -69,6 +85,12 @@ std::string SetMetadataText(google::protobuf::MethodDescriptor const& method,
         text += "    params.push_back(absl::StrCat(\"" + kv.first + "=\", internal::UrlEncode(request." + rp.field_name + "())));\n";
         text += "  }";
         sep = " else ";
+      }
+      if (emit_empty && !kv.second.empty()) {
+        text += " else {\n";
+        text += "    params.push_back(\"" + kv.first + "=\");\n";
+        text += "  }";
+        always_non_empty = true;
       }
       text += "\n\n";
       continue;
@@ -91,11 +113,15 @@ std::string SetMetadataText(google::protobuf::MethodDescriptor const& method,
     text += "  }();\n";
     text += "  " + kv.first + "_matcher->AppendParam(request, params);\n\n";
   }
-  text += "  if (params.empty()) {\n";
-  text += absl::StrCat("    SetMetadata(", context, ", ", options, ");\n");
-  text += "  } else {\n";
-  text += absl::StrCat("    SetMetadata(", context, ", ", options, ", absl::StrJoin(params, \"&\"));\n");
-  text += "  }";
+  if (always_non_empty) {
+    text += absl::StrCat("  SetMetadata(", context, ", ", options, ", absl::StrJoin(params, \"&\"));");
+  } else {
+    text += "  if (params.empty()) {\n";
+    text += absl::StrCat("    SetMetadata(", context, ", ", options, ");\n");
+    text += "  } else {\n";
+    text += absl::StrCat("    SetMetadata(", context, ", ", options, ", absl::StrJoin(params, \"&\"));\n");
+    text += "  }";
+  }
   return text;
   // clang-format on
 }
@@ -208,6 +234,9 @@ $metadata_class_name$::$metadata_class_name$(
               : std::move(api_client_header)) {}
 )""");
 
+  std::set<std::string> const emit_empty_routing_params =
+      ParseEmitEmptyRoutingParams(vars());
+
   // metadata decorator class member methods
   for (auto const& method : methods()) {
     if (IsStreamingWrite(method)) {
@@ -256,7 +285,8 @@ $metadata_class_name$::Async$method_name$(
     $request_type$ const& request$op_ctx_shared_decl$) {
 )""");
       CcPrintMethod(method, __FILE__, __LINE__,
-                    SetMetadataText(method, kPointer, "*options"));
+                    SetMetadataText(method, kPointer, "*options",
+                                    emit_empty_routing_params));
       CcPrintMethod(method, __FILE__, __LINE__,
                     R"""(
   return child_->Async$method_name$(
@@ -272,7 +302,8 @@ $metadata_class_name$::$method_name$(
     $request_type$ const& request$op_ctx_decl$) {
 )""");
       CcPrintMethod(method, __FILE__, __LINE__,
-                    SetMetadataText(method, kReference, "options"));
+                    SetMetadataText(method, kReference, "options",
+                                    emit_empty_routing_params));
       CcPrintMethod(method, __FILE__, __LINE__,
                     R"""(
   return child_->$method_name$(context, options, request$op_ctx_arg$);
@@ -291,7 +322,8 @@ $metadata_class_name$::$method_name$(
     $request_type$ const& request$op_ctx_shared_decl$) {
 )""");
       CcPrintMethod(method, __FILE__, __LINE__,
-                    SetMetadataText(method, kPointer, "options"));
+                    SetMetadataText(method, kPointer, "options",
+                                    emit_empty_routing_params));
       CcPrintMethod(method, __FILE__, __LINE__,
                     R"""(
   return child_->$method_name$(std::move(context), options, request$op_ctx_shared_arg$);
@@ -308,7 +340,8 @@ $metadata_class_name$::$method_name$(
     $request_type$ const& request$op_ctx_decl$) {
 )""");
     CcPrintMethod(method, __FILE__, __LINE__,
-                  SetMetadataText(method, kReference, "options"));
+                  SetMetadataText(method, kReference, "options",
+                                  emit_empty_routing_params));
     CcPrintMethod(method, __FILE__, __LINE__,
                   R"""(
   return child_->$method_name$(context, options, request$op_ctx_arg$);
@@ -330,7 +363,8 @@ $metadata_class_name$::Async$method_name$(
     google::cloud::internal::ImmutableOptions options,
     $request_type$ const& request$op_ctx_shared_decl$) {
 )""",
-          SetMetadataText(method, kPointer, "*options"),
+          SetMetadataText(method, kPointer, "*options",
+                          emit_empty_routing_params),
           R"""(
   return child_->Async$method_name$(
       cq, std::move(context), std::move(options), request$op_ctx_shared_arg$);
@@ -369,7 +403,8 @@ $metadata_class_name$::Async$method_name$(
       $request_type$ const& request$op_ctx_shared_decl$) {
 )""");
     CcPrintMethod(method, __FILE__, __LINE__,
-                  SetMetadataText(method, kPointer, "*options"));
+                  SetMetadataText(method, kPointer, "*options",
+                                  emit_empty_routing_params));
     CcPrintMethod(method, __FILE__, __LINE__,
                   R"""(
   return child_->Async$method_name$(

@@ -224,7 +224,7 @@ TEST(DirectPathProberTest, ProbePropagatesInstanceAndAppProfileOptions) {
                            "&app_profile_id=test-app-profile"));
 }
 
-TEST(DirectPathProberTest, ProbeDefaultsUnsetAndEmptyAppProfileId) {
+TEST(DirectPathProberTest, ProbeEmitsEmptyAppProfileIdRoutingParam) {
   ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST", std::nullopt);
   ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
   FakeBigtableService service;
@@ -258,11 +258,11 @@ TEST(DirectPathProberTest, ProbeDefaultsUnsetAndEmptyAppProfileId) {
     ASSERT_THAT(result, IsOk());
     EXPECT_THAT(service.last_request.name(),
                 Eq("projects/test-proj/instances/test-inst"));
-    EXPECT_THAT(service.last_request.app_profile_id(), Eq("default"));
+    EXPECT_THAT(service.last_request.app_profile_id(), IsEmpty());
     EXPECT_THAT(
         service.last_request_params,
         testing::ElementsAre("name=projects%2Ftest-proj%2Finstances%2Ftest-inst"
-                             "&app_profile_id=default"));
+                             "&app_profile_id="));
   }
 
   server->Shutdown();

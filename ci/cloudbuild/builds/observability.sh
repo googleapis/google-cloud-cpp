@@ -188,12 +188,16 @@ EOF
 )
 
 io::log_h2 "Running DirectPath fallback and diagnostics test on the build machine"
+# The Cloud Build worker runs on GCE with IPv4 DirectPath reachability, so point
+# the google-c2p resolver at an unreachable Traffic Director endpoint to force
+# the DirectPath probe to fail and exercise CloudPath fallback and diagnostics.
 GOOGLE_CLOUD_PROJECT="${PROJECT_ID}" \
   GOOGLE_CLOUD_CPP_BIGTABLE_TEST_INSTANCE_ID="${BIGTABLE_INSTANCE_ID}" \
   GOOGLE_CLOUD_CPP_BIGTABLE_TEST_CLUSTER_ID="${BIGTABLE_CLUSTER_ID}" \
   GOOGLE_CLOUD_CPP_BIGTABLE_TEST_ZONE_A="${BIGTABLE_ZONE_A}" \
   GOOGLE_CLOUD_CPP_BIGTABLE_TEST_ZONE_B="${BIGTABLE_ZONE_B}" \
   GOOGLE_CLOUD_CPP_BIGTABLE_TESTING_CHANNEL_POOL=dynamic \
+  GRPC_TEST_ONLY_GOOGLE_C2P_RESOLVER_TRAFFIC_DIRECTOR_URI="127.0.0.1:1" \
   io::run "${TEST_DYNAMIC_BIN}" \
   --gtest_filter="*VerifyDirectAccessFallbackAndDiagnosticsMetric*"
 

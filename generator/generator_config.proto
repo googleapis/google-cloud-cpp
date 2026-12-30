@@ -187,6 +187,15 @@ message ServiceConfiguration {
   // parameter of type
   // `google::cloud::<product>_internal::OperationContext&`.
   bool experimental_operation_context = 31;
+
+  // Explicit routing parameter keys (from `google.api.routing`) that should
+  // still be emitted as `<key>=` in `x-goog-request-params` when all matching
+  // request fields are empty. Applies to match-all (`(.*)`) routing parameters
+  // in the gRPC metadata decorator. For example, Bigtable RLS requires
+  // `app_profile_id` to be present in `x-goog-request-params` even when empty
+  // to evaluate DirectPath routing, while conformance tests require leaving the
+  // request proto field unset.
+  repeated string emit_empty_routing_params = 32;
 }
 
 message DiscoveryDocumentDefinedProduct {

@@ -593,6 +593,7 @@ void ObservabilityIntegrationTest::
   Options options =
       Options{}
           .set<EnableMetricsOption>(true)
+          .set<GrpcNumChannelsOption>(1)
           .set<experimental::DirectPathModeOption>(
               experimental::DirectPathMode::kEnabled)
           .set<experimental::DirectPathInitializationModeOption>(mode)

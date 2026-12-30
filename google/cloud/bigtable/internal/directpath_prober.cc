@@ -163,8 +163,10 @@ StatusOr<DirectPathProbeResult> DirectPathProber::Probe(
 
   google::bigtable::v2::PingAndWarmRequest request;
   request.set_name(instance_resource.FullName());
-  request.set_app_profile_id(
-      bigtable::internal::EffectiveAppProfileId(probe_options));
+  if (probe_options.has<bigtable::AppProfileIdOption>()) {
+    request.set_app_profile_id(
+        probe_options.get<bigtable::AppProfileIdOption>());
+  }
   OperationContext op_ctx;
   StatusOr<google::bigtable::v2::PingAndWarmResponse> response =
       effective_stub->PingAndWarm(client_context, probe_options, request,

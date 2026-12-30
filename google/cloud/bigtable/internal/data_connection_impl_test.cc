@@ -5772,20 +5772,19 @@ TEST_F(DataConnectionTest,
             conn->GetClientConfigurationManager(kInstance, "profile-b"));
 }
 
-void ExpectDefaultAppProfileRouting(grpc::ClientContext& context,
-                                    std::string const& app_profile_id,
-                                    std::string const& resource_param) {
-  EXPECT_EQ(app_profile_id, "default");
+void ExpectEmptyAppProfileRouting(grpc::ClientContext& context,
+                                  std::string const& app_profile_id,
+                                  std::string const& resource_param) {
+  EXPECT_EQ(app_profile_id, "");
   testing_util::ValidateMetadataFixture fixture;
   std::multimap<std::string, std::string> headers =
       fixture.GetMetadata(context);
   EXPECT_EQ(headers.count("x-goog-request-params"), 1U);
-  EXPECT_THAT(
-      headers,
-      Contains(Pair(
-          "x-goog-request-params",
-          ::testing::AnyOf(Eq(resource_param + "&app_profile_id=default"),
-                           Eq("app_profile_id=default&" + resource_param)))));
+  EXPECT_THAT(headers,
+              Contains(Pair(
+                  "x-goog-request-params",
+                  ::testing::AnyOf(Eq(resource_param + "&app_profile_id="),
+                                   Eq("app_profile_id=&" + resource_param)))));
 }
 
 std::vector<Options> UnsetAndEmptyAppProfileOptions() {
@@ -5796,7 +5795,7 @@ std::vector<Options> UnsetAndEmptyAppProfileOptions() {
   return {std::move(unset), std::move(empty)};
 }
 
-TEST_F(DataConnectionTest, SyncDataRpcsDefaultEmptyAppProfileId) {
+TEST_F(DataConnectionTest, SyncDataRpcsEmitEmptyAppProfileId) {
   std::string const table_param =
       "table_name=projects%2Fthe-project%2Finstances%2Fthe-instance"
       "%2Ftables%2Fthe-table";
@@ -5806,16 +5805,16 @@ TEST_F(DataConnectionTest, SyncDataRpcsDefaultEmptyAppProfileId) {
     EXPECT_CALL(*mock, MutateRow)
         .WillOnce([&](grpc::ClientContext& context, Options const&,
                       v2::MutateRowRequest const& request, OperationContext&) {
-          ExpectDefaultAppProfileRouting(context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(context, request.app_profile_id(),
+                                       table_param);
           return PermanentError();
         });
     EXPECT_CALL(*mock, MutateRows)
         .WillOnce([&](std::shared_ptr<grpc::ClientContext> const& context,
                       Options const&, v2::MutateRowsRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           auto stream = std::make_unique<MockMutateRowsStream>();
           EXPECT_CALL(*stream, Read).WillOnce(Return(PermanentError()));
           return stream;
@@ -5825,8 +5824,8 @@ TEST_F(DataConnectionTest, SyncDataRpcsDefaultEmptyAppProfileId) {
         .WillRepeatedly([&](std::shared_ptr<grpc::ClientContext> const& context,
                             Options const&, v2::ReadRowsRequest const& request,
                             std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           auto stream = std::make_unique<MockReadRowsStream>();
           EXPECT_CALL(*stream, Read).WillOnce(Return(PermanentError()));
           return stream;
@@ -5835,16 +5834,16 @@ TEST_F(DataConnectionTest, SyncDataRpcsDefaultEmptyAppProfileId) {
         .WillOnce([&](grpc::ClientContext& context, Options const&,
                       v2::CheckAndMutateRowRequest const& request,
                       OperationContext&) {
-          ExpectDefaultAppProfileRouting(context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(context, request.app_profile_id(),
+                                       table_param);
           return PermanentError();
         });
     EXPECT_CALL(*mock, SampleRowKeys)
         .WillOnce([&](std::shared_ptr<grpc::ClientContext> const& context,
                       Options const&, v2::SampleRowKeysRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           auto stream = std::make_unique<MockSampleRowKeysStream>();
           EXPECT_CALL(*stream, Read).WillOnce(Return(PermanentError()));
           return stream;
@@ -5853,8 +5852,8 @@ TEST_F(DataConnectionTest, SyncDataRpcsDefaultEmptyAppProfileId) {
         .WillOnce([&](grpc::ClientContext& context, Options const&,
                       v2::ReadModifyWriteRowRequest const& request,
                       OperationContext&) {
-          ExpectDefaultAppProfileRouting(context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(context, request.app_profile_id(),
+                                       table_param);
           return PermanentError();
         });
 
@@ -5895,7 +5894,7 @@ TEST_F(DataConnectionTest, SyncDataRpcsDefaultEmptyAppProfileId) {
   }
 }
 
-TEST_F(DataConnectionTest, AsyncDataRpcsDefaultEmptyAppProfileId) {
+TEST_F(DataConnectionTest, AsyncDataRpcsEmitEmptyAppProfileId) {
   std::string const table_param =
       "table_name=projects%2Fthe-project%2Finstances%2Fthe-instance"
       "%2Ftables%2Fthe-table";
@@ -5908,8 +5907,8 @@ TEST_F(DataConnectionTest, AsyncDataRpcsDefaultEmptyAppProfileId) {
                       internal::ImmutableOptions const&,
                       v2::MutateRowRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           return make_ready_future<StatusOr<v2::MutateRowResponse>>(
               PermanentError());
         });
@@ -5919,8 +5918,8 @@ TEST_F(DataConnectionTest, AsyncDataRpcsDefaultEmptyAppProfileId) {
                       internal::ImmutableOptions const&,
                       v2::MutateRowsRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           return std::make_unique<
               internal::AsyncStreamingReadRpcError<v2::MutateRowsResponse>>(
               PermanentError());
@@ -5932,8 +5931,8 @@ TEST_F(DataConnectionTest, AsyncDataRpcsDefaultEmptyAppProfileId) {
                             internal::ImmutableOptions const&,
                             v2::ReadRowsRequest const& request,
                             std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           return std::make_unique<
               internal::AsyncStreamingReadRpcError<v2::ReadRowsResponse>>(
               PermanentError());
@@ -5944,8 +5943,8 @@ TEST_F(DataConnectionTest, AsyncDataRpcsDefaultEmptyAppProfileId) {
                       internal::ImmutableOptions const&,
                       v2::CheckAndMutateRowRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           return make_ready_future<StatusOr<v2::CheckAndMutateRowResponse>>(
               PermanentError());
         });
@@ -5955,8 +5954,8 @@ TEST_F(DataConnectionTest, AsyncDataRpcsDefaultEmptyAppProfileId) {
                       internal::ImmutableOptions const&,
                       v2::SampleRowKeysRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           return std::make_unique<
               internal::AsyncStreamingReadRpcError<v2::SampleRowKeysResponse>>(
               PermanentError());
@@ -5967,8 +5966,8 @@ TEST_F(DataConnectionTest, AsyncDataRpcsDefaultEmptyAppProfileId) {
                       internal::ImmutableOptions const&,
                       v2::ReadModifyWriteRowRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         table_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       table_param);
           return make_ready_future<StatusOr<v2::ReadModifyWriteRowResponse>>(
               PermanentError());
         });
@@ -6017,7 +6016,7 @@ TEST_F(DataConnectionTest, AsyncDataRpcsDefaultEmptyAppProfileId) {
   }
 }
 
-TEST_F(DataConnectionTest, SqlRpcsDefaultEmptyAppProfileId) {
+TEST_F(DataConnectionTest, SqlRpcsEmitEmptyAppProfileId) {
   std::string const instance_param =
       "name=projects%2Fthe-project%2Finstances%2Fthe-instance";
   bigtable::InstanceResource const instance(Project("the-project"),
@@ -6030,8 +6029,8 @@ TEST_F(DataConnectionTest, SqlRpcsDefaultEmptyAppProfileId) {
         .WillOnce([&](grpc::ClientContext& context, Options const&,
                       v2::PrepareQueryRequest const& request,
                       OperationContext&) {
-          ExpectDefaultAppProfileRouting(context, request.app_profile_id(),
-                                         instance_param);
+          ExpectEmptyAppProfileRouting(context, request.app_profile_id(),
+                                       instance_param);
           return PermanentError();
         });
     EXPECT_CALL(*mock, AsyncPrepareQuery)
@@ -6040,8 +6039,8 @@ TEST_F(DataConnectionTest, SqlRpcsDefaultEmptyAppProfileId) {
                       internal::ImmutableOptions const&,
                       v2::PrepareQueryRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         instance_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       instance_param);
           return make_ready_future<StatusOr<v2::PrepareQueryResponse>>(
               PermanentError());
         });
@@ -6049,8 +6048,8 @@ TEST_F(DataConnectionTest, SqlRpcsDefaultEmptyAppProfileId) {
         .WillOnce([&](std::shared_ptr<grpc::ClientContext> const& context,
                       Options const&, v2::ExecuteQueryRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          ExpectDefaultAppProfileRouting(*context, request.app_profile_id(),
-                                         instance_param);
+          ExpectEmptyAppProfileRouting(*context, request.app_profile_id(),
+                                       instance_param);
           auto stream = std::make_unique<MockExecuteQueryStream>();
           EXPECT_CALL(*stream, Read).WillOnce(Return(PermanentError()));
           return stream;
@@ -6094,43 +6093,6 @@ TEST_F(DataConnectionTest, SqlRpcsDefaultEmptyAppProfileId) {
       fake_cq_impl->SimulateCompletion(false);
     }
   }
-}
-
-TEST_F(DataConnectionTest, EmptyAppProfileIdPreservesRawOperationContextLabel) {
-  auto factory = std::make_unique<MockOperationContextFactory>();
-  EXPECT_CALL(*factory, MutateRow(kTableName, ""))
-      .WillOnce(Return(std::make_shared<OperationContext>()));
-  EXPECT_CALL(*factory, ReadModifyWriteRow(kTableName, ""))
-      .WillOnce(Return(std::make_shared<OperationContext>()));
-
-  auto mock = std::make_shared<MockBigtableStub>();
-  EXPECT_CALL(*mock, MutateRow)
-      .WillOnce([](grpc::ClientContext&, Options const&,
-                   v2::MutateRowRequest const& request, OperationContext&) {
-        EXPECT_EQ(request.app_profile_id(), "default");
-        return PermanentError();
-      });
-  EXPECT_CALL(*mock, ReadModifyWriteRow)
-      .WillOnce([](grpc::ClientContext&, Options const&,
-                   v2::ReadModifyWriteRowRequest const& request,
-                   OperationContext&) {
-        EXPECT_EQ(request.app_profile_id(), "default");
-        return PermanentError();
-      });
-
-  Options options = CallOptions();
-  options.unset<AppProfileIdOption>();
-  std::shared_ptr<DataConnectionImpl> conn =
-      TestConnection(std::move(mock), std::move(factory));
-  internal::OptionsSpan span(std::move(options));
-
-  EXPECT_THAT(conn->Apply(kTableName, IdempotentMutation("r1")),
-              StatusIs(StatusCode::kPermissionDenied));
-  v2::ReadModifyWriteRowRequest rmw;
-  rmw.set_table_name(kTableName);
-  rmw.set_row_key("r1");
-  EXPECT_THAT(conn->ReadModifyWriteRow(std::move(rmw)),
-              StatusIs(StatusCode::kPermissionDenied));
 }
 
 }  // namespace

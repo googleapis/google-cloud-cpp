@@ -287,9 +287,16 @@ TEST(BigtableStubFactory, Metadata) {
           .set<UnifiedCredentialsOption>(MakeInsecureCredentials()),
       factory.AsStdFunction());
 
+  // Populate `app_profile_id` because `IsContextMDValid()` checks strict
+  // AIP-4222 non-empty `a=b` pairs, while `BigtableMetadata` intentionally
+  // emits `app_profile_id=` when unset (verified separately below).
+  google::bigtable::v2::MutateRowRequest request;
+  request.set_table_name(
+      "projects/my-project/instances/my-instance/tables/my-table");
+  request.set_app_profile_id("my-app-profile");
   grpc::ClientContext context;
   OperationContext op_ctx;
-  auto response = stub->MutateRow(context, Options{}, {}, op_ctx);
+  auto response = stub->MutateRow(context, Options{}, request, op_ctx);
   EXPECT_THAT(response, StatusIs(StatusCode::kAborted, "fail"));
 }
 
@@ -910,10 +917,10 @@ TEST(BigtableStubFactory,
 }
 
 TEST(BigtableStubFactory,
-     RandomTwoLeastUsedPrimingAndRefreshDefaultEmptyAppProfileId) {
+     RandomTwoLeastUsedPrimingAndRefreshEmitEmptyAppProfileId) {
   constexpr char kExpectedParams[] =
       "name=projects%2Fmy-project%2Finstances%2Fmy-instance"
-      "&app_profile_id=default";
+      "&app_profile_id=";
   for (bool const set_empty : {false, true}) {
     SCOPED_TRACE(set_empty ? "empty AppProfileIdOption"
                            : "unset AppProfileIdOption");
@@ -923,7 +930,7 @@ TEST(BigtableStubFactory,
         .WillOnce([&](grpc::ClientContext& context, Options const&,
                       google::bigtable::v2::PingAndWarmRequest const& request,
                       OperationContext&) {
-          EXPECT_EQ(request.app_profile_id(), "default");
+          EXPECT_EQ(request.app_profile_id(), "");
           ValidateMetadataFixture fixture;
           std::multimap<std::string, std::string> headers =
               fixture.GetMetadata(context);
@@ -937,7 +944,7 @@ TEST(BigtableStubFactory,
                       internal::ImmutableOptions const&,
                       google::bigtable::v2::PingAndWarmRequest const& request,
                       std::shared_ptr<OperationContext> const&) {
-          EXPECT_EQ(request.app_profile_id(), "default");
+          EXPECT_EQ(request.app_profile_id(), "");
           ValidateMetadataFixture fixture;
           std::multimap<std::string, std::string> headers =
               fixture.GetMetadata(*context);

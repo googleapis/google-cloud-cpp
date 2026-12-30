@@ -168,8 +168,7 @@ TEST(ClientConfigurationManagerDefaultsTest, EffectivePollingParameters) {
   EXPECT_GT(future_tp, std::chrono::steady_clock::now());
 }
 
-TEST(ClientConfigurationManagerTest,
-     EmptyAppProfileIdDefaultsInRequestAndMetadata) {
+TEST(ClientConfigurationManagerTest, EmptyAppProfileIdEmittedInMetadata) {
   auto fake_cq = std::make_shared<FakeCompletionQueueImpl>();
   auto steady_clock = std::make_shared<FakeSteadyClock>();
   auto system_clock = std::make_shared<FakeSystemClock>();
@@ -186,14 +185,14 @@ TEST(ClientConfigurationManagerTest,
                     v2::GetClientConfigurationRequest const& req,
                     std::shared_ptr<OperationContext> const&) {
         EXPECT_EQ(req.instance_name(), kInstanceName);
-        EXPECT_EQ(req.app_profile_id(), "default");
+        EXPECT_EQ(req.app_profile_id(), "");
         std::multimap<std::string, std::string> const headers =
             metadata_fixture.GetMetadata(*context);
         EXPECT_THAT(
             headers,
             Contains(Pair("x-goog-request-params",
                           "instance_name=projects%2Ftest-project%2Finstances"
-                          "%2Ftest-inst&app_profile_id=default")));
+                          "%2Ftest-inst&app_profile_id=")));
         return make_ready_future(make_status_or(server_cfg));
       });
 

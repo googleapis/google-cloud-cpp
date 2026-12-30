@@ -332,6 +332,17 @@ TEST(ProcessCommandLineArgs, ProcessExperimentalOperationContext) {
               Contains(Pair("experimental_operation_context", "true")));
 }
 
+TEST(ProcessCommandLineArgs, ProcessArgEmitEmptyRoutingParam) {
+  auto result = ProcessCommandLineArgs(
+      "emit_empty_routing_param=app_profile_id"
+      ",product_path=google/cloud/bigtable/"
+      ",emit_empty_routing_param=other_param");
+  ASSERT_THAT(result, IsOk());
+  EXPECT_THAT(*result, Contains(Pair("emit_empty_routing_params",
+                                     AllOf(HasSubstr("app_profile_id"),
+                                           HasSubstr("other_param")))));
+}
+
 TEST(ProcessCommandLineArgs, ProcessServiceNameMapping) {
   auto result = ProcessCommandLineArgs(
       "product_path=google/cloud/pubsub/"
