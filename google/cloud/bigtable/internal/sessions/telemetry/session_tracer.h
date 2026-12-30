@@ -45,6 +45,11 @@ struct MeterProviderHolder;
 std::shared_ptr<MeterProviderHolder> MakeMeterProviderHolder(
     opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
         provider);
+
+/// Extracts the underlying `MeterProvider` from @p holder, or returns null if
+/// @p holder is null.
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+GetMeterProvider(std::shared_ptr<MeterProviderHolder> const& holder);
 #endif
 
 /// Configuration for `SessionTracer` passed from `SessionsDataConnection`
