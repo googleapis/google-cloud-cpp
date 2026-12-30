@@ -135,7 +135,7 @@ Matcher<std::optional<HandleProto>> HasHandle(std::string h) {
   return testing::Optional(
       testing::Property(&HandleProto::handle, Eq(std::move(h))));
 }
-enum class DropMode { kNone, kMid, kTerm, kCancelDrop, kFirst };
+enum class DropMode { kNone, kMid, kTerm, kCancelDrop, kFirst, kFirstTwo };
 struct StreamState {
   explicit StreamState(std::int64_t offset) : next_offset(offset) {}
   void Begin(bool& op, bool fin) {
@@ -160,7 +160,7 @@ struct StreamState {
   std::deque<Response> responses;
 };
 int InitialDrops(DropMode m) {
-  if (m == DropMode::kMid) return 2;
+  if (m == DropMode::kMid || m == DropMode::kFirstTwo) return 2;
   return m == DropMode::kNone ? 0 : 1;
 }
 struct FakeStreamServer {
@@ -210,10 +210,26 @@ struct FakeStreamServer {
     if (hold_chains_ == 0) return;
     std::unique_lock<std::mutex> lk(hold_mu_);
     if (first_flush_released_) return;
-    (void)hold_cv_.wait_for(lk, kWatchdog, [this] {
-      return release_hold_ || attached_chains_ >= hold_chains_;
-    });
+    first_flush_paused_ = true;
+    hold_cv_.notify_all();
+    if (!hold_cv_.wait_for(lk, kWatchdog, [this] {
+          return release_hold_ || attached_chains_ >= hold_chains_;
+        })) {
+      ADD_FAILURE() << "first flush release timed out";
+    }
     first_flush_released_ = true;
+  }
+  bool WaitUntilFirstFlushPaused(Clock::time_point dl) {
+    std::unique_lock<std::mutex> lk(hold_mu_);
+    return hold_cv_.wait_until(lk, dl, [this] {
+      return first_flush_paused_ || release_hold_;
+    }) && first_flush_paused_;
+  }
+  void ReleaseFirstFlush() {
+    std::unique_lock<std::mutex> lk(hold_mu_);
+    attached_chains_ = hold_chains_;
+    lk.unlock();
+    hold_cv_.notify_all();
   }
   void WaitForFactoryRelease() {
     if (!pause_factory_) return;
@@ -221,8 +237,11 @@ struct FakeStreamServer {
     if (factory_released_) return;
     factory_paused_ = true;
     hold_cv_.notify_all();
-    (void)hold_cv_.wait_for(
-        lk, kWatchdog, [this] { return release_hold_ || release_factory_; });
+    if (!hold_cv_.wait_for(lk, kWatchdog, [this] {
+          return release_hold_ || release_factory_;
+        })) {
+      ADD_FAILURE() << "factory release timed out";
+    }
     factory_released_ = true;
   }
   bool WaitUntilFactoryPaused(Clock::time_point dl) {
@@ -328,6 +347,7 @@ struct FakeStreamServer {
   bool const pause_factory_ = false;
   std::size_t attached_chains_ = 0;
   bool release_hold_ = false;
+  bool first_flush_paused_ = false;
   bool first_flush_released_ = false;
   bool factory_paused_ = false;
   bool release_factory_ = false;
@@ -693,8 +713,14 @@ void AbortStressRun(std::atomic<bool>& done, FakeStreamServer& server,
   server.Drain(dl);
 }
 void VerifySuccessRun(AsyncWriterConnection& w, FakeStreamServer& server,
-                      std::int64_t sz, bool res, std::atomic<int> const* hits) {
+                      std::int64_t sz, Term term, bool res,
+                      std::atomic<int> const* hits) {
   EXPECT_EQ(sz, kTotal);
+  if (term == Term::kFinalize) {
+    EXPECT_THAT(w.PersistedState(),
+                testing::VariantWith<Object>(
+                    testing::Property(&Object::size, Eq(kTotal))));
+  }
   VerifyPerWorkerChunks(server.PersistedData(), kThreads, kWrites);
   if (res) {
     EXPECT_THAT(w.WriteHandle(), HasHandle(server.LatestHandle()));
@@ -737,16 +763,19 @@ void RunStressIteration(Param param, ExpectedStatuses const& matchers,
   auto const [st, sz] = FinishWriter(*w, server, term, dl);
   if (c.joinable()) c.join();
   ASSERT_THAT(st, matchers.term);
-  if (st.ok()) VerifySuccessRun(*w, server, sz, res, hits);
+  if (st.ok()) VerifySuccessRun(*w, server, sz, term, res, hits);
   EXPECT_THAT(server.reconnects.load(), ExpectedReconnects(fault));
   EXPECT_EQ(server.partial_persist_drops.load(),
             fault == Fault::kMidDrop ? 1 : 0);
+  Matcher<Status> const ok_matcher = IsOk();
   for (std::size_t idx = 0; idx != futs.size(); ++idx) {
     std::size_t const op_idx = idx % kWrites;
     Matcher<Status> const& m =
-        (IsFlushOp(op_idx) || (fault == Fault::kCancelDrop && op_idx >= 2))
-            ? matchers.flush
-            : matchers.write;
+        st.ok() ? ok_matcher
+                : ((IsFlushOp(op_idx) ||
+                    (fault == Fault::kCancelDrop && op_idx >= 2))
+                       ? matchers.flush
+                       : matchers.write);
     ASSERT_THAT(Wait(std::move(futs[idx]), dl), m);
   }
   EXPECT_THAT(obs.Join(), IsEmpty());
@@ -774,42 +803,72 @@ INSTANTIATE_TEST_SUITE_P(
                                      Fault::kRace)),
     ParamName);
 /// @test Cancelling while the reconnect factory is paused still lets
-/// `OnResume()` install the replacement stream and replay queued writes on
-/// both buffered and resumed writers.
+/// `OnResume()` install the replacement stream and replay queued writes,
+/// holding the pending `Flush()` until the replay is acknowledged, and
+/// prevents a second reconnect if the replay fails transiently.
 TEST(WriterConnectionReconnectCancelTest, CancelDuringPendingReconnect) {
   for (Kind const kind : {Kind::kResumed, Kind::kBuffered}) {
-    SCOPED_TRACE(kind == Kind::kResumed ? "Resumed" : "Buffered");
-    FakeStreamServer server(DropMode::kFirst, 0, true);
-    ConnPtr w = MakeWriter(kind, server);
-    std::vector<future<Status>> futs;
-    bool clean = false;
-    CleanupGuard cleanup([&] {
-      if (clean) return;
-      server.ReleaseAll();
+    for (bool const fail_replay : {false, true}) {
+      SCOPED_TRACE(
+          std::string(kind == Kind::kResumed ? "Resumed" : "Buffered") +
+          (fail_replay ? "_FailReplay" : "_ReplayOk"));
+      FakeStreamServer server(
+          fail_replay ? DropMode::kFirstTwo : DropMode::kFirst,
+          fail_replay ? 0 : 1, true);
+      ConnPtr w = MakeWriter(kind, server);
+      std::vector<future<Status>> futs;
+      bool clean = false;
+      CleanupGuard cleanup([&] {
+        if (clean) return;
+        server.ReleaseAll();
+        w->Cancel();
+        Clock::time_point const cdl = Clock::now() + kWatchdog;
+        for (future<Status>& f : futs)
+          if (f.valid()) (void)f.wait_until(cdl);
+        server.Drain(cdl);
+      });
+      Clock::time_point const dl = Clock::now() + kWatchdog;
+      futs.push_back(w->Flush(TaggedChunk(0, 0)));
+      ASSERT_TRUE(server.WaitUntilFactoryPaused(dl))
+          << "reconnect factory did not pause";
       w->Cancel();
-      Clock::time_point const cdl = Clock::now() + kWatchdog;
-      for (future<Status>& f : futs)
-        if (f.valid()) (void)f.wait_until(cdl);
-      server.Drain(cdl);
-    });
-    Clock::time_point const dl = Clock::now() + kWatchdog;
-    futs.push_back(w->Flush(TaggedChunk(0, 0)));
-    ASSERT_TRUE(server.WaitUntilFactoryPaused(dl))
-        << "reconnect factory did not pause";
-    w->Cancel();
-    futs.push_back(w->Write(TaggedChunk(0, 1)));
-    futs.push_back(w->Write(TaggedChunk(0, 2)));
-    ASSERT_FALSE(futs.back().is_ready());
-    int const writes_before = server.writes.load();
-    server.ReleaseFactory();
-    for (future<Status>& f : futs) ASSERT_THAT(Wait(std::move(f), dl), IsOk());
-    StatusOr<Object> obj = Wait(w->Finalize(WritePayload{}), dl);
-    ASSERT_THAT(obj, IsOk());
-    EXPECT_EQ(obj->size(), static_cast<std::int64_t>(3 * kChunk));
-    EXPECT_EQ(server.reconnects.load(), 1);
-    EXPECT_GT(server.writes.load(), writes_before);
-    VerifyPerWorkerChunks(server.PersistedData(), 1, 3);
-    clean = true;
+      futs.push_back(w->Write(TaggedChunk(0, 1)));
+      futs.push_back(w->Write(TaggedChunk(0, 2)));
+      ASSERT_FALSE(futs.front().is_ready());
+      ASSERT_FALSE(futs.back().is_ready());
+      int const writes_before = server.writes.load();
+      server.ReleaseFactory();
+      if (fail_replay) {
+        StatusCode const ku = TransientError().code();
+        ASSERT_THAT(Wait(std::move(futs[0]), dl), StatusIs(ku));
+        ASSERT_THAT(Wait(std::move(futs[1]), dl), IsOk());
+        ASSERT_THAT(Wait(std::move(futs[2]), dl), StatusIs(ku));
+        EXPECT_THAT(Wait(w->Finalize(WritePayload{}), dl), StatusIs(ku));
+        EXPECT_EQ(server.reconnects.load(), 1);
+        EXPECT_GT(server.writes.load(), writes_before);
+        EXPECT_THAT(server.PersistedData(), IsEmpty());
+      } else {
+        ASSERT_TRUE(server.WaitUntilFirstFlushPaused(dl))
+            << "replay flush response did not pause";
+        EXPECT_GT(server.writes.load(), writes_before);
+        ASSERT_FALSE(futs.front().is_ready());
+        ASSERT_FALSE(futs.back().is_ready());
+        server.ReleaseFirstFlush();
+        for (future<Status>& f : futs)
+          ASSERT_THAT(Wait(std::move(f), dl), IsOk());
+        StatusOr<Object> obj = Wait(w->Finalize(WritePayload{}), dl);
+        ASSERT_THAT(obj, IsOk());
+        std::int64_t const expected_size =
+            static_cast<std::int64_t>(3 * kChunk);
+        EXPECT_EQ(obj->size(), expected_size);
+        EXPECT_THAT(w->PersistedState(),
+                    testing::VariantWith<Object>(
+                        testing::Property(&Object::size, Eq(expected_size))));
+        EXPECT_EQ(server.reconnects.load(), 1);
+        VerifyPerWorkerChunks(server.PersistedData(), 1, 3);
+      }
+      clean = true;
+    }
   }
 }
 }  // namespace
