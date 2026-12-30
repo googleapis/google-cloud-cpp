@@ -489,7 +489,9 @@ TEST(MetricsRestClientTest, Upload308Delete499AndUploadTtfbGating) {
   RestRequest upload_req("upload/storage/v1/b/my-bucket/o");
   std::string const body = "chunk-bytes";
 
-  { ASSERT_STATUS_OK(client->Put(ctx, upload_req, {absl::MakeConstSpan(body)})); }
+  {
+    ASSERT_STATUS_OK(client->Put(ctx, upload_req, {absl::MakeConstSpan(body)}));
+  }
   EXPECT_TRUE(h->ttfbs.empty());
   ASSERT_EQ(h->attempts.size(), 1U);
   EXPECT_EQ(h->attempts[0].strings["gcp.storage.operation"], "WriteObject");
