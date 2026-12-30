@@ -145,6 +145,7 @@ CurlRestClient::CurlRestClient(std::string endpoint_address,
                                     cred_options);
     }
   }
+  options_.unset<UnifiedCredentialsOption>();
   options_.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
   auto pqc_curves = GetPqcEcCurves();
   if (pqc_curves.ok()) {

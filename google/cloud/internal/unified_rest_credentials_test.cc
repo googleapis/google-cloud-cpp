@@ -21,6 +21,7 @@
 #include "google/cloud/internal/format_time_point.h"
 #include "google/cloud/internal/http_header.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_credential_constants.h"
 #include "google/cloud/internal/oauth2_credentials.h"
 #include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/oauth2_google_application_default_credentials_file.h"
@@ -2611,13 +2612,20 @@ TEST(UnifiedRestCredentialsTest,
 class CountingCredentials : public oauth2_internal::Credentials {
  public:
   CountingCredentials(std::shared_ptr<oauth2_internal::Credentials> impl,
-                      int* get_token_calls)
-      : impl_(std::move(impl)), get_token_calls_(get_token_calls) {}
+                      int* get_token_calls,
+                      std::vector<StatusCode>* observed_codes = nullptr)
+      : impl_(std::move(impl)),
+        get_token_calls_(get_token_calls),
+        observed_codes_(observed_codes) {}
 
   StatusOr<AccessToken> GetToken(
       std::chrono::system_clock::time_point tp) override {
     ++(*get_token_calls_);
-    return impl_->GetToken(tp);
+    StatusOr<AccessToken> result = impl_->GetToken(tp);
+    if (observed_codes_ != nullptr) {
+      observed_codes_->push_back(result.status().code());
+    }
+    return result;
   }
 
   StatusOr<std::string> universe_domain() const override {
@@ -2643,10 +2651,13 @@ class CountingCredentials : public oauth2_internal::Credentials {
  private:
   std::shared_ptr<oauth2_internal::Credentials> impl_;
   int* get_token_calls_;
+  std::vector<StatusCode>* observed_codes_;
 };
 
-oauth2_internal::HttpClientFactory MakeTokenHttpFactory(int* http_calls) {
-  return [http_calls](Options const& opts) -> std::unique_ptr<RestClient> {
+oauth2_internal::HttpClientFactory MakeTokenHttpFactory(
+    int* http_calls, bool const* fail_refresh = nullptr) {
+  return [http_calls,
+          fail_refresh](Options const& opts) -> std::unique_ptr<RestClient> {
     EXPECT_FALSE(
         opts.has<oauth2_internal::RefreshCredentialsDecoratorOption>());
     auto mock_client = std::make_unique<MockRestClient>();
@@ -2654,15 +2665,23 @@ oauth2_internal::HttpClientFactory MakeTokenHttpFactory(int* http_calls) {
         *mock_client,
         Post(_, _,
              A<std::vector<std::pair<std::string, std::string>> const&>()))
-        .WillRepeatedly([http_calls](auto&, auto const&, auto const&) {
-          ++(*http_calls);
-          nlohmann::json const body = {
-              {"access_token", "token-" + std::to_string(*http_calls)},
-              {"expires_in", 3600},
-              {"token_type", "Bearer"},
-          };
-          return MakeMockResponse(body.dump());
-        });
+        .WillRepeatedly(
+            [http_calls, fail_refresh](
+                auto&, auto const&,
+                auto const&) -> StatusOr<std::unique_ptr<RestResponse>> {
+              ++(*http_calls);
+              if (fail_refresh != nullptr && *fail_refresh) {
+                return internal::UnavailableError("refresh failed",
+                                                  GCP_ERROR_INFO());
+              }
+              nlohmann::json const body = {
+                  {"access_token", "token-" + std::to_string(*http_calls)},
+                  {"expires_in",
+                   oauth2_internal::GoogleOAuthAccessTokenLifetime().count()},
+                  {"token_type", "Bearer"},
+              };
+              return MakeMockResponse(body.dump());
+            });
     return mock_client;
   };
 }
@@ -2710,18 +2729,20 @@ TEST(UnifiedRestCredentialsTest,
   int decorate_calls = 0;
   int get_token_calls = 0;
   int http_calls = 0;
+  bool fail_refresh = false;
+  std::vector<StatusCode> observed_codes;
   Options const caller_opts =
       Options{}.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
           [&](std::shared_ptr<oauth2_internal::Credentials> impl) {
             ++decorate_calls;
             return std::shared_ptr<oauth2_internal::Credentials>(
-                std::make_shared<CountingCredentials>(std::move(impl),
-                                                      &get_token_calls));
+                std::make_shared<CountingCredentials>(
+                    std::move(impl), &get_token_calls, &observed_codes));
           });
   std::shared_ptr<Credentials> creds = internal::MakeUserAccountCredentials(
       MakeAuthorizedUserContents("").dump());
-  std::shared_ptr<oauth2_internal::Credentials> mapped =
-      MapCredentials(*creds, MakeTokenHttpFactory(&http_calls), caller_opts);
+  std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
+      *creds, MakeTokenHttpFactory(&http_calls, &fail_refresh), caller_opts);
   EXPECT_EQ(decorate_calls, 1);
 
   StatusOr<AccessToken> first = mapped->GetToken(now);
@@ -2729,6 +2750,7 @@ TEST(UnifiedRestCredentialsTest,
   EXPECT_EQ(first->token, "token-1");
   EXPECT_EQ(get_token_calls, 1);
   EXPECT_EQ(http_calls, 1);
+  EXPECT_THAT(observed_codes, ::testing::ElementsAre(StatusCode::kOk));
 
   StatusOr<AccessToken> cached =
       mapped->GetToken(now + std::chrono::minutes(1));
@@ -2736,13 +2758,34 @@ TEST(UnifiedRestCredentialsTest,
   EXPECT_EQ(cached->token, "token-1");
   EXPECT_EQ(get_token_calls, 1);
   EXPECT_EQ(http_calls, 1);
+  EXPECT_THAT(observed_codes, ::testing::ElementsAre(StatusCode::kOk));
 
+  // Inside the soft-expiry window, a failed refresh is still observed by the
+  // decorator even though `CachedCredentials` returns the still-unexpired
+  // token.
+  fail_refresh = true;
+  std::chrono::system_clock::time_point const soft_expiry_tp =
+      now + oauth2_internal::GoogleOAuthAccessTokenLifetime() -
+      oauth2_internal::GoogleOAuthAccessTokenExpirationSlack() +
+      std::chrono::seconds(1);
+  StatusOr<AccessToken> soft_expiry_fallback = mapped->GetToken(soft_expiry_tp);
+  ASSERT_STATUS_OK(soft_expiry_fallback);
+  EXPECT_EQ(soft_expiry_fallback->token, "token-1");
+  EXPECT_EQ(get_token_calls, 2);
+  EXPECT_EQ(http_calls, 2);
+  EXPECT_THAT(observed_codes, ::testing::ElementsAre(StatusCode::kOk,
+                                                     StatusCode::kUnavailable));
+
+  fail_refresh = false;
   StatusOr<AccessToken> refreshed =
       mapped->GetToken(now + std::chrono::hours(2));
   ASSERT_STATUS_OK(refreshed);
-  EXPECT_EQ(refreshed->token, "token-2");
-  EXPECT_EQ(get_token_calls, 2);
-  EXPECT_EQ(http_calls, 2);
+  EXPECT_EQ(refreshed->token, "token-3");
+  EXPECT_EQ(get_token_calls, 3);
+  EXPECT_EQ(http_calls, 3);
+  EXPECT_THAT(observed_codes,
+              ::testing::ElementsAre(StatusCode::kOk, StatusCode::kUnavailable,
+                                     StatusCode::kOk));
 }
 
 TEST(UnifiedRestCredentialsTest,
@@ -2784,18 +2827,17 @@ TEST(UnifiedRestCredentialsTest,
   EXPECT_EQ(cfg_calls, 1);
   EXPECT_EQ(caller_calls, 1);
 
-  // Returning null from the decorator falls back safely to the original
-  // credentials.
+  // Returning null from the caller's decorator falls back safely to the
+  // original credentials without invoking the credential-level decorator.
   Options const null_decorator_opts =
       Options{}.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
           [](std::shared_ptr<oauth2_internal::Credentials> const&) {
             return std::shared_ptr<oauth2_internal::Credentials>{};
           });
-  std::shared_ptr<Credentials> fallback_creds =
-      internal::MakeUserAccountCredentials(
-          MakeAuthorizedUserContents("").dump());
   std::shared_ptr<oauth2_internal::Credentials> mapped = MapCredentials(
-      *fallback_creds, MakeTokenHttpFactory(&http_calls), null_decorator_opts);
+      *creds, MakeTokenHttpFactory(&http_calls), null_decorator_opts);
+  EXPECT_EQ(cfg_calls, 1);
+  EXPECT_EQ(caller_calls, 1);
   StatusOr<AccessToken> token = mapped->GetToken(now);
   ASSERT_STATUS_OK(token);
   EXPECT_EQ(token->token, "token-1");

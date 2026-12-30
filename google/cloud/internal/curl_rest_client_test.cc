@@ -784,6 +784,33 @@ TEST(CurlRestClientTest, AppliesAndReleasesRefreshCredentialsDecoratorOption) {
           .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
           .set<internal::UniverseDomainOption>(""));
 
+  // CurlRestClient also drops UnifiedCredentialsOption after mapping so any
+  // credential-level RefreshCredentialsDecoratorOption closure (for example on
+  // MakeAccessTokenCredentials) expires while the client is still alive.
+  {
+    std::weak_ptr<int> weak_sentinel;
+    std::unique_ptr<RestClient> client;
+    {
+      auto sentinel = std::make_shared<int>(99);
+      weak_sentinel = sentinel;
+      Options const cred_opts =
+          Options{}.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+              [s = std::move(sentinel)](
+                  std::shared_ptr<oauth2_internal::Credentials> impl) {
+                (void)s;
+                return impl;
+              });
+      std::shared_ptr<Credentials> creds = MakeAccessTokenCredentials(
+          "static-token",
+          std::chrono::system_clock::now() + std::chrono::hours(1), cred_opts);
+      client = MakeDefaultRestClient(
+          "https://storage.googleapis.com",
+          Options{}.set<UnifiedCredentialsOption>(std::move(creds)));
+    }
+    EXPECT_NE(client, nullptr);
+    EXPECT_TRUE(weak_sentinel.expired());
+  }
+
   // For refreshing credentials, CurlRestClient forwards
   // RefreshCredentialsDecoratorOption to MapCredentials() and invokes the
   // wrapped credentials on token refresh.
