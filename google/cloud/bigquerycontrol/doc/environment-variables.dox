@@ -11,31 +11,31 @@ environment variables are convenient when troubleshooting problems.
 
 - `GOOGLE_CLOUD_CPP_DATASET_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "bigquery.googleapis.com")
-  used by `MakeDatasetServiceConnection()`.
+  used by `MakeDatasetServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_JOB_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "bigquery.googleapis.com")
-  used by `MakeJobServiceConnection()`.
+  used by `MakeJobServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_MODEL_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "bigquery.googleapis.com")
-  used by `MakeModelServiceConnection()`.
+  used by `MakeModelServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_PROJECT_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "bigquery.googleapis.com")
-  used by `MakeProjectServiceConnection()`.
+  used by `MakeProjectServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ROUTINE_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "bigquery.googleapis.com")
-  used by `MakeRoutineServiceConnection()`.
+  used by `MakeRoutineServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ROW_ACCESS_POLICY_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "bigquery.googleapis.com")
-  used by `MakeRowAccessPolicyServiceConnection()`.
+  used by `MakeRowAccessPolicyServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TABLE_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "bigquery.googleapis.com")
-  used by `MakeTableServiceConnection()`.
+  used by `MakeTableServiceConnectionRest()`.
 
 <!-- inject-endpoint-env-vars-end -->
 

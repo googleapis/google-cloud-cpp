@@ -178,7 +178,7 @@ class NetworkAttachmentsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `NetworkAttachmentsClient`.
  *
- * To create a concrete instance, see `MakeNetworkAttachmentsConnection()`.
+ * To create a concrete instance, see `MakeNetworkAttachmentsConnectionRest()`.
  *
  * For mocking, see
  * `compute_network_attachments_v1_mocks::MockNetworkAttachmentsConnection`.

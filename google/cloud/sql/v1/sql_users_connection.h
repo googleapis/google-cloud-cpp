@@ -172,7 +172,7 @@ class SqlUsersServiceLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SqlUsersServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlUsersServiceConnection()`.
+ * To create a concrete instance, see `MakeSqlUsersServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlUsersServiceConnection`.
  */

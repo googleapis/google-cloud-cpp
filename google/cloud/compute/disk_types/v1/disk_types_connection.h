@@ -171,7 +171,7 @@ class DiskTypesLimitedTimeRetryPolicy : public DiskTypesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `DiskTypesClient`.
  *
- * To create a concrete instance, see `MakeDiskTypesConnection()`.
+ * To create a concrete instance, see `MakeDiskTypesConnectionRest()`.
  *
  * For mocking, see `compute_disk_types_v1_mocks::MockDiskTypesConnection`.
  */

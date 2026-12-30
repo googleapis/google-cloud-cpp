@@ -78,7 +78,8 @@ class Metric {
  * (`Metric::LatencyDuration`), so callers specifying a non-empty @p unit should
  * pass `"ms"`. Passing a null
  * @p provider (or one returning a null meter/histogram) produces a no-op
- * helper.
+ * helper. `Record()` is also a no-op if `OnPreCall()` was never invoked with
+ * `first_attempt == true`.
  */
 class OperationLatencyHelper {
  public:
@@ -95,17 +96,17 @@ class OperationLatencyHelper {
   template <typename Attributes>
   void Record(opentelemetry::context::Context const& context,
               OnDoneParams const& p, Attributes const& attributes) const {
-    if (!histogram_) return;
+    if (!histogram_ || !operation_start_.has_value()) return;
     Metric::LatencyDuration const elapsed =
         std::chrono::duration_cast<Metric::LatencyDuration>(p.operation_end -
-                                                            operation_start_);
+                                                            *operation_start_);
     histogram_->Record(elapsed.count(), attributes, context);
   }
 
  private:
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Histogram<double>>
       histogram_;
-  SteadyClock::time_point operation_start_;
+  std::optional<SteadyClock::time_point> operation_start_;
 };
 
 /**

@@ -11,7 +11,7 @@ environment variables are convenient when troubleshooting problems.
 
 - `GOOGLE_CLOUD_CPP_CLOUD_FTP_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "ftp.googleapis.com")
-  used by `MakeCloudFtpConnection()`.
+  used by `MakeCloudFtpConnectionRest()`.
 
 <!-- inject-endpoint-env-vars-end -->
 

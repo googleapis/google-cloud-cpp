@@ -191,7 +191,7 @@ class RegionTargetHttpsProxiesLimitedTimeRetryPolicy
  * objects of type `RegionTargetHttpsProxiesClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionTargetHttpsProxiesConnection()`.
+ * `MakeRegionTargetHttpsProxiesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_target_https_proxies_v1_mocks::MockRegionTargetHttpsProxiesConnection`.

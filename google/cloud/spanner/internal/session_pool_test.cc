@@ -463,6 +463,94 @@ TEST_F(SessionPoolTest, MultilpexedSessionReplacementRpcPermanentFailure) {
   impl->SimulateCompletion(false);
 }
 
+TEST_F(SessionPoolTest, MultiplexedSessionReplacementAfterInitialFailure) {
+  auto mock = std::make_shared<spanner_testing::MockSpannerStub>();
+  auto db = spanner::Database("project", "instance", "database");
+  EXPECT_CALL(
+      *mock,
+      CreateSession(_, _, AllOf(DatabaseIs(db.FullName()), IsMultiplexed()), _))
+      .WillOnce(
+          Return(ByMove(Status(StatusCode::kNotFound, "database not found"))));
+  EXPECT_CALL(*mock, AsyncCreateSession(_, _, _, _, _))
+      .WillOnce(Return(make_ready_future(StatusOr<google::spanner::v1::Session>(
+          MakeMultiplexedSession({"multiplexed_recovered"})))));
+
+  auto impl = std::make_shared<FakeCompletionQueueImpl>();
+  auto background_interval = std::chrono::minutes(1);
+  auto replacement_interval = std::chrono::hours(2);
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto pool = MakeTestSessionPool(
+      db, {mock}, CompletionQueue(impl),
+      Options{}
+          .set<SessionPoolClockOption>(clock)
+          .set<MultiplexedSessionBackgroundWorkIntervalOption>(
+              background_interval)
+          .set<MultiplexedSessionReplacementIntervalOption>(
+              replacement_interval));
+
+  EXPECT_THAT(pool->Multiplexed(), StatusIs(StatusCode::kNotFound));
+
+  // Background work must not dereference the failed StatusOr; it should retry.
+  clock->AdvanceTime(background_interval);
+  impl->SimulateCompletion(true);
+
+  auto recovered = pool->Multiplexed();
+  ASSERT_STATUS_OK(recovered);
+  EXPECT_THAT((*recovered)->session_name(), Eq("multiplexed_recovered"));
+
+  impl->SimulateCompletion(false);
+}
+
+TEST_F(SessionPoolTest,
+       MultiplexedSessionReplacementPreservesHealthySessionOnFailure) {
+  auto mock = std::make_shared<spanner_testing::MockSpannerStub>();
+  auto db = spanner::Database("project", "instance", "database");
+  EXPECT_CALL(
+      *mock,
+      CreateSession(_, _, AllOf(DatabaseIs(db.FullName()), IsMultiplexed()), _))
+      .WillOnce(Return(ByMove(MakeMultiplexedSession({"multiplexed1"}))));
+  EXPECT_CALL(*mock, AsyncCreateSession(_, _, _, _, _))
+      .WillOnce(Return(make_ready_future(StatusOr<google::spanner::v1::Session>(
+          Status(StatusCode::kPermissionDenied, "non-retryable error")))))
+      .WillOnce(Return(make_ready_future(StatusOr<google::spanner::v1::Session>(
+          MakeMultiplexedSession({"multiplexed2"})))));
+
+  auto impl = std::make_shared<FakeCompletionQueueImpl>();
+  auto background_interval = std::chrono::minutes(1);
+  auto replacement_interval = std::chrono::hours(1);
+  auto clock = std::make_shared<FakeSteadyClock>();
+  auto pool = MakeTestSessionPool(
+      db, {mock}, CompletionQueue(impl),
+      Options{}
+          .set<SessionPoolClockOption>(clock)
+          .set<MultiplexedSessionBackgroundWorkIntervalOption>(
+              background_interval)
+          .set<MultiplexedSessionReplacementIntervalOption>(
+              replacement_interval));
+
+  auto s1 = pool->Multiplexed();
+  ASSERT_STATUS_OK(s1);
+  EXPECT_THAT((*s1)->session_name(), Eq("multiplexed1"));
+
+  // First replacement fails with a non-retryable error; healthy session stays.
+  clock->AdvanceTime(replacement_interval);
+  impl->SimulateCompletion(true);
+
+  auto s2 = pool->Multiplexed();
+  ASSERT_STATUS_OK(s2);
+  EXPECT_THAT((*s2)->session_name(), Eq("multiplexed1"));
+
+  // Next background tick safely retries replacement and succeeds.
+  clock->AdvanceTime(background_interval);
+  impl->SimulateCompletion(true);
+
+  auto s3 = pool->Multiplexed();
+  ASSERT_STATUS_OK(s3);
+  EXPECT_THAT((*s3)->session_name(), Eq("multiplexed2"));
+
+  impl->SimulateCompletion(false);
+}
+
 TEST_F(SessionPoolTest, ChannelIdRoundRobinAndAffinity) {
   auto mock1 = std::make_shared<spanner_testing::MockSpannerStub>();
   auto mock2 = std::make_shared<spanner_testing::MockSpannerStub>();

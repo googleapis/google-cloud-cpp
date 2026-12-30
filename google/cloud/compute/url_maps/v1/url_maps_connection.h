@@ -172,7 +172,7 @@ class UrlMapsLimitedTimeRetryPolicy : public UrlMapsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `UrlMapsClient`.
  *
- * To create a concrete instance, see `MakeUrlMapsConnection()`.
+ * To create a concrete instance, see `MakeUrlMapsConnectionRest()`.
  *
  * For mocking, see `compute_url_maps_v1_mocks::MockUrlMapsConnection`.
  */

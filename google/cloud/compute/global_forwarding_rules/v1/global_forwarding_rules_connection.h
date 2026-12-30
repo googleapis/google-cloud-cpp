@@ -184,7 +184,8 @@ class GlobalForwardingRulesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `GlobalForwardingRulesClient`.
  *
- * To create a concrete instance, see `MakeGlobalForwardingRulesConnection()`.
+ * To create a concrete instance, see
+ * `MakeGlobalForwardingRulesConnectionRest()`.
  *
  * For mocking, see
  * `compute_global_forwarding_rules_v1_mocks::MockGlobalForwardingRulesConnection`.
