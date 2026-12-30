@@ -46,6 +46,12 @@ std::shared_ptr<MeterProviderHolder> MakeMeterProviderHolder(
   holder->provider = std::move(provider);
   return holder;
 }
+
+opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+GetMeterProvider(std::shared_ptr<MeterProviderHolder> const& holder) {
+  if (!holder) return nullptr;
+  return holder->provider;
+}
 #else
 struct MeterProviderHolder {};
 #endif
