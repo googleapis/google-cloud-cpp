@@ -55,16 +55,18 @@ struct StandardOperationMetricsOption {
   using Type = StandardOperationMetrics;
 };
 
-/// Returns the `MeterProvider` for Standard OpenTelemetry Storage metrics under
-/// @p opts, or null when `storage_experimental::EnableOTelMetricsOption` is
-/// false or an explicitly injected `OTelMeterProviderOption` is null. Falls
-/// back to the global OpenTelemetry `Provider::GetMeterProvider()` when no
+/// Returns the `MeterProvider` for OpenTelemetry Storage metrics under @p opts,
+/// or null when both `storage_experimental::EnableOTelMetricsOption` and
+/// `storage_experimental::EnableOTelDebugMetricsOption` are false, or when an
+/// explicitly injected `OTelMeterProviderOption` is null. Falls back to the
+/// global OpenTelemetry `Provider::GetMeterProvider()` when no
 /// `OTelMeterProviderOption` is set.
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-ResolveStandardMeterProvider(Options const& opts);
+ResolveOTelMeterProvider(Options const& opts);
 
 /// Constructs `OperationMetrics` and `PayloadMetrics` for @p rpc_system and
-/// @p endpoint when `ResolveStandardMeterProvider(opts)` is non-null.
+/// @p endpoint when `storage_experimental::EnableOTelMetricsOption` is true
+/// and `ResolveOTelMeterProvider(opts)` is non-null.
 StandardOperationMetrics MakeStandardOperationMetrics(
     Options const& opts, std::string_view rpc_system,
     std::string_view endpoint);

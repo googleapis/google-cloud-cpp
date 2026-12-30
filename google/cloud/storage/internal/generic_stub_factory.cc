@@ -69,14 +69,7 @@ std::unique_ptr<GenericStub> MakeDefaultStorageStub(Options opts) {
   bool const debug_enabled =
       opts.get<storage_experimental::EnableOTelDebugMetricsOption>();
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-      provider;
-  if (standard_enabled || debug_enabled) {
-    // Resolve the provider once so standard and debug recorders share the same
-    // snapshot even under concurrent `Provider::SetMeterProvider()`.
-    provider = opts.has<OTelMeterProviderOption>()
-                   ? opts.get<OTelMeterProviderOption>()
-                   : opentelemetry::metrics::Provider::GetMeterProvider();
-  }
+      provider = ResolveOTelMeterProvider(opts);
   opts.unset<OTelMeterProviderOption>();
   opts.unset<StandardOperationMetricsOption>();
   if (!provider) {
@@ -99,10 +92,12 @@ std::unique_ptr<GenericStub> MakeDefaultStorageStub(Options opts) {
   }
   std::shared_ptr<DebugRequestMetrics> debug_metrics;
   if (debug_enabled) {
-    // REST debug wiring currently emits HTTP network timings (`NetworkMetrics`)
-    // and HTTP stall durations (`DebugRequestMetrics` on `RestStub`).
-    // `request.active` and `auth.credential_refresh.duration` are wired in
-    // follow-ups; `network.io` and `server.duration` have no REST emitters yet.
+    // REST debug wiring currently emits HTTP network timings (`NetworkMetrics`;
+    // note libcurl's `CURLINFO_CONNECT_TIME` reports HTTP/3 QUIC connect under
+    // `network.tcp.connect.duration`) and HTTP stall durations
+    // (`DebugRequestMetrics` on `RestStub`). `request.active` and
+    // `auth.credential_refresh.duration` are wired in follow-ups; `network.io`
+    // and `server.duration` have no REST emitters yet.
     config.network_metrics =
         std::make_shared<NetworkMetrics>(provider, server_address);
     debug_metrics =

@@ -36,8 +36,11 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-ResolveStandardMeterProvider(Options const& opts) {
-  if (!opts.get<storage_experimental::EnableOTelMetricsOption>()) return {};
+ResolveOTelMeterProvider(Options const& opts) {
+  if (!opts.get<storage_experimental::EnableOTelMetricsOption>() &&
+      !opts.get<storage_experimental::EnableOTelDebugMetricsOption>()) {
+    return {};
+  }
   if (opts.has<OTelMeterProviderOption>()) {
     return opts.get<OTelMeterProviderOption>();
   }
@@ -47,8 +50,9 @@ ResolveStandardMeterProvider(Options const& opts) {
 StandardOperationMetrics MakeStandardOperationMetrics(
     Options const& opts, std::string_view rpc_system,
     std::string_view endpoint) {
+  if (!opts.get<storage_experimental::EnableOTelMetricsOption>()) return {};
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-      provider = ResolveStandardMeterProvider(opts);
+      provider = ResolveOTelMeterProvider(opts);
   if (!provider) return {};
   std::string server_address = NormalizeServerAddress(endpoint);
   StandardOperationMetrics result;
@@ -103,20 +107,13 @@ std::shared_ptr<storage::internal::StorageConnection> MakeStorageConnection(
   Options effective = opts;
   bool const standard_enabled =
       effective.get<storage_experimental::EnableOTelMetricsOption>();
-  bool const debug_enabled =
-      effective.get<storage_experimental::EnableOTelDebugMetricsOption>();
-  if (!standard_enabled && !debug_enabled) {
-    effective.unset<OTelMeterProviderOption>();
-    effective.unset<StandardOperationMetricsOption>();
-    return MakeStorageConnection(effective, MakeDefaultStorageStub(effective));
-  }
-  if (!effective.has<OTelMeterProviderOption>()) {
-    // Snapshot the global provider once (even if null) so standard and debug
-    // recorders share the same provider under concurrent `SetMeterProvider()`.
-    effective.set<OTelMeterProviderOption>(
-        opentelemetry::metrics::Provider::GetMeterProvider());
-  }
-  if (!standard_enabled || !effective.get<OTelMeterProviderOption>()) {
+  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
+      provider = ResolveOTelMeterProvider(effective);
+  // Propagate the resolved provider (including null) so
+  // `MakeDefaultStorageStub()` shares the same snapshot without re-reading the
+  // process-global provider under concurrent `Provider::SetMeterProvider()`.
+  effective.set<OTelMeterProviderOption>(provider);
+  if (!standard_enabled || !provider) {
     effective.unset<StandardOperationMetricsOption>();
   } else if (!effective.has<StandardOperationMetricsOption>()) {
     std::string const endpoint =
