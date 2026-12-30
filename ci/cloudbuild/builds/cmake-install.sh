@@ -83,6 +83,7 @@ expected_dirs+=(
   ./include/google/cloud/bigquery/v2/minimal/internal
   ./include/google/cloud/bigquery/v2/minimal/mocks
   ./include/google/cloud/bigtable/internal/sessions
+  ./include/google/cloud/bigtable/internal/sessions/pool
   ./include/google/cloud/bigtable/internal/sessions/session
   ./include/google/cloud/bigtable/internal/sessions/telemetry
   ./include/google/cloud/bigtable/internal/sessions/transport
