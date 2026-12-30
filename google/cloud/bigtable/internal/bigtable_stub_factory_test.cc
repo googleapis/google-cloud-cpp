@@ -14,7 +14,9 @@
 
 #include "google/cloud/bigtable/internal/bigtable_stub_factory.h"
 #include "google/cloud/bigtable/internal/bigtable_random_two_least_used_decorator.h"
+#include "google/cloud/bigtable/internal/defaults.h"
 #include "google/cloud/bigtable/internal/dynamic_channel_pool.h"
+#include "google/cloud/bigtable/internal/metrics.h"
 #include "google/cloud/bigtable/internal/operation_context.h"
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/bigtable/testing/mock_bigtable_stub.h"
@@ -706,6 +708,341 @@ TEST(BigtableStubFactory, CreateBigtableAffinityStubs) {
   EXPECT_THAT(stubs, testing::SizeIs(2));
 }
 
+TEST(BigtableStubFactory, SynchronousPrimingSetsFiniteDeadline) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment cbt_dp("CBT_ENABLE_DIRECTPATH", std::nullopt);
+  testing_util::ScopedEnvironment gcp_dp("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                         std::nullopt);
+  MockFactory factory;
+  auto mock = std::make_shared<MockBigtableStub>();
+  std::chrono::system_clock::time_point captured_deadline;
+  EXPECT_CALL(*mock, PingAndWarm)
+      .WillOnce([&](grpc::ClientContext& context, Options const&,
+                    google::bigtable::v2::PingAndWarmRequest const&,
+                    OperationContext&) {
+        captured_deadline = context.deadline();
+        return google::bigtable::v2::PingAndWarmResponse{};
+      });
+
+  EXPECT_CALL(factory, Call)
+      .WillOnce([&](std::shared_ptr<grpc::Channel> const&) { return mock; });
+
+  auto auth = MakeStubFactoryMockAuth();
+  EXPECT_CALL(*auth, CreateChannel("google-c2p:///bigtable.googleapis.com", _));
+  EXPECT_CALL(*auth, RequiresConfigureContext).WillOnce(Return(false));
+
+  auto fake_cq_impl = std::make_shared<testing_util::FakeCompletionQueueImpl>();
+  auto refresh_state = std::make_shared<ConnectionRefreshState>(
+      fake_cq_impl, std::chrono::milliseconds(0), std::chrono::milliseconds(0));
+  auto cancel_token = std::make_shared<PrimingCancellationToken>();
+
+  std::chrono::system_clock::time_point const before =
+      std::chrono::system_clock::now();
+  std::shared_ptr<BigtableStub> stub = CreateBigtableStubRandomTwoLeastUsed(
+      std::move(auth), fake_cq_impl,
+      "projects/my-projects/instances/my-instance",
+      StubManager::Priming::kSynchronousPriming,
+      Options{}
+          .set<GrpcNumChannelsOption>(1)
+          .set<EndpointOption>("google-c2p:///bigtable.googleapis.com")
+          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+          .set<bigtable::experimental::DirectPathModeOption>(
+              bigtable::experimental::DirectPathMode::kEnabled)
+          .set<bigtable::experimental::DirectPathProbeTimeoutOption>(
+              std::chrono::milliseconds(250))
+          .set<PrimingCancellationTokenOption>(cancel_token),
+      factory.AsStdFunction(), std::move(refresh_state));
+  std::chrono::system_clock::time_point const after =
+      std::chrono::system_clock::now();
+  EXPECT_NE(stub, nullptr);
+  EXPECT_GT(captured_deadline, before);
+  EXPECT_LE(captured_deadline, after + std::chrono::milliseconds(500));
+  fake_cq_impl->SimulateCompletion(false);
+}
+
+TEST(BigtableStubFactory,
+     SynchronousPrimingUsesDefaultTimeoutForRuntimeScaleUp) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment cbt_dp("CBT_ENABLE_DIRECTPATH", std::nullopt);
+  testing_util::ScopedEnvironment gcp_dp("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                         std::nullopt);
+  MockFactory factory;
+  auto startup_mock = std::make_shared<MockBigtableStub>();
+  auto runtime_mock = std::make_shared<MockBigtableStub>();
+  std::chrono::system_clock::time_point startup_deadline;
+  std::chrono::system_clock::time_point runtime_deadline;
+  bool runtime_primed = false;
+  EXPECT_CALL(*startup_mock, PingAndWarm)
+      .WillOnce([&](grpc::ClientContext& context, Options const&,
+                    google::bigtable::v2::PingAndWarmRequest const&,
+                    OperationContext&) {
+        startup_deadline = context.deadline();
+        return google::bigtable::v2::PingAndWarmResponse{};
+      });
+  EXPECT_CALL(*startup_mock, MutateRow)
+      .WillOnce(Return(google::bigtable::v2::MutateRowResponse{}));
+  EXPECT_CALL(*runtime_mock, PingAndWarm)
+      .WillOnce([&](grpc::ClientContext& context, Options const&,
+                    google::bigtable::v2::PingAndWarmRequest const&,
+                    OperationContext&) {
+        runtime_deadline = context.deadline();
+        runtime_primed = true;
+        return google::bigtable::v2::PingAndWarmResponse{};
+      });
+
+  EXPECT_CALL(factory, Call)
+      .WillOnce(Return(startup_mock))
+      .WillOnce(Return(runtime_mock));
+
+  auto auth = MakeStubFactoryMockAuth();
+  EXPECT_CALL(*auth, CreateChannel("google-c2p:///bigtable.googleapis.com", _))
+      .Times(2);
+  EXPECT_CALL(*auth, RequiresConfigureContext).WillOnce(Return(false));
+
+  auto fake_cq_impl = std::make_shared<testing_util::FakeCompletionQueueImpl>();
+  auto refresh_state = std::make_shared<ConnectionRefreshState>(
+      fake_cq_impl, std::chrono::milliseconds(0), std::chrono::milliseconds(0));
+  auto cancel_token = std::make_shared<PrimingCancellationToken>();
+  bigtable::experimental::DynamicChannelPoolSizingPolicy sizing_policy;
+  sizing_policy.minimum_channel_pool_size = 2;
+  sizing_policy.maximum_channel_pool_size = 2;
+
+  std::chrono::system_clock::time_point const before_startup =
+      std::chrono::system_clock::now();
+  std::shared_ptr<BigtableStub> stub = CreateBigtableStubRandomTwoLeastUsed(
+      std::move(auth), fake_cq_impl,
+      "projects/my-projects/instances/my-instance",
+      StubManager::Priming::kSynchronousPriming,
+      Options{}
+          .set<GrpcNumChannelsOption>(1)
+          .set<bigtable::experimental::DynamicChannelPoolSizingPolicyOption>(
+              sizing_policy)
+          .set<EndpointOption>("google-c2p:///bigtable.googleapis.com")
+          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+          .set<bigtable::experimental::DirectPathModeOption>(
+              bigtable::experimental::DirectPathMode::kEnabled)
+          .set<bigtable::experimental::DirectPathProbeTimeoutOption>(
+              std::chrono::milliseconds(250))
+          .set<PrimingCancellationTokenOption>(cancel_token),
+      factory.AsStdFunction(), std::move(refresh_state));
+  std::chrono::system_clock::time_point const after_startup =
+      std::chrono::system_clock::now();
+  ASSERT_NE(stub, nullptr);
+  EXPECT_GT(startup_deadline, before_startup);
+  EXPECT_LE(startup_deadline, after_startup + std::chrono::milliseconds(500));
+
+  // Issuing an RPC triggers CheckPoolChannelHealth(), which schedules
+  // DynamicChannelPool::AddChannels() to grow from 1 to minimum 2 channels.
+  grpc::ClientContext rpc_context;
+  OperationContext op_ctx;
+  EXPECT_STATUS_OK(stub->MutateRow(rpc_context, Options{}, {}, op_ctx));
+
+  std::chrono::system_clock::time_point const before_runtime =
+      std::chrono::system_clock::now();
+  for (int i = 0; i < 4 && !runtime_primed && !fake_cq_impl->empty(); ++i) {
+    fake_cq_impl->SimulateCompletion(true);
+  }
+  std::chrono::system_clock::time_point const after_runtime =
+      std::chrono::system_clock::now();
+  ASSERT_TRUE(runtime_primed);
+  EXPECT_GE(runtime_deadline, before_runtime + std::chrono::seconds(9));
+  EXPECT_LE(runtime_deadline, after_runtime + std::chrono::seconds(11));
+  while (!fake_cq_impl->empty()) fake_cq_impl->SimulateCompletion(false);
+}
+
+TEST(BigtableStubFactory,
+     SynchronousPrimingUsesDefaultTimeoutWithoutTokenAndClampsLargeProbe) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment cbt_dp("CBT_ENABLE_DIRECTPATH", std::nullopt);
+  testing_util::ScopedEnvironment gcp_dp("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                         std::nullopt);
+  struct TestCase {
+    std::chrono::milliseconds probe_timeout;
+    bool with_cancel_token;
+  };
+  for (TestCase const& tc : {
+           TestCase{std::chrono::milliseconds(250), false},
+           TestCase{std::chrono::seconds(30), true},
+       }) {
+    MockFactory factory;
+    auto mock = std::make_shared<MockBigtableStub>();
+    std::chrono::system_clock::time_point captured_deadline;
+    EXPECT_CALL(*mock, PingAndWarm)
+        .WillOnce([&](grpc::ClientContext& context, Options const&,
+                      google::bigtable::v2::PingAndWarmRequest const&,
+                      OperationContext&) {
+          captured_deadline = context.deadline();
+          return google::bigtable::v2::PingAndWarmResponse{};
+        });
+    EXPECT_CALL(factory, Call).WillOnce(Return(mock));
+
+    auto auth = MakeStubFactoryMockAuth();
+    EXPECT_CALL(*auth,
+                CreateChannel("google-c2p:///bigtable.googleapis.com", _));
+    EXPECT_CALL(*auth, RequiresConfigureContext).WillOnce(Return(false));
+
+    auto fake_cq_impl =
+        std::make_shared<testing_util::FakeCompletionQueueImpl>();
+    auto refresh_state = std::make_shared<ConnectionRefreshState>(
+        fake_cq_impl, std::chrono::milliseconds(0),
+        std::chrono::milliseconds(0));
+    Options options =
+        Options{}
+            .set<GrpcNumChannelsOption>(1)
+            .set<EndpointOption>("google-c2p:///bigtable.googleapis.com")
+            .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+            .set<bigtable::experimental::DirectPathModeOption>(
+                bigtable::experimental::DirectPathMode::kEnabled)
+            .set<bigtable::experimental::DirectPathProbeTimeoutOption>(
+                tc.probe_timeout);
+    if (tc.with_cancel_token) {
+      options.set<PrimingCancellationTokenOption>(
+          std::make_shared<PrimingCancellationToken>());
+    }
+
+    std::chrono::system_clock::time_point const before =
+        std::chrono::system_clock::now();
+    std::shared_ptr<BigtableStub> stub = CreateBigtableStubRandomTwoLeastUsed(
+        std::move(auth), fake_cq_impl,
+        "projects/my-projects/instances/my-instance",
+        StubManager::Priming::kSynchronousPriming, options,
+        factory.AsStdFunction(), std::move(refresh_state));
+    std::chrono::system_clock::time_point const after =
+        std::chrono::system_clock::now();
+    EXPECT_NE(stub, nullptr);
+    EXPECT_GE(captured_deadline, before + std::chrono::seconds(9));
+    EXPECT_LE(captured_deadline, after + std::chrono::seconds(11));
+    fake_cq_impl->SimulateCompletion(false);
+  }
+}
+
+TEST(BigtableStubFactory, SynchronousPrimingHonorsCancellationToken) {
+  auto constexpr kTestChannels = 4;
+  auto cancel_token = std::make_shared<PrimingCancellationToken>();
+
+  MockFactory factory;
+  auto mock = std::make_shared<MockBigtableStub>();
+  EXPECT_CALL(*mock, PingAndWarm)
+      .Times(1)
+      .WillOnce([cancel_token](grpc::ClientContext&, Options const&,
+                               google::bigtable::v2::PingAndWarmRequest const&,
+                               OperationContext&) {
+        cancel_token->Cancel();
+        return internal::CancelledError("cancelled");
+      });
+
+  EXPECT_CALL(factory, Call)
+      .Times(1)
+      .WillOnce([&](std::shared_ptr<grpc::Channel> const&) { return mock; });
+
+  auto auth = MakeStubFactoryMockAuth();
+  EXPECT_CALL(*auth, CreateChannel("localhost:1", _)).Times(1);
+  EXPECT_CALL(*auth, RequiresConfigureContext).WillOnce(Return(false));
+
+  auto fake_cq_impl = std::make_shared<testing_util::FakeCompletionQueueImpl>();
+  auto refresh_state = std::make_shared<ConnectionRefreshState>(
+      fake_cq_impl, std::chrono::milliseconds(0), std::chrono::milliseconds(0));
+
+  auto stub = CreateBigtableStubRandomTwoLeastUsed(
+      std::move(auth), fake_cq_impl,
+      "projects/my-projects/instances/my-instance",
+      StubManager::Priming::kSynchronousPriming,
+      Options{}
+          .set<GrpcNumChannelsOption>(kTestChannels)
+          .set<EndpointOption>("localhost:1")
+          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+          .set<PrimingCancellationTokenOption>(cancel_token),
+      factory.AsStdFunction(), std::move(refresh_state));
+  EXPECT_NE(stub, nullptr);
+  fake_cq_impl->SimulateCompletion(false);
+}
+
+TEST(BigtableStubFactory, FallbackToCloudPathOverridesDirectPathEnvVars) {
+  testing_util::ScopedEnvironment emulator("BIGTABLE_EMULATOR_HOST",
+                                           std::nullopt);
+  testing_util::ScopedEnvironment ud("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                     std::nullopt);
+  testing_util::ScopedEnvironment cbt_dp("CBT_ENABLE_DIRECTPATH", "true");
+  testing_util::ScopedEnvironment gcp_dp("GOOGLE_CLOUD_ENABLE_DIRECT_PATH",
+                                         "bigtable");
+
+  MockFactory factory;
+  auto mock = std::make_shared<MockBigtableStub>();
+  EXPECT_CALL(*mock, PingAndWarm)
+      .WillOnce(Return(google::bigtable::v2::PingAndWarmResponse{}));
+  EXPECT_CALL(*mock, MutateRow)
+      .WillOnce([](grpc::ClientContext& context, Options const&,
+                   google::bigtable::v2::MutateRowRequest const&,
+                   OperationContext&) {
+        ValidateMetadataFixture fixture;
+        auto headers = fixture.GetMetadata(context);
+        auto it = headers.find("bigtable-features");
+        EXPECT_NE(it, headers.end());
+        if (it == headers.end()) {
+          return internal::AbortedError("header not found");
+        }
+        auto decoded = internal::UrlsafeBase64Decode(it->second);
+        EXPECT_STATUS_OK(decoded);
+        if (!decoded) return internal::AbortedError("fail to decode");
+        google::bigtable::v2::FeatureFlags proto;
+        EXPECT_TRUE(proto.ParseFromArray(decoded->data(),
+                                         static_cast<int>(decoded->size())));
+        EXPECT_FALSE(proto.traffic_director_enabled());
+        EXPECT_FALSE(proto.direct_access_requested());
+        return internal::AbortedError("fail");
+      });
+
+  EXPECT_CALL(factory, Call)
+      .Times(2)
+      .WillRepeatedly(
+          [&](std::shared_ptr<grpc::Channel> const&) { return mock; });
+
+  auto auth = MakeStubFactoryMockAuth();
+  EXPECT_CALL(*auth, CreateChannel("google-c2p:///bigtable.googleapis.com", _))
+      .Times(2);
+  EXPECT_CALL(*auth, RequiresConfigureContext)
+      .Times(2)
+      .WillRepeatedly(Return(false));
+
+  auto const fallback_options =
+      Options{}
+          .set<GrpcNumChannelsOption>(1)
+          .set<EndpointOption>("google-c2p:///bigtable.googleapis.com")
+          .set<UnifiedCredentialsOption>(MakeInsecureCredentials())
+          .set<DirectPathFallbackToCloudPathOption>(true);
+
+  auto fake_cq_impl = std::make_shared<testing_util::FakeCompletionQueueImpl>();
+  auto refresh_state = std::make_shared<ConnectionRefreshState>(
+      fake_cq_impl, std::chrono::milliseconds(0), std::chrono::milliseconds(0));
+
+  auto pool_stub = CreateBigtableStubRandomTwoLeastUsed(
+      auth, fake_cq_impl, "projects/my-projects/instances/my-instance",
+      StubManager::Priming::kSynchronousPriming, fallback_options,
+      factory.AsStdFunction(), std::move(refresh_state));
+  auto random_two =
+      std::dynamic_pointer_cast<BigtableRandomTwoLeastUsed>(pool_stub);
+  ASSERT_NE(random_two, nullptr);
+  EXPECT_EQ(random_two->pool()->transport_type(), TransportType::kCloudPath);
+
+  CompletionQueue cq(fake_cq_impl);
+  auto decorated_stub = CreateDecoratedStubs(
+      std::move(auth), cq, fallback_options, factory.AsStdFunction());
+  grpc::ClientContext context;
+  OperationContext op_ctx;
+  (void)decorated_stub->MutateRow(context, fallback_options, {}, op_ctx);
+
+  fake_cq_impl->SimulateCompletion(false);
+}
+
 TEST(BigtableStubFactory, RandomTwoLeastUsedRefreshDisabledSchedulesNoRefresh) {
   auto constexpr kTestChannels = 3;
 
@@ -993,7 +1330,6 @@ TEST(BigtableStubFactory,
     fake_cq_impl->SimulateCompletion(false);
   }
 }
-
 }  // namespace
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace bigtable_internal
