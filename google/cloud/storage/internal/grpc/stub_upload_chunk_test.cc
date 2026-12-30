@@ -381,12 +381,12 @@ TEST(GrpcClientUploadChunkTest,
         return stream;
       })
       .WillOnce([&] {
-        // -1s timeout: even when timer fires, negative timeout is not recorded.
+        // -1s timeout: disabled via ScaleStallTimeout, no timer created.
         auto stream = std::make_unique<MockInsertStream>();
-        EXPECT_CALL(*stream, Cancel).Times(1);
-        EXPECT_CALL(*stream, Write).WillOnce(Return(false));
+        EXPECT_CALL(*stream, Write).WillOnce(Return(true));
         EXPECT_CALL(*stream, Close)
             .WillOnce(Return(google::storage::v2::WriteObjectResponse{}));
+        EXPECT_CALL(*stream, GetRequestMetadata).Times(1);
         return stream;
       });
 
@@ -398,10 +398,6 @@ TEST(GrpcClientUploadChunkTest,
             StatusOr<std::chrono::system_clock::time_point>(
                 Status(StatusCode::kCancelled, "cancelled")));
       });
-  EXPECT_CALL(*mock_cq, MakeRelativeTimer(
-                            std::chrono::nanoseconds(std::chrono::seconds(-1))))
-      .WillOnce(Return(ByMove(make_ready_future(
-          make_status_or(std::chrono::system_clock::now())))));
   CompletionQueue cq(mock_cq);
 
   auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
@@ -454,12 +450,10 @@ TEST(GrpcClientUploadChunkTest,
   Options const neg_opts =
       Options(client->options())
           .set<TransferStallTimeoutOption>(std::chrono::seconds(-1));
-  EXPECT_THAT(
-      client->UploadChunk(
-          context, neg_opts,
-          UploadChunkRequest("test-only-upload-id", /*offset=*/0,
-                             {ConstBuffer{payload}}, CreateNullHashFunction())),
-      StatusIs(StatusCode::kDeadlineExceeded, HasSubstr("Write()")));
+  EXPECT_STATUS_OK(client->UploadChunk(
+      context, neg_opts,
+      UploadChunkRequest("test-only-upload-id", /*offset=*/0,
+                         {ConstBuffer{payload}}, CreateNullHashFunction())));
 }
 
 }  // namespace

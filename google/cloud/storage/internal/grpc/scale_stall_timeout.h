@@ -38,7 +38,7 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * - A time duration, expressed in seconds
  * - The minimum number of bytes expected to be transferred in that duration.
  *
- * A time duration of zero seconds disables this feature.
+ * A time duration of zero or fewer seconds disables this feature.
  *
  * This approach does not work well with gRPC-based transfers, where the
  * transfers are broken up into a series of messages. In the current

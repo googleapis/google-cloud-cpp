@@ -43,6 +43,7 @@
 #include "google/cloud/storage/internal/async/writer_connection_resumed.h"
 #include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/crc32c.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/grpc/channel_refresh.h"
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
@@ -56,6 +57,7 @@
 #include "google/cloud/storage/internal/hash_validator_impl.h"
 #include "google/cloud/storage/internal/hedge_limiter.h"
 #include "google/cloud/storage/internal/hedged_read_metrics.h"
+#include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/retry_logging.h"
 #include "google/cloud/storage/internal/storage_stub.h"
 #include "google/cloud/storage/internal/storage_stub_factory.h"
@@ -66,13 +68,18 @@
 #include "google/cloud/internal/async_streaming_read_rpc_timeout.h"
 #include "google/cloud/internal/async_streaming_write_rpc_timeout.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/status.h"
 #include <grpcpp/grpcpp.h>
+#include <opentelemetry/context/runtime_context.h>
 #include <opentelemetry/metrics/provider.h>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <ratio>
 #include <set>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace google {
@@ -198,6 +205,47 @@ class BoundedAsyncRetryPolicy : public storage::AsyncRetryPolicy {
   int max_retries_;
   int failure_count_ = 0;
 };
+
+template <typename ConfigureFn>
+std::chrono::seconds ApplyUnaryStallDeadline(grpc::ClientContext& context,
+                                             Options const& options,
+                                             ConfigureFn&& configure) {
+  std::chrono::seconds const applied = ApplyUnaryRpcDeadline(context, options);
+  std::chrono::system_clock::time_point const after = context.deadline();
+  std::forward<ConfigureFn>(configure)(context, options);
+  return applied > std::chrono::seconds::zero() && context.deadline() == after
+             ? applied
+             : std::chrono::seconds::zero();
+}
+
+template <typename Response>
+future<StatusOr<Response>> AttachUnaryWriteStallMetrics(
+    std::shared_ptr<DebugRequestMetrics> const& debug_metrics,
+    std::shared_ptr<grpc::ClientContext> context,
+    std::chrono::seconds applied_timeout, std::string_view rpc_method,
+    future<StatusOr<Response>> pending) {
+  if (!debug_metrics || applied_timeout <= std::chrono::seconds::zero()) {
+    return pending;
+  }
+  return pending.then(
+      [metrics = debug_metrics, ctx = std::move(context), applied_timeout,
+       method = std::string(rpc_method),
+       otel_ctx = opentelemetry::context::RuntimeContext::GetCurrent()](
+          future<StatusOr<Response>> f) {
+        StatusOr<Response> result = f.get();
+        if (result.status().code() == StatusCode::kDeadlineExceeded) {
+          // Matches `MaybeRecordUnaryGrpcStall()` in `grpc/stub.cc`: gRPC does
+          // not distinguish our applied stall deadline from a server-side
+          // deadline, so any `kDeadlineExceeded` while a positive applied
+          // deadline is in effect is attributed to `applied_timeout`.
+          metrics->RecordGrpcStallDuration(
+              {"WriteObject", method, NetworkPathOfPeer(ctx->peer())},
+              applied_timeout, otel_ctx);
+        }
+        return result;
+      });
+}
+
 /**
  * Creates the factory that opens a bidi read stream.
  *
@@ -225,11 +273,12 @@ OpenStreamFactory MakeOpenStreamFactory(
     std::shared_ptr<storage::AsyncRetryPolicy> retry,
     std::shared_ptr<storage::BackoffPolicy> backoff,
     google::cloud::internal::ImmutableOptions current,
-    char const* function_name, OpenLogging logging, std::uint32_t features) {
+    char const* function_name, OpenLogging logging, std::uint32_t features,
+    std::shared_ptr<DebugRequestMetrics> debug_metrics) {
   return OpenStreamFactory(
       [stub = std::move(stub), cq = std::move(cq), retry = std::move(retry),
        backoff = std::move(backoff), current = std::move(current),
-       function_name, logging,
+       debug_metrics = std::move(debug_metrics), function_name, logging,
        features](google::storage::v2::BidiReadObjectRequest request) {
         struct DummyRequest {};
 
@@ -238,7 +287,8 @@ OpenStreamFactory MakeOpenStreamFactory(
                 ? RetryLogResource(request.read_object_spec().bucket(),
                                    request.read_object_spec().object())
                 : std::string{};
-        auto call = [stub, request = std::move(request), features](
+        auto call = [stub, debug_metrics, request = std::move(request),
+                     features](
                         CompletionQueue& cq,
                         std::shared_ptr<grpc::ClientContext> context,
                         google::cloud::internal::ImmutableOptions options,
@@ -251,7 +301,8 @@ OpenStreamFactory MakeOpenStreamFactory(
           // initial hedged `Open()` attempts.
           AddFeaturesHeader(*context, features);
           auto open = std::make_shared<OpenObject>(
-              *stub, cq, std::move(context), std::move(options), request);
+              *stub, cq, std::move(context), std::move(options), request,
+              debug_metrics);
           // Extend the lifetime of the coroutine until it finishes.
           return open->Call().then([open, &request](auto f) mutable {
             open.reset();
@@ -326,10 +377,18 @@ int MaxOpenHedges(Options const& current,
 AsyncConnectionImpl::AsyncConnectionImpl(
     CompletionQueue cq, std::shared_ptr<GrpcChannelRefresh> refresh,
     std::shared_ptr<StorageStub> stub, Options options)
+    : AsyncConnectionImpl(std::move(cq), std::move(refresh), std::move(stub),
+                          std::move(options), {}) {}
+
+AsyncConnectionImpl::AsyncConnectionImpl(
+    CompletionQueue cq, std::shared_ptr<GrpcChannelRefresh> refresh,
+    std::shared_ptr<StorageStub> stub, Options options,
+    std::shared_ptr<DebugRequestMetrics> debug_metrics)
     : cq_(std::move(cq)),
       refresh_(std::move(refresh)),
       stub_(std::move(stub)),
-      options_(std::move(options)) {
+      options_(std::move(options)),
+      debug_metrics_(std::move(debug_metrics)) {
   if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
     double const rate_limit =
         options_.get<storage_experimental::ReadHedgeRateLimitOption>();
@@ -375,7 +434,8 @@ future<StatusOr<google::storage::v2::Object>> AsyncConnectionImpl::InsertObject(
   auto payload = std::move(p.payload);
   auto const idempotency = idempotency_policy(*current)->InsertObject(request);
 
-  auto call = [stub = stub_, payload = std::move(payload),
+  auto call = [stub = stub_, debug_metrics = debug_metrics_,
+               payload = std::move(payload),
                id = invocation_id_generator_.MakeInvocationId()](
                   CompletionQueue& cq,
                   std::shared_ptr<grpc::ClientContext> context,
@@ -394,9 +454,15 @@ future<StatusOr<google::storage::v2::Object>> AsyncConnectionImpl::InsertObject(
         CreateHashFunction(*options, GetUploadChecksumSettings(*options));
     ApplyRoutingHeaders(*context, request.write_object_spec());
     AddIdempotencyToken(*context, id);
+    std::function<void()> on_stall = MakeAsyncGrpcStallCallback(
+        debug_metrics, context, "WriteObject",
+        "google.storage.v2.Storage/WriteObject", timeout);
     auto rpc = stub->AsyncWriteObject(cq, std::move(context), options);
-    rpc = std::make_unique<StreamingRpcTimeout>(cq, timeout, timeout,
-                                                std::move(rpc));
+    rpc = std::make_unique<StreamingRpcTimeout>(
+        cq, timeout, timeout, std::move(rpc), std::move(on_stall),
+        [](google::storage::v2::WriteObjectResponse const& r) {
+          return r.has_resource();
+        });
     auto running = InsertObject::Call(
         std::move(rpc), std::move(hash_function), request,
         WritePayloadImpl::GetImpl(payload), std::move(options));
@@ -441,7 +507,8 @@ AsyncConnectionImpl::Open(OpenParams p) {
           : 0;
   auto make_factory = [&](OpenLogging logging, std::uint32_t features) {
     return MakeOpenStreamFactory(stub_, cq_, retry, backoff, current,
-                                 function_name, logging, features);
+                                 function_name, logging, features,
+                                 debug_metrics_);
   };
   // The application is waiting on this open, so its retries are reported. This
   // unhedged factory is also passed to `ObjectDescriptorImpl` for error
@@ -455,7 +522,7 @@ AsyncConnectionImpl::Open(OpenParams p) {
       retry->clone(), kMaxSubsequentOpenRetries);
   OpenStreamFactory subsequent_factory = MakeOpenStreamFactory(
       stub_, cq_, std::move(subsequent_retry), backoff, current, function_name,
-      OpenLogging::kEnabled, base_features);
+      OpenLogging::kEnabled, base_features, debug_metrics_);
 
   int const max_hedges = MaxOpenHedges(*current, hedge_limiter_.get());
   future<StatusOr<OpenStreamResult>> pending;
@@ -592,14 +659,16 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
           google::storage::v2::BidiWriteObjectRequest)>;
 
   auto factory = WriteResultFactory(
-      [stub = stub_, cq = cq_, retry = std::move(retry),
+      [stub = stub_, debug_metrics = debug_metrics_, cq = cq_,
+       retry = std::move(retry),
        // NOLINTNEXTLINE(bugprone-lambda-function-name)
        backoff = std::move(backoff), current, function_name = __func__,
        // Use shared_ptr to propagate RoutingHeaderOptions across retries.
        current_routing_options = std::make_shared<RoutingHeaderOptions>(),
        id = invocation_id_generator_.MakeInvocationId()](
           google::storage::v2::BidiWriteObjectRequest req) {
-        auto call = [stub, request = std::move(req), current_routing_options,
+        auto call = [stub, debug_metrics, request = std::move(req),
+                     current_routing_options,
                      id](CompletionQueue& cq,
                          std::shared_ptr<grpc::ClientContext> context,
                          google::cloud::internal::ImmutableOptions options,
@@ -621,12 +690,15 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
                                 *current_routing_options);
 
           AddIdempotencyToken(*context, id);
+          std::function<void()> on_stall = MakeAsyncGrpcStallCallback(
+              debug_metrics, context, "WriteObject",
+              "google.storage.v2.Storage/BidiWriteObject", start_timeout);
 
           auto rpc = stub->AsyncBidiWriteObject(cq, std::move(context),
                                                 std::move(options));
           rpc = std::make_unique<StreamingRpcTimeout>(
               cq, start_timeout, per_read_timeout, per_write_timeout,
-              std::move(rpc));
+              std::move(rpc), std::move(on_stall));
           request.set_state_lookup(true);
           auto open = std::make_shared<WriteObject>(std::move(rpc), request);
           return open->Call().then(
@@ -830,7 +902,7 @@ AsyncReaderConnectionFactory AsyncConnectionImpl::MakeReaderConnectionFactory(
   std::string const resource =
       RetryLogResource(request.bucket(), request.object());
 
-  auto make_rpc = [stub = stub_](
+  auto make_rpc = [stub = stub_, debug_metrics = debug_metrics_](
                       CompletionQueue& cq,
                       std::shared_ptr<grpc::ClientContext> context,
                       google::cloud::internal::ImmutableOptions options,
@@ -840,10 +912,13 @@ AsyncReaderConnectionFactory AsyncConnectionImpl::MakeReaderConnectionFactory(
         options->get<storage::DownloadStallTimeoutOption>(),
         options->get<storage::DownloadStallMinimumRateOption>(),
         google::storage::v2::ServiceConstants::MAX_READ_CHUNK_BYTES);
+    std::function<void()> on_stall = MakeAsyncGrpcStallCallback(
+        debug_metrics, context, "ReadObject",
+        "google.storage.v2.Storage/ReadObject", timeout);
     auto rpc = stub->AsyncReadObject(cq, std::move(context), std::move(options),
                                      proto);
-    rpc = std::make_unique<StreamingRpcTimeout>(cq, timeout, timeout,
-                                                std::move(rpc));
+    rpc = std::make_unique<StreamingRpcTimeout>(
+        cq, timeout, timeout, std::move(rpc), std::move(on_stall));
     auto start = rpc->Start();
     return start.then([rpc = std::move(rpc)](auto f) mutable {
       if (f.get()) return make_ready_future(make_status_or(std::move(rpc)));
@@ -852,6 +927,12 @@ AsyncReaderConnectionFactory AsyncConnectionImpl::MakeReaderConnectionFactory(
         // Extend the lifetime until Finish() completes, but not any longer.
         rpc.reset();
         auto status = f.get();
+        if (status.ok()) {
+          return StatusOr<std::unique_ptr<StreamingRpc>>(
+              google::cloud::internal::InternalError(
+                  "could not open stream, but the stream closed successfully",
+                  GCP_ERROR_INFO()));
+        }
         return StatusOr<std::unique_ptr<StreamingRpc>>(std::move(status));
       });
     });
@@ -904,18 +985,34 @@ AsyncConnectionImpl::StartResumableWrite(
   auto const idempotency = Idempotency::kIdempotent;
   auto retry = retry_policy(*current);
   auto backoff = backoff_policy(*current);
+  // Strip `GrpcSetupOption` from the options handed to `AsyncRetryLoop` so
+  // `StartAttempt()` does not invoke it before `ApplyUnaryStallDeadline()` runs
+  // it once per attempt (after `ApplyUnaryRpcDeadline()`, preserving
+  // `time_point::max()` deadline clearing).
+  internal::ImmutableOptions loop_options = current;
+  if (current->has<google::cloud::internal::GrpcSetupOption>()) {
+    Options stripped = *current;
+    stripped.unset<google::cloud::internal::GrpcSetupOption>();
+    loop_options = internal::MakeImmutableOptions(std::move(stripped));
+  }
   return google::cloud::internal::AsyncRetryLoop(
       std::move(retry), std::move(backoff), idempotency, cq_,
-      [stub = stub_](
+      [stub = stub_, debug_metrics = debug_metrics_,
+       setup_options = std::move(current)](
           CompletionQueue& cq, std::shared_ptr<grpc::ClientContext> context,
-          google::cloud::internal::ImmutableOptions options,
+          google::cloud::internal::ImmutableOptions const&,
           google::storage::v2::StartResumableWriteRequest const& proto) {
-        ApplyUnaryRpcDeadline(*context, *options);
-        internal::ConfigureContext(*context, *options);
-        return stub->AsyncStartResumableWrite(cq, std::move(context),
-                                              std::move(options), proto);
+        std::chrono::seconds const applied = ApplyUnaryStallDeadline(
+            *context, *setup_options, internal::ConfigureContext);
+        future<StatusOr<google::storage::v2::StartResumableWriteResponse>>
+            pending = stub->AsyncStartResumableWrite(cq, context, setup_options,
+                                                     proto);
+        return AttachUnaryWriteStallMetrics(
+            debug_metrics, std::move(context), applied,
+            "google.storage.v2.Storage/StartResumableWrite",
+            std::move(pending));
       },
-      std::move(current), std::move(request), __func__);
+      std::move(loop_options), std::move(request), __func__);
 }
 
 future<StatusOr<google::storage::v2::QueryWriteStatusResponse>>
@@ -929,14 +1026,18 @@ AsyncConnectionImpl::QueryWriteStatus(
   auto backoff = backoff_policy(*current);
   return google::cloud::internal::AsyncRetryLoop(
       std::move(retry), std::move(backoff), idempotency, cq_,
-      [stub = stub_](
+      [stub = stub_, debug_metrics = debug_metrics_](
           CompletionQueue& cq, std::shared_ptr<grpc::ClientContext> context,
           google::cloud::internal::ImmutableOptions options,
           google::storage::v2::QueryWriteStatusRequest const& proto) {
-        ApplyUnaryRpcDeadline(*context, *options);
-        google::cloud::internal::ConfigurePollContext(*context, *options);
-        return stub->AsyncQueryWriteStatus(cq, std::move(context),
-                                           std::move(options), proto);
+        std::chrono::seconds const applied = ApplyUnaryStallDeadline(
+            *context, *options, google::cloud::internal::ConfigurePollContext);
+        future<StatusOr<google::storage::v2::QueryWriteStatusResponse>>
+            pending = stub->AsyncQueryWriteStatus(cq, context,
+                                                  std::move(options), proto);
+        return AttachUnaryWriteStallMetrics(
+            debug_metrics, std::move(context), applied,
+            "google.storage.v2.Storage/QueryWriteStatus", std::move(pending));
       },
       std::move(current), std::move(request), __func__);
 }
@@ -1040,7 +1141,8 @@ AsyncConnectionImpl::UnbufferedUploadImpl(
           google::storage::v2::BidiWriteObjectResponse>;
   struct RequestPlaceholder {};
 
-  auto call = [stub = stub_, configure_context = std::move(configure_context)](
+  auto call = [stub = stub_, debug_metrics = debug_metrics_,
+               configure_context = std::move(configure_context)](
                   CompletionQueue& cq,
                   std::shared_ptr<grpc::ClientContext> context,
                   google::cloud::internal::ImmutableOptions options,
@@ -1051,10 +1153,13 @@ AsyncConnectionImpl::UnbufferedUploadImpl(
         options->get<storage::TransferStallTimeoutOption>(),
         options->get<storage::TransferStallMinimumRateOption>(),
         google::storage::v2::ServiceConstants::MAX_WRITE_CHUNK_BYTES);
+    std::function<void()> on_stall = MakeAsyncGrpcStallCallback(
+        debug_metrics, context, "WriteObject",
+        "google.storage.v2.Storage/BidiWriteObject", timeout);
     auto rpc =
         stub->AsyncBidiWriteObject(cq, std::move(context), std::move(options));
-    rpc = std::make_unique<StreamingRpcTimeout>(cq, timeout, timeout, timeout,
-                                                std::move(rpc));
+    rpc = std::make_unique<StreamingRpcTimeout>(
+        cq, timeout, timeout, timeout, std::move(rpc), std::move(on_stall));
     auto start = rpc->Start();
     return start.then([rpc = std::move(rpc)](auto f) mutable {
       if (f.get()) return make_ready_future(make_status_or(std::move(rpc)));
@@ -1063,6 +1168,12 @@ AsyncConnectionImpl::UnbufferedUploadImpl(
         // Extend the lifetime until Finish() completes, but not any longer.
         rpc.reset();
         auto status = f.get();
+        if (status.ok()) {
+          return StatusOr<std::unique_ptr<StreamingRpc>>(
+              google::cloud::internal::InternalError(
+                  "could not open stream, but the stream closed successfully",
+                  GCP_ERROR_INFO()));
+        }
         return StatusOr<std::unique_ptr<StreamingRpc>>(std::move(status));
       });
     });
@@ -1111,9 +1222,16 @@ std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
 
 std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
     CompletionQueue cq, std::shared_ptr<StorageStub> stub, Options options) {
+  return MakeAsyncConnection(std::move(cq), std::move(stub), std::move(options),
+                             {});
+}
+
+std::shared_ptr<storage::AsyncConnection> MakeAsyncConnection(
+    CompletionQueue cq, std::shared_ptr<StorageStub> stub, Options options,
+    std::shared_ptr<DebugRequestMetrics> debug_metrics) {
   return std::make_shared<AsyncConnectionImpl>(
       std::move(cq), std::shared_ptr<GrpcChannelRefresh>{}, std::move(stub),
-      std::move(options));
+      std::move(options), std::move(debug_metrics));
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

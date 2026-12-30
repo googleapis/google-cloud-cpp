@@ -13,20 +13,27 @@
 // limitations under the License.
 
 #include "google/cloud/mocks/mock_async_streaming_read_write_rpc.h"
+#include "google/cloud/storage/async/object_descriptor_connection.h"
 #include "google/cloud/storage/async/options.h"
+#include "google/cloud/storage/async/reader_connection.h"
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/async/connection_impl.h"
 #include "google/cloud/storage/internal/async/default_options.h"
 #include "google/cloud/storage/internal/async/options.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/grpc/ctype_cord_workaround.h"
 #include "google/cloud/storage/internal/tracked_features.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_resume_policy.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/background_threads_impl.h"
 #include "google/cloud/options.h"
+#include "google/cloud/status.h"
+#include "google/cloud/status_or.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
 #include "google/cloud/testing_util/mock_completion_queue_impl.h"
@@ -37,6 +44,8 @@
 #include "absl/strings/match.h"
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
+#include <opentelemetry/common/key_value_iterable.h>
+#include <opentelemetry/context/context.h>
 #include <opentelemetry/metrics/provider.h>
 #include <atomic>
 #include <chrono>
@@ -78,6 +87,7 @@ using ::testing::AllOf;
 using ::testing::AtLeast;
 using ::testing::ByMove;
 using ::testing::Contains;
+using ::testing::DoubleNear;
 using ::testing::Each;
 using ::testing::ElementsAre;
 using ::testing::Eq;
@@ -94,6 +104,7 @@ using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::Return;
 using ::testing::SizeIs;
+using ::testing::StrictMock;
 using ::testing::VariantWith;
 
 using BidiReadStream = google::cloud::AsyncStreamingReadWriteRpc<
@@ -2653,6 +2664,179 @@ TEST_F(OpenHedgingWiringTest, HedgedOpenRestoresCallerOptionsInContinuation) {
   primary_start.set_value(true);
   PopStep("PrimaryFinish").set_value(true);
   result->reset();
+}
+
+TEST(AsyncConnectionImplTest, StallDurationRecordedOnSubsequentStream) {
+  auto constexpr kExpectedRequest = R"pb(
+    bucket: "test-only-invalid"
+    object: "test-object"
+  )pb";
+
+  auto stall_hist =
+      std::make_unique<StrictMock<testing_util::MockHistogram<double>>>();
+  std::vector<std::pair<double, std::map<std::string, std::string>>> recorded;
+  EXPECT_CALL(*stall_hist, Record(_, _, _))
+      .Times(1)
+      .WillOnce([&](double value,
+                    opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const&) {
+        recorded.emplace_back(value,
+                              storage::testing::ExtractStringMetricAttrs(kv));
+      });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      storage::testing::MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                                     "private.googleapis.com");
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncBidiReadObject)
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    google::cloud::internal::ImmutableOptions const&) {
+        return MakeParkedStream(sequencer);
+      })
+      .WillOnce([](CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&,
+                   google::cloud::internal::ImmutableOptions const&) {
+        return MakeFailingStream(Status(StatusCode::kCancelled, "stalled"));
+      });
+
+  bool expire_timers = false;
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillRepeatedly([&expire_timers](std::chrono::nanoseconds) {
+        if (expire_timers) {
+          return make_ready_future(
+              make_status_or(std::chrono::system_clock::now()));
+        }
+        return make_ready_future(
+            StatusOr<std::chrono::system_clock::time_point>(
+                Status(StatusCode::kCancelled, "cancelled")));
+      });
+
+  Options const opts = TestOptions(
+      Options{}
+          .set<storage::EnableMultiStreamOptimizationOption>(true)
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(6))
+          .set<storage::DownloadStallMinimumRateOption>(
+              google::storage::v2::ServiceConstants::MAX_READ_CHUNK_BYTES));
+  auto connection = std::make_shared<AsyncConnectionImpl>(
+      CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
+      opts, std::move(debug_metrics));
+
+  google::storage::v2::BidiReadObjectSpec request;
+  ASSERT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &request));
+  StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> pending =
+      connection->Open({std::move(request), connection->options()}).get();
+  ASSERT_THAT(pending, IsOkAndHolds(NotNull()));
+  std::shared_ptr<storage::ObjectDescriptorConnection> descriptor =
+      *std::move(pending);
+  std::unique_ptr<storage::AsyncReaderConnection> reader =
+      descriptor->Read({0, 100});
+
+  expire_timers = true;
+  descriptor->MakeSubsequentStream();
+  descriptor.reset();
+
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read");
+  next.first.set_value(false);
+
+  ASSERT_EQ(recorded.size(), 1U);
+  EXPECT_THAT(recorded[0].first, DoubleNear(6.0, 1e-9));
+  EXPECT_THAT(
+      recorded[0].second,
+      AllOf(Contains(Pair("gcp.storage.operation", "ReadObject")),
+            Contains(Pair("rpc.method",
+                          "google.storage.v2.Storage/BidiReadObject"))));
+}
+
+TEST(AsyncConnectionImplTest, StallDurationRecordedOnCleanResumeStream) {
+  auto constexpr kExpectedRequest = R"pb(
+    bucket: "test-only-invalid"
+    object: "test-object"
+  )pb";
+
+  auto stall_hist =
+      std::make_unique<StrictMock<testing_util::MockHistogram<double>>>();
+  std::vector<std::pair<double, std::map<std::string, std::string>>> recorded;
+  EXPECT_CALL(*stall_hist, Record(_, _, _))
+      .Times(1)
+      .WillOnce([&](double value,
+                    opentelemetry::common::KeyValueIterable const& kv,
+                    opentelemetry::context::Context const&) {
+        recorded.emplace_back(value,
+                              storage::testing::ExtractStringMetricAttrs(kv));
+      });
+  std::shared_ptr<DebugRequestMetrics> debug_metrics =
+      storage::testing::MakeStallDebugRequestMetrics(std::move(stall_hist),
+                                                     "private.googleapis.com");
+
+  AsyncSequencer<bool> sequencer;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncBidiReadObject)
+      .WillOnce([&](CompletionQueue const&,
+                    std::shared_ptr<grpc::ClientContext> const&,
+                    google::cloud::internal::ImmutableOptions const&) {
+        return MakeParkedStream(sequencer);
+      })
+      .WillOnce([](CompletionQueue const&,
+                   std::shared_ptr<grpc::ClientContext> const&,
+                   google::cloud::internal::ImmutableOptions const&) {
+        return MakeFailingStream(Status(StatusCode::kCancelled, "stalled"));
+      });
+
+  bool expire_timers = false;
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillRepeatedly([&expire_timers](std::chrono::nanoseconds) {
+        if (expire_timers) {
+          return make_ready_future(
+              make_status_or(std::chrono::system_clock::now()));
+        }
+        return make_ready_future(
+            StatusOr<std::chrono::system_clock::time_point>(
+                Status(StatusCode::kCancelled, "cancelled")));
+      });
+
+  // `LimitedErrorCountResumePolicy(0)` still resumes after a clean OK finish
+  // (it only counts failures), then stops when the stalled reopen fails.
+  Options const opts = TestOptions(
+      Options{}
+          .set<storage::ResumePolicyOption>(
+              storage::LimitedErrorCountResumePolicy(0))
+          .set<storage::AsyncRetryPolicyOption>(
+              storage::LimitedErrorCountAsyncRetryPolicy(0).clone())
+          .set<storage::DownloadStallTimeoutOption>(std::chrono::seconds(6))
+          .set<storage::DownloadStallMinimumRateOption>(
+              google::storage::v2::ServiceConstants::MAX_READ_CHUNK_BYTES));
+  auto connection = std::make_shared<AsyncConnectionImpl>(
+      CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
+      opts, std::move(debug_metrics));
+
+  google::storage::v2::BidiReadObjectSpec request;
+  ASSERT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &request));
+  StatusOr<std::shared_ptr<storage::ObjectDescriptorConnection>> pending =
+      connection->Open({std::move(request), connection->options()}).get();
+  ASSERT_THAT(pending, IsOkAndHolds(NotNull()));
+  std::shared_ptr<storage::ObjectDescriptorConnection> descriptor =
+      *std::move(pending);
+
+  expire_timers = true;
+  std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
+  EXPECT_EQ(next.second, "Read");
+  next.first.set_value(false);
+  descriptor.reset();
+
+  ASSERT_EQ(recorded.size(), 1U);
+  EXPECT_THAT(recorded[0].first, DoubleNear(6.0, 1e-9));
+  EXPECT_THAT(
+      recorded[0].second,
+      AllOf(Contains(Pair("gcp.storage.operation", "ReadObject")),
+            Contains(Pair("rpc.method",
+                          "google.storage.v2.Storage/BidiReadObject"))));
 }
 
 }  // namespace

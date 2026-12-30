@@ -255,10 +255,10 @@ TEST(GrpcClientReadObjectTest,
         return stream;
       })
       .WillOnce([&] {
-        // -1s timeout: even if timer fires, negative timeout must not record.
+        // -1s timeout: disabled via ScaleStallTimeout, no timer created.
         auto stream = std::make_unique<MockObjectMediaStream>();
         EXPECT_CALL(*stream, Read).WillOnce(Return(Status{}));
-        EXPECT_CALL(*stream, Cancel).Times(1);
+        EXPECT_CALL(*stream, GetRequestMetadata).Times(1);
         return stream;
       });
   auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
@@ -270,10 +270,6 @@ TEST(GrpcClientReadObjectTest,
             StatusOr<std::chrono::system_clock::time_point>(
                 Status(StatusCode::kCancelled, "cancelled")));
       });
-  EXPECT_CALL(*mock_cq, MakeRelativeTimer(
-                            std::chrono::nanoseconds(std::chrono::seconds(-1))))
-      .WillOnce(Return(ByMove(make_ready_future(
-          make_status_or(std::chrono::system_clock::now())))));
   CompletionQueue cq(mock_cq);
 
   auto stall_hist = std::make_unique<StrictMock<MockHistogram<double>>>();
@@ -334,8 +330,7 @@ TEST(GrpcClientReadObjectTest,
                          storage::internal::ReadObjectRangeRequest(
                              "test-bucket", "test-object"));
   ASSERT_STATUS_OK(neg_stream);
-  EXPECT_THAT((*neg_stream)->Read(unused.data(), unused.size()),
-              StatusIs(StatusCode::kDeadlineExceeded));
+  EXPECT_STATUS_OK((*neg_stream)->Read(unused.data(), unused.size()));
 }
 
 }  // namespace

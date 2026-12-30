@@ -18,10 +18,13 @@
 #include "google/cloud/async_streaming_read_write_rpc.h"
 #include "google/cloud/completion_queue.h"
 #include "google/cloud/future.h"
+#include "google/cloud/internal/async_streaming_rpc_timeout_finish.h"
+#include "google/cloud/internal/make_status.h"
 #include "google/cloud/status_or.h"
 #include "google/cloud/version.h"
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -68,9 +71,28 @@ class AsyncStreamingReadWriteRpcTimeout
       std::chrono::milliseconds per_read_timeout,
       std::chrono::milliseconds per_write_timeout,
       std::unique_ptr<AsyncStreamingReadWriteRpc<Request, Response>> child)
+      : AsyncStreamingReadWriteRpcTimeout(std::move(cq), start_timeout,
+                                          per_read_timeout, per_write_timeout,
+                                          std::move(child), {}) {}
+
+  /// Same as above, invoking @p on_stall at most once from `Finish()`'s
+  /// continuation after `child->Finish()` resolves with a status (regardless of
+  /// whether that status is `OK`) when a watchdog timeout cancels the stream.
+  /// Suppressed and released by a prior `Cancel()`, preserved across decorator
+  /// destruction after a stall, and a no-op when empty. When a read watchdog
+  /// timeout discards a nonempty response or a write watchdog timeout expires,
+  /// `Finish()` rewrites an `OK` status from `child->Finish()` to
+  /// `DEADLINE_EXCEEDED` (even when @p on_stall is empty).
+  AsyncStreamingReadWriteRpcTimeout(
+      CompletionQueue cq, std::chrono::milliseconds start_timeout,
+      std::chrono::milliseconds per_read_timeout,
+      std::chrono::milliseconds per_write_timeout,
+      std::unique_ptr<AsyncStreamingReadWriteRpc<Request, Response>> child,
+      std::function<void()> on_stall)
       : state_(std::make_shared<State>(std::move(cq), start_timeout,
                                        per_read_timeout, per_write_timeout,
-                                       std::move(child))) {}
+                                       std::move(child), std::move(on_stall))) {
+  }
 
   ~AsyncStreamingReadWriteRpcTimeout() override { state_->CancelWatchdogs(); }
 
@@ -100,7 +122,7 @@ class AsyncStreamingReadWriteRpcTimeout
 
   future<bool> WritesDone() override { return state_->WritesDone(); }
 
-  future<Status> Finish() override { return state_->child->Finish(); }
+  future<Status> Finish() override { return state_->Finish(); }
 
   RpcMetadata GetRequestMetadata() const override {
     return state_->child->GetRequestMetadata();
@@ -114,12 +136,14 @@ class AsyncStreamingReadWriteRpcTimeout
   struct State : public std::enable_shared_from_this<State> {
     State(CompletionQueue c, std::chrono::milliseconds s,
           std::chrono::milliseconds r, std::chrono::milliseconds w,
-          std::unique_ptr<AsyncStreamingReadWriteRpc<Request, Response>> ch)
+          std::unique_ptr<AsyncStreamingReadWriteRpc<Request, Response>> ch,
+          std::function<void()> cb)
         : cq(std::move(c)),
           start_timeout(s),
           per_read_timeout(r),
           per_write_timeout(w),
-          child(std::move(ch)) {}
+          child(std::move(ch)),
+          on_stall(std::move(cb)) {}
 
     std::weak_ptr<State> WeakFromThis() { return this->shared_from_this(); }
 
@@ -132,9 +156,11 @@ class AsyncStreamingReadWriteRpcTimeout
 
     void CancelWatchdogs() {
       std::vector<ActiveTimer> to_cancel;
+      std::function<void()> dropped;
       {
         std::lock_guard<std::mutex> lk(mu);
         cancelled = true;
+        if (!stalled) dropped = std::exchange(on_stall, nullptr);
         to_cancel.swap(active_timers);
       }
       for (ActiveTimer& entry : to_cancel) {
@@ -172,8 +198,9 @@ class AsyncStreamingReadWriteRpcTimeout
     }
 
     template <typename Op>
-    future<bool> WithBoolTimeout(std::chrono::milliseconds timeout, Op&& op) {
-      Watchdog wd = CreateWatchdog(timeout);
+    future<bool> WithBoolTimeout(std::chrono::milliseconds timeout, Op&& op,
+                                 bool is_write) {
+      Watchdog wd = CreateWatchdog(timeout, is_write);
       return std::forward<Op>(op)().then(
           [wd = std::move(wd), w = WeakFromThis()](future<bool> f) mutable {
             std::shared_ptr<State> self = w.lock();
@@ -186,17 +213,20 @@ class AsyncStreamingReadWriteRpcTimeout
     }
 
     future<bool> Start() {
-      return WithBoolTimeout(start_timeout, [this] { return child->Start(); });
+      return WithBoolTimeout(
+          start_timeout, [this] { return child->Start(); },
+          /*is_write=*/false);
     }
 
     future<bool> StartWithCorkedInitialMetadata() {
-      return WithBoolTimeout(start_timeout, [this] {
-        return child->StartWithCorkedInitialMetadata();
-      });
+      return WithBoolTimeout(
+          start_timeout,
+          [this] { return child->StartWithCorkedInitialMetadata(); },
+          /*is_write=*/false);
     }
 
     future<std::optional<Response>> Read() {
-      Watchdog wd = CreateWatchdog(per_read_timeout);
+      Watchdog wd = CreateWatchdog(per_read_timeout, /*is_write=*/false);
       return child->Read().then([wd = std::move(wd), w = WeakFromThis()](
                                     future<std::optional<Response>> f) mutable {
         std::shared_ptr<State> self = w.lock();
@@ -204,26 +234,37 @@ class AsyncStreamingReadWriteRpcTimeout
         self->CancelWatchdog(wd.id);
         std::optional<Response> response = f.get();
         return wd.expired.then(
-            [r = std::move(response)](future<bool> expired) mutable {
-              if (expired.get()) return std::optional<Response>{};
+            [w, r = std::move(response)](future<bool> expired) mutable {
+              if (expired.get()) {
+                if (r.has_value()) {
+                  if (std::shared_ptr<State> self = w.lock()) {
+                    std::lock_guard<std::mutex> lk(self->mu);
+                    if (self->stalled) self->discarded_read = true;
+                  }
+                }
+                return std::optional<Response>{};
+              }
               return std::move(r);
             });
       });
     }
 
     future<bool> Write(Request const& request, grpc::WriteOptions wo) {
-      return WithBoolTimeout(per_write_timeout,
-                             [this, &request, wo = std::move(wo)]() mutable {
-                               return child->Write(request, std::move(wo));
-                             });
+      return WithBoolTimeout(
+          per_write_timeout,
+          [this, &request, wo = std::move(wo)]() mutable {
+            return child->Write(request, std::move(wo));
+          },
+          /*is_write=*/true);
     }
 
     future<bool> WritesDone() {
-      return WithBoolTimeout(per_write_timeout,
-                             [this] { return child->WritesDone(); });
+      return WithBoolTimeout(
+          per_write_timeout, [this] { return child->WritesDone(); },
+          /*is_write=*/true);
     }
 
-    Watchdog CreateWatchdog(std::chrono::milliseconds timeout) {
+    Watchdog CreateWatchdog(std::chrono::milliseconds timeout, bool is_write) {
       if (timeout <= std::chrono::milliseconds(0)) {
         return {0, make_ready_future(false)};
       }
@@ -237,12 +278,12 @@ class AsyncStreamingReadWriteRpcTimeout
       promise<bool> done;
       future<bool> expired = done.get_future();
       future<void> timer = cq.MakeRelativeTimer(timeout).then(
-          [w = WeakFromThis(), p = std::move(done)](
-              future<StatusOr<std::chrono::system_clock::time_point>>
-                  f) mutable {
+          [w = WeakFromThis(), p = std::move(done),
+           is_write](future<StatusOr<std::chrono::system_clock::time_point>>
+                         f) mutable {
             bool timed_out = false;
             if (std::shared_ptr<State> self = w.lock()) {
-              timed_out = self->OnTimer(f.get().ok());
+              timed_out = self->OnTimer(f.get().ok(), is_write);
             }
             p.set_value(timed_out);
           });
@@ -257,8 +298,45 @@ class AsyncStreamingReadWriteRpcTimeout
       return {0, std::move(expired)};
     }
 
-    bool OnTimer(bool expired) {
-      if (expired) child->Cancel();
+    future<Status> Finish() {
+      bool observe = false;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        observe =
+            static_cast<bool>(on_stall) || discarded_read || stalled_write;
+      }
+      if (!observe) return child->Finish();
+      return FinishWithStallNotification(
+          this->shared_from_this(),
+          [](State& self, Status status, bool /*stalled*/) {
+            bool discarded = false;
+            bool write_stalled = false;
+            {
+              std::lock_guard<std::mutex> lk(self.mu);
+              discarded = self.discarded_read;
+              write_stalled = self.stalled_write;
+            }
+            if (status.ok() && (discarded || write_stalled)) {
+              return internal::DeadlineExceededError(
+                  discarded ? "read timed out before response was delivered"
+                            : "write timed out before completion",
+                  GCP_ERROR_INFO());
+            }
+            return status;
+          });
+    }
+
+    bool OnTimer(bool expired, bool is_write) {
+      if (expired) {
+        {
+          std::lock_guard<std::mutex> lk(mu);
+          if (!cancelled) {
+            stalled = true;
+            if (is_write) stalled_write = true;
+          }
+        }
+        child->Cancel();
+      }
       return expired;
     }
 
@@ -269,6 +347,10 @@ class AsyncStreamingReadWriteRpcTimeout
     std::unique_ptr<AsyncStreamingReadWriteRpc<Request, Response>> child;
     std::mutex mu;
     bool cancelled = false;
+    bool stalled = false;
+    bool discarded_read = false;
+    bool stalled_write = false;
+    std::function<void()> on_stall;
     std::uint64_t next_watchdog_id = 0;
     std::vector<ActiveTimer> active_timers;
   };
