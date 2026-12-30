@@ -172,7 +172,7 @@ class TableServiceLimitedTimeRetryPolicy : public TableServiceRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `TableServiceClient`.
  *
- * To create a concrete instance, see `MakeTableServiceConnection()`.
+ * To create a concrete instance, see `MakeTableServiceConnectionRest()`.
  *
  * For mocking, see `bigquerycontrol_v2_mocks::MockTableServiceConnection`.
  */

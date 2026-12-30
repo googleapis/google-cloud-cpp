@@ -174,7 +174,7 @@ class VpnGatewaysLimitedTimeRetryPolicy : public VpnGatewaysRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `VpnGatewaysClient`.
  *
- * To create a concrete instance, see `MakeVpnGatewaysConnection()`.
+ * To create a concrete instance, see `MakeVpnGatewaysConnectionRest()`.
  *
  * For mocking, see `compute_vpn_gateways_v1_mocks::MockVpnGatewaysConnection`.
  */

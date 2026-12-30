@@ -176,7 +176,7 @@ class GlobalAddressesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `GlobalAddressesClient`.
  *
- * To create a concrete instance, see `MakeGlobalAddressesConnection()`.
+ * To create a concrete instance, see `MakeGlobalAddressesConnectionRest()`.
  *
  * For mocking, see
  * `compute_global_addresses_v1_mocks::MockGlobalAddressesConnection`.

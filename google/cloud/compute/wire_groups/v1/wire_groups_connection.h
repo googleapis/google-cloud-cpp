@@ -174,7 +174,7 @@ class WireGroupsLimitedTimeRetryPolicy : public WireGroupsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `WireGroupsClient`.
  *
- * To create a concrete instance, see `MakeWireGroupsConnection()`.
+ * To create a concrete instance, see `MakeWireGroupsConnectionRest()`.
  *
  * For mocking, see `compute_wire_groups_v1_mocks::MockWireGroupsConnection`.
  */

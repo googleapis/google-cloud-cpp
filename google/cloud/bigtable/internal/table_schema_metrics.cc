@@ -373,9 +373,9 @@ void FirstResponseLatency::PostCall(opentelemetry::context::Context const&,
 
 void FirstResponseLatency::ElementDelivery(
     opentelemetry::context::Context const&, ElementDeliveryParams const& p) {
-  if (p.first_response) {
+  if (p.first_response && operation_start_.has_value()) {
     first_response_latency_ = std::chrono::duration_cast<LatencyDuration>(
-        p.element_delivery - operation_start_);
+        p.element_delivery - *operation_start_);
   }
 }
 
@@ -448,10 +448,12 @@ void ApplicationBlockingLatency::ElementDelivery(
 
 void ApplicationBlockingLatency::ElementRequest(
     opentelemetry::context::Context const&, ElementRequestParams const& p) {
+  if (!element_delivery_time_.has_value()) return;
   auto application_blocking_latency =
       std::chrono::duration_cast<LatencyDuration>(p.element_request -
-                                                  element_delivery_time_);
+                                                  *element_delivery_time_);
   pending_latencies_.push_back(application_blocking_latency);
+  element_delivery_time_.reset();
 }
 
 void ApplicationBlockingLatency::PostCall(
@@ -471,6 +473,8 @@ void ApplicationBlockingLatency::OnDone(
   for (auto const& latency : pending_latencies_) {
     application_blocking_latencies_->Record(latency.count(), m, context);
   }
+  pending_latencies_.clear();
+  element_delivery_time_.reset();
 }
 
 std::unique_ptr<TableSchemaMetric> ApplicationBlockingLatency::clone(

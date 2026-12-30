@@ -59,7 +59,8 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// destroyed (`OK` if no range failed or hit a broken promise, otherwise the
 /// first observed error).
 ///
-/// Returns @p impl unchanged if @p metrics is null.
+/// Returns `nullptr` if @p impl is null (even when @p metrics is non-null);
+/// otherwise returns @p impl unchanged if @p metrics is null.
 std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
     std::shared_ptr<storage::AsyncConnection> impl,
     std::shared_ptr<OperationMetrics> metrics);
@@ -92,8 +93,9 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
 /// accepted into the client buffer, failed or abandoned buffered uploads may
 /// include accepted bytes that were not yet flushed to the server.
 ///
-/// Returns @p impl unchanged if both @p metrics and @p payload_metrics are
-/// null.
+/// Returns `nullptr` if @p impl is null (even when @p metrics or
+/// @p payload_metrics is non-null); otherwise returns @p impl unchanged if both
+/// @p metrics and @p payload_metrics are null.
 std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
     std::shared_ptr<storage::AsyncConnection> impl,
     std::shared_ptr<OperationMetrics> metrics,

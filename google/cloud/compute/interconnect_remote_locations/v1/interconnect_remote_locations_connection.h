@@ -191,7 +191,7 @@ class InterconnectRemoteLocationsLimitedTimeRetryPolicy
  * objects of type `InterconnectRemoteLocationsClient`.
  *
  * To create a concrete instance, see
- * `MakeInterconnectRemoteLocationsConnection()`.
+ * `MakeInterconnectRemoteLocationsConnectionRest()`.
  *
  * For mocking, see
  * `compute_interconnect_remote_locations_v1_mocks::MockInterconnectRemoteLocationsConnection`.

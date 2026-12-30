@@ -175,7 +175,7 @@ class InstanceSettingsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `InstanceSettingsClient`.
  *
- * To create a concrete instance, see `MakeInstanceSettingsConnection()`.
+ * To create a concrete instance, see `MakeInstanceSettingsConnectionRest()`.
  *
  * For mocking, see
  * `compute_instance_settings_v1_mocks::MockInstanceSettingsConnection`.

@@ -172,7 +172,7 @@ class NetworksLimitedTimeRetryPolicy : public NetworksRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `NetworksClient`.
  *
- * To create a concrete instance, see `MakeNetworksConnection()`.
+ * To create a concrete instance, see `MakeNetworksConnectionRest()`.
  *
  * For mocking, see `compute_networks_v1_mocks::MockNetworksConnection`.
  */

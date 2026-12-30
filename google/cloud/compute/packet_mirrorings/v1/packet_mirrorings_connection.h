@@ -176,7 +176,7 @@ class PacketMirroringsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `PacketMirroringsClient`.
  *
- * To create a concrete instance, see `MakePacketMirroringsConnection()`.
+ * To create a concrete instance, see `MakePacketMirroringsConnectionRest()`.
  *
  * For mocking, see
  * `compute_packet_mirrorings_v1_mocks::MockPacketMirroringsConnection`.

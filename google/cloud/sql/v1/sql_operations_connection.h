@@ -176,7 +176,8 @@ class SqlOperationsServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `SqlOperationsServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlOperationsServiceConnection()`.
+ * To create a concrete instance, see
+ * `MakeSqlOperationsServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlOperationsServiceConnection`.
  */

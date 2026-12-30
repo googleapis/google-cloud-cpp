@@ -175,7 +175,7 @@ class MachineImagesLimitedTimeRetryPolicy : public MachineImagesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `MachineImagesClient`.
  *
- * To create a concrete instance, see `MakeMachineImagesConnection()`.
+ * To create a concrete instance, see `MakeMachineImagesConnectionRest()`.
  *
  * For mocking, see
  * `compute_machine_images_v1_mocks::MockMachineImagesConnection`.

@@ -174,7 +174,7 @@ class SqlSslCertsServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `SqlSslCertsServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlSslCertsServiceConnection()`.
+ * To create a concrete instance, see `MakeSqlSslCertsServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlSslCertsServiceConnection`.
  */
