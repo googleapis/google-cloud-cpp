@@ -4864,26 +4864,24 @@ TEST(WriterConnectionResumed, ReconnectRedirectSkipsEmptyRequestHandle) {
         EXPECT_EQ(request.append_object_spec().generation(), 4321);
         EXPECT_EQ(request.append_object_spec().routing_token(),
                   "redirect-token");
-        return sequencer.PushBack("Resume1").then(
-            [req = std::move(request)](future<bool>) mutable {
-              auto stream = std::make_unique<MockStream>();
-              EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
-              EXPECT_CALL(*stream, Write).WillOnce([] {
-                return make_ready_future(false);
-              });
-              EXPECT_CALL(*stream, Finish).WillOnce([] {
-                return make_ready_future(TransientError());
-              });
-              req.mutable_append_object_spec()
-                  ->mutable_write_handle()
-                  ->clear_handle();
-              google::storage::v2::BidiWriteObjectResponse response;
-              response.set_persisted_size(0);
-              return StatusOr<WriteObject::WriteResult>(
-                  WriteObject::WriteResult{std::move(stream),
-                                           std::move(response),
-                                           std::move(req)});
-            });
+        return sequencer.PushBack("Resume1").then([req = std::move(request)](
+                                                      future<bool>) mutable {
+          auto stream = std::make_unique<MockStream>();
+          EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
+          EXPECT_CALL(*stream, Write).WillOnce([] {
+            return make_ready_future(false);
+          });
+          EXPECT_CALL(*stream, Finish).WillOnce([] {
+            return make_ready_future(TransientError());
+          });
+          req.mutable_append_object_spec()
+              ->mutable_write_handle()
+              ->clear_handle();
+          google::storage::v2::BidiWriteObjectResponse response;
+          response.set_persisted_size(0);
+          return StatusOr<WriteObject::WriteResult>(WriteObject::WriteResult{
+              std::move(stream), std::move(response), std::move(req)});
+        });
       })
       .WillOnce([&](google::storage::v2::BidiWriteObjectRequest const& req) {
         EXPECT_TRUE(req.append_object_spec().has_write_handle());
