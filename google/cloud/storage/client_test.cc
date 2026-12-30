@@ -45,6 +45,9 @@
 #include "google/cloud/testing_util/setenv.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
+#ifndef _WIN32
+#include "absl/strings/match.h"
+#endif  // _WIN32
 #include <gmock/gmock.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
@@ -2675,7 +2678,7 @@ int AcceptOnce(int listen_fd) {
 void ReadHttpRequestHeaders(int fd) {
   std::string req;
   char buf[1024];
-  while (req.find("\r\n\r\n") == std::string::npos) {
+  while (!absl::StrContains(req, "\r\n\r\n")) {
     ssize_t const n = ::recv(fd, buf, sizeof(buf), 0);
     if (n < 0 && errno == EINTR) continue;
     if (n <= 0) break;
