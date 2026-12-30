@@ -33,8 +33,10 @@ struct ChecksumSettings {
 inline ChecksumSettings GetDownloadChecksumSettings(Options const& options) {
   if (options.has<storage::DownloadChecksumValidationOption>()) {
     auto const algo = options.get<storage::DownloadChecksumValidationOption>();
-    return {algo == storage::ChecksumAlgorithm::kCrc32c,
-            algo == storage::ChecksumAlgorithm::kMD5};
+    return {algo == storage::ChecksumAlgorithm::kCrc32c ||
+                algo == storage::ChecksumAlgorithm::kCrc32cAndMD5,
+            algo == storage::ChecksumAlgorithm::kMD5 ||
+                algo == storage::ChecksumAlgorithm::kCrc32cAndMD5};
   }
   return {options.get<storage::EnableCrc32cValidationOption>(),
           options.get<storage::EnableMD5ValidationOption>()};
@@ -43,8 +45,10 @@ inline ChecksumSettings GetDownloadChecksumSettings(Options const& options) {
 inline ChecksumSettings GetUploadChecksumSettings(Options const& options) {
   if (options.has<storage::UploadChecksumValidationOption>()) {
     auto const algo = options.get<storage::UploadChecksumValidationOption>();
-    return {algo == storage::ChecksumAlgorithm::kCrc32c,
-            algo == storage::ChecksumAlgorithm::kMD5};
+    return {algo == storage::ChecksumAlgorithm::kCrc32c ||
+                algo == storage::ChecksumAlgorithm::kCrc32cAndMD5,
+            algo == storage::ChecksumAlgorithm::kMD5 ||
+                algo == storage::ChecksumAlgorithm::kCrc32cAndMD5};
   }
   return {options.get<storage::EnableCrc32cValidationOption>(),
           options.get<storage::EnableMD5ValidationOption>()};
