@@ -804,7 +804,8 @@ void ObjectDescriptorImpl::MakeSubsequentStream() {
 }
 
 void ObjectDescriptorImpl::ReopenAfterRangeError(
-    std::unique_lock<std::mutex> lk, std::shared_ptr<ReadStream> failed_stream,
+    std::unique_lock<std::mutex> lk,
+    std::shared_ptr<ReadStream> const& failed_stream,
     std::vector<std::pair<std::int64_t, StreamManager::ActiveRange>> pending) {
   struct SurvivingRange {
     std::int64_t id;
@@ -895,8 +896,7 @@ void ObjectDescriptorImpl::OnSubsequentStreamFailure(
 
   if (NonClosingStreamCountLocked(lk) == 0) {
     if (matched_range_error) {
-      ReopenAfterRangeError(std::move(lk), std::move(failed_stream),
-                            std::move(pending));
+      ReopenAfterRangeError(std::move(lk), failed_stream, std::move(pending));
       NotifyRangeErrors(range_errors);
       return;
     }
@@ -1512,36 +1512,38 @@ bool ObjectDescriptorImpl::DeliverRangeData(
   // sole-range stream cancels immediately). On a final chunk (`range_end`),
   // remove the completed range before notifying so a reentrant `Read()` sees
   // the freed slot and unread bytes instead of scaling out on stale saturation.
-  bool unlocked_by_cancel = false;
-  if (result.checksum_error && !range_end) {
-    auto it_err = stream_manager_->Find(read_stream);
-    if (!cancelled_ && it_err != stream_manager_->End() && it_err->stream &&
-        it_err->stream->stream == stream && !it_err->stream->finish_pending &&
-        !it_err->stream->resuming) {
-      auto err_range_it = it_err->active_ranges.find(id);
-      if (err_range_it != it_err->active_ranges.end() &&
-          !IsQueuedRange(*it_err->stream, id)) {
-        StreamManager::EraseRange(it_err, id);
-        it_err->stream->cancelled_read_ids.insert(id);
-        unlocked_by_cancel = MaybeCancelDrainingStream(lk, it_err);
-      }
-    }
-  } else if (range_end) {
-    auto it_end = stream_manager_->Find(read_stream);
-    if (it_end != stream_manager_->End() && it_end->stream &&
-        it_end->stream->stream == stream &&
-        !IsQueuedRange(*it_end->stream, id)) {
-      auto end_range_it = it_end->active_ranges.find(id);
-      if (end_range_it != it_end->active_ranges.end() &&
-          end_range_it->second.range == range) {
-        StreamManager::EraseRange(it_end, id);
-      }
-    }
-  }
+  bool const unlocked_by_cancel = CleanupDeliveredRangeLocked(
+      lk, read_stream, stream, range, id, result.checksum_error, range_end);
   if (!unlocked_by_cancel) lk.unlock();
   if (notify_resume) delivery_cv_.notify_all();
   result.Notify();
   return true;
+}
+
+bool ObjectDescriptorImpl::CleanupDeliveredRangeLocked(
+    std::unique_lock<std::mutex>& lk,
+    std::shared_ptr<ReadStream> const& read_stream,
+    std::shared_ptr<OpenStream> const& stream,
+    std::shared_ptr<ReadRange> const& range, std::int64_t id,
+    bool checksum_error, bool range_end) {
+  if (!range_end && !checksum_error) return false;
+  auto it = stream_manager_->Find(read_stream);
+  if (it == stream_manager_->End() || !it->stream ||
+      it->stream->stream != stream || IsQueuedRange(*it->stream, id)) {
+    return false;
+  }
+  auto range_it = it->active_ranges.find(id);
+  if (range_it == it->active_ranges.end()) return false;
+  if (range_end) {
+    if (range_it->second.range == range) StreamManager::EraseRange(it, id);
+    return false;
+  }
+  if (cancelled_ || it->stream->finish_pending || it->stream->resuming) {
+    return false;
+  }
+  StreamManager::EraseRange(it, id);
+  it->stream->cancelled_read_ids.insert(id);
+  return MaybeCancelDrainingStream(lk, it);
 }
 
 void ObjectDescriptorImpl::RecordAndCleanupDoneRanges(

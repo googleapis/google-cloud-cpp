@@ -268,7 +268,7 @@ class ObjectDescriptorImpl
   // reopen (or releases it if no ranges survive) and releases @p lk.
   void ReopenAfterRangeError(
       std::unique_lock<std::mutex> lk,
-      std::shared_ptr<ReadStream> failed_stream,
+      std::shared_ptr<ReadStream> const& failed_stream,
       std::vector<std::pair<std::int64_t, StreamManager::ActiveRange>> pending);
   // Selects a fallback stream for a new range (`Read()`) when no unsaturated
   // stream was available. Requires at least one non-closing stream in
@@ -379,6 +379,16 @@ class ObjectDescriptorImpl
                         google::storage::v2::ObjectRangeData range_data,
                         bool is_transcoded,
                         std::optional<std::int64_t> object_size);
+  // Must be invoked while holding `lk`. Removes a finished or checksum-failed
+  // range from `read_stream` and cancels a stream that is now only draining.
+  // Returns `true` (with `lk` unlocked) if it initiated cancellation, or
+  // `false` (with `lk` still locked) otherwise.
+  bool CleanupDeliveredRangeLocked(
+      std::unique_lock<std::mutex>& lk,
+      std::shared_ptr<ReadStream> const& read_stream,
+      std::shared_ptr<OpenStream> const& stream,
+      std::shared_ptr<ReadRange> const& range, std::int64_t id,
+      bool checksum_error, bool range_end);
 
   std::shared_ptr<storage::internal::HashFunction> CreateHashFunction(
       bool is_full_read) const;
