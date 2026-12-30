@@ -171,7 +171,7 @@ class ImagesLimitedTimeRetryPolicy : public ImagesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ImagesClient`.
  *
- * To create a concrete instance, see `MakeImagesConnection()`.
+ * To create a concrete instance, see `MakeImagesConnectionRest()`.
  *
  * For mocking, see `compute_images_v1_mocks::MockImagesConnection`.
  */

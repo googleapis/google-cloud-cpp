@@ -22,6 +22,7 @@
 #     --docker-clean       Delete the build output directories
 #     -t|--trigger         The trigger file to extract the build name and distro
 #     -c|--cloud=<project> Run the build in GCB in the given project
+#     --pool-region=<name> The GCB worker pool region for --cloud builds
 #     -l|--local           Run the build in the local environment
 #     -d|--docker          Run the build in a local docker (default)
 #     -s|--docker-shell    Run a shell in the build's docker container
@@ -41,7 +42,9 @@
 # A build name and a distro are required. These can be specified with the
 # --build and --distro flags, respectively. As a short-hand, the --trigger flag
 # can specify the basename (minus suffix) of a file in ci/cloudbuild/triggers,
-# and the _BUILD_NAME and _DISTRO will be looked up from that file.
+# and the _BUILD_NAME and _DISTRO will be looked up from that file. With
+# --cloud, the build runs in the worker pool region set by the _POOL_REGION in
+# that file, unless --pool-region is specified. The default is us-east1.
 #
 # Examples:
 #
@@ -102,7 +105,7 @@ BUILD_FLAG=""
 DISTRO_FLAG=""
 TRIGGER_FLAG=""
 CLOUD_FLAG=""
-POOL_REGION_FLAG="us-east1"
+POOL_REGION_FLAG=""
 POOL_ID_FLAG="google-cloud-cpp-pool"
 CACHE_BUCKET_FLAG=""
 LOGS_BUCKET_FLAG=""
@@ -182,8 +185,8 @@ while true; do
   esac
 done
 
-# If `--trigger=name` was specified, use the _BUILD_NAME and _DISTRO in the
-# trigger file as defaults.
+# If `--trigger=name` was specified, use the _BUILD_NAME, _DISTRO, and
+# _POOL_REGION in the trigger file as defaults.
 if [[ -n "${TRIGGER_FLAG}" ]]; then
   trigger_file="${PROGRAM_DIR}/triggers/${TRIGGER_FLAG}.yaml"
   test -r "${trigger_file}" || die "Cannot open ${trigger_file}"
@@ -191,7 +194,9 @@ if [[ -n "${TRIGGER_FLAG}" ]]; then
   : "${DISTRO_FLAG:="$(grep _DISTRO "${trigger_file}" | awk '{print $2}')"}"
   : "${LIBRARIES:="$(grep _LIBRARIES "${trigger_file}" | awk '{print $2}')"}"
   : "${SHARD:="$(grep ' _SHARD:' "${trigger_file}" | awk '{print $2}')"}"
+  : "${POOL_REGION_FLAG:="$(grep ' _POOL_REGION:' "${trigger_file}" | awk '{print $2}')"}"
 fi
+: "${POOL_REGION_FLAG:=us-east1}"
 
 if [[ -z "${BUILD_FLAG}" ]]; then
   die "No build name. Specify --build or --trigger"

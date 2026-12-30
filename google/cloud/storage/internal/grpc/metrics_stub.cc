@@ -16,6 +16,7 @@
 #include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/attempt_metrics.h"
 #include "google/cloud/storage/internal/attempt_timing_metrics.h"
+#include "google/cloud/storage/internal/debug_request_metrics.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
 #include "google/cloud/storage/internal/server_unreached_metrics.h"
@@ -174,8 +175,19 @@ struct GrpcAttemptState {
   bool received_server_message = false;
   bool received_post_flush_message = false;
   bool recorded = false;
+  std::atomic<bool> active_request{false};
+
+  ~GrpcAttemptState() { DecrementActiveOnce(); }
+
+  void DecrementActiveOnce() {
+    if (config.debug_request_metrics &&
+        active_request.exchange(false, std::memory_order_acq_rel)) {
+      config.debug_request_metrics->DecrementGrpcActiveRequests(operation, ctx);
+    }
+  }
 
   void MarkFlushStart() {
+    if (!config.attempt_timing_metrics) return;
     std::lock_guard<std::mutex> const lk(mu);
     if (!flush_start.has_value()) {
       flush_start = config.clock->Now();
@@ -184,6 +196,7 @@ struct GrpcAttemptState {
 
   void OnFirstServerMessage(grpc::ClientContext const* context,
                             bool require_flush) {
+    if (!TracksFirstServerMessage()) return;
     std::chrono::steady_clock::duration elapsed{};
     bool should_record = false;
     {
@@ -208,6 +221,11 @@ struct GrpcAttemptState {
                                                   elapsed, ctx);
   }
 
+  bool TracksFirstServerMessage() const {
+    return config.attempt_timing_metrics != nullptr ||
+           config.server_unreached_metrics != nullptr;
+  }
+
   void RecordAbandoned(grpc::ClientContext const* context) {
     RecordCompletion(
         context,
@@ -218,7 +236,15 @@ struct GrpcAttemptState {
   void RecordCompletion(grpc::ClientContext const* context,
                         Status const& status, TtfbOnCompletion ttfb_mode,
                         bool abandoned) {
-    std::chrono::steady_clock::time_point const now = config.clock->Now();
+    if (!config.attempt_timing_metrics && !config.attempt_metrics &&
+        !config.server_unreached_metrics) {
+      DecrementActiveOnce();
+      return;
+    }
+    std::chrono::steady_clock::time_point const now =
+        config.attempt_timing_metrics ? config.clock->Now()
+                                      : std::chrono::steady_clock::time_point{};
+    DecrementActiveOnce();
     bool received_msg = false;
     bool received_post_flush_msg = false;
     bool record_ttfb = false;
@@ -240,7 +266,6 @@ struct GrpcAttemptState {
       }
     }
 
-    std::chrono::steady_clock::duration const duration = now - start;
     std::string const peer =
         context != nullptr ? context->peer() : std::string{};
     bool const peer_selected = !peer.empty();
@@ -269,7 +294,7 @@ struct GrpcAttemptState {
 
     if (config.attempt_timing_metrics) {
       config.attempt_timing_metrics->RecordRpcCallDuration(
-          {rpc_method, rpc_status_code, error_type, network_path}, duration,
+          {rpc_method, rpc_status_code, error_type, network_path}, now - start,
           ctx);
     }
 
@@ -294,6 +319,28 @@ struct GrpcAttemptState {
   }
 };
 
+// Decrements on `f.get()` unwind before downstream `.then()` runs while the
+// stream wrapper still holds `state_`.
+struct ActiveRequestGuard {
+  std::shared_ptr<GrpcAttemptState> state;
+  ~ActiveRequestGuard() { state->DecrementActiveOnce(); }
+};
+
+template <typename T>
+future<T> RecordAsyncCompletion(future<T> f,
+                                std::shared_ptr<grpc::ClientContext> context,
+                                std::shared_ptr<GrpcAttemptState> state,
+                                TtfbOnCompletion ttfb_mode) {
+  return f.then([context = std::move(context), state = std::move(state),
+                 ttfb_mode](future<T> completed) mutable {
+    ActiveRequestGuard const guard{std::move(state)};
+    T result = completed.get();
+    guard.state->RecordCompletion(context.get(), ExtractStatus(result),
+                                  ttfb_mode, /*abandoned=*/false);
+    return result;
+  });
+}
+
 std::shared_ptr<GrpcAttemptState> MakeAttemptState(
     GrpcAttemptMetricsConfig const& config,
     std::shared_ptr<GrpcRetryTracker> const& retry_tracker,
@@ -310,8 +357,13 @@ std::shared_ptr<GrpcAttemptState> MakeAttemptState(
     state->prior_failure =
         retry_tracker->TakePriorFailure(state->idempotency_token);
   }
-  state->start = config.clock->Now();
   state->ctx = opentelemetry::context::RuntimeContext::GetCurrent();
+  if (config.debug_request_metrics) {
+    config.debug_request_metrics->IncrementGrpcActiveRequests(state->operation,
+                                                              state->ctx);
+    state->active_request.store(true, std::memory_order_release);
+  }
+  if (config.attempt_timing_metrics) state->start = config.clock->Now();
   return state;
 }
 
@@ -448,6 +500,7 @@ class MetricsAsyncStreamingReadRpc
 
   future<std::optional<google::storage::v2::ReadObjectResponse>> Read()
       override {
+    if (!state_->TracksFirstServerMessage()) return impl_->Read();
     return impl_->Read().then(
         [context = context_, state = state_](
             future<std::optional<google::storage::v2::ReadObjectResponse>> f) {
@@ -461,14 +514,8 @@ class MetricsAsyncStreamingReadRpc
   }
 
   future<Status> Finish() override {
-    future<Status> result = impl_->Finish().then(
-        [context = context_, state = state_](future<Status> f) {
-          Status status = f.get();
-          state->RecordCompletion(context.get(), status,
-                                  TtfbOnCompletion::kNone,
-                                  /*abandoned=*/false);
-          return status;
-        });
+    future<Status> result = RecordAsyncCompletion(
+        impl_->Finish(), context_, state_, TtfbOnCompletion::kNone);
     finish_called_ = true;
     return result;
   }
@@ -529,15 +576,8 @@ class MetricsAsyncStreamingWriteRpc
 
   future<StatusOr<google::storage::v2::WriteObjectResponse>> Finish() override {
     future<StatusOr<google::storage::v2::WriteObjectResponse>> result =
-        impl_->Finish().then(
-            [context = context_, state = state_](
-                future<StatusOr<google::storage::v2::WriteObjectResponse>> f) {
-              StatusOr<google::storage::v2::WriteObjectResponse> r = f.get();
-              state->RecordCompletion(context.get(), r.status(),
-                                      TtfbOnCompletion::kFromFlushOnly,
-                                      /*abandoned=*/false);
-              return r;
-            });
+        RecordAsyncCompletion(impl_->Finish(), context_, state_,
+                              TtfbOnCompletion::kFromFlushOnly);
     finish_called_ = true;
     return result;
   }
@@ -586,6 +626,7 @@ class MetricsAsyncBidiReadObjectRpc
 
   future<std::optional<google::storage::v2::BidiReadObjectResponse>> Read()
       override {
+    if (!state_->TracksFirstServerMessage()) return impl_->Read();
     return impl_->Read().then(
         [context = context_, state = state_](
             future<std::optional<google::storage::v2::BidiReadObjectResponse>>
@@ -608,14 +649,8 @@ class MetricsAsyncBidiReadObjectRpc
   future<bool> WritesDone() override { return impl_->WritesDone(); }
 
   future<Status> Finish() override {
-    future<Status> result = impl_->Finish().then(
-        [context = context_, state = state_](future<Status> f) {
-          Status status = f.get();
-          state->RecordCompletion(context.get(), status,
-                                  TtfbOnCompletion::kNone,
-                                  /*abandoned=*/false);
-          return status;
-        });
+    future<Status> result = RecordAsyncCompletion(
+        impl_->Finish(), context_, state_, TtfbOnCompletion::kNone);
     finish_called_ = true;
     return result;
   }
@@ -669,6 +704,7 @@ class MetricsAsyncBidiWriteObjectRpc
 
   future<std::optional<google::storage::v2::BidiWriteObjectResponse>> Read()
       override {
+    if (!state_->TracksFirstServerMessage()) return impl_->Read();
     return impl_->Read().then(
         [context = context_, state = state_](
             future<std::optional<google::storage::v2::BidiWriteObjectResponse>>
@@ -697,14 +733,8 @@ class MetricsAsyncBidiWriteObjectRpc
   }
 
   future<Status> Finish() override {
-    future<Status> result = impl_->Finish().then(
-        [context = context_, state = state_](future<Status> f) {
-          Status status = f.get();
-          state->RecordCompletion(context.get(), status,
-                                  TtfbOnCompletion::kFromFlushOnly,
-                                  /*abandoned=*/false);
-          return status;
-        });
+    future<Status> result = RecordAsyncCompletion(
+        impl_->Finish(), context_, state_, TtfbOnCompletion::kFromFlushOnly);
     finish_called_ = true;
     return result;
   }
@@ -1110,15 +1140,9 @@ class StorageMetricsStub : public StorageStub {
     std::shared_ptr<GrpcAttemptState> state = MakeAttemptState(
         config_, retry_tracker_, operation, rpc_method, options,
         /*is_async=*/true);
-    return std::forward<Fn>(fn)().then(
-        [context = std::move(context),
-         state = std::move(state)](auto completed) {
-          auto result = completed.get();
-          state->RecordCompletion(context.get(), ExtractStatus(result),
-                                  TtfbOnCompletion::kFromStart,
-                                  /*abandoned=*/false);
-          return result;
-        });
+    return RecordAsyncCompletion(std::forward<Fn>(fn)(), std::move(context),
+                                 std::move(state),
+                                 TtfbOnCompletion::kFromStart);
   }
 
   std::shared_ptr<StorageStub> child_;
@@ -1132,7 +1156,7 @@ std::shared_ptr<StorageStub> MakeStorageMetricsStub(
     std::shared_ptr<StorageStub> child, GrpcAttemptMetricsConfig config) {
   if (!child) return nullptr;
   if (!config.attempt_metrics && !config.attempt_timing_metrics &&
-      !config.server_unreached_metrics) {
+      !config.server_unreached_metrics && !config.debug_request_metrics) {
     return child;
   }
   if (!config.clock) {

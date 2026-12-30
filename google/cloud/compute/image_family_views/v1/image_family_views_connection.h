@@ -172,7 +172,7 @@ class ImageFamilyViewsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ImageFamilyViewsClient`.
  *
- * To create a concrete instance, see `MakeImageFamilyViewsConnection()`.
+ * To create a concrete instance, see `MakeImageFamilyViewsConnectionRest()`.
  *
  * For mocking, see
  * `compute_image_family_views_v1_mocks::MockImageFamilyViewsConnection`.

@@ -195,7 +195,7 @@ class GlobalPublicDelegatedPrefixesLimitedTimeRetryPolicy
  * objects of type `GlobalPublicDelegatedPrefixesClient`.
  *
  * To create a concrete instance, see
- * `MakeGlobalPublicDelegatedPrefixesConnection()`.
+ * `MakeGlobalPublicDelegatedPrefixesConnectionRest()`.
  *
  * For mocking, see
  * `compute_global_public_delegated_prefixes_v1_mocks::MockGlobalPublicDelegatedPrefixesConnection`.

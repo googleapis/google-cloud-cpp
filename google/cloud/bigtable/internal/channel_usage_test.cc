@@ -41,6 +41,17 @@ TEST(ChannelUsageTest, SetChannel) {
   EXPECT_THAT(channel->AcquireStub(), Eq(mock));
 }
 
+TEST(ChannelUsageTest, SetRefreshStub) {
+  auto mock = std::make_shared<MockBigtableStub>();
+  auto channel = std::make_shared<ChannelUsage<BigtableStub>>();
+  EXPECT_THAT(channel->refresh_stub(), Eq(nullptr));
+  channel->set_refresh_stub(mock);
+  EXPECT_THAT(channel->refresh_stub(), Eq(mock));
+  auto mock2 = std::make_shared<MockBigtableStub>();
+  channel->set_refresh_stub(mock2);
+  EXPECT_THAT(channel->refresh_stub(), Eq(mock));
+}
+
 TEST(ChannelUsageTest, InstantOutstandingRpcs) {
   auto mock = std::make_shared<MockBigtableStub>();
   auto channel = std::make_shared<ChannelUsage<BigtableStub>>(mock);
@@ -75,6 +86,27 @@ TEST(ChannelUsageTest, SetLastRefreshStatus) {
   channel->set_last_refresh_status(error_status);
   EXPECT_THAT(channel->instant_outstanding_rpcs(),
               StatusIs(error_status.code()));
+}
+
+TEST(ChannelUsageTest, OutstandingRpcsUnmaskedByRefreshError) {
+  auto mock = std::make_shared<MockBigtableStub>();
+  auto channel = std::make_shared<ChannelUsage<BigtableStub>>(mock);
+  EXPECT_THAT(channel->outstanding_rpcs(), Eq(0));
+
+  (void)channel->AcquireStub();
+  (void)channel->AcquireStub();
+  EXPECT_THAT(channel->outstanding_rpcs(), Eq(2));
+
+  Status error_status = internal::InternalError("refresh failed");
+  channel->set_last_refresh_status(error_status);
+  EXPECT_THAT(channel->instant_outstanding_rpcs(),
+              StatusIs(error_status.code()));
+  EXPECT_THAT(channel->outstanding_rpcs(), Eq(2));
+
+  channel->ReleaseStub();
+  EXPECT_THAT(channel->outstanding_rpcs(), Eq(1));
+  channel->ReleaseStub();
+  EXPECT_THAT(channel->outstanding_rpcs(), Eq(0));
 }
 
 TEST(ChannelUsageTest, MakeWeak) {

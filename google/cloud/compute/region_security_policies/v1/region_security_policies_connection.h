@@ -184,7 +184,8 @@ class RegionSecurityPoliciesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionSecurityPoliciesClient`.
  *
- * To create a concrete instance, see `MakeRegionSecurityPoliciesConnection()`.
+ * To create a concrete instance, see
+ * `MakeRegionSecurityPoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_security_policies_v1_mocks::MockRegionSecurityPoliciesConnection`.

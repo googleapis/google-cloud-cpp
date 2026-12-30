@@ -175,7 +175,7 @@ class ReservationsLimitedTimeRetryPolicy : public ReservationsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ReservationsClient`.
  *
- * To create a concrete instance, see `MakeReservationsConnection()`.
+ * To create a concrete instance, see `MakeReservationsConnectionRest()`.
  *
  * For mocking, see `compute_reservations_v1_mocks::MockReservationsConnection`.
  */

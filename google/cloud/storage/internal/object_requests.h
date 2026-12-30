@@ -31,7 +31,9 @@
 #include "google/cloud/storage/upload_options.h"
 #include "google/cloud/storage/version.h"
 #include "google/cloud/storage/well_known_parameters.h"
+#include "google/cloud/status.h"
 #include "absl/types/span.h"
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -208,6 +210,14 @@ class ReadObjectRangeRequest
 };
 
 std::ostream& operator<<(std::ostream& os, ReadObjectRangeRequest const& r);
+
+// Validates `ReadLast(last)`, returning `StatusCode::kOutOfRange` unless `last`
+// is positive.
+Status ValidateReadLast(std::int64_t last);
+
+// Validates `ReadLast` on `request`, returning OK if `ReadLast` is unset or
+// `StatusCode::kOutOfRange` unless its byte count is positive.
+Status ValidateReadLast(ReadObjectRangeRequest const& request);
 
 /**
  * Represents a request to the `Objects: delete` API.
@@ -575,7 +585,7 @@ std::ostream& operator<<(std::ostream& os, UploadChunkRequest const& r);
  * A request to query the status of a resumable upload.
  */
 class QueryResumableUploadRequest
-    : public GenericRequest<QueryResumableUploadRequest> {
+    : public GenericRequest<QueryResumableUploadRequest, UserProject> {
  public:
   QueryResumableUploadRequest() = default;
   explicit QueryResumableUploadRequest(std::string upload_session_url)

@@ -182,7 +182,8 @@ class RegionInstanceGroupsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionInstanceGroupsClient`.
  *
- * To create a concrete instance, see `MakeRegionInstanceGroupsConnection()`.
+ * To create a concrete instance, see
+ * `MakeRegionInstanceGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_instance_groups_v1_mocks::MockRegionInstanceGroupsConnection`.

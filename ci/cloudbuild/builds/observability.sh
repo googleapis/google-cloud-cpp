@@ -94,11 +94,14 @@ cleanup() {
   local exit_code=$?
   if [[ "${VM_CREATED:-false}" == "true" ]]; then
     io::log_h2 "Deleting ephemeral DirectPath VM: ${VM_NAME}"
+    # Do not run this command in the background. This trap runs as the build
+    # step exits, and a background `gcloud` is killed before it sends the
+    # request, which leaks the VM. If this fails, the VM deletes itself when
+    # its `--max-run-duration` expires.
     gcloud compute instances delete "${VM_NAME}" \
       --project="${PROJECT_ID}" \
       --zone="${ZONE}" \
-      --async \
-      --quiet >/dev/null 2>&1 &
+      --quiet || io::log_red "Failed to delete ephemeral DirectPath VM: ${VM_NAME}"
   fi
 
   if [[ -n "${ORIGINAL_ACCOUNT:-}" ]]; then
@@ -210,7 +213,11 @@ for candidate_zone in "${ZONES[@]}"; do
   ZONE="${candidate_zone}"
   io::log_h2 "Creating ephemeral DirectPath VM instance: ${VM_NAME} in zone ${ZONE}"
 
-  if gcloud compute instances create "${VM_NAME}" \
+  # The VM deletes itself after an hour even if this script never reaches the
+  # cleanup() trap, e.g., if the build is cancelled or times out. The `beta`
+  # track is needed because `--max-run-duration` is not GA in the version of
+  # the Cloud SDK installed in our images.
+  if gcloud beta compute instances create "${VM_NAME}" \
     --project="${PROJECT_ID}" \
     --zone="${ZONE}" \
     --machine-type="e2-standard-4" \
@@ -220,6 +227,8 @@ for candidate_zone in "${ZONES[@]}"; do
     --image-project="ubuntu-os-cloud" \
     --metadata="startup-script=${STARTUP_SCRIPT}" \
     --scopes="cloud-platform" \
+    --max-run-duration="1h" \
+    --instance-termination-action="DELETE" \
     --quiet >/tmp/vm_create.log 2>&1; then
     VM_CREATED="true"
     break

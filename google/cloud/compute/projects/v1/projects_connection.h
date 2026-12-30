@@ -172,7 +172,7 @@ class ProjectsLimitedTimeRetryPolicy : public ProjectsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ProjectsClient`.
  *
- * To create a concrete instance, see `MakeProjectsConnection()`.
+ * To create a concrete instance, see `MakeProjectsConnectionRest()`.
  *
  * For mocking, see `compute_projects_v1_mocks::MockProjectsConnection`.
  */

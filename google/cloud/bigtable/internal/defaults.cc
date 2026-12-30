@@ -23,6 +23,7 @@
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/service_endpoint.h"
 #include "google/cloud/internal/user_agent_prefix.h"
+#include "google/cloud/log.h"
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/universe_domain_options.h"
@@ -33,10 +34,13 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace google {
@@ -129,18 +133,50 @@ Options DefaultConnectionRefreshOptions(Options opts) {
     opts.set<MinConnectionRefreshOption>(kDefaultMinRefreshPeriod);
     opts.set<MaxConnectionRefreshOption>(kDefaultMaxRefreshPeriod);
   } else if (has_min && !has_max) {
-    opts.set<MaxConnectionRefreshOption>((std::max)(
-        opts.get<MinConnectionRefreshOption>(), kDefaultMaxRefreshPeriod));
+    auto const min_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MinConnectionRefreshOption>());
+    opts.set<MinConnectionRefreshOption>(min_refresh);
+    opts.set<MaxConnectionRefreshOption>(
+        (std::max)(min_refresh, kDefaultMaxRefreshPeriod));
   } else if (!has_min && has_max) {
-    opts.set<MinConnectionRefreshOption>((std::min)(
-        opts.get<MaxConnectionRefreshOption>(), kDefaultMinRefreshPeriod));
+    auto const max_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MaxConnectionRefreshOption>());
+    opts.set<MaxConnectionRefreshOption>(max_refresh);
+    opts.set<MinConnectionRefreshOption>(
+        (std::min)(max_refresh, kDefaultMinRefreshPeriod));
   } else {
-    // If the range is invalid, use the greater value as both the min and max
-    auto const p = opts.get<MinConnectionRefreshOption>();
-    if (p > opts.get<MaxConnectionRefreshOption>()) {
-      opts.set<MaxConnectionRefreshOption>(std::move(p));
+    auto const max_refresh = (std::max)(std::chrono::milliseconds(0),
+                                        opts.get<MaxConnectionRefreshOption>());
+    if (max_refresh == std::chrono::milliseconds(0)) {
+      opts.set<MinConnectionRefreshOption>(std::chrono::milliseconds(0));
+      opts.set<MaxConnectionRefreshOption>(std::chrono::milliseconds(0));
+    } else {
+      // If the range is invalid, use the greater value as both the min and max
+      auto const min_refresh = (std::max)(
+          std::chrono::milliseconds(0), opts.get<MinConnectionRefreshOption>());
+      opts.set<MinConnectionRefreshOption>(min_refresh);
+      if (min_refresh > max_refresh) {
+        opts.set<MaxConnectionRefreshOption>(min_refresh);
+      }
     }
   }
+  return opts;
+}
+
+Options ConfigureConnectionRefreshOptions(Options opts, bool has_emulator) {
+  if (!has_emulator) return DefaultConnectionRefreshOptions(std::move(opts));
+  auto const zero = std::chrono::milliseconds(0);
+  auto const max_refresh =
+      (std::max)(zero, opts.get<MaxConnectionRefreshOption>());
+  if (max_refresh == zero) {
+    opts.set<MinConnectionRefreshOption>(zero);
+    opts.set<MaxConnectionRefreshOption>(zero);
+    return opts;
+  }
+  auto const min_refresh =
+      (std::max)(zero, opts.get<MinConnectionRefreshOption>());
+  opts.set<MinConnectionRefreshOption>(min_refresh);
+  opts.set<MaxConnectionRefreshOption>((std::max)(min_refresh, max_refresh));
   return opts;
 }
 
@@ -163,6 +199,18 @@ Options DefaultChannelArgumentOptions(Options opts) {
     args.SetInt(GRPC_ARG_KEEPALIVE_TIMEOUT_MS, c_arg(kDefaultKeepaliveTimeout));
   }
   return opts;
+}
+
+std::optional<bool> ParseSessionsEnvVar(char const* env_var) {
+  std::optional<std::string> const value =
+      google::cloud::internal::GetEnv(env_var);
+  if (!value.has_value() || value->empty()) return std::nullopt;
+  if (*value == "false" || *value == "0") return false;
+  if (*value == "true" || *value == "1") return true;
+  GCP_LOG(WARNING) << "Unrecognized value for " << env_var << "=\"" << *value
+                   << "\"; expected one of \"true\", \"1\", \"false\", or "
+                      "\"0\" (case-sensitive). Ignoring.";
+  return std::nullopt;
 }
 
 }  // namespace
@@ -264,6 +312,16 @@ Options MakeCloudPathOptions(Options opts) {
   return opts;
 }
 
+bool IsSessionsEnabled(Options const& options) {
+  std::optional<bool> const env_sessions =
+      ParseSessionsEnvVar("GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS");
+  if (env_sessions.has_value()) return *env_sessions;
+  std::optional<bool> const cbt_sessions =
+      ParseSessionsEnvVar("CBT_ENABLE_SESSIONS");
+  if (cbt_sessions.has_value()) return *cbt_sessions;
+  return options.get<experimental::EnableSessionsOption>();
+}
+
 Options HandleUniverseDomain(Options opts) {
   if (!opts.has<::google::cloud::bigtable_internal::DataEndpointOption>()) {
     auto ep = google::cloud::internal::UniverseDomainEndpoint(
@@ -353,7 +411,8 @@ Options DefaultOptions(Options opts) {
 
   opts = MergeOptions(std::move(opts), std::move(defaults));
 
-  if (!emulator) opts = DefaultConnectionRefreshOptions(std::move(opts));
+  opts =
+      ConfigureConnectionRefreshOptions(std::move(opts), emulator.has_value());
   opts = DefaultChannelArgumentOptions(std::move(opts));
 
   // Inserts our user-agent string at the front.
@@ -442,6 +501,15 @@ Options DefaultDataOptions(Options opts) {
     opts.set<UnifiedCredentialsOption>(emulator.has_value()
                                            ? MakeInsecureCredentials()
                                            : MakeGoogleDefaultCredentials());
+  }
+  opts.set<experimental::EnableSessionsOption>(IsSessionsEnabled(opts));
+  if (opts.get<experimental::EnableSessionsOption>() &&
+      !opts.has<GrpcBackgroundThreadPoolSizeOption>() &&
+      !opts.has<GrpcCompletionQueueOption>() &&
+      !opts.has<GrpcBackgroundThreadsFactoryOption>()) {
+    unsigned int const hc = std::thread::hardware_concurrency();
+    std::size_t const cq_threads = std::clamp<std::size_t>(hc / 3U, 4U, 8U);
+    opts.set<GrpcBackgroundThreadPoolSizeOption>(cq_threads);
   }
   opts = DefaultOptions(std::move(opts));
   if (!opts.has<AuthorityOption>()) {

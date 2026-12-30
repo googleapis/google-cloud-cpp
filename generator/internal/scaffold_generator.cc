@@ -147,6 +147,9 @@ std::map<std::string, std::string> ScaffoldVars(
       experimental ? "This library is **experimental**. Its APIs are subject "
                      "to change without notice.\n\nPlease,"
                    : "While this library is **GA**, please";
+  bool const generate_grpc_transport = !service.has_generate_grpc_transport() ||
+                                       service.generate_grpc_transport();
+  vars["make_connection_suffix"] = generate_grpc_transport ? "" : "Rest";
 
   auto const& service_proto_path = service.service_proto_path();
   size_t last_slash_pos = service_proto_path.rfind('/');
@@ -982,7 +985,7 @@ int main(int argc, char* argv[]) try {
 
   namespace $library$ = ::google::cloud::$product_namespace$;
   auto client = $library$::ServiceClient(
-      $library$::MakeServiceConnection());  // EDIT HERE
+      $library$::MakeServiceConnection$make_connection_suffix$());  // EDIT HERE
 
   for (auto r : client.List/*EDIT HERE*/(location.FullName())) {
     if (!r) throw std::move(r).status();

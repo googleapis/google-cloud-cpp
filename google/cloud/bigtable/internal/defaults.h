@@ -91,6 +91,24 @@ Options MakeDirectPathOptions(Options opts);
 Options MakeCloudPathOptions(Options opts);
 
 /**
+ * Returns true if Sessions transport is enabled for Bigtable.
+ *
+ * Precedence is `GOOGLE_CLOUD_CPP_BIGTABLE_ENABLE_SESSIONS` >
+ * `CBT_ENABLE_SESSIONS` > `experimental::EnableSessionsOption`. Environment
+ * variables use exact case-sensitive matching for `"true"`, `"1"`, `"false"`,
+ * and `"0"`, so setting either variable to `"false"` or `"0"` overrides an
+ * explicit `EnableSessionsOption(true)`. Empty values are ignored; non-empty
+ * unrecognized values log a warning and fall through to the next source.
+ *
+ * When enabled in `DefaultDataOptions`, `GrpcBackgroundThreadPoolSizeOption`
+ * defaults to `clamp(hardware_concurrency / 3, 4, 8)` if none of
+ * `GrpcBackgroundThreadPoolSizeOption`, `GrpcCompletionQueueOption`, or
+ * `GrpcBackgroundThreadsFactoryOption` is set. Sessions are not disabled by
+ * `BIGTABLE_EMULATOR_HOST` when explicitly opted in.
+ */
+bool IsSessionsEnabled(Options const& options);
+
+/**
  * Returns an `Options` with the appropriate defaults for Bigtable.
  *
  * Environment variables and the optional @p opts argument may be consulted to

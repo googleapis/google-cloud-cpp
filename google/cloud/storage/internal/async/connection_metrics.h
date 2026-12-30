@@ -34,17 +34,26 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// `ComposeObject`, and `DeleteObject`) record when the underlying `future`
 /// resolves (using the `opentelemetry::context::Context` active at invocation
 /// time); `CANCELLED` is only recorded if the operation state is destroyed
-/// without resolving (for example on a broken promise). Resumable upload
-/// writers (`StartUnbufferedUpload`, `StartBufferedUpload`,
-/// `ResumeUnbufferedUpload`, and `ResumeBufferedUpload`) wrap the returned
-/// `AsyncWriterConnection` so operation metrics span from upload initiation
-/// until `Finalize()`, `Close()`, a fatal error, or writer destruction
-/// (destroying an open writer records `CANCELLED`).
-/// Already-finalized resumed writers (whose `PersistedState()` holds an
-/// `Object`) record `OK` immediately and are returned unwrapped.
+/// without resolving (for example on a broken promise). Resumable and
+/// appendable upload writers (`StartUnbufferedUpload`, `StartBufferedUpload`,
+/// `ResumeUnbufferedUpload`, `ResumeBufferedUpload`,
+/// `StartAppendableObjectUpload`, and `ResumeAppendableObjectUpload`) wrap the
+/// returned `AsyncWriterConnection` so operation metrics span from upload
+/// initiation until `Finalize()`, `Close()`, a fatal error, or writer
+/// destruction (destroying an open writer records `CANCELLED`).
+/// Already-finalized opens (resumed non-appendable writers whose
+/// `PersistedState()` holds an `Object`, appendable opens with
+/// `finish_write()`, or appendable writers whose `PersistedState()` `Object`
+/// has `finalize_time`) record `OK` immediately and are returned
+/// unwrapped; open appendable writers without `finalize_time` are wrapped.
 ///
-/// Streaming handle wrappers (appendable uploads and `RewriteObject`) are
-/// forwarded unchanged here and will be instrumented in follow-up changes.
+/// `RewriteObject` wraps the returned `AsyncRewriterConnection` so each
+/// rewrite handle records a single logical operation (`gcp.storage.operation =
+/// "RewriteObject"`, `gcp.client.method = "AsyncClient::StartRewrite"` or
+/// `"AsyncClient::ResumeRewrite"`) spanning from the first `Iterate()` call
+/// (capturing its `opentelemetry::context::Context`) until completion
+/// (`has_resource()`), error, or abandonment (`CANCELLED`). Creating and
+/// destroying a rewriter without calling `Iterate()` records nothing.
 ///
 /// `ReadObject` wraps the returned `AsyncReaderConnection` and records
 /// operation metrics on EOF, error, or early close. Matching sync
@@ -59,14 +68,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// destroyed (`OK` if no range failed or hit a broken promise, otherwise the
 /// first observed error).
 ///
-/// Returns @p impl unchanged if @p metrics is null.
+/// Returns `nullptr` if @p impl is null (even when @p metrics is non-null);
+/// otherwise returns @p impl unchanged if @p metrics is null.
 std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
     std::shared_ptr<storage::AsyncConnection> impl,
     std::shared_ptr<OperationMetrics> metrics);
 
 /// Wraps an `AsyncConnection` to record operation-level metrics via @p metrics,
-/// `gcp.storage.client.request.body.size` for `InsertObject` and resumable
-/// upload writers, and `gcp.storage.client.response.body.size` for
+/// `gcp.storage.client.request.body.size` for `InsertObject` and resumable or
+/// appendable upload writers, and `gcp.storage.client.response.body.size` for
 /// `ReadObjectRange`, `ReadObject`, and `Open` via @p payload_metrics, using
 /// the `opentelemetry::context::Context` active at invocation time.
 ///
@@ -82,18 +92,25 @@ std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
 /// on partial transfers. Chunks drained by `Read()` calls started after
 /// `Cancel()` are excluded from `response.body.size`.
 ///
-/// For resumable upload writers, records the cumulative bytes passed to
-/// successful `Write()`, `Flush()`, `Close()`, and `Finalize()` calls on
-/// `Finalize()`, `Close()`, fatal error, or destruction (whichever comes
-/// first). Records `0` for valid empty completions and already-finalized
-/// resumes; omits the metric when an error or abandonment occurs with `0`
-/// bytes recorded, while still recording prior bytes on partial transfers.
-/// Because buffered writers return `OK` from `Write()` as soon as bytes are
-/// accepted into the client buffer, failed or abandoned buffered uploads may
-/// include accepted bytes that were not yet flushed to the server.
+/// For resumable and appendable upload writers, records the cumulative delta
+/// bytes passed on open (when an appendable open request carries initial
+/// `checksummed_data`) and to successful `Write()`, `Flush()`, `Close()`, and
+/// `Finalize()` calls on that writer handle on `Finalize()`, `Close()`, fatal
+/// error, or destruction (whichever comes first, waiting on successful
+/// completion for any in-flight `Write()` or `Flush()` calls to settle before
+/// emitting payload bytes).
+/// Records `0` for valid empty completions and already-finalized opens without
+/// opening payload data (or the opening `checksummed_data` size when an
+/// already-finalized appendable open carries initial bytes); omits the metric
+/// when an error or abandonment occurs with `0` bytes recorded, while still
+/// recording prior bytes on partial transfers. Because buffered
+/// and appendable writers can succeed from `Write()` before the data is
+/// flushed, failed or abandoned buffered or appendable uploads may include
+/// accepted bytes that were not yet flushed to the server.
 ///
-/// Returns @p impl unchanged if both @p metrics and @p payload_metrics are
-/// null.
+/// Returns `nullptr` if @p impl is null (even when @p metrics or
+/// @p payload_metrics is non-null); otherwise returns @p impl unchanged if both
+/// @p metrics and @p payload_metrics are null.
 std::shared_ptr<storage::AsyncConnection> MakeMetricsAsyncConnection(
     std::shared_ptr<storage::AsyncConnection> impl,
     std::shared_ptr<OperationMetrics> metrics,

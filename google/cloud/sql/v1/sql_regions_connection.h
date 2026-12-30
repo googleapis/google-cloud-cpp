@@ -172,7 +172,7 @@ class SqlRegionsServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `SqlRegionsServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlRegionsServiceConnection()`.
+ * To create a concrete instance, see `MakeSqlRegionsServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlRegionsServiceConnection`.
  */

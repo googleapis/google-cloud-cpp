@@ -17,7 +17,9 @@
 
 #include "google/cloud/storage/internal/storage_connection.h"
 #include "google/cloud/storage/version.h"
+#include "google/cloud/status_or.h"
 #include "google/storage/v2/storage.pb.h"
+#include <optional>
 
 namespace google {
 namespace cloud {
@@ -36,7 +38,10 @@ storage::ObjectAccessControl FromProto(
     std::string const& bucket_name, std::string const& object_name,
     std::uint64_t generation, std::string const& object_self_link);
 
-std::string Role(storage::ObjectAccessControlPatchBuilder const&);
+// Returns std::nullopt when the patch leaves `role` unchanged, or an error if
+// it removes `role` or supplies a non-string value.
+StatusOr<std::optional<std::string>> Role(
+    storage::ObjectAccessControlPatchBuilder const&);
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

@@ -185,7 +185,8 @@ class ZoneVmExtensionPoliciesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `ZoneVmExtensionPoliciesClient`.
  *
- * To create a concrete instance, see `MakeZoneVmExtensionPoliciesConnection()`.
+ * To create a concrete instance, see
+ * `MakeZoneVmExtensionPoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_zone_vm_extension_policies_v1_mocks::MockZoneVmExtensionPoliciesConnection`.

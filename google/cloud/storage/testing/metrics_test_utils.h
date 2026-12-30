@@ -22,17 +22,21 @@
 #include <opentelemetry/common/attribute_value.h>
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
+#include <opentelemetry/metrics/meter_provider.h>
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/string_view.h>
 #include <opentelemetry/nostd/unique_ptr.h>
 #include <opentelemetry/nostd/variant.h>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -145,6 +149,111 @@ MakeStallDebugRequestMetrics(
       std::move(server_address));
 }
 
+struct ActiveRequestEvent {
+  std::int64_t delta;
+  std::map<std::string, std::string> attrs;
+  std::int64_t marker;
+};
+
+inline std::int64_t CurrentActiveRequests(
+    std::vector<ActiveRequestEvent> const& events) {
+  std::int64_t total = 0;
+  for (ActiveRequestEvent const& e : events) {
+    total += e.delta;
+  }
+  return total;
+}
+
+class RecordingUpDownCounter
+    : public opentelemetry::metrics::UpDownCounter<std::int64_t> {
+ public:
+  explicit RecordingUpDownCounter(std::vector<ActiveRequestEvent>* events)
+      : events_(events) {}
+  void Add(std::int64_t) noexcept override {
+    ADD_FAILURE() << "Unexpected 1-arg UpDownCounter::Add";
+  }
+  void Add(std::int64_t,
+           opentelemetry::context::Context const&) noexcept override {
+    ADD_FAILURE() << "Unexpected 2-arg UpDownCounter::Add";
+  }
+  void Add(std::int64_t,
+           opentelemetry::common::KeyValueIterable const&) noexcept override {
+    ADD_FAILURE() << "Unexpected 2-arg UpDownCounter::Add (no context)";
+  }
+  void Add(std::int64_t value,  // NOLINT(bugprone-exception-escape)
+           opentelemetry::common::KeyValueIterable const& kv,
+           opentelemetry::context::Context const& ctx) noexcept override {
+    events_->push_back(ActiveRequestEvent{value, ExtractStringMetricAttrs(kv),
+                                          ExtractContextMarker(ctx)});
+  }
+
+ private:
+  std::vector<ActiveRequestEvent>* events_;
+};
+
+/// Builds a `DebugRequestMetrics` recording `gcp.storage.client.request.active`
+/// increments/decrements into @p events (must outlive the returned recorder).
+/// Not synchronized; callers must serialize updates and reads of @p events.
+inline std::shared_ptr<storage_internal::DebugRequestMetrics>
+MakeActiveRequestDebugMetrics(std::vector<ActiveRequestEvent>* events,
+                              std::string server_address) {
+  using DoubleHistPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::Histogram<double>>;
+  using UpDownCounterPtr = opentelemetry::nostd::unique_ptr<
+      opentelemetry::metrics::UpDownCounter<std::int64_t>>;
+
+  auto meter = std::make_shared<testing_util::MockMeter>();
+  EXPECT_CALL(*meter, CreateInt64UpDownCounter(
+                          opentelemetry::nostd::string_view(
+                              "gcp.storage.client.request.active"),
+                          ::testing::_, ::testing::Eq("{request}")))
+      .WillOnce(::testing::Return(::testing::ByMove(
+          UpDownCounterPtr(new RecordingUpDownCounter(events)))));
+  EXPECT_CALL(*meter,
+              CreateDoubleHistogram(::testing::_, ::testing::_, ::testing::_))
+      .Times(2)
+      .WillRepeatedly([] { return DoubleHistPtr{}; });
+
+  auto provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter)
+      .WillOnce(::testing::Return(
+          opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>(
+              meter)));
+  return std::make_shared<storage_internal::DebugRequestMetrics>(
+      opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>(
+          provider),
+      std::move(server_address));
+}
+
+inline std::string UniqueMetricsTestAuthority(std::string_view prefix) {
+  static std::atomic<std::uint64_t> counter{0};
+  return std::string(prefix) + "-" +
+         std::to_string(counter.fetch_add(1, std::memory_order_relaxed)) +
+         ".example.com";
+}
+
+template <typename SdkMeterProvider>
+class ScopedMeterProviderShutdown {
+ public:
+  explicit ScopedMeterProviderShutdown(
+      std::shared_ptr<opentelemetry::metrics::MeterProvider> provider)
+      : provider_(std::move(provider)) {}
+  ScopedMeterProviderShutdown(ScopedMeterProviderShutdown const&) = delete;
+  ScopedMeterProviderShutdown& operator=(ScopedMeterProviderShutdown const&) =
+      delete;
+  ~ScopedMeterProviderShutdown() {
+    if (!provider_) return;
+    static_cast<SdkMeterProvider*>(provider_.get())->Shutdown();
+  }
+
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> const& provider()
+      const {
+    return provider_;
+  }
+
+ private:
+  std::shared_ptr<opentelemetry::metrics::MeterProvider> provider_;
+};
 }  // namespace testing
 }  // namespace storage
 }  // namespace cloud

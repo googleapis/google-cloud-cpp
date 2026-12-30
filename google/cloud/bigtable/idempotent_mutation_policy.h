@@ -48,9 +48,12 @@ std::unique_ptr<IdempotentMutationPolicy> DefaultIdempotentMutationPolicy();
 /**
  * Implements a policy that only accepts truly idempotent mutations.
  *
- * This policy accepts only truly idempotent mutations, that is, it rejects
- * mutations where the server sets the timestamp.  Some applications may find
- * this too restrictive and can set their own policies if they wish.
+ * This policy accepts `SetCell` mutations with an explicit client-set timestamp
+ * and delete mutations (`DeleteFromColumn`, `DeleteFromFamily`,
+ * `DeleteFromRow`). It rejects `SetCell` mutations where the server sets the
+ * timestamp, aggregate mutations (`AddToCell`, `MergeToCell`), and
+ * unset/unknown mutations. Some applications may find this too restrictive and
+ * can set their own policies if they wish.
  */
 class SafeIdempotentMutationPolicy : public IdempotentMutationPolicy {
  public:

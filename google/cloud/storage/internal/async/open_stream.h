@@ -28,6 +28,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -127,12 +129,29 @@ class OpenStream : public std::enable_shared_from_this<OpenStream> {
 };
 
 struct OpenStreamResult {
+  OpenStreamResult() = default;
+  OpenStreamResult(std::shared_ptr<OpenStream> stream,
+                   google::storage::v2::BidiReadObjectResponse first_response)
+      : stream(std::move(stream)), first_response(std::move(first_response)) {}
+  OpenStreamResult(std::shared_ptr<OpenStream> stream,
+                   google::storage::v2::BidiReadObjectResponse first_response,
+                   std::string retry_token)
+      : stream(std::move(stream)),
+        first_response(std::move(first_response)),
+        retry_token(std::move(retry_token)) {}
+
   std::shared_ptr<OpenStream> stream;
   google::storage::v2::BidiReadObjectResponse first_response;
+  std::string retry_token;
 };
 
 using OpenStreamFactory = std::function<future<StatusOr<OpenStreamResult>>(
     google::storage::v2::BidiReadObjectRequest)>;
+
+using ResumeStreamFactory = std::function<future<StatusOr<OpenStreamResult>>(
+    google::storage::v2::BidiReadObjectRequest, std::string, bool)>;
+
+using RetryTokenGenerator = std::function<std::string()>;
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace storage_internal

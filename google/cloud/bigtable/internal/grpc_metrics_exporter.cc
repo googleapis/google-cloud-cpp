@@ -18,6 +18,7 @@
 #include "google/cloud/bigtable/internal/data_connection_impl.h"
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/bigtable/version.h"
+#include "google/cloud/opentelemetry/internal/metrics_meter_provider.h"
 #include "google/cloud/opentelemetry/internal/monitoring_exporter.h"
 #include "google/cloud/opentelemetry/resource_detector.h"
 #include "google/cloud/grpc_options.h"
@@ -25,9 +26,7 @@
 #include "google/cloud/log.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
-#include "absl/strings/str_join.h"
 #include "absl/strings/str_replace.h"
-#include "absl/strings/str_split.h"
 #include <grpcpp/ext/otel_plugin.h>
 #include <grpcpp/grpcpp.h>
 #include <opentelemetry/semconv/incubating/cloud_attributes.h>
@@ -217,16 +216,6 @@ MonitoredResourceResult MakeMonitoredResource(
     }
     return opentelemetry::nostd::get<std::string>(it->second);
   };
-  auto const& detected_attributes = detected_resource.GetAttributes();
-  auto by_name = [&](std::string const& name, std::string default_value = {}) {
-    auto const l = detected_attributes.find(name);
-    if (l == detected_attributes.end() ||
-        !opentelemetry::nostd::holds_alternative<std::string>(l->second)) {
-      return default_value;
-    }
-    return opentelemetry::nostd::get<std::string>(l->second);
-  };
-
   auto project_id = get_attr("project_id");
   if (project_id.empty() &&
       options.has<bigtable_internal::InstanceChannelAffinityOption>()) {
@@ -237,7 +226,8 @@ MonitoredResourceResult MakeMonitoredResource(
     }
   }
   if (project_id.empty()) {
-    project_id = by_name(sc::cloud::kCloudAccountId);
+    project_id = otel_internal::GetStringAttribute(detected_resource,
+                                                   sc::cloud::kCloudAccountId);
   }
 
   auto instance = get_attr("instance");
@@ -256,7 +246,8 @@ MonitoredResourceResult MakeMonitoredResource(
   labels["client_name"] = "cpp.Bigtable/" + bigtable::version_string();
   labels["uuid"] = client_uid;
 
-  auto client_project = by_name(sc::cloud::kCloudAccountId);
+  auto client_project = otel_internal::GetStringAttribute(
+      detected_resource, sc::cloud::kCloudAccountId);
   if (client_project.empty()) {
     client_project = project_id;
   }
@@ -264,24 +255,15 @@ MonitoredResourceResult MakeMonitoredResource(
     labels["client_project"] = client_project;
   }
 
-  auto region = by_name(sc::cloud::kCloudRegion);
-  if (region.empty()) {
-    auto zone = by_name(sc::cloud::kCloudAvailabilityZone);
-    std::vector<std::string_view> parts = absl::StrSplit(zone, '-');
-    if (parts.size() >= 3 && parts.back().size() == 1) {
-      parts.pop_back();
-      region = absl::StrJoin(parts, "-");
-    } else {
-      region = std::move(zone);
-    }
-  }
-  if (region.empty()) {
-    region = "global";
-  }
-  labels["region"] = std::move(region);
-  labels["cloud_platform"] = by_name(sc::cloud::kCloudPlatform, "unknown");
-  labels["host_id"] = by_name("faas.id", by_name(sc::host::kHostId, "unknown"));
-  auto hostname = by_name(sc::host::kHostName);
+  labels["region"] = otel_internal::ExtractCloudRegion(detected_resource);
+  labels["cloud_platform"] = otel_internal::GetStringAttribute(
+      detected_resource, sc::cloud::kCloudPlatform, "unknown");
+  labels["host_id"] = otel_internal::GetStringAttribute(
+      detected_resource, "faas.id",
+      otel_internal::GetStringAttribute(detected_resource, sc::host::kHostId,
+                                        "unknown"));
+  auto hostname =
+      otel_internal::GetStringAttribute(detected_resource, sc::host::kHostName);
   if (!hostname.empty()) {
     labels["host_name"] = hostname;
   }

@@ -14,11 +14,14 @@
 
 #include "google/cloud/storage/internal/async/rewriter_connection_impl.h"
 #include "google/cloud/storage/async/idempotency_policy.h"
+#include "google/cloud/storage/async/retry_policy.h"
 #include "google/cloud/storage/internal/grpc/configure_client_context.h"
 #include "google/cloud/storage/internal/grpc/object_metadata_parser.h"
 #include "google/cloud/storage/internal/grpc/object_request_parser.h"
 #include "google/cloud/internal/async_retry_loop.h"
 #include "google/cloud/internal/make_status.h"
+#include <string>
+#include <utility>
 
 namespace google {
 namespace cloud {
@@ -36,20 +39,25 @@ StatusOr<google::storage::v2::RewriteResponse> CannotLockSelf(
 RewriterConnectionImpl::RewriterConnectionImpl(
     CompletionQueue cq, std::shared_ptr<StorageStub> stub,
     google::cloud::internal::ImmutableOptions current,
-    google::storage::v2::RewriteObjectRequest request)
+    google::storage::v2::RewriteObjectRequest request,
+    bool otel_metrics_enabled)
     : cq_(std::move(cq)),
       stub_(std::move(stub)),
       current_(std::move(current)),
-      request_(std::move(request)) {}
+      request_(std::move(request)),
+      otel_metrics_enabled_(otel_metrics_enabled) {}
 
 future<StatusOr<google::storage::v2::RewriteResponse>>
 RewriterConnectionImpl::Iterate() {
   auto policy = current_->get<storage::AsyncIdempotencyPolicyOption>()();
+  std::string id = invocation_id_generator_.MakeInvocationId();
+  google::cloud::internal::ImmutableOptions loop_options =
+      WithAttemptIdempotencyToken(current_, otel_metrics_enabled_, id);
   return google::cloud::internal::AsyncRetryLoop(
-             current_->get<storage::RetryPolicyOption>()->clone(),
+             current_->get<storage::AsyncRetryPolicyOption>()->clone(),
              current_->get<storage::BackoffPolicyOption>()->clone(),
              policy->RewriteObject(request_), cq_,
-             [stub = stub_, id = invocation_id_generator_.MakeInvocationId()](
+             [stub = stub_, id = std::move(id)](
                  CompletionQueue& cq,
                  std::shared_ptr<grpc::ClientContext> context,
                  google::cloud::internal::ImmutableOptions options,
@@ -59,7 +67,7 @@ RewriterConnectionImpl::Iterate() {
                return stub->AsyncRewriteObject(cq, std::move(context),
                                                std::move(options), proto);
              },
-             current_, request_, __func__)
+             std::move(loop_options), request_, __func__)
       .then([w = WeakFromThis()](auto f) {
         if (auto self = w.lock()) return self->OnRewrite(f.get());
         return CannotLockSelf(GCP_ERROR_INFO());

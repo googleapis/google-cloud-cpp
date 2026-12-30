@@ -34,11 +34,21 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace google {
 namespace cloud {
+namespace storage {
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
+namespace internal {
+class HedgeLimiter;
+class HedgedReadMetrics;
+}  // namespace internal
+GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
+}  // namespace storage
+
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 class GrpcChannelRefresh;
@@ -52,9 +62,17 @@ class AsyncConnectionImpl
                                std::shared_ptr<GrpcChannelRefresh> refresh,
                                std::shared_ptr<StorageStub> stub,
                                Options options);
+  explicit AsyncConnectionImpl(CompletionQueue cq,
+                               std::shared_ptr<GrpcChannelRefresh> refresh,
+                               std::shared_ptr<StorageStub> stub,
+                               Options options, bool otel_metrics_enabled);
   ~AsyncConnectionImpl() override = default;
 
+  AsyncConnectionImpl(AsyncConnectionImpl const&) = delete;
+  AsyncConnectionImpl& operator=(AsyncConnectionImpl const&) = delete;
+
   Options options() const override { return options_; }
+  bool otel_metrics_enabled() const { return otel_metrics_enabled_; }
 
   future<StatusOr<google::storage::v2::Bucket>> GetBucket(
       GetBucketParams p) override;
@@ -109,6 +127,8 @@ class AsyncConnectionImpl
     return shared_from_this();
   }
 
+  std::string MakeWireIdempotencyToken(Options& options);
+
   future<StatusOr<google::storage::v2::StartResumableWriteResponse>>
   StartResumableWrite(internal::ImmutableOptions current,
                       google::storage::v2::StartResumableWriteRequest request);
@@ -118,20 +138,26 @@ class AsyncConnectionImpl
                    google::storage::v2::QueryWriteStatusRequest request);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+  StartUnbufferedUploadWithToken(UploadParams p, std::string write_token);
+
+  future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   ResumeUpload(internal::ImmutableOptions current,
-               google::storage::v2::QueryWriteStatusRequest query);
+               google::storage::v2::QueryWriteStatusRequest query,
+               std::string write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   StartUnbufferedUploadImpl(
       internal::ImmutableOptions current,
       google::storage::v2::StartResumableWriteRequest request,
-      StatusOr<google::storage::v2::StartResumableWriteResponse> response);
+      StatusOr<google::storage::v2::StartResumableWriteResponse> response,
+      std::string_view write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   ResumeUnbufferedUploadImpl(
       internal::ImmutableOptions current,
       google::storage::v2::QueryWriteStatusRequest query,
-      StatusOr<google::storage::v2::QueryWriteStatusResponse> response);
+      StatusOr<google::storage::v2::QueryWriteStatusResponse> response,
+      std::string_view write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   UnbufferedUploadImpl(
@@ -139,7 +165,7 @@ class AsyncConnectionImpl
       std::function<void(grpc::ClientContext&)> configure_context,
       google::storage::v2::BidiWriteObjectRequest request,
       std::shared_ptr<storage::internal::HashFunction> hash_function,
-      std::int64_t persisted_size);
+      std::int64_t persisted_size, std::string_view write_token);
 
   future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
   AppendableObjectUploadImpl(AppendableUploadParams p);
@@ -148,7 +174,11 @@ class AsyncConnectionImpl
   std::shared_ptr<GrpcChannelRefresh> refresh_;
   std::shared_ptr<StorageStub> stub_;
   Options options_;
-  google::cloud::internal::InvocationIdGenerator invocation_id_generator_;
+  bool otel_metrics_enabled_;
+  std::shared_ptr<storage::internal::HedgeLimiter> hedge_limiter_;
+  std::shared_ptr<storage::internal::HedgedReadMetrics> hedged_read_metrics_;
+  std::shared_ptr<google::cloud::internal::InvocationIdGenerator>
+      invocation_id_generator_;
 };
 
 /// Create a connection and the default stub.

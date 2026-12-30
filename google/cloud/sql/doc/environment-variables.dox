@@ -11,67 +11,67 @@ environment variables are convenient when troubleshooting problems.
 
 - `GOOGLE_CLOUD_CPP_SQL_AVAILABLE_DATABASE_VERSIONS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlAvailableDatabaseVersionsServiceConnection()`.
+  used by `MakeSqlAvailableDatabaseVersionsServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_BACKUPS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlBackupsServiceConnection()`.
+  used by `MakeSqlBackupsServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_BACKUP_RUNS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlBackupRunsServiceConnection()`.
+  used by `MakeSqlBackupRunsServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_CONNECT_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlConnectServiceConnection()`.
+  used by `MakeSqlConnectServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_DATABASES_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlDatabasesServiceConnection()`.
+  used by `MakeSqlDatabasesServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_EVENTS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlEventsServiceConnection()`.
+  used by `MakeSqlEventsServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_FEATURE_ELIGIBILITY_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlFeatureEligibilityServiceConnection()`.
+  used by `MakeSqlFeatureEligibilityServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_FLAGS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlFlagsServiceConnection()`.
+  used by `MakeSqlFlagsServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_IAM_POLICIES_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlIamPoliciesServiceConnection()`.
+  used by `MakeSqlIamPoliciesServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_INSTANCES_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlInstancesServiceConnection()`.
+  used by `MakeSqlInstancesServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_INSTANCE_NAMES_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlInstanceNamesServiceConnection()`.
+  used by `MakeSqlInstanceNamesServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_OPERATIONS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlOperationsServiceConnection()`.
+  used by `MakeSqlOperationsServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_REGIONS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlRegionsServiceConnection()`.
+  used by `MakeSqlRegionsServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_SSL_CERTS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlSslCertsServiceConnection()`.
+  used by `MakeSqlSslCertsServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_TIERS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlTiersServiceConnection()`.
+  used by `MakeSqlTiersServiceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SQL_USERS_SERVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "sqladmin.googleapis.com")
-  used by `MakeSqlUsersServiceConnection()`.
+  used by `MakeSqlUsersServiceConnectionRest()`.
 
 <!-- inject-endpoint-env-vars-end -->
 
