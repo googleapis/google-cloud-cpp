@@ -48,12 +48,13 @@ void OpenStream::Cancel(std::unique_lock<std::mutex> lk) {
 
 future<bool> OpenStream::Start() {
   if (!BeginOp()) return make_ready_future(false);
-  return rpc_->Start().then([s = shared_from_this()](future<bool> f) mutable {
-    std::shared_ptr<OpenStream> self = std::move(s);
-    bool const cancelled = self->EndOp();
-    bool const ok = f.get();
-    return !cancelled && ok;
-  });
+  return rpc_->StartWithCorkedInitialMetadata().then(
+      [s = shared_from_this()](future<bool> f) mutable {
+        std::shared_ptr<OpenStream> self = std::move(s);
+        bool const cancelled = self->EndOp();
+        bool const ok = f.get();
+        return !cancelled && ok;
+      });
 }
 
 future<bool> OpenStream::Write(
