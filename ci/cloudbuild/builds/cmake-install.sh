@@ -86,6 +86,7 @@ expected_dirs+=(
   ./include/google/cloud/bigtable/internal/sessions/middleware
   ./include/google/cloud/bigtable/internal/sessions/pool
   ./include/google/cloud/bigtable/internal/sessions/session
+  ./include/google/cloud/bigtable/internal/sessions/shim
   ./include/google/cloud/bigtable/internal/sessions/telemetry
   ./include/google/cloud/bigtable/internal/sessions/transport
   ./include/google/cloud/bigtable/mocks

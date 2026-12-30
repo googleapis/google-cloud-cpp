@@ -231,11 +231,14 @@ add_library(
     internal/sessions/logging_helper.h
     internal/sessions/middleware/cancellable_vrpc.cc
     internal/sessions/middleware/cancellable_vrpc.h
+    internal/sessions/pool/metrics_collector.cc
+    internal/sessions/pool/metrics_collector.h
     internal/sessions/pool/session_creation_budget.cc
     internal/sessions/pool/session_creation_budget.h
     internal/sessions/session/session_state.h
     internal/sessions/session/write_status.h
     internal/sessions/sessions_options.h
+    internal/sessions/shim/client_directory.h
     internal/sessions/telemetry/debug_snapshot.h
     internal/sessions/telemetry/session_tracer.cc
     internal/sessions/telemetry/session_tracer.h
@@ -515,9 +518,11 @@ if (BUILD_TESTING)
         internal/rate_limiter_test.cc
         internal/retry_traits_test.cc
         internal/sessions/middleware/cancellable_vrpc_test.cc
+        internal/sessions/pool/metrics_collector_test.cc
         internal/sessions/pool/session_creation_budget_test.cc
         internal/sessions/session/write_status_test.cc
         internal/sessions/sessions_options_test.cc
+        internal/sessions/shim/client_directory_test.cc
         internal/sessions/telemetry/session_tracer_test.cc
         internal/sessions/transport/peak_ewma_tracker_test.cc
         internal/sessions/transport/peer_info_test.cc
