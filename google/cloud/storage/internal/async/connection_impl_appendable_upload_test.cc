@@ -476,51 +476,49 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirect) {
                          rpc_status_payload);
     return status;
   };
-  auto make_failing_data_stream =
-      [&sequencer](std::string_view expected_handle,
-                   std::int64_t expected_generation,
-                   std::string_view expected_routing_token) {
-        auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
-        EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
-          return sequencer.PushBack("Start");
+  auto make_failing_data_stream = [&sequencer](
+                                      std::string_view expected_handle,
+                                      std::int64_t expected_generation,
+                                      std::string_view expected_routing_token) {
+    auto stream = std::make_unique<MockAsyncBidiWriteObjectStream>();
+    EXPECT_CALL(*stream, Start).WillOnce([&sequencer] {
+      return sequencer.PushBack("Start");
+    });
+    EXPECT_CALL(*stream, Write)
+        .WillOnce([&sequencer, expected_handle, expected_generation,
+                   expected_routing_token](
+                      google::storage::v2::BidiWriteObjectRequest const& r,
+                      grpc::WriteOptions wopt) {
+          EXPECT_TRUE(r.state_lookup());
+          EXPECT_FALSE(wopt.is_last_message());
+          EXPECT_TRUE(r.has_append_object_spec());
+          EXPECT_EQ(r.append_object_spec().write_handle().handle(),
+                    expected_handle);
+          EXPECT_EQ(r.append_object_spec().generation(), expected_generation);
+          EXPECT_EQ(r.append_object_spec().routing_token(),
+                    expected_routing_token);
+          return sequencer.PushBack("Write(StateLookup)");
+        })
+        .WillOnce([&sequencer](
+                      google::storage::v2::BidiWriteObjectRequest const&,
+                      grpc::WriteOptions wopt) {
+          EXPECT_FALSE(wopt.is_last_message());
+          return sequencer.PushBack("Write(data)");
         });
-        EXPECT_CALL(*stream, Write)
-            .WillOnce([&sequencer, expected_handle, expected_generation,
-                       expected_routing_token](
-                          google::storage::v2::BidiWriteObjectRequest const& r,
-                          grpc::WriteOptions wopt) {
-              EXPECT_TRUE(r.state_lookup());
-              EXPECT_FALSE(wopt.is_last_message());
-              EXPECT_TRUE(r.has_append_object_spec());
-              EXPECT_EQ(r.append_object_spec().write_handle().handle(),
-                        expected_handle);
-              EXPECT_EQ(r.append_object_spec().generation(),
-                        expected_generation);
-              EXPECT_EQ(r.append_object_spec().routing_token(),
-                        expected_routing_token);
-              return sequencer.PushBack("Write(StateLookup)");
-            })
-            .WillOnce([&sequencer](
-                          google::storage::v2::BidiWriteObjectRequest const&,
-                          grpc::WriteOptions wopt) {
-              EXPECT_FALSE(wopt.is_last_message());
-              return sequencer.PushBack("Write(data)");
-            });
-        EXPECT_CALL(*stream, Read).WillOnce([&sequencer] {
-          return sequencer.PushBack("Read(PersistedSize)")
-              .then([](future<bool>) {
-                google::storage::v2::BidiWriteObjectResponse r;
-                r.set_persisted_size(1024);
-                return std::make_optional(std::move(r));
-              });
-        });
-        EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
-        EXPECT_CALL(*stream, Finish).WillOnce([&sequencer] {
-          return sequencer.PushBack("Finish").then(
-              [](future<bool>) { return TransientError(); });
-        });
-        return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
-      };
+    EXPECT_CALL(*stream, Read).WillOnce([&sequencer] {
+      return sequencer.PushBack("Read(PersistedSize)").then([](future<bool>) {
+        google::storage::v2::BidiWriteObjectResponse r;
+        r.set_persisted_size(1024);
+        return std::make_optional(std::move(r));
+      });
+    });
+    EXPECT_CALL(*stream, Cancel).Times(::testing::AtLeast(0));
+    EXPECT_CALL(*stream, Finish).WillOnce([&sequencer] {
+      return sequencer.PushBack("Finish").then(
+          [](future<bool>) { return TransientError(); });
+    });
+    return std::unique_ptr<AsyncBidiWriteObjectStream>(std::move(stream));
+  };
 
   Status const open_redirect =
       make_redirect("redirect-handle", 4321, "redirect-token");
