@@ -910,6 +910,82 @@ TEST(BigtableStubFactory,
 }
 
 TEST(BigtableStubFactory,
+     RandomTwoLeastUsedPrimingAndRefreshDefaultEmptyAppProfileId) {
+  constexpr char kExpectedParams[] =
+      "name=projects%2Fmy-project%2Finstances%2Fmy-instance"
+      "&app_profile_id=default";
+  for (bool const set_empty : {false, true}) {
+    SCOPED_TRACE(set_empty ? "empty AppProfileIdOption"
+                           : "unset AppProfileIdOption");
+    MockFactory factory;
+    auto mock = std::make_shared<MockBigtableStub>();
+    EXPECT_CALL(*mock, PingAndWarm)
+        .WillOnce([&](grpc::ClientContext& context, Options const&,
+                      google::bigtable::v2::PingAndWarmRequest const& request,
+                      OperationContext&) {
+          EXPECT_EQ(request.app_profile_id(), "default");
+          ValidateMetadataFixture fixture;
+          std::multimap<std::string, std::string> headers =
+              fixture.GetMetadata(context);
+          EXPECT_THAT(headers,
+                      Contains(Pair("x-goog-request-params", kExpectedParams)));
+          return google::bigtable::v2::PingAndWarmResponse{};
+        });
+    EXPECT_CALL(*mock, AsyncPingAndWarm)
+        .WillOnce([&](CompletionQueue&,
+                      std::shared_ptr<grpc::ClientContext> const& context,
+                      internal::ImmutableOptions const&,
+                      google::bigtable::v2::PingAndWarmRequest const& request,
+                      std::shared_ptr<OperationContext> const&) {
+          EXPECT_EQ(request.app_profile_id(), "default");
+          ValidateMetadataFixture fixture;
+          std::multimap<std::string, std::string> headers =
+              fixture.GetMetadata(*context);
+          EXPECT_THAT(headers,
+                      Contains(Pair("x-goog-request-params", kExpectedParams)));
+          return make_ready_future(
+              make_status_or(google::bigtable::v2::PingAndWarmResponse{}));
+        });
+    EXPECT_CALL(factory, Call).WillOnce(Return(mock));
+
+    auto auth = MakeStubFactoryMockAuth();
+    EXPECT_CALL(*auth, CreateChannel("localhost:1", _)).Times(1);
+    EXPECT_CALL(*auth, RequiresConfigureContext).WillOnce(Return(false));
+
+    auto fake_cq_impl =
+        std::make_shared<testing_util::FakeCompletionQueueImpl>();
+    CompletionQueue cq(fake_cq_impl);
+    bigtable::experimental::DynamicChannelPoolSizingPolicy
+        single_channel_policy;
+    single_channel_policy.minimum_channel_pool_size = 1;
+    single_channel_policy.maximum_channel_pool_size = 1;
+    Options options =
+        Options{}
+            .set<GrpcNumChannelsOption>(1)
+            .set<bigtable::experimental::DynamicChannelPoolSizingPolicyOption>(
+                single_channel_policy)
+            .set<EndpointOption>("localhost:1")
+            .set<bigtable::MinConnectionRefreshOption>(
+                std::chrono::milliseconds(100))
+            .set<bigtable::MaxConnectionRefreshOption>(
+                std::chrono::milliseconds(200));
+    if (set_empty) options.set<bigtable::AppProfileIdOption>("");
+
+    std::shared_ptr<BigtableStub> stub = CreateDecoratedStubs(
+        std::move(auth), cq, "projects/my-project/instances/my-instance",
+        StubManager::Priming::kSynchronousPriming, options,
+        factory.AsStdFunction());
+    ASSERT_NE(stub, nullptr);
+
+    // Fire the initial periodic refresh timer.
+    fake_cq_impl->SimulateCompletion(true);
+    while (!fake_cq_impl->empty()) {
+      fake_cq_impl->SimulateCompletion(false);
+    }
+  }
+}
+
+TEST(BigtableStubFactory,
      RandomTwoLeastUsedPeriodicRefreshAppliesAuthAndMetadata) {
   MockFactory factory;
   auto mock = std::make_shared<MockBigtableStub>();

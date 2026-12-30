@@ -55,6 +55,21 @@ using ::testing::HasSubstr;
 using secs = std::chrono::seconds;
 using mins = std::chrono::minutes;
 
+TEST(OptionsTest, EffectiveAppProfileId) {
+  std::string const empty;
+  std::string const custom = "custom-profile";
+  EXPECT_THAT(EffectiveAppProfileId(empty), Eq("default"));
+  EXPECT_THAT(EffectiveAppProfileId(custom), Eq("custom-profile"));
+
+  Options const unset_opts;
+  Options const empty_opts = Options{}.set<AppProfileIdOption>("");
+  Options const custom_opts =
+      Options{}.set<AppProfileIdOption>("custom-profile");
+  EXPECT_THAT(EffectiveAppProfileId(unset_opts), Eq("default"));
+  EXPECT_THAT(EffectiveAppProfileId(empty_opts), Eq("default"));
+  EXPECT_THAT(EffectiveAppProfileId(custom_opts), Eq("custom-profile"));
+}
+
 TEST(OptionsTest, Defaults) {
   ScopedEnvironment user_project("GOOGLE_CLOUD_CPP_USER_PROJECT", std::nullopt);
   ScopedEnvironment tracing("GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING",

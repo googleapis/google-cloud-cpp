@@ -146,9 +146,8 @@ Status PrimeChannelSynchronously(BigtableStub& refresh_stub,
                               kChannelRefreshTimeout);
   google::bigtable::v2::PingAndWarmRequest request;
   request.set_name(std::string{target_instance});
-  if (options.has<bigtable::AppProfileIdOption>()) {
-    request.set_app_profile_id(options.get<bigtable::AppProfileIdOption>());
-  }
+  request.set_app_profile_id(
+      bigtable::internal::EffectiveAppProfileId(options));
   OperationContext op_ctx;
   StatusOr<google::bigtable::v2::PingAndWarmResponse> response =
       refresh_stub.PingAndWarm(client_context, options, request, op_ctx);

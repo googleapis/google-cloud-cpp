@@ -14,6 +14,7 @@
 
 #include "google/cloud/internal/disable_deprecation_warnings.inc"
 #include "google/cloud/bigtable/internal/client_configuration_manager.h"
+#include "google/cloud/bigtable/internal/defaults.h"
 #include "google/cloud/bigtable/internal/operation_context.h"
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/grpc_options.h"
@@ -495,6 +496,8 @@ void ClientConfigurationManager::StartFetchAttempt(
   internal::ConfigureContext(*context, *options_);
   context->set_deadline(system_clock_->Now() + config_.poll_deadline);
 
+  std::string const& effective_app_profile_id =
+      bigtable::internal::EffectiveAppProfileId(app_profile_id_);
   std::vector<std::string> request_params;
   request_params.reserve(2);
   if (!instance_name_.empty()) {
@@ -502,18 +505,14 @@ void ClientConfigurationManager::StartFetchAttempt(
     request_params.push_back(
         absl::StrCat("instance_name=", internal::UrlEncode(instance_name_)));
   }
-  if (!app_profile_id_.empty()) {
-    request_params.push_back(
-        absl::StrCat("app_profile_id=", internal::UrlEncode(app_profile_id_)));
-  }
-  if (!request_params.empty()) {
-    context->AddMetadata("x-goog-request-params",
-                         absl::StrJoin(request_params, "&"));
-  }
+  request_params.push_back(absl::StrCat(
+      "app_profile_id=", internal::UrlEncode(effective_app_profile_id)));
+  context->AddMetadata("x-goog-request-params",
+                       absl::StrJoin(request_params, "&"));
 
   google::bigtable::v2::GetClientConfigurationRequest request;
   request.set_instance_name(instance_name_);
-  request.set_app_profile_id(app_profile_id_);
+  request.set_app_profile_id(effective_app_profile_id);
 
   active_rpc_context_ = context;
   std::shared_ptr<BigtableStub> stub = stub_;

@@ -18,6 +18,7 @@
 #include "google/cloud/bigtable/internal/async_row_sampler.h"
 #include "google/cloud/bigtable/internal/bulk_mutator.h"
 #include "google/cloud/bigtable/internal/default_row_reader.h"
+#include "google/cloud/bigtable/internal/defaults.h"
 #include "google/cloud/bigtable/internal/grpc_metrics_exporter.h"
 #include "google/cloud/bigtable/internal/logging_result_set_reader.h"
 #include "google/cloud/bigtable/internal/operation_context.h"
@@ -51,6 +52,13 @@ namespace bigtable_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 namespace {
 
+using ::google::cloud::bigtable::internal::EffectiveAppProfileId;
+
+// Keep the raw option value for OperationContextFactory and config-manager
+// lookups so client-side metric labels stay consistent with
+// GrpcMetricsExporter and MakeClientResourceLabels; use EffectiveAppProfileId()
+// on outgoing RPC requests so `x-goog-request-params` always carries
+// `app_profile_id`.
 inline std::string const& app_profile_id(Options const& options) {
   return options.get<bigtable::AppProfileIdOption>();
 }
@@ -105,6 +113,9 @@ bigtable::RowReader ReadRowsHelper(
         params,  // NOLINT(performance-unnecessary-value-param)
     std::shared_ptr<OperationContext>
         operation_context) {  // NOLINT(performance-unnecessary-value-param)
+  if (params.app_profile_id.empty()) {
+    params.app_profile_id = EffectiveAppProfileId(params.app_profile_id);
+  }
   auto impl = std::make_shared<DefaultRowReader>(
       stub, std::move(params.app_profile_id), std::move(params.table_name),
       std::move(params.row_set), params.rows_limit, std::move(params.filter),
@@ -340,7 +351,7 @@ Status DataConnectionImpl::Apply(std::string const& table_name,
                                  bigtable::SingleRowMutation mut) {
   auto current = google::cloud::internal::SaveCurrentOptions();
   google::bigtable::v2::MutateRowRequest request;
-  request.set_app_profile_id(app_profile_id(*current));
+  request.set_app_profile_id(EffectiveAppProfileId(*current));
   request.set_table_name(table_name);
   mut.MoveTo(request);
 
@@ -377,7 +388,7 @@ future<Status> DataConnectionImpl::AsyncApply(std::string const& table_name,
                                               bigtable::SingleRowMutation mut) {
   auto current = google::cloud::internal::SaveCurrentOptions();
   google::bigtable::v2::MutateRowRequest request;
-  request.set_app_profile_id(app_profile_id(*current));
+  request.set_app_profile_id(EffectiveAppProfileId(*current));
   request.set_table_name(table_name);
   mut.MoveTo(request);
 
@@ -430,7 +441,7 @@ std::vector<bigtable::FailedMutation> DataConnectionImpl::BulkApply(
   if (mut.empty()) return {};
   auto operation_context = operation_context_factory_->MutateRows(
       table_name, app_profile_id(*current));
-  BulkMutator mutator(app_profile_id(*current), table_name,
+  BulkMutator mutator(EffectiveAppProfileId(*current), table_name,
                       *idempotency_policy(*current), std::move(mut),
                       operation_context);
   // We wait to allocate the policies until they are needed as a
@@ -467,7 +478,7 @@ DataConnectionImpl::AsyncBulkApply(std::string const& table_name,
                               app_profile_id(*current)),
       limiter_, retry_policy(*current), backoff_policy(*current),
       enable_server_retries(*current), *idempotency_policy(*current),
-      app_profile_id(*current), table_name, std::move(mut),
+      EffectiveAppProfileId(*current), table_name, std::move(mut),
       std::move(operation_context));
 }
 
@@ -523,7 +534,7 @@ StatusOr<bigtable::MutationBranch> DataConnectionImpl::CheckAndMutateRow(
     std::vector<bigtable::Mutation> false_mutations) {
   auto current = google::cloud::internal::SaveCurrentOptions();
   google::bigtable::v2::CheckAndMutateRowRequest request;
-  request.set_app_profile_id(app_profile_id(*current));
+  request.set_app_profile_id(EffectiveAppProfileId(*current));
   request.set_table_name(table_name);
   request.set_row_key(std::move(row_key));
   *request.mutable_predicate_filter() = std::move(filter).as_proto();
@@ -567,7 +578,7 @@ DataConnectionImpl::AsyncCheckAndMutateRow(
     std::vector<bigtable::Mutation> false_mutations) {
   auto current = google::cloud::internal::SaveCurrentOptions();
   google::bigtable::v2::CheckAndMutateRowRequest request;
-  request.set_app_profile_id(app_profile_id(*current));
+  request.set_app_profile_id(EffectiveAppProfileId(*current));
   request.set_table_name(table_name);
   request.set_row_key(std::move(row_key));
   *request.mutable_predicate_filter() = std::move(filter).as_proto();
@@ -625,7 +636,7 @@ StatusOr<std::vector<bigtable::RowKeySample>> DataConnectionImpl::SampleRows(
     std::string const& table_name) {
   auto current = google::cloud::internal::SaveCurrentOptions();
   google::bigtable::v2::SampleRowKeysRequest request;
-  request.set_app_profile_id(app_profile_id(*current));
+  request.set_app_profile_id(EffectiveAppProfileId(*current));
   request.set_table_name(table_name);
 
   std::vector<bigtable::RowKeySample> samples;
@@ -685,8 +696,8 @@ DataConnectionImpl::AsyncSampleRows(std::string const& table_name) {
       ResolveStubForOperation(InstanceNameFromTableName(table_name),
                               app_profile_id(*current)),
       retry_policy(*current), backoff_policy(*current),
-      enable_server_retries(*current), app_profile_id(*current), table_name,
-      std::move(operation_context));
+      enable_server_retries(*current), EffectiveAppProfileId(*current),
+      table_name, std::move(operation_context));
 }
 
 StatusOr<bigtable::Row> DataConnectionImpl::ReadModifyWriteRow(
@@ -700,6 +711,9 @@ StatusOr<bigtable::Row> DataConnectionImpl::ReadModifyWriteRow(
   auto stub =
       ResolveStubForOperation(InstanceNameFromTableName(request.table_name()),
                               request.app_profile_id());
+  if (request.app_profile_id().empty()) {
+    request.set_app_profile_id(EffectiveAppProfileId(request.app_profile_id()));
+  }
   auto sor = google::cloud::internal::RetryLoop(
       retry_policy(*current), backoff_policy(*current),
       Idempotency::kNonIdempotent,
@@ -731,6 +745,9 @@ future<StatusOr<bigtable::Row>> DataConnectionImpl::AsyncReadModifyWriteRow(
   auto stub =
       ResolveStubForOperation(InstanceNameFromTableName(request.table_name()),
                               request.app_profile_id());
+  if (request.app_profile_id().empty()) {
+    request.set_app_profile_id(EffectiveAppProfileId(request.app_profile_id()));
+  }
   return google::cloud::internal::AsyncRetryLoop(
              std::move(retry), std::move(backoff), Idempotency::kNonIdempotent,
              background_->cq(),
@@ -774,7 +791,7 @@ void DataConnectionImpl::AsyncReadRowsHelper(
       background_->cq(),
       ResolveStubForOperation(InstanceNameFromTableName(table_name),
                               app_profile_id(*current)),
-      app_profile_id(*current), table_name, std::move(on_row),
+      EffectiveAppProfileId(*current), table_name, std::move(on_row),
       std::move(on_finish), std::move(row_set), rows_limit, std::move(filter),
       reverse, retry_policy(*current), backoff_policy(*current),
       enable_server_retries(*current), std::move(operation_context));
@@ -874,7 +891,7 @@ StatusOr<bigtable::PreparedQuery> DataConnectionImpl::PrepareQuery(
   google::bigtable::v2::PrepareQueryRequest request;
   auto instance_full_name = params.instance.FullName();
   request.set_instance_name(instance_full_name);
-  request.set_app_profile_id(app_profile_id(*current));
+  request.set_app_profile_id(EffectiveAppProfileId(*current));
   request.set_query(params.sql_statement.sql());
   for (auto const& p : params.sql_statement.params()) {
     (*request.mutable_param_types())[p.first] = p.second.type();
@@ -969,7 +986,7 @@ future<StatusOr<bigtable::PreparedQuery>> DataConnectionImpl::AsyncPrepareQuery(
   google::bigtable::v2::PrepareQueryRequest request;
   auto instance_full_name = params.instance.FullName();
   request.set_instance_name(instance_full_name);
-  request.set_app_profile_id(app_profile_id(*current));
+  request.set_app_profile_id(EffectiveAppProfileId(*current));
   request.set_query(params.sql_statement.sql());
   for (auto const& p : params.sql_statement.params()) {
     (*request.mutable_param_types())[p.first] = p.second.type();
@@ -1238,7 +1255,7 @@ bigtable::RowStream DataConnectionImpl::ExecuteQuery(
   auto current = google::cloud::internal::SaveCurrentOptions();
   google::bigtable::v2::ExecuteQueryRequest request =
       params.bound_query.ToRequestProto();
-  request.set_app_profile_id(app_profile_id(*current));
+  request.set_app_profile_id(EffectiveAppProfileId(*current));
 
   auto const tracing_enabled = RpcStreamTracingEnabled();
   auto const& tracing_options = RpcTracingOptions();

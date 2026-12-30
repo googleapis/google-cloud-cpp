@@ -58,6 +58,27 @@ DefaultDirectPathInitializationMode() {
 }
 
 /**
+ * Returns @p app_profile_id when non-empty, or `"default"` otherwise.
+ *
+ * The generated `BigtableMetadata` decorator omits `app_profile_id` from
+ * `x-goog-request-params` when the request field is empty, which causes RLS to
+ * skip DirectPath routing. Normalizing empty values on outgoing requests
+ * matches the `google.bigtable.v2` API default without altering
+ * `AppProfileIdOption`.
+ */
+inline std::string const& EffectiveAppProfileId(
+    std::string const& app_profile_id) {
+  static auto const* const kDefault = new std::string("default");
+  return app_profile_id.empty() ? *kDefault : app_profile_id;
+}
+std::string const& EffectiveAppProfileId(std::string&&) = delete;
+
+inline std::string const& EffectiveAppProfileId(Options const& options) {
+  return EffectiveAppProfileId(options.get<AppProfileIdOption>());
+}
+std::string const& EffectiveAppProfileId(Options&&) = delete;
+
+/**
  * Returns true if Direct Path is permitted by the environment and @p options.
  *
  * Direct Path is only supported in the Google Default Universe

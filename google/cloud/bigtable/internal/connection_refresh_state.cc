@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 
 #include "google/cloud/bigtable/internal/connection_refresh_state.h"
+#include "google/cloud/bigtable/internal/defaults.h"
 #include "google/cloud/bigtable/internal/operation_context.h"
 #include "google/cloud/bigtable/options.h"
 #include "google/cloud/grpc_options.h"
@@ -167,10 +168,8 @@ void ScheduleStubRefresh(
                                          kConnectionReadyTimeout);
             google::bigtable::v2::PingAndWarmRequest request;
             request.set_name(instance_name);
-            if (options->has<bigtable::AppProfileIdOption>()) {
-              request.set_app_profile_id(
-                  options->get<bigtable::AppProfileIdOption>());
-            }
+            request.set_app_profile_id(
+                bigtable::internal::EffectiveAppProfileId(*options));
             auto op_ctx = std::make_shared<OperationContext>();
             stub->AsyncPingAndWarm(cq, client_context, options, request,
                                    std::move(op_ctx))

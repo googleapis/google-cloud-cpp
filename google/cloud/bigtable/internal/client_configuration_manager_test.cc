@@ -168,6 +168,45 @@ TEST(ClientConfigurationManagerDefaultsTest, EffectivePollingParameters) {
   EXPECT_GT(future_tp, std::chrono::steady_clock::now());
 }
 
+TEST(ClientConfigurationManagerTest,
+     EmptyAppProfileIdDefaultsInRequestAndMetadata) {
+  auto fake_cq = std::make_shared<FakeCompletionQueueImpl>();
+  auto steady_clock = std::make_shared<FakeSteadyClock>();
+  auto system_clock = std::make_shared<FakeSystemClock>();
+  auto mock = std::make_shared<MockBigtableStub>();
+  ValidateMetadataFixture metadata_fixture;
+
+  v2::ClientConfiguration server_cfg;
+  server_cfg.set_stop_polling(true);
+
+  EXPECT_CALL(*mock, AsyncGetClientConfiguration)
+      .WillOnce([&](CompletionQueue&,
+                    std::shared_ptr<grpc::ClientContext> const& context,
+                    internal::ImmutableOptions const&,
+                    v2::GetClientConfigurationRequest const& req,
+                    std::shared_ptr<OperationContext> const&) {
+        EXPECT_EQ(req.instance_name(), kInstanceName);
+        EXPECT_EQ(req.app_profile_id(), "default");
+        std::multimap<std::string, std::string> const headers =
+            metadata_fixture.GetMetadata(*context);
+        EXPECT_THAT(
+            headers,
+            Contains(Pair("x-goog-request-params",
+                          "instance_name=projects%2Ftest-project%2Finstances"
+                          "%2Ftest-inst&app_profile_id=default")));
+        return make_ready_future(make_status_or(server_cfg));
+      });
+
+  std::shared_ptr<ClientConfigurationManager> mgr =
+      ClientConfigurationManager::Create(
+          CompletionQueue(fake_cq), mock, kInstanceName, /*app_profile_id=*/"",
+          Options{}, ClientConfigurationManager::Config{}, steady_clock,
+          system_clock);
+  mgr->Start();
+  EXPECT_EQ(mgr->config_seq(), 1);
+  mgr->Shutdown();
+}
+
 TEST(ClientConfigurationManagerTest, EagerInitialPollAndPeriodicRefresh) {
   auto fake_cq = std::make_shared<FakeCompletionQueueImpl>();
   auto steady_clock = std::make_shared<FakeSteadyClock>();
