@@ -499,12 +499,12 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirect) {
                     expected_routing_token);
           return sequencer.PushBack("Write(StateLookup)");
         })
-        .WillOnce([&sequencer](
-                      google::storage::v2::BidiWriteObjectRequest const&,
-                      grpc::WriteOptions wopt) {
-          EXPECT_FALSE(wopt.is_last_message());
-          return sequencer.PushBack("Write(data)");
-        });
+        .WillOnce(
+            [&sequencer](google::storage::v2::BidiWriteObjectRequest const&,
+                         grpc::WriteOptions wopt) {
+              EXPECT_FALSE(wopt.is_last_message());
+              return sequencer.PushBack("Write(data)");
+            });
     EXPECT_CALL(*stream, Read).WillOnce([&sequencer] {
       return sequencer.PushBack("Read(PersistedSize)").then([](future<bool>) {
         google::storage::v2::BidiWriteObjectResponse r;
@@ -530,9 +530,8 @@ TEST_F(AsyncConnectionImplAppendableTest, AppendableUploadRedirect) {
   // (4) persisted_size-only reconnect + transient data-write failure, and
   // (5) plain reconnect verifying the second redirected handle & generation.
   EXPECT_CALL(*mock, AsyncBidiWriteObject)
-      .WillOnce([&] {
-        return MakeErrorBidiWriteStream(sequencer, open_redirect);
-      })
+      .WillOnce(
+          [&] { return MakeErrorBidiWriteStream(sequencer, open_redirect); })
       .WillOnce([&] {
         return make_failing_data_stream("redirect-handle", 4321,
                                         "redirect-token");

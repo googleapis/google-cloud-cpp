@@ -4419,11 +4419,13 @@ TEST_P(WriterConnectionResumedFailedTerminalResumeTest,
                                   MakeMockHash(), first_response,
                                   WatermarkOptions());
 
+  bool const is_finalize = param.is_finalize;
   future<Status> op =
-      param.is_finalize ? connection->Finalize({}).then(
-                              [](future<StatusOr<google::storage::v2::Object>>
-                                     f) { return f.get().status(); })
-                        : connection->Close({});
+      is_finalize ? connection->Finalize({}).then(
+                        [](future<StatusOr<google::storage::v2::Object>> f) {
+                          return f.get().status();
+                        })
+                  : connection->Close({});
   ASSERT_FALSE(op.is_ready());
 
   std::pair<promise<bool>, std::string> next = sequencer.PopFrontWithName();
