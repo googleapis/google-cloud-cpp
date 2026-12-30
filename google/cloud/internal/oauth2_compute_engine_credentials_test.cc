@@ -17,6 +17,7 @@
 #include "google/cloud/internal/backoff_policy.h"
 #include "google/cloud/internal/compute_engine_util.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/retry_policy_impl.h"
 #include "google/cloud/testing_util/mock_http_payload.h"
 #include "google/cloud/testing_util/mock_rest_client.h"
@@ -832,30 +833,42 @@ TEST(ComputeEngineCredentialsTest,
     return client;
   };
 
-  // UnifiedCredentialsOption passed in call-time options is stripped.
+  auto identity_decorator = [](std::shared_ptr<Credentials> impl) {
+    return impl;
+  };
+
+  // UnifiedCredentialsOption and RefreshCredentialsDecoratorOption passed in
+  // call-time options are stripped.
   {
     MockHttpClientFactory client_factory;
     EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
       EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+      EXPECT_FALSE(opts.has<RefreshCredentialsDecoratorOption>());
       return make_mds_client("test-ud.net");
     });
     ComputeEngineCredentials credentials(Options{},
                                          client_factory.AsStdFunction());
     EXPECT_THAT(
-        credentials.universe_domain(Options{}.set<UnifiedCredentialsOption>(
-            MakeComputeEngineCredentials())),
+        credentials.universe_domain(
+            Options{}
+                .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+                .set<RefreshCredentialsDecoratorOption>(identity_decorator)),
         IsOkAndHolds(Eq("test-ud.net")));
   }
 
-  // UnifiedCredentialsOption set in credential options is also stripped.
+  // UnifiedCredentialsOption and RefreshCredentialsDecoratorOption set in
+  // credential options are also stripped.
   {
     MockHttpClientFactory client_factory;
     EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
       EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+      EXPECT_FALSE(opts.has<RefreshCredentialsDecoratorOption>());
       return make_mds_client("test-ud.net");
     });
     ComputeEngineCredentials credentials(
-        Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+            .set<RefreshCredentialsDecoratorOption>(identity_decorator),
         client_factory.AsStdFunction());
     EXPECT_THAT(credentials.universe_domain(), IsOkAndHolds(Eq("test-ud.net")));
   }
@@ -863,6 +876,9 @@ TEST(ComputeEngineCredentialsTest,
 
 TEST(ComputeEngineCredentialsTest,
      AllMdsRequestsUnsetUnifiedCredentialsOption) {
+  auto identity_decorator = [](std::shared_ptr<Credentials> impl) {
+    return impl;
+  };
   std::string const alias = "default";
   std::string const email = "foo@bar.baz";
   std::string const svc_acct_info_resp = R"""({
@@ -885,12 +901,13 @@ TEST(ComputeEngineCredentialsTest,
   };
 
   // GetToken() and RetrieveServiceAccountInfo() strip UnifiedCredentialsOption
-  // provided in constructor options.
+  // and RefreshCredentialsDecoratorOption provided in constructor options.
   {
     MockHttpClientFactory client_factory;
     EXPECT_CALL(client_factory, Call)
         .WillOnce([&](Options const& opts) {
           EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+          EXPECT_FALSE(opts.has<RefreshCredentialsDecoratorOption>());
           auto response = std::make_unique<MockRestResponse>();
           EXPECT_CALL(*response, StatusCode)
               .WillRepeatedly(Return(HttpStatusCode::kOk));
@@ -905,6 +922,7 @@ TEST(ComputeEngineCredentialsTest,
         })
         .WillOnce([&](Options const& opts) {
           EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+          EXPECT_FALSE(opts.has<RefreshCredentialsDecoratorOption>());
           auto response = std::make_unique<MockRestResponse>();
           EXPECT_CALL(*response, StatusCode)
               .WillRepeatedly(Return(HttpStatusCode::kOk));
@@ -920,7 +938,9 @@ TEST(ComputeEngineCredentialsTest,
 
     ComputeEngineCredentials credentials(
         alias,
-        Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+            .set<RefreshCredentialsDecoratorOption>(identity_decorator),
         client_factory.AsStdFunction());
     StatusOr<AccessToken> token =
         credentials.GetToken(std::chrono::system_clock::now());
@@ -928,12 +948,14 @@ TEST(ComputeEngineCredentialsTest,
     EXPECT_THAT(token->token, Eq("tok"));
   }
 
-  // project_id() strips UnifiedCredentialsOption from both constructor and
-  // call-time options.
+  // project_id() strips UnifiedCredentialsOption and
+  // RefreshCredentialsDecoratorOption from both constructor and call-time
+  // options.
   {
     MockHttpClientFactory client_factory;
     EXPECT_CALL(client_factory, Call).WillOnce([&](Options const& opts) {
       EXPECT_FALSE(opts.has<UnifiedCredentialsOption>());
+      EXPECT_FALSE(opts.has<RefreshCredentialsDecoratorOption>());
       auto response = std::make_unique<MockRestResponse>();
       EXPECT_CALL(*response, StatusCode)
           .WillRepeatedly(Return(HttpStatusCode::kOk));
@@ -948,11 +970,16 @@ TEST(ComputeEngineCredentialsTest,
     });
 
     ComputeEngineCredentials credentials(
-        Options{}.set<UnifiedCredentialsOption>(MakeComputeEngineCredentials()),
+        Options{}
+            .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+            .set<RefreshCredentialsDecoratorOption>(identity_decorator),
         client_factory.AsStdFunction());
-    EXPECT_THAT(credentials.project_id(Options{}.set<UnifiedCredentialsOption>(
-                    MakeComputeEngineCredentials())),
-                IsOkAndHolds(Eq("my-project")));
+    EXPECT_THAT(
+        credentials.project_id(
+            Options{}
+                .set<UnifiedCredentialsOption>(MakeComputeEngineCredentials())
+                .set<RefreshCredentialsDecoratorOption>(identity_decorator)),
+        IsOkAndHolds(Eq("my-project")));
   }
 }
 

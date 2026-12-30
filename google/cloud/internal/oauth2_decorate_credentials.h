@@ -37,7 +37,10 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 /// callable leaves the input unchanged and suppresses any decorator stored on
 /// credential-level options). Returned wrappers must forward all virtual
 /// `Credentials` methods, including non-pure virtuals such as
-/// `AllowedLocationsRequest()` and `SignBlob()`.
+/// `AllowedLocationsRequest()` and `SignBlob()`. For impersonated credentials,
+/// any decorator set only on the base credentials is suppressed during
+/// impersonation; set this option on the impersonated credentials (or via
+/// call-time mapping options) to observe token refreshes.
 struct RefreshCredentialsDecoratorOption {
   using Type =
       std::function<std::shared_ptr<Credentials>(std::shared_ptr<Credentials>)>;
