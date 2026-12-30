@@ -197,7 +197,7 @@ class InstanceGroupManagerResizeRequestsLimitedTimeRetryPolicy
  * that use objects of type `InstanceGroupManagerResizeRequestsClient`.
  *
  * To create a concrete instance, see
- * `MakeInstanceGroupManagerResizeRequestsConnection()`.
+ * `MakeInstanceGroupManagerResizeRequestsConnectionRest()`.
  *
  * For mocking, see
  * `compute_instance_group_manager_resize_requests_v1_mocks::MockInstanceGroupManagerResizeRequestsConnection`.

@@ -174,7 +174,7 @@ class AddressesLimitedTimeRetryPolicy : public AddressesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `AddressesClient`.
  *
- * To create a concrete instance, see `MakeAddressesConnection()`.
+ * To create a concrete instance, see `MakeAddressesConnectionRest()`.
  *
  * For mocking, see `compute_addresses_v1_mocks::MockAddressesConnection`.
  */

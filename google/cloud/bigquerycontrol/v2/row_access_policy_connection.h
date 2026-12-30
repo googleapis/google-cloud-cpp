@@ -178,7 +178,8 @@ class RowAccessPolicyServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RowAccessPolicyServiceClient`.
  *
- * To create a concrete instance, see `MakeRowAccessPolicyServiceConnection()`.
+ * To create a concrete instance, see
+ * `MakeRowAccessPolicyServiceConnectionRest()`.
  *
  * For mocking, see
  * `bigquerycontrol_v2_mocks::MockRowAccessPolicyServiceConnection`.

@@ -194,7 +194,7 @@ class OrganizationSecurityPoliciesLimitedTimeRetryPolicy
  * objects of type `OrganizationSecurityPoliciesClient`.
  *
  * To create a concrete instance, see
- * `MakeOrganizationSecurityPoliciesConnection()`.
+ * `MakeOrganizationSecurityPoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_organization_security_policies_v1_mocks::MockOrganizationSecurityPoliciesConnection`.

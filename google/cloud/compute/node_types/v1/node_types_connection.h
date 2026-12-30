@@ -171,7 +171,7 @@ class NodeTypesLimitedTimeRetryPolicy : public NodeTypesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `NodeTypesClient`.
  *
- * To create a concrete instance, see `MakeNodeTypesConnection()`.
+ * To create a concrete instance, see `MakeNodeTypesConnectionRest()`.
  *
  * For mocking, see `compute_node_types_v1_mocks::MockNodeTypesConnection`.
  */

@@ -194,7 +194,7 @@ class RegionNotificationEndpointsLimitedTimeRetryPolicy
  * objects of type `RegionNotificationEndpointsClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionNotificationEndpointsConnection()`.
+ * `MakeRegionNotificationEndpointsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_notification_endpoints_v1_mocks::MockRegionNotificationEndpointsConnection`.

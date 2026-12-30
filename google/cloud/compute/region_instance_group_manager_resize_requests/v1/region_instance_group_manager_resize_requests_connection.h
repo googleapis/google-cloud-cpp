@@ -199,7 +199,7 @@ class RegionInstanceGroupManagerResizeRequestsLimitedTimeRetryPolicy
  * `RegionInstanceGroupManagerResizeRequestsClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionInstanceGroupManagerResizeRequestsConnection()`.
+ * `MakeRegionInstanceGroupManagerResizeRequestsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_instance_group_manager_resize_requests_v1_mocks::MockRegionInstanceGroupManagerResizeRequestsConnection`.

@@ -182,7 +182,8 @@ TEST_F(ScaffoldGenerator, Vars) {
             Contains(Pair("library_prefix", "")),
             Contains(Pair("experimental", "")),
             Contains(Pair("construction", "")),
-            Contains(Pair("status", HasSubstr("**GA**")))));
+            Contains(Pair("status", HasSubstr("**GA**"))),
+            Contains(Pair("make_connection_suffix", ""))));
 
   auto const experimental = ScaffoldVars(path(), service(), true);
   EXPECT_THAT(
@@ -401,6 +402,32 @@ TEST_F(ScaffoldGenerator, QuickstartSkeleton) {
   auto const actual = std::move(os).str();
   EXPECT_THAT(actual, HasSubstr("2034"));
   EXPECT_THAT(actual, Not(HasSubstr("$copyright_year$")));
+  EXPECT_THAT(actual, HasSubstr("test::MakeServiceConnection());"));
+  EXPECT_THAT(actual, Not(HasSubstr("$make_connection_suffix$")));
+}
+
+TEST_F(ScaffoldGenerator, QuickstartSkeletonRestOnly) {
+  google::cloud::cpp::generator::ServiceConfiguration rest_only = service();
+  rest_only.set_generate_rest_transport(true);
+  rest_only.set_generate_grpc_transport(false);
+
+  std::map<std::string, std::string> const rest_vars =
+      ScaffoldVars(path(), rest_only, false);
+  EXPECT_THAT(rest_vars, Contains(Pair("make_connection_suffix", "Rest")));
+  std::ostringstream rest_os;
+  GenerateQuickstartSkeleton(rest_os, rest_vars);
+  EXPECT_THAT(std::move(rest_os).str(),
+              HasSubstr("test::MakeServiceConnectionRest());"));
+
+  google::cloud::cpp::generator::ServiceConfiguration dual = rest_only;
+  dual.set_generate_grpc_transport(true);
+  std::map<std::string, std::string> const dual_vars =
+      ScaffoldVars(path(), dual, false);
+  EXPECT_THAT(dual_vars, Contains(Pair("make_connection_suffix", "")));
+  std::ostringstream dual_os;
+  GenerateQuickstartSkeleton(dual_os, dual_vars);
+  EXPECT_THAT(std::move(dual_os).str(),
+              HasSubstr("test::MakeServiceConnection());"));
 }
 
 TEST_F(ScaffoldGenerator, QuickstartCMake) {

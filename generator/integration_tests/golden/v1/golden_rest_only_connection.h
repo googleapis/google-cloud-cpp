@@ -164,7 +164,7 @@ class GoldenRestOnlyLimitedTimeRetryPolicy : public GoldenRestOnlyRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `GoldenRestOnlyClient`.
  *
- * To create a concrete instance, see `MakeGoldenRestOnlyConnection()`.
+ * To create a concrete instance, see `MakeGoldenRestOnlyConnectionRest()`.
  *
  * For mocking, see `golden_v1_mocks::MockGoldenRestOnlyConnection`.
  */

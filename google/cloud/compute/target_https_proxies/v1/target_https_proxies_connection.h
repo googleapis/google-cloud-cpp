@@ -179,7 +179,7 @@ class TargetHttpsProxiesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `TargetHttpsProxiesClient`.
  *
- * To create a concrete instance, see `MakeTargetHttpsProxiesConnection()`.
+ * To create a concrete instance, see `MakeTargetHttpsProxiesConnectionRest()`.
  *
  * For mocking, see
  * `compute_target_https_proxies_v1_mocks::MockTargetHttpsProxiesConnection`.

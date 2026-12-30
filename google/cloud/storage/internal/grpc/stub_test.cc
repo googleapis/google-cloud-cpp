@@ -14,10 +14,13 @@
 
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/storage/grpc_plugin.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/debug_request_metrics.h"
+#include "google/cloud/storage/internal/grpc/default_options.h"
 #include "google/cloud/storage/internal/metrics_attributes.h"
 #include "google/cloud/storage/internal/storage_metadata_decorator.h"
 #include "google/cloud/storage/internal/tracked_features.h"
+#include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_storage_stub.h"
 #include "google/cloud/common_options.h"
@@ -38,6 +41,8 @@
 #include <opentelemetry/common/key_value_iterable.h>
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/context/runtime_context.h>
+#include <opentelemetry/metrics/meter_provider.h>
+#include <opentelemetry/nostd/shared_ptr.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -1669,6 +1674,27 @@ TEST_F(GrpcClientTest, UserProjectOptionForwardedForUnsupportedRequests) {
                                                                   "src", "dst"))
                 .status(),
             PermanentError());
+}
+
+TEST_F(GrpcClientTest, ConstructorUnsetsInternalMetricsOptions) {
+  auto provider = std::make_shared<testing_util::MockMeterProvider>();
+  EXPECT_CALL(*provider, GetMeter).Times(0);
+  Options const opts =
+      DefaultOptionsGrpc(
+          Options{}
+              .set<GrpcCredentialOption>(grpc::InsecureChannelCredentials())
+              .set<EndpointOption>("localhost:1")
+              .set<GrpcNumChannelsOption>(1)
+              .set<GrpcBackgroundThreadPoolSizeOption>(1))
+          .set<storage_experimental::EnableGrpcMetricsOption>(false)
+          .set<storage_experimental::EnableOTelMetricsOption>(false)
+          .set<OTelMeterProviderOption>(
+              opentelemetry::nostd::shared_ptr<
+                  opentelemetry::metrics::MeterProvider>(provider))
+          .set<StandardOperationMetricsOption>(StandardOperationMetrics{});
+  GrpcStub const stub(opts);
+  EXPECT_FALSE(stub.options().has<OTelMeterProviderOption>());
+  EXPECT_FALSE(stub.options().has<StandardOperationMetricsOption>());
 }
 
 }  // namespace

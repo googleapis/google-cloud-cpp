@@ -178,7 +178,7 @@ class InterconnectGroupsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `InterconnectGroupsClient`.
  *
- * To create a concrete instance, see `MakeInterconnectGroupsConnection()`.
+ * To create a concrete instance, see `MakeInterconnectGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_interconnect_groups_v1_mocks::MockInterconnectGroupsConnection`.

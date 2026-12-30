@@ -175,7 +175,7 @@ class InstanceGroupsLimitedTimeRetryPolicy : public InstanceGroupsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `InstanceGroupsClient`.
  *
- * To create a concrete instance, see `MakeInstanceGroupsConnection()`.
+ * To create a concrete instance, see `MakeInstanceGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_instance_groups_v1_mocks::MockInstanceGroupsConnection`.

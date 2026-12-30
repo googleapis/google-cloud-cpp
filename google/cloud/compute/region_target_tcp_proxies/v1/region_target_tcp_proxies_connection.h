@@ -184,7 +184,8 @@ class RegionTargetTcpProxiesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionTargetTcpProxiesClient`.
  *
- * To create a concrete instance, see `MakeRegionTargetTcpProxiesConnection()`.
+ * To create a concrete instance, see
+ * `MakeRegionTargetTcpProxiesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_target_tcp_proxies_v1_mocks::MockRegionTargetTcpProxiesConnection`.

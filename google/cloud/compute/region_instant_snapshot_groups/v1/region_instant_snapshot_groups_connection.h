@@ -194,7 +194,7 @@ class RegionInstantSnapshotGroupsLimitedTimeRetryPolicy
  * objects of type `RegionInstantSnapshotGroupsClient`.
  *
  * To create a concrete instance, see
- * `MakeRegionInstantSnapshotGroupsConnection()`.
+ * `MakeRegionInstantSnapshotGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_instant_snapshot_groups_v1_mocks::MockRegionInstantSnapshotGroupsConnection`.

@@ -14,13 +14,14 @@
 
 #include "google/cloud/storage/internal/async/reader_connection_resume.h"
 #include "google/cloud/storage/async/retry_policy.h"
+#include "google/cloud/storage/internal/async/mutex.h"
 #include "google/cloud/storage/internal/async/read_payload_impl.h"
 #include "google/cloud/storage/internal/retry_logging.h"
 #include "google/cloud/internal/make_status.h"
 #include "google/cloud/log.h"
+#include "absl/base/thread_annotations.h"
 #include "absl/strings/str_cat.h"
 #include <memory>
-#include <mutex>
 #include <string>
 #include <utility>
 #include <variant>
@@ -53,50 +54,54 @@ class AsyncReaderConnectionResume::State
         object_name_(std::move(object_name)) {}
 
   void Cancel();
-  future<ReadResponse> Read() {
-    return Read(std::unique_lock<std::mutex>(mu_));
-  }
+  future<ReadResponse> Read();
   RpcMetadata GetRequestMetadata();
 
  private:
-  future<ReadResponse> Read(std::unique_lock<std::mutex> lk);
+  future<ReadResponse> ReadFromImpl(
+      std::shared_ptr<AsyncReaderConnection> const& impl)
+      ABSL_LOCKS_EXCLUDED(mu_);
   future<ReadResponse> OnRead(ReadResponse r);
   future<ReadResponse> Reconnect();
   future<ReadResponse> OnResume(
       StatusOr<std::unique_ptr<AsyncReaderConnection>> connection);
-  std::int64_t NextOpenId();
   void TrackPendingOpen(std::int64_t id, future<void> open);
   void CancelPendingOpen();
-  std::shared_ptr<AsyncReaderConnection> CurrentImpl(
-      std::unique_lock<std::mutex> const&);
   std::shared_ptr<AsyncReaderConnection> CurrentImpl();
-  bool IsCancelled();
-  void CheckOverrun();
+  std::optional<std::int64_t> ClaimOverrunLocked()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
+  void LogOverrun(std::optional<std::int64_t> overrun) const
+      ABSL_LOCKS_EXCLUDED(mu_);
 
+  // Accessed only on the serialized `Read()`/`OnRead()` chain (never from
+  // `Cancel()` or `GetRequestMetadata()`), with `mu_` released so a custom
+  // policy can call back without deadlocking.
   std::unique_ptr<ResumePolicy> resume_policy_;
-  std::shared_ptr<storage::internal::HashFunction> hash_function_;
-  std::unique_ptr<storage::internal::HashValidator> hash_validator_;
+  std::shared_ptr<storage::internal::HashFunction> hash_function_
+      ABSL_GUARDED_BY(mu_);
+  std::unique_ptr<storage::internal::HashValidator> hash_validator_
+      ABSL_GUARDED_BY(mu_);
   AsyncReaderConnectionFactory reader_factory_;
-  std::optional<std::int64_t> requested_length_;
-  std::string bucket_name_;
-  std::string object_name_;
-  bool is_transcoded_ = false;
-  bool logged_warning_ = false;
+  std::optional<std::int64_t> const requested_length_;
+  std::string const bucket_name_;
+  std::string const object_name_;
+  bool is_transcoded_ ABSL_GUARDED_BY(mu_) = false;
+  bool logged_warning_ ABSL_GUARDED_BY(mu_) = false;
   // Consecutive resumes without any data in between, used only for
   // diagnostics. Reset when a payload arrives.
-  int resume_count_ = 0;
-  std::optional<std::int64_t> object_size_;
-  storage::Generation generation_;
-  std::int64_t received_bytes_ = 0;
-  std::int64_t total_received_bytes_ = 0;
-  std::mutex mu_;
+  int resume_count_ ABSL_GUARDED_BY(mu_) = 0;
+  std::optional<std::int64_t> object_size_ ABSL_GUARDED_BY(mu_);
+  storage::Generation generation_ ABSL_GUARDED_BY(mu_);
+  std::int64_t received_bytes_ ABSL_GUARDED_BY(mu_) = 0;
+  std::int64_t total_received_bytes_ ABSL_GUARDED_BY(mu_) = 0;
+  Mutex mu_;
   // Set by `Cancel()`, after that the download is never resumed.
-  bool cancelled_ = false;
-  std::shared_ptr<AsyncReaderConnection> impl_;
+  bool cancelled_ ABSL_GUARDED_BY(mu_) = false;
+  std::shared_ptr<AsyncReaderConnection> impl_ ABSL_GUARDED_BY(mu_);
   // The newest call to `reader_factory_`, so `Cancel()` can stop its retry
   // loop. `open_id_` identifies it.
-  std::int64_t open_id_ = 0;
-  future<void> pending_open_;
+  std::int64_t open_id_ ABSL_GUARDED_BY(mu_) = 0;
+  future<void> pending_open_ ABSL_GUARDED_BY(mu_);
 };
 
 AsyncReaderConnectionResume::AsyncReaderConnectionResume(
@@ -124,7 +129,7 @@ RpcMetadata AsyncReaderConnectionResume::GetRequestMetadata() {
 }
 
 void AsyncReaderConnectionResume::State::Cancel() {
-  std::unique_lock<std::mutex> lk(mu_);
+  UniqueLock lk(mu_);
   cancelled_ = true;
   std::shared_ptr<AsyncReaderConnection> impl = impl_;
   future<void> open = std::move(pending_open_);
@@ -139,11 +144,14 @@ RpcMetadata AsyncReaderConnectionResume::State::GetRequestMetadata() {
   return {};
 }
 
-future<ReadResponse> AsyncReaderConnectionResume::State::Read(
-    std::unique_lock<std::mutex> lk) {
-  auto impl = CurrentImpl(lk);
-  lk.unlock();
+future<ReadResponse> AsyncReaderConnectionResume::State::Read() {
+  std::shared_ptr<AsyncReaderConnection> impl = CurrentImpl();
   if (!impl) return Reconnect();
+  return ReadFromImpl(impl);
+}
+
+future<ReadResponse> AsyncReaderConnectionResume::State::ReadFromImpl(
+    std::shared_ptr<AsyncReaderConnection> const& impl) {
   std::shared_ptr<State> self = shared_from_this();
   return impl->Read().then([self = std::move(self)](future<ReadResponse> f) {
     return self->OnRead(f.get());
@@ -154,6 +162,7 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
     ReadResponse r) {
   if (std::holds_alternative<storage::ReadPayload>(r)) {
     resume_policy_->OnStartSuccess();
+    MutexLock lk(mu_);
     // Data arrived, so whatever we were recovering from is over. The next
     // failure starts a new count, which is what makes the attempt number in
     // the log describe the current stall rather than the lifetime of the
@@ -178,20 +187,27 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
   }
   auto const& status = std::get<Status>(r);
   if (status.ok()) {
-    CheckOverrun();
-    // The download finished. Validate the hash results, if any.
-    auto result = std::move(*hash_validator_).Finish(hash_function_->Finish());
-    // GCS decompresses gzipped files on-the-fly (server-side transcoding)
-    // if decompression is not explicitly disabled by the user. In this case,
-    // the received bytes do not match the server-provided checksums (which
-    // are for the compressed object). We only bypass checksum validation if
-    // transcoding actually occurred (i.e. the received bytes do not match the
-    // compressed object size, or if the size is unknown). If they match, the
-    // file was downloaded as compressed, and we must validate the checksums
-    // to detect transit corruption.
-    bool transcoded_download =
-        is_transcoded_ &&
-        (!object_size_.has_value() || (total_received_bytes_ != *object_size_));
+    std::optional<std::int64_t> overrun;
+    storage::internal::HashValidator::Result result;
+    bool transcoded_download = false;
+    {
+      MutexLock lk(mu_);
+      overrun = ClaimOverrunLocked();
+      // The download finished. Validate the hash results, if any.
+      result = std::move(*hash_validator_).Finish(hash_function_->Finish());
+      // GCS decompresses gzipped files on-the-fly (server-side transcoding)
+      // if decompression is not explicitly disabled by the user. In this case,
+      // the received bytes do not match the server-provided checksums (which
+      // are for the compressed object). We only bypass checksum validation if
+      // transcoding actually occurred (i.e. the received bytes do not match the
+      // compressed object size, or if the size is unknown). If they match, the
+      // file was downloaded as compressed, and we must validate the checksums
+      // to detect transit corruption.
+      transcoded_download =
+          is_transcoded_ && (!object_size_.has_value() ||
+                             (total_received_bytes_ != *object_size_));
+    }
+    LogOverrun(overrun);
     if (!result.is_mismatch || transcoded_download)
       return make_ready_future(std::move(r));
     return make_ready_future(ReadResponse(internal::InvalidArgumentError(
@@ -201,15 +217,18 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
                      FormatComputedHashes(result), "}"),
         GCP_ERROR_INFO())));
   }
+  UniqueLock lk(mu_);
   if (requested_length_.has_value() && *requested_length_ >= 0 &&
       total_received_bytes_ >= *requested_length_) {
-    CheckOverrun();
+    std::optional<std::int64_t> const overrun = ClaimOverrunLocked();
+    lk.unlock();
+    LogOverrun(overrun);
     return make_ready_future(ReadResponse(Status()));
   }
   // After `Cancel()` an error is expected, and the download is over.
-  if (IsCancelled()) return make_ready_future(std::move(r));
+  if (cancelled_) return make_ready_future(std::move(r));
+  lk.unlock();
   if (resume_policy_->OnFinish(status) == ResumePolicy::kStop) {
-    CheckOverrun();
     return make_ready_future(std::move(r));
   }
   // The resume policy has decided to continue, so this download is being
@@ -221,24 +240,36 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnRead(
   // transient error retried would be wrong, so only transient errors are
   // reported, and only they advance the attempt count.
   if (!storage::internal::AsyncStatusTraits::IsPermanentFailure(status)) {
-    ++resume_count_;
+    int attempt = 0;
+    {
+      MutexLock count_lk(mu_);
+      if (cancelled_) {
+        return make_ready_future(ReadResponse(
+            internal::CancelledError("download cancelled", GCP_ERROR_INFO())));
+      }
+      attempt = ++resume_count_;
+    }
     LogTransientRetry("ReadObject/resume",
                       RetryLogResource(bucket_name_, object_name_), status,
-                      resume_count_);
+                      attempt);
   }
   return Reconnect();
 }
 
 future<ReadResponse> AsyncReaderConnectionResume::State::Reconnect() {
-  if (IsCancelled()) {
+  UniqueLock lk(mu_);
+  if (cancelled_) {
     return make_ready_future(ReadResponse(
         internal::CancelledError("download cancelled", GCP_ERROR_INFO())));
   }
-  if (CurrentImpl() != nullptr && requested_length_.has_value() &&
+  if (impl_ != nullptr && requested_length_.has_value() &&
       *requested_length_ >= 0 && total_received_bytes_ >= *requested_length_) {
     return make_ready_future(ReadResponse(Status()));
   }
-  std::int64_t const id = NextOpenId();
+  std::int64_t const id = ++open_id_;
+  storage::Generation const generation = generation_;
+  std::int64_t const received_bytes = received_bytes_;
+  lk.unlock();
   // Cancelling the returned future stops the retry loop in `reader_factory_`.
   // Only one `Read()` is pending at a time, so the pending open belongs to it.
   std::weak_ptr<State> w = shared_from_this();
@@ -250,7 +281,7 @@ future<ReadResponse> AsyncReaderConnectionResume::State::Reconnect() {
   // Keep a handle on the open, separate from `result`, so `Cancel()` can stop
   // it. Cancelling `open` cancels the future returned by `reader_factory_`.
   future<void> open =
-      reader_factory_(generation_, received_bytes_)
+      reader_factory_(generation, received_bytes)
           .then([self = std::move(self), p = std::move(p)](
                     future<StatusOr<std::unique_ptr<AsyncReaderConnection>>>
                         f) mutable {
@@ -263,14 +294,9 @@ future<ReadResponse> AsyncReaderConnectionResume::State::Reconnect() {
   return result;
 }
 
-std::int64_t AsyncReaderConnectionResume::State::NextOpenId() {
-  std::lock_guard<std::mutex> lk(mu_);
-  return ++open_id_;
-}
-
 void AsyncReaderConnectionResume::State::TrackPendingOpen(std::int64_t id,
                                                           future<void> open) {
-  std::unique_lock<std::mutex> lk(mu_);
+  UniqueLock lk(mu_);
   if (cancelled_) {
     // `Cancel()` ran before `open` was stored, so it could not stop it.
     lk.unlock();
@@ -283,7 +309,7 @@ void AsyncReaderConnectionResume::State::TrackPendingOpen(std::int64_t id,
 }
 
 void AsyncReaderConnectionResume::State::CancelPendingOpen() {
-  std::unique_lock<std::mutex> lk(mu_);
+  UniqueLock lk(mu_);
   future<void> open = std::move(pending_open_);
   lk.unlock();
   if (open.valid()) open.cancel();
@@ -294,43 +320,40 @@ future<ReadResponse> AsyncReaderConnectionResume::State::OnResume(
   if (!connection) {
     return make_ready_future(ReadResponse(std::move(connection).status()));
   }
+  std::shared_ptr<AsyncReaderConnection> impl = *std::move(connection);
+  UniqueLock lk(mu_);
   received_bytes_ = 0;
-  std::unique_lock<std::mutex> lk(mu_);
-  impl_ = *std::move(connection);
-  if (!cancelled_) return Read(std::move(lk));
-  // `Cancel()` was called while this connection was opening.
-  std::shared_ptr<AsyncReaderConnection> impl = impl_;
+  impl_ = impl;
+  bool const cancelled = cancelled_;
   lk.unlock();
-  impl->Cancel();
-  return Read(std::unique_lock<std::mutex>(mu_));
-}
-
-std::shared_ptr<storage::AsyncReaderConnection>
-AsyncReaderConnectionResume::State::CurrentImpl(
-    std::unique_lock<std::mutex> const&) {
-  return impl_;
+  if (cancelled && impl) impl->Cancel();
+  if (!impl) return Reconnect();
+  return ReadFromImpl(impl);
 }
 
 std::shared_ptr<storage::AsyncReaderConnection>
 AsyncReaderConnectionResume::State::CurrentImpl() {
-  return CurrentImpl(std::unique_lock<std::mutex>(mu_));
+  MutexLock lk(mu_);
+  return impl_;
 }
 
-bool AsyncReaderConnectionResume::State::IsCancelled() {
-  std::lock_guard<std::mutex> lk(mu_);
-  return cancelled_;
-}
-
-void AsyncReaderConnectionResume::State::CheckOverrun() {
+std::optional<std::int64_t>
+AsyncReaderConnectionResume::State::ClaimOverrunLocked() {
   if (requested_length_.has_value() && *requested_length_ >= 0 &&
       total_received_bytes_ > *requested_length_ && !is_transcoded_ &&
       !logged_warning_) {
     logged_warning_ = true;
-    GCP_LOG(WARNING) << "storage: received "
-                     << (total_received_bytes_ - *requested_length_)
-                     << " more bytes than requested from GCS for bucket \""
-                     << bucket_name_ << "\", object \"" << object_name_ << "\"";
+    return total_received_bytes_ - *requested_length_;
   }
+  return std::nullopt;
+}
+
+void AsyncReaderConnectionResume::State::LogOverrun(
+    std::optional<std::int64_t> overrun) const {
+  if (!overrun.has_value()) return;
+  GCP_LOG(WARNING) << "storage: received " << *overrun
+                   << " more bytes than requested from GCS for bucket \""
+                   << bucket_name_ << "\", object \"" << object_name_ << "\"";
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

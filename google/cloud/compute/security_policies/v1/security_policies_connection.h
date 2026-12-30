@@ -176,7 +176,7 @@ class SecurityPoliciesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SecurityPoliciesClient`.
  *
- * To create a concrete instance, see `MakeSecurityPoliciesConnection()`.
+ * To create a concrete instance, see `MakeSecurityPoliciesConnectionRest()`.
  *
  * For mocking, see
  * `compute_security_policies_v1_mocks::MockSecurityPoliciesConnection`.

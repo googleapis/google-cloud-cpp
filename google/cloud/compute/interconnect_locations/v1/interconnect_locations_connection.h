@@ -181,7 +181,8 @@ class InterconnectLocationsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `InterconnectLocationsClient`.
  *
- * To create a concrete instance, see `MakeInterconnectLocationsConnection()`.
+ * To create a concrete instance, see
+ * `MakeInterconnectLocationsConnectionRest()`.
  *
  * For mocking, see
  * `compute_interconnect_locations_v1_mocks::MockInterconnectLocationsConnection`.

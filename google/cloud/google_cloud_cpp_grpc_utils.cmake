@@ -57,6 +57,8 @@ add_library(
     internal/async_streaming_write_rpc_timeout.h
     internal/async_streaming_write_rpc_tracing.h
     internal/background_threads_impl.h
+    internal/builtin_metrics.cc
+    internal/builtin_metrics.h
     internal/completion_queue_impl.h
     internal/debug_string_protobuf.cc
     internal/debug_string_protobuf.h
@@ -113,6 +115,7 @@ target_link_libraries(
     google_cloud_cpp_grpc_utils
     PUBLIC absl::function_ref
            absl::memory
+           absl::strings
            absl::time
            google-cloud-cpp::iam_credentials_v1_iamcredentials_protos
            google-cloud-cpp::iam_v1_policy_protos
@@ -250,6 +253,7 @@ if (BUILD_TESTING)
         internal/async_streaming_write_rpc_timeout_test.cc
         internal/async_streaming_write_rpc_tracing_test.cc
         internal/background_threads_impl_test.cc
+        internal/builtin_metrics_test.cc
         internal/debug_string_protobuf_test.cc
         internal/debug_string_status_test.cc
         internal/extract_long_running_result_test.cc

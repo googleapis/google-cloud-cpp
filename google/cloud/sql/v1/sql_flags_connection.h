@@ -172,7 +172,7 @@ class SqlFlagsServiceLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SqlFlagsServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlFlagsServiceConnection()`.
+ * To create a concrete instance, see `MakeSqlFlagsServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlFlagsServiceConnection`.
  */
