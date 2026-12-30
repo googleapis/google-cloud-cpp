@@ -229,6 +229,8 @@ add_library(
     internal/rpc_policy_parameters.h
     internal/rpc_policy_parameters.inc
     internal/sessions/logging_helper.h
+    internal/sessions/pool/metrics_collector.cc
+    internal/sessions/pool/metrics_collector.h
     internal/sessions/pool/pool_sizer.cc
     internal/sessions/pool/pool_sizer.h
     internal/sessions/pool/session_creation_budget.cc
@@ -516,6 +518,7 @@ if (BUILD_TESTING)
         internal/query_plan_test.cc
         internal/rate_limiter_test.cc
         internal/retry_traits_test.cc
+        internal/sessions/pool/metrics_collector_test.cc
         internal/sessions/pool/pool_sizer_test.cc
         internal/sessions/pool/session_creation_budget_test.cc
         internal/sessions/pool/session_list_test.cc
