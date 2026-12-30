@@ -681,9 +681,9 @@ TEST_F(AsyncConnectionImplTest, MakeAsyncConnectionStandardMetricsWiring) {
   using ::testing::Return;
 
   testing_util::ScopedEnvironment otel_metrics(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   testing_util::ScopedEnvironment otel_debug_metrics(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", std::nullopt);
   testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
                                            std::nullopt);
   testing_util::ScopedEnvironment testbench(
@@ -889,9 +889,9 @@ TEST_F(AsyncConnectionImplTest,
   testing_util::ScopedEnvironment otel_tracing(
       "GOOGLE_CLOUD_CPP_OPENTELEMETRY_TRACING", std::nullopt);
   testing_util::ScopedEnvironment otel_metrics(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", std::nullopt);
   testing_util::ScopedEnvironment otel_debug_metrics(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", std::nullopt);
   testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
                                            std::nullopt);
   testing_util::ScopedEnvironment testbench(

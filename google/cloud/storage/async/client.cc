@@ -371,6 +371,23 @@ future<Status> AsyncClient::DeleteObject(
                                std::move(opts), connection_->options())});
 }
 
+namespace {
+
+std::pair<AsyncRewriter, AsyncToken> MakeRewrite(
+    AsyncConnection& connection,
+    google::storage::v2::RewriteObjectRequest request, Options opts,
+    storage_internal::RewriteClientMethod method) {
+  Options merged = google::cloud::internal::MergeOptions(std::move(opts),
+                                                         connection.options());
+  merged.set<storage_internal::RewriteClientMethodOption>(method);
+  std::shared_ptr<AsyncRewriterConnection> c =
+      connection.RewriteObject({std::move(request), std::move(merged)});
+  AsyncToken token = storage_internal::MakeAsyncToken(c.get());
+  return std::make_pair(AsyncRewriter(std::move(c)), std::move(token));
+}
+
+}  // namespace
+
 std::pair<AsyncRewriter, AsyncToken> AsyncClient::StartRewrite(
     BucketName const& source_bucket, std::string source_object_name,
     BucketName const& destination_bucket, std::string destination_object_name,
@@ -380,13 +397,14 @@ std::pair<AsyncRewriter, AsyncToken> AsyncClient::StartRewrite(
   request.set_destination_bucket(destination_bucket.FullName());
   request.set_source_object(std::move(source_object_name));
   request.set_source_bucket(source_bucket.FullName());
-  return ResumeRewrite(std::move(request), std::move(opts));
+  return StartRewrite(std::move(request), std::move(opts));
 }
 
 std::pair<AsyncRewriter, AsyncToken> AsyncClient::StartRewrite(
     google::storage::v2::RewriteObjectRequest request, Options opts) {
   request.mutable_rewrite_token()->clear();
-  return ResumeRewrite(std::move(request), std::move(opts));
+  return MakeRewrite(*connection_, std::move(request), std::move(opts),
+                     storage_internal::RewriteClientMethod::kStartRewrite);
 }
 
 std::pair<AsyncRewriter, AsyncToken> AsyncClient::ResumeRewrite(
@@ -404,11 +422,8 @@ std::pair<AsyncRewriter, AsyncToken> AsyncClient::ResumeRewrite(
 
 std::pair<AsyncRewriter, AsyncToken> AsyncClient::ResumeRewrite(
     google::storage::v2::RewriteObjectRequest request, Options opts) {
-  auto c = connection_->RewriteObject(
-      {std::move(request), google::cloud::internal::MergeOptions(
-                               std::move(opts), connection_->options())});
-  auto token = storage_internal::MakeAsyncToken(c.get());
-  return std::make_pair(AsyncRewriter(std::move(c)), std::move(token));
+  return MakeRewrite(*connection_, std::move(request), std::move(opts),
+                     storage_internal::RewriteClientMethod::kResumeRewrite);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

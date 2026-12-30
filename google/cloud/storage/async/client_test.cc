@@ -1408,6 +1408,8 @@ TEST(AsyncClient, StartRewrite1) {
         EXPECT_THAT(p.options.get<TestOption<0>>(), "O0");
         EXPECT_THAT(p.options.get<TestOption<1>>(), "O1-function");
         EXPECT_THAT(p.options.get<TestOption<2>>(), "O2-function");
+        EXPECT_EQ(p.options.get<storage_internal::RewriteClientMethodOption>(),
+                  storage_internal::RewriteClientMethod::kStartRewrite);
         auto constexpr kExpected = R"pb(
           source_bucket: "projects/_/buckets/src-bucket"
           source_object: "src-object"
@@ -1452,6 +1454,8 @@ TEST(AsyncClient, StartRewrite2) {
         EXPECT_THAT(p.options.get<TestOption<0>>(), "O0");
         EXPECT_THAT(p.options.get<TestOption<1>>(), "O1-function");
         EXPECT_THAT(p.options.get<TestOption<2>>(), "O2-function");
+        EXPECT_EQ(p.options.get<storage_internal::RewriteClientMethodOption>(),
+                  storage_internal::RewriteClientMethod::kStartRewrite);
         auto constexpr kExpected = R"pb(
           source_bucket: "src-invalid-test-only"
           source_object: "src-object"
@@ -1506,6 +1510,8 @@ TEST(AsyncClient, ResumeRewrite1) {
         EXPECT_THAT(p.options.get<TestOption<0>>(), "O0");
         EXPECT_THAT(p.options.get<TestOption<1>>(), "O1-function");
         EXPECT_THAT(p.options.get<TestOption<2>>(), "O2-function");
+        EXPECT_EQ(p.options.get<storage_internal::RewriteClientMethodOption>(),
+                  storage_internal::RewriteClientMethod::kResumeRewrite);
         auto constexpr kExpected = R"pb(
           source_bucket: "projects/_/buckets/src-bucket"
           source_object: "src-object"
@@ -1550,6 +1556,8 @@ TEST(AsyncClient, ResumeRewrite2) {
         EXPECT_THAT(p.options.get<TestOption<0>>(), "O0");
         EXPECT_THAT(p.options.get<TestOption<1>>(), "O1-function");
         EXPECT_THAT(p.options.get<TestOption<2>>(), "O2-function");
+        EXPECT_EQ(p.options.get<storage_internal::RewriteClientMethodOption>(),
+                  storage_internal::RewriteClientMethod::kResumeRewrite);
         auto constexpr kExpected = R"pb(
           source_bucket: "src-invalid-test-only"
           source_object: "src-object"
