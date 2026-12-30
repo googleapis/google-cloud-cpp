@@ -48,6 +48,7 @@
 #include <opentelemetry/metrics/sync_instruments.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/nostd/unique_ptr.h>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -524,13 +525,20 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
 
     bool const expect_writable = !finalized && size >= 0;
     AsyncSequencer<bool> sequencer;
+    auto stream_destroyed = std::make_shared<std::atomic<bool>>(false);
     auto mock = std::make_shared<storage::testing::MockStorageStub>();
     EXPECT_CALL(*mock, AsyncBidiWriteObject)
         .WillOnce([&](CompletionQueue const&,
                       std::shared_ptr<grpc::ClientContext> const&,
                       internal::ImmutableOptions const&) {
-          auto stream = std::make_unique<::google::cloud::storage::testing::
-                                             MockAsyncBidiWriteObjectStream>();
+          struct TrackingStream : public ::google::cloud::storage::testing::
+                                      MockAsyncBidiWriteObjectStream {
+            explicit TrackingStream(std::shared_ptr<std::atomic<bool>> flag)
+                : flag_(std::move(flag)) {}
+            ~TrackingStream() override { flag_->store(true); }
+            std::shared_ptr<std::atomic<bool>> flag_;
+          };
+          auto stream = std::make_unique<TrackingStream>(stream_destroyed);
           EXPECT_CALL(*stream, Start).WillOnce([&] {
             return sequencer.PushBack("Start");
           });
@@ -562,7 +570,8 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
             (void)sequencer.PushBack("Cancel");
           });
           EXPECT_CALL(*stream, Finish).WillOnce([&] {
-            return sequencer.PushBack("Finish").then([](auto) {
+            return sequencer.PushBack("Finish").then([stream_destroyed](auto) {
+              EXPECT_FALSE(stream_destroyed->load());
               return Status(StatusCode::kCancelled, "cancelled");
             });
           });
@@ -591,10 +600,12 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
         auto next = sequencer.PopFrontWithName();
         EXPECT_EQ(next.second, name);
         EXPECT_FALSE(pending.is_ready());
+        EXPECT_FALSE(stream_destroyed->load());
         next.first.set_value(true);
       }
       StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> writer =
           pending.get();
+      EXPECT_TRUE(stream_destroyed->load());
       if (size < 0) {
         EXPECT_THAT(writer, StatusIs(StatusCode::kInternal));
         EXPECT_THAT(writer.status().error_info().metadata(),
@@ -638,6 +649,7 @@ TEST_F(AsyncConnectionImplTest, ResumeAppendableObjectUploadResource) {
   run(/*finalized=*/true, /*with_write_handle=*/false, /*size=*/128);
   run(/*finalized=*/true, /*with_write_handle=*/true, /*size=*/0);
   run(/*finalized=*/true, /*with_write_handle=*/false, /*size=*/-1);
+  run(/*finalized=*/false, /*with_write_handle=*/false, /*size=*/-1);
   run(/*finalized=*/false, /*with_write_handle=*/true, /*size=*/128);
   run(/*finalized=*/false, /*with_write_handle=*/false, /*size=*/128);
 }
