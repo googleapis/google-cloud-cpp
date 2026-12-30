@@ -3607,15 +3607,14 @@ TEST(WriterConnectionResumedTest, RejectsOffsetOverflowAtInt64Max) {
                             std::size_t payload_size) {
     EXPECT_THAT(status,
                 StatusIs(StatusCode::kOutOfRange, HasSubstr("overflow")));
-    EXPECT_THAT(
-        status.error_info().metadata(),
-        ::testing::IsSupersetOf(
-            {::testing::Pair("gcloud-cpp.storage.resend_offset",
-                             std::to_string(resend_offset)),
-             ::testing::Pair("gcloud-cpp.storage.buffered_size",
-                             std::to_string(buffered_size)),
-             ::testing::Pair("gcloud-cpp.storage.payload_size",
-                             std::to_string(payload_size))}));
+    EXPECT_THAT(status.error_info().metadata(),
+                ::testing::IsSupersetOf(
+                    {::testing::Pair("gcloud-cpp.storage.resend_offset",
+                                     std::to_string(resend_offset)),
+                     ::testing::Pair("gcloud-cpp.storage.buffered_size",
+                                     std::to_string(buffered_size)),
+                     ::testing::Pair("gcloud-cpp.storage.payload_size",
+                                     std::to_string(payload_size))}));
   };
 
   {
