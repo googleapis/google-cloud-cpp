@@ -171,7 +171,7 @@ class ProjectViewsLimitedTimeRetryPolicy : public ProjectViewsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ProjectViewsClient`.
  *
- * To create a concrete instance, see `MakeProjectViewsConnection()`.
+ * To create a concrete instance, see `MakeProjectViewsConnectionRest()`.
  *
  * For mocking, see
  * `compute_project_views_v1_mocks::MockProjectViewsConnection`.

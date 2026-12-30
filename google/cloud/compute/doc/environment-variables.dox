@@ -12,523 +12,523 @@ environment variables are convenient when troubleshooting problems.
 
 - `GOOGLE_CLOUD_CPP_ACCELERATOR_TYPES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeAcceleratorTypesConnection()`.
+  used by `MakeAcceleratorTypesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ADDRESSES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeAddressesConnection()`.
+  used by `MakeAddressesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ADVICE_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeAdviceConnection()`.
+  used by `MakeAdviceConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_AUTOSCALERS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeAutoscalersConnection()`.
+  used by `MakeAutoscalersConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_BACKEND_BUCKETS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeBackendBucketsConnection()`.
+  used by `MakeBackendBucketsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_BACKEND_SERVICES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeBackendServicesConnection()`.
+  used by `MakeBackendServicesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_CROSS_SITE_NETWORKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeCrossSiteNetworksConnection()`.
+  used by `MakeCrossSiteNetworksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_DISKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeDisksConnection()`.
+  used by `MakeDisksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_DISK_TYPES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeDiskTypesConnection()`.
+  used by `MakeDiskTypesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_EXTERNAL_VPN_GATEWAYS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeExternalVpnGatewaysConnection()`.
+  used by `MakeExternalVpnGatewaysConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_FIREWALLS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeFirewallsConnection()`.
+  used by `MakeFirewallsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_FIREWALL_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeFirewallPoliciesConnection()`.
+  used by `MakeFirewallPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_FORWARDING_RULES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeForwardingRulesConnection()`.
+  used by `MakeForwardingRulesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_GLOBAL_ADDRESSES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeGlobalAddressesConnection()`.
+  used by `MakeGlobalAddressesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_GLOBAL_FORWARDING_RULES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeGlobalForwardingRulesConnection()`.
+  used by `MakeGlobalForwardingRulesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_GLOBAL_FRONTEND_SETTINGS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeGlobalFrontendSettingsConnection()`.
+  used by `MakeGlobalFrontendSettingsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_GLOBAL_NETWORK_ENDPOINT_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeGlobalNetworkEndpointGroupsConnection()`.
+  used by `MakeGlobalNetworkEndpointGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_GLOBAL_OPERATIONS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeGlobalOperationsConnection()`.
+  used by `MakeGlobalOperationsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_GLOBAL_ORGANIZATION_OPERATIONS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeGlobalOrganizationOperationsConnection()`.
+  used by `MakeGlobalOrganizationOperationsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_GLOBAL_PUBLIC_DELEGATED_PREFIXES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeGlobalPublicDelegatedPrefixesConnection()`.
+  used by `MakeGlobalPublicDelegatedPrefixesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_GLOBAL_VM_EXTENSION_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeGlobalVmExtensionPoliciesConnection()`.
+  used by `MakeGlobalVmExtensionPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_HEALTH_CHECKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeHealthChecksConnection()`.
+  used by `MakeHealthChecksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_HOSTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeHostsConnection()`.
+  used by `MakeHostsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_HTTPS_HEALTH_CHECKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeHttpsHealthChecksConnection()`.
+  used by `MakeHttpsHealthChecksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_HTTP_HEALTH_CHECKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeHttpHealthChecksConnection()`.
+  used by `MakeHttpHealthChecksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_IMAGES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeImagesConnection()`.
+  used by `MakeImagesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_IMAGE_FAMILY_VIEWS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeImageFamilyViewsConnection()`.
+  used by `MakeImageFamilyViewsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_IMAGE_VIEWS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeImageViewsConnection()`.
+  used by `MakeImageViewsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INSTANCES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInstancesConnection()`.
+  used by `MakeInstancesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INSTANCE_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInstanceGroupsConnection()`.
+  used by `MakeInstanceGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INSTANCE_GROUP_MANAGERS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInstanceGroupManagersConnection()`.
+  used by `MakeInstanceGroupManagersConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INSTANCE_GROUP_MANAGER_RESIZE_REQUESTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInstanceGroupManagerResizeRequestsConnection()`.
+  used by `MakeInstanceGroupManagerResizeRequestsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INSTANCE_SETTINGS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInstanceSettingsConnection()`.
+  used by `MakeInstanceSettingsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INSTANCE_TEMPLATES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInstanceTemplatesConnection()`.
+  used by `MakeInstanceTemplatesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INSTANT_SNAPSHOTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInstantSnapshotsConnection()`.
+  used by `MakeInstantSnapshotsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INSTANT_SNAPSHOT_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInstantSnapshotGroupsConnection()`.
+  used by `MakeInstantSnapshotGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INTERCONNECTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInterconnectsConnection()`.
+  used by `MakeInterconnectsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INTERCONNECT_ATTACHMENTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInterconnectAttachmentsConnection()`.
+  used by `MakeInterconnectAttachmentsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INTERCONNECT_ATTACHMENT_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInterconnectAttachmentGroupsConnection()`.
+  used by `MakeInterconnectAttachmentGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INTERCONNECT_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInterconnectGroupsConnection()`.
+  used by `MakeInterconnectGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INTERCONNECT_LOCATIONS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInterconnectLocationsConnection()`.
+  used by `MakeInterconnectLocationsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_INTERCONNECT_REMOTE_LOCATIONS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeInterconnectRemoteLocationsConnection()`.
+  used by `MakeInterconnectRemoteLocationsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_LICENSES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeLicensesConnection()`.
+  used by `MakeLicensesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_LICENSE_CODES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeLicenseCodesConnection()`.
+  used by `MakeLicenseCodesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_MACHINE_IMAGES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeMachineImagesConnection()`.
+  used by `MakeMachineImagesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_MACHINE_TYPES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeMachineTypesConnection()`.
+  used by `MakeMachineTypesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_MANAGED_RULESETS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeManagedRulesetsConnection()`.
+  used by `MakeManagedRulesetsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NETWORKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNetworksConnection()`.
+  used by `MakeNetworksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NETWORK_ATTACHMENTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNetworkAttachmentsConnection()`.
+  used by `MakeNetworkAttachmentsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NETWORK_EDGE_SECURITY_SERVICES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNetworkEdgeSecurityServicesConnection()`.
+  used by `MakeNetworkEdgeSecurityServicesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NETWORK_ENDPOINT_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNetworkEndpointGroupsConnection()`.
+  used by `MakeNetworkEndpointGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NETWORK_FIREWALL_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNetworkFirewallPoliciesConnection()`.
+  used by `MakeNetworkFirewallPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NETWORK_PROFILES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNetworkProfilesConnection()`.
+  used by `MakeNetworkProfilesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NODE_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNodeGroupsConnection()`.
+  used by `MakeNodeGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NODE_TEMPLATES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNodeTemplatesConnection()`.
+  used by `MakeNodeTemplatesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_NODE_TYPES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeNodeTypesConnection()`.
+  used by `MakeNodeTypesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ORGANIZATION_SECURITY_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeOrganizationSecurityPoliciesConnection()`.
+  used by `MakeOrganizationSecurityPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_PACKET_MIRRORINGS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakePacketMirroringsConnection()`.
+  used by `MakePacketMirroringsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_PREVIEW_FEATURES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakePreviewFeaturesConnection()`.
+  used by `MakePreviewFeaturesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_PROJECTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeProjectsConnection()`.
+  used by `MakeProjectsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_PROJECT_VIEWS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeProjectViewsConnection()`.
+  used by `MakeProjectViewsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_PUBLIC_ADVERTISED_PREFIXES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakePublicAdvertisedPrefixesConnection()`.
+  used by `MakePublicAdvertisedPrefixesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_PUBLIC_DELEGATED_PREFIXES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakePublicDelegatedPrefixesConnection()`.
+  used by `MakePublicDelegatedPrefixesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGIONS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionsConnection()`.
+  used by `MakeRegionsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_AUTOSCALERS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionAutoscalersConnection()`.
+  used by `MakeRegionAutoscalersConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_BACKEND_BUCKETS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionBackendBucketsConnection()`.
+  used by `MakeRegionBackendBucketsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_BACKEND_SERVICES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionBackendServicesConnection()`.
+  used by `MakeRegionBackendServicesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_COMMITMENTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionCommitmentsConnection()`.
+  used by `MakeRegionCommitmentsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_COMPOSITE_HEALTH_CHECKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionCompositeHealthChecksConnection()`.
+  used by `MakeRegionCompositeHealthChecksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_DISKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionDisksConnection()`.
+  used by `MakeRegionDisksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_DISK_TYPES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionDiskTypesConnection()`.
+  used by `MakeRegionDiskTypesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_HEALTH_AGGREGATION_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionHealthAggregationPoliciesConnection()`.
+  used by `MakeRegionHealthAggregationPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_HEALTH_CHECKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionHealthChecksConnection()`.
+  used by `MakeRegionHealthChecksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_HEALTH_CHECK_SERVICES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionHealthCheckServicesConnection()`.
+  used by `MakeRegionHealthCheckServicesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_HEALTH_SOURCES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionHealthSourcesConnection()`.
+  used by `MakeRegionHealthSourcesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_INSTANCES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionInstancesConnection()`.
+  used by `MakeRegionInstancesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_INSTANCE_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionInstanceGroupsConnection()`.
+  used by `MakeRegionInstanceGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_INSTANCE_GROUP_MANAGERS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionInstanceGroupManagersConnection()`.
+  used by `MakeRegionInstanceGroupManagersConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_INSTANCE_GROUP_MANAGER_RESIZE_REQUESTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionInstanceGroupManagerResizeRequestsConnection()`.
+  used by `MakeRegionInstanceGroupManagerResizeRequestsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_INSTANCE_TEMPLATES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionInstanceTemplatesConnection()`.
+  used by `MakeRegionInstanceTemplatesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_INSTANT_SNAPSHOTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionInstantSnapshotsConnection()`.
+  used by `MakeRegionInstantSnapshotsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_INSTANT_SNAPSHOT_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionInstantSnapshotGroupsConnection()`.
+  used by `MakeRegionInstantSnapshotGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_NETWORK_ENDPOINT_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionNetworkEndpointGroupsConnection()`.
+  used by `MakeRegionNetworkEndpointGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_NETWORK_FIREWALL_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionNetworkFirewallPoliciesConnection()`.
+  used by `MakeRegionNetworkFirewallPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_NOTIFICATION_ENDPOINTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionNotificationEndpointsConnection()`.
+  used by `MakeRegionNotificationEndpointsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_OPERATIONS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionOperationsConnection()`.
+  used by `MakeRegionOperationsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_SECURITY_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionSecurityPoliciesConnection()`.
+  used by `MakeRegionSecurityPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_SNAPSHOTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionSnapshotsConnection()`.
+  used by `MakeRegionSnapshotsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_SNAPSHOT_SETTINGS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionSnapshotSettingsConnection()`.
+  used by `MakeRegionSnapshotSettingsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_SSL_CERTIFICATES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionSslCertificatesConnection()`.
+  used by `MakeRegionSslCertificatesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_SSL_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionSslPoliciesConnection()`.
+  used by `MakeRegionSslPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_TARGET_HTTPS_PROXIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionTargetHttpsProxiesConnection()`.
+  used by `MakeRegionTargetHttpsProxiesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_TARGET_HTTP_PROXIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionTargetHttpProxiesConnection()`.
+  used by `MakeRegionTargetHttpProxiesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_TARGET_TCP_PROXIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionTargetTcpProxiesConnection()`.
+  used by `MakeRegionTargetTcpProxiesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_URL_MAPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionUrlMapsConnection()`.
+  used by `MakeRegionUrlMapsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_REGION_ZONES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRegionZonesConnection()`.
+  used by `MakeRegionZonesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_RELIABILITY_RISKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeReliabilityRisksConnection()`.
+  used by `MakeReliabilityRisksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_RESERVATIONS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeReservationsConnection()`.
+  used by `MakeReservationsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_RESERVATION_BLOCKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeReservationBlocksConnection()`.
+  used by `MakeReservationBlocksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_RESERVATION_SLOTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeReservationSlotsConnection()`.
+  used by `MakeReservationSlotsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_RESERVATION_SUB_BLOCKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeReservationSubBlocksConnection()`.
+  used by `MakeReservationSubBlocksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_RESOURCE_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeResourcePoliciesConnection()`.
+  used by `MakeResourcePoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ROLLOUTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRolloutsConnection()`.
+  used by `MakeRolloutsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ROLLOUT_PLANS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRolloutPlansConnection()`.
+  used by `MakeRolloutPlansConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ROUTERS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRoutersConnection()`.
+  used by `MakeRoutersConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ROUTES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeRoutesConnection()`.
+  used by `MakeRoutesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SECURITY_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeSecurityPoliciesConnection()`.
+  used by `MakeSecurityPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SERVICE_ATTACHMENTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeServiceAttachmentsConnection()`.
+  used by `MakeServiceAttachmentsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SNAPSHOTS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeSnapshotsConnection()`.
+  used by `MakeSnapshotsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SNAPSHOT_SETTINGS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeSnapshotSettingsConnection()`.
+  used by `MakeSnapshotSettingsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SSL_CERTIFICATES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeSslCertificatesConnection()`.
+  used by `MakeSslCertificatesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SSL_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeSslPoliciesConnection()`.
+  used by `MakeSslPoliciesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_STORAGE_POOLS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeStoragePoolsConnection()`.
+  used by `MakeStoragePoolsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_STORAGE_POOL_TYPES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeStoragePoolTypesConnection()`.
+  used by `MakeStoragePoolTypesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_SUBNETWORKS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeSubnetworksConnection()`.
+  used by `MakeSubnetworksConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TARGET_GRPC_PROXIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeTargetGrpcProxiesConnection()`.
+  used by `MakeTargetGrpcProxiesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TARGET_HTTPS_PROXIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeTargetHttpsProxiesConnection()`.
+  used by `MakeTargetHttpsProxiesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TARGET_HTTP_PROXIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeTargetHttpProxiesConnection()`.
+  used by `MakeTargetHttpProxiesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TARGET_INSTANCES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeTargetInstancesConnection()`.
+  used by `MakeTargetInstancesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TARGET_POOLS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeTargetPoolsConnection()`.
+  used by `MakeTargetPoolsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TARGET_SSL_PROXIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeTargetSslProxiesConnection()`.
+  used by `MakeTargetSslProxiesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TARGET_TCP_PROXIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeTargetTcpProxiesConnection()`.
+  used by `MakeTargetTcpProxiesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_TARGET_VPN_GATEWAYS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeTargetVpnGatewaysConnection()`.
+  used by `MakeTargetVpnGatewaysConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_URL_MAPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeUrlMapsConnection()`.
+  used by `MakeUrlMapsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_VPN_GATEWAYS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeVpnGatewaysConnection()`.
+  used by `MakeVpnGatewaysConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_VPN_TUNNELS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeVpnTunnelsConnection()`.
+  used by `MakeVpnTunnelsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_WIRE_GROUPS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeWireGroupsConnection()`.
+  used by `MakeWireGroupsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ZONES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeZonesConnection()`.
+  used by `MakeZonesConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ZONE_OPERATIONS_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeZoneOperationsConnection()`.
+  used by `MakeZoneOperationsConnectionRest()`.
 
 - `GOOGLE_CLOUD_CPP_ZONE_VM_EXTENSION_POLICIES_ENDPOINT=...` overrides the
   `EndpointOption` (which defaults to "compute.googleapis.com")
-  used by `MakeZoneVmExtensionPoliciesConnection()`.
+  used by `MakeZoneVmExtensionPoliciesConnectionRest()`.
 
 <!-- inject-endpoint-env-vars-end -->
 

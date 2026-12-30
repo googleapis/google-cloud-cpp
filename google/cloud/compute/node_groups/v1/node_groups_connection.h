@@ -174,7 +174,7 @@ class NodeGroupsLimitedTimeRetryPolicy : public NodeGroupsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `NodeGroupsClient`.
  *
- * To create a concrete instance, see `MakeNodeGroupsConnection()`.
+ * To create a concrete instance, see `MakeNodeGroupsConnectionRest()`.
  *
  * For mocking, see `compute_node_groups_v1_mocks::MockNodeGroupsConnection`.
  */

@@ -176,7 +176,7 @@ class InstanceTemplatesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `InstanceTemplatesClient`.
  *
- * To create a concrete instance, see `MakeInstanceTemplatesConnection()`.
+ * To create a concrete instance, see `MakeInstanceTemplatesConnectionRest()`.
  *
  * For mocking, see
  * `compute_instance_templates_v1_mocks::MockInstanceTemplatesConnection`.

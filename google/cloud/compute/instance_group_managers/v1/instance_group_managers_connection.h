@@ -184,7 +184,8 @@ class InstanceGroupManagersLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `InstanceGroupManagersClient`.
  *
- * To create a concrete instance, see `MakeInstanceGroupManagersConnection()`.
+ * To create a concrete instance, see
+ * `MakeInstanceGroupManagersConnectionRest()`.
  *
  * For mocking, see
  * `compute_instance_group_managers_v1_mocks::MockInstanceGroupManagersConnection`.

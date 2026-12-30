@@ -34,6 +34,7 @@
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -1427,6 +1428,210 @@ TEST(AsyncReaderConnectionResume, TranscodingFailsOnRealChecksumMismatch) {
   // Should return InvalidArgumentError (mismatched checksums)!
   EXPECT_THAT(tested.Read().get(),
               VariantWith<Status>(StatusIs(StatusCode::kInvalidArgument)));
+}
+
+TEST(AsyncReaderConnectionResume, ConcurrentCancelAndMetadataDuringResume) {
+  AsyncSequencer<bool> sequencer;
+  promise<void> metadata_entered;
+  future<void> metadata_entered_fut = metadata_entered.get_future();
+  promise<void> release_metadata;
+  future<void> release_metadata_fut = release_metadata.get_future();
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call)
+      .WillOnce([&] {
+        auto mock = std::make_unique<MockReader>();
+        EXPECT_CALL(*mock, Cancel).Times(0);
+        EXPECT_CALL(*mock, GetRequestMetadata).WillOnce([&] {
+          metadata_entered.set_value();
+          release_metadata_fut.get();
+          return RpcMetadata{{{"hk", "v1"}}, {}};
+        });
+        EXPECT_CALL(*mock, Read)
+            .WillOnce([] {
+              return make_ready_future(
+                  ReadResponse(ReadPayload(std::string(kReadSize, '1'))
+                                   .set_metadata(MakeTestObject())));
+            })
+            .WillOnce([] {
+              return make_ready_future(ReadResponse(TransientError()));
+            });
+        return make_ready_future(make_status_or(
+            std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
+      })
+      .WillOnce([&sequencer] {
+        return sequencer.PushBack("Open").then([&sequencer](future<bool>) {
+          auto mock = std::make_unique<MockReader>();
+          EXPECT_CALL(*mock, Cancel).WillOnce([&sequencer] {
+            sequencer.PopFront().set_value(false);
+          });
+          EXPECT_CALL(*mock, GetRequestMetadata)
+              .WillOnce(Return(RpcMetadata{{{"hk", "v2"}}, {}}));
+          EXPECT_CALL(*mock, Read).WillOnce([&sequencer] {
+            return sequencer.PushBack("Read2").then([](future<bool> f) {
+              return ReadResponse(
+                  f.get() ? Status{}
+                          : Status(StatusCode::kCancelled, "cancelled"));
+            });
+          });
+          return make_status_or(
+              std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock)));
+        });
+      });
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnStartSuccess).Times(1);
+  EXPECT_CALL(*resume_policy, OnFinish)
+      .WillOnce(Return(ResumePolicy::kContinue));
+
+  AsyncReaderConnectionResume tested(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+
+  EXPECT_THAT(tested.Read().get(),
+              VariantWith<ReadPayload>(ContentsMatch(kReadSize, '1')));
+
+  future<ReadResponse> pending = tested.Read();
+  ASSERT_FALSE(pending.is_ready());
+  promise<bool> open = sequencer.PopFront();
+
+  RpcMetadata paused_meta;
+  std::thread metadata_thread(
+      [&] { paused_meta = tested.GetRequestMetadata(); });
+  metadata_entered_fut.get();
+
+  // Install the replacement reader while `v1`'s `GetRequestMetadata()` is still
+  // running on `metadata_thread`, and cancel `v2` before unblocking `v1`.
+  open.set_value(true);
+  RpcMetadata fresh_meta = tested.GetRequestMetadata();
+  EXPECT_FALSE(pending.is_ready());
+  tested.Cancel();
+  release_metadata.set_value();
+  metadata_thread.join();
+
+  EXPECT_THAT(paused_meta.headers, UnorderedElementsAre(Pair("hk", "v1")));
+  EXPECT_THAT(fresh_meta.headers, UnorderedElementsAre(Pair("hk", "v2")));
+
+  ASSERT_TRUE(pending.is_ready());
+  EXPECT_THAT(pending.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+}
+
+TEST(AsyncReaderConnectionResume, ResumePolicyCanCallMetadataAndCancel) {
+  ScopedLog log;
+  MockAsyncReaderConnectionFactory mock_factory;
+  EXPECT_CALL(mock_factory, Call).WillOnce([] {
+    auto mock = std::make_unique<MockReader>();
+    EXPECT_CALL(*mock, Cancel).Times(1);
+    EXPECT_CALL(*mock, GetRequestMetadata)
+        .WillOnce(Return(RpcMetadata{{{"hk", "v1"}}, {}}));
+    EXPECT_CALL(*mock, Read)
+        .WillOnce([] {
+          return make_ready_future(
+              ReadResponse(ReadPayload(std::string(kReadSize, '1'))));
+        })
+        .WillOnce(
+            [] { return make_ready_future(ReadResponse(TransientError())); });
+    return make_ready_future(make_status_or(
+        std::unique_ptr<storage::AsyncReaderConnection>(std::move(mock))));
+  });
+
+  std::unique_ptr<AsyncReaderConnectionResume> tested;
+  auto resume_policy = std::make_unique<MockResumePolicy>();
+  EXPECT_CALL(*resume_policy, OnStartSuccess).WillOnce([&] {
+    EXPECT_THAT(tested->GetRequestMetadata().headers,
+                UnorderedElementsAre(Pair("hk", "v1")));
+  });
+  EXPECT_CALL(*resume_policy, OnFinish).WillOnce([&](Status const&) {
+    tested->Cancel();
+    return ResumePolicy::kContinue;
+  });
+
+  tested = std::make_unique<AsyncReaderConnectionResume>(
+      std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+      storage::internal::CreateNullHashValidator(),
+      mock_factory.AsStdFunction());
+
+  future<ReadResponse> first = tested->Read();
+  ASSERT_TRUE(first.is_ready());
+  EXPECT_THAT(first.get(),
+              VariantWith<ReadPayload>(ContentsMatch(kReadSize, '1')));
+  future<ReadResponse> second = tested->Read();
+  ASSERT_TRUE(second.is_ready());
+  EXPECT_THAT(second.get(),
+              VariantWith<Status>(StatusIs(StatusCode::kCancelled)));
+  EXPECT_THAT(RetryRecords(log), IsEmpty());
+}
+
+TEST(AsyncReaderConnectionResume, OverrunLogBackendCanDestroyReader) {
+  struct CallbackBackend : public LogBackend {
+    std::function<void(LogRecord const&)> fn;
+    void Process(LogRecord const& lr) override { fn(lr); }
+    void ProcessWithOwnership(LogRecord lr) override { fn(lr); }
+  };
+
+  for (Status const& final_status : {Status{}, TransientError()}) {
+    AsyncSequencer<ReadResponse> sequencer;
+    MockAsyncReaderConnectionFactory mock_factory;
+    EXPECT_CALL(mock_factory, Call(WithGeneration(0), 0))
+        .WillOnce([&sequencer] {
+          auto mock = std::make_unique<MockReader>();
+          EXPECT_CALL(*mock, Cancel).Times(1);
+          EXPECT_CALL(*mock, Read)
+              .WillOnce([] {
+                return make_ready_future(
+                    ReadResponse(ReadPayload(std::string(15, '1'))));
+              })
+              .WillOnce([&sequencer] { return sequencer.PushBack("Read"); });
+          return make_ready_future(
+              make_status_or(std::unique_ptr<storage::AsyncReaderConnection>(
+                  std::move(mock))));
+        });
+
+    auto resume_policy = std::make_unique<MockResumePolicy>();
+    EXPECT_CALL(*resume_policy, OnStartSuccess).Times(1);
+    EXPECT_CALL(*resume_policy, OnFinish).Times(0);
+
+    auto connection = std::make_unique<AsyncReaderConnectionResume>(
+        std::move(resume_policy), storage::internal::CreateNullHashFunction(),
+        storage::internal::CreateNullHashValidator(),
+        mock_factory.AsStdFunction(), /*requested_length=*/10, "my-bucket",
+        "my-object");
+    storage::AsyncToken token = MakeAsyncToken(connection.get());
+    auto reader = std::make_unique<storage::AsyncReader>(std::move(connection));
+
+    int overrun_logs = 0;
+    auto backend = std::make_shared<CallbackBackend>();
+    backend->fn = [&](LogRecord const& lr) {
+      if (absl::StrContains(lr.message, "more bytes than requested")) {
+        ++overrun_logs;
+        reader.reset();
+      }
+    };
+    LogSink::BackendId const id = LogSink::Instance().AddBackend(backend);
+    struct RemoveGuard {
+      LogSink::BackendId id;
+      ~RemoveGuard() { LogSink::Instance().RemoveBackend(id); }
+    } const guard{id};
+
+    future<StatusOr<std::pair<ReadPayload, storage::AsyncToken>>> first =
+        reader->Read(std::move(token));
+    ASSERT_TRUE(first.is_ready());
+    StatusOr<std::pair<ReadPayload, storage::AsyncToken>> chunk = first.get();
+    ASSERT_STATUS_OK(chunk);
+    EXPECT_THAT(chunk->first, ContentsMatch(15, '1'));
+
+    future<StatusOr<std::pair<ReadPayload, storage::AsyncToken>>> second =
+        reader->Read(std::move(chunk->second));
+    ASSERT_FALSE(second.is_ready());
+    sequencer.PopFront().set_value(ReadResponse(final_status));
+
+    ASSERT_TRUE(second.is_ready());
+    StatusOr<std::pair<ReadPayload, storage::AsyncToken>> done = second.get();
+    ASSERT_STATUS_OK(done);
+    EXPECT_FALSE(done->second.valid());
+    EXPECT_EQ(overrun_logs, 1);
+    EXPECT_EQ(reader, nullptr);
+  }
 }
 
 }  // namespace

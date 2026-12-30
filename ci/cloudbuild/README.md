@@ -116,12 +116,20 @@ each of several regions, all with the same configuration and the same name,
 
 You can see the worker pools in the web UI at
 https://console.cloud.google.com/cloud-build/settings/worker-pool?project=cloud-cpp-testing-resources
-See `gcloud builds worker-pools --help` for more info about worker pools.
+See `gcloud builds worker-pools --help` for more info about worker pools. The
+`us-east4` region is reserved for the builds of the [google-cloud-cpp-bigquery]
+repository.
 
 Each trigger selects a region with the `_POOL_REGION` substitution in its file
 in `ci/cloudbuild/triggers/`. `cloudbuild.yaml` uses `_POOL_REGION` to select
 the worker pool, and the Artifact Registry repository for the build's docker
-image. When choosing the region for a new build:
+image. To see how many triggers use each region:
+
+```shell
+grep -h ' _POOL_REGION:' ci/cloudbuild/triggers/*.yaml | sort | uniq -c
+```
+
+When choosing the region for a new build:
 
 - Use the same region for the `-pr` and `-ci` triggers of the build.
 - Builds that run integration tests against production should use `us-central1`,
@@ -138,6 +146,16 @@ it:
 ci/cloudbuild/trigger.sh --diff ci/cloudbuild/triggers/asan-pr.yaml
 ci/cloudbuild/trigger.sh --import ci/cloudbuild/triggers/asan-pr.yaml
 ```
+
+To move a build to a different region, or back to its previous region, change
+`_POOL_REGION` in all its trigger files (usually `-pr` and `-ci`), then compare
+and import them as shown above. Unless another build in the new region uses the
+same `_DISTRO`, the first build there is slower, as it creates the docker image
+without a cache.
+
+The release branch triggers created by
+`ci/cloudbuild/convert-to-branch-triggers.sh` keep the `_POOL_REGION` of the
+trigger files they are created from.
 
 To add a region, create the worker pool and the Artifact Registry repository for
 the docker image cache:
@@ -184,3 +202,4 @@ done
 ```
 
 [custom-worker-pool]: https://cloud.google.com/build/docs/custom-workers/run-builds-in-custom-worker-pool
+[google-cloud-cpp-bigquery]: https://github.com/googleapis/google-cloud-cpp-bigquery

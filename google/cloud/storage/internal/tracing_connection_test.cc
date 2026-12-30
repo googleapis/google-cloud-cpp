@@ -15,12 +15,14 @@
 #include "google/cloud/storage/internal/tracing_connection.h"
 #include "google/cloud/storage/client.h"
 #include "google/cloud/storage/internal/connection_factory.h"
+#include "google/cloud/storage/internal/metrics_connection.h"
 #include "google/cloud/storage/object_read_stream.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
 #include "google/cloud/storage/testing/mock_client.h"
 #include "google/cloud/storage/testing/mock_generic_stub.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/opentelemetry_options.h"
+#include "google/cloud/options.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
@@ -76,28 +78,41 @@ TEST(TracingClientTest, Options) {
 }
 
 TEST(TracingClientTest, CustomAsyncRunner) {
-  bool invoked = false;
-  auto runner = [&invoked](std::function<void()> const& f) {
-    invoked = true;
-    f();
+  struct CallerOption {
+    using Type = int;
+  };
+  std::function<void()> saved_fn;
+  auto runner = [&saved_fn](std::function<void()> f) {
+    saved_fn = std::move(f);
   };
   auto mock = std::make_shared<MockClient>();
   EXPECT_CALL(*mock, options)
       .WillRepeatedly(testing::Return(
           Options{}.set<storage_experimental::OTelSpanEnrichmentOption>(true)));
   EXPECT_CALL(*mock, GetBucketMetadata).WillOnce([](auto const&) {
+    Options const& current = google::cloud::internal::CurrentOptions();
+    EXPECT_TRUE(current.get<SuppressOperationMetricsOption>());
+    EXPECT_EQ(current.get<CallerOption>(), 7);
     storage::BucketMetadata metadata;
     metadata.set_name("test-bucket");
     return metadata;
   });
-  EXPECT_CALL(*mock, DeleteBucket)
-      .WillOnce(
-          testing::Return(make_status_or(storage::internal::EmptyResponse{})));
+  EXPECT_CALL(*mock, DeleteBucket).WillOnce([](auto const&) {
+    EXPECT_FALSE(google::cloud::internal::CurrentOptions()
+                     .get<SuppressOperationMetricsOption>());
+    return make_status_or(storage::internal::EmptyResponse{});
+  });
 
   auto under_test = TracingConnection(mock, runner);
-  (void)under_test.DeleteBucket(
-      storage::internal::DeleteBucketRequest("test-bucket"));
-  EXPECT_TRUE(invoked);
+  {
+    google::cloud::internal::OptionsSpan span(Options{}.set<CallerOption>(7));
+    (void)under_test.DeleteBucket(
+        storage::internal::DeleteBucketRequest("test-bucket"));
+    EXPECT_FALSE(google::cloud::internal::CurrentOptions()
+                     .get<SuppressOperationMetricsOption>());
+  }
+  ASSERT_TRUE(saved_fn);
+  saved_fn();
 }
 
 TEST(TracingClientTest, ListBuckets) {

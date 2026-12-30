@@ -172,7 +172,7 @@ class RolloutsLimitedTimeRetryPolicy : public RolloutsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `RolloutsClient`.
  *
- * To create a concrete instance, see `MakeRolloutsConnection()`.
+ * To create a concrete instance, see `MakeRolloutsConnectionRest()`.
  *
  * For mocking, see `compute_rollouts_v1_mocks::MockRolloutsConnection`.
  */

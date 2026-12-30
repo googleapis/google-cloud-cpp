@@ -194,7 +194,7 @@ class NetworkEdgeSecurityServicesLimitedTimeRetryPolicy
  * objects of type `NetworkEdgeSecurityServicesClient`.
  *
  * To create a concrete instance, see
- * `MakeNetworkEdgeSecurityServicesConnection()`.
+ * `MakeNetworkEdgeSecurityServicesConnectionRest()`.
  *
  * For mocking, see
  * `compute_network_edge_security_services_v1_mocks::MockNetworkEdgeSecurityServicesConnection`.

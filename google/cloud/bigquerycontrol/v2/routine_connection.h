@@ -171,7 +171,7 @@ class RoutineServiceLimitedTimeRetryPolicy : public RoutineServiceRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `RoutineServiceClient`.
  *
- * To create a concrete instance, see `MakeRoutineServiceConnection()`.
+ * To create a concrete instance, see `MakeRoutineServiceConnectionRest()`.
  *
  * For mocking, see `bigquerycontrol_v2_mocks::MockRoutineServiceConnection`.
  */

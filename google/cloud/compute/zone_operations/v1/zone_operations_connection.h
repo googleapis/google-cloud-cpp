@@ -172,7 +172,7 @@ class ZoneOperationsLimitedTimeRetryPolicy : public ZoneOperationsRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ZoneOperationsClient`.
  *
- * To create a concrete instance, see `MakeZoneOperationsConnection()`.
+ * To create a concrete instance, see `MakeZoneOperationsConnectionRest()`.
  *
  * For mocking, see
  * `compute_zone_operations_v1_mocks::MockZoneOperationsConnection`.

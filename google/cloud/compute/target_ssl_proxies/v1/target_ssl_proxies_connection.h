@@ -176,7 +176,7 @@ class TargetSslProxiesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `TargetSslProxiesClient`.
  *
- * To create a concrete instance, see `MakeTargetSslProxiesConnection()`.
+ * To create a concrete instance, see `MakeTargetSslProxiesConnectionRest()`.
  *
  * For mocking, see
  * `compute_target_ssl_proxies_v1_mocks::MockTargetSslProxiesConnection`.

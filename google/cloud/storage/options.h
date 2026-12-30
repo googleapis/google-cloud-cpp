@@ -271,9 +271,15 @@ struct HttpConnectTimeoutOption {
  * attempts, retries, errors, TTFB, and payload sizes). This option is
  * independent of `EnableGrpcMetricsOption`, which controls gRPC's built-in
  * channel and load-balancing telemetry (gRFC A66 / A78); both options may be
- * used together and share the same underlying `MeterProvider`.
+ * used together and share the same underlying `MeterProvider`. The synchronous
+ * REST client uses the global OpenTelemetry `MeterProvider`
+ * (`opentelemetry::metrics::Provider::GetMeterProvider()`), whereas the gRPC
+ * and async clients currently use only the exporter registered for the client's
+ * authority (skipping metrics export when the library is built without the
+ * Cloud Monitoring metrics exporter, when ineligible, or when no monitoring
+ * project is available, without falling back to the global `MeterProvider`).
  *
- * The default is `false`. The `GCP_STORAGE_CPP_ENABLE_OTEL_METRICS`
+ * The default is `false`. The `GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS`
  * environment variable overrides this option: set it to `"true"` to enable
  * metrics collection, or to `"false"` to disable it even when this option is
  * set. Only these exact values are recognized, and the comparison is
@@ -296,7 +302,7 @@ struct EnableOTelMetricsOption {
  * `EnableGrpcMetricsOption`, so debug metrics can be enabled on their own or
  * alongside the standard metrics.
  *
- * The default is `false`. The `GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS`
+ * The default is `false`. The `GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS`
  * environment variable overrides this option: set it to `"true"` to enable
  * debug metrics collection, or to `"false"` to disable it even when this
  * option is set. Only these exact values are recognized, and the comparison is

@@ -173,7 +173,7 @@ class ManagedRulesetsLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `ManagedRulesetsClient`.
  *
- * To create a concrete instance, see `MakeManagedRulesetsConnection()`.
+ * To create a concrete instance, see `MakeManagedRulesetsConnectionRest()`.
  *
  * For mocking, see
  * `compute_managed_rulesets_v1_mocks::MockManagedRulesetsConnection`.

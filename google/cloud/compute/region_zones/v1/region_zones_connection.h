@@ -171,7 +171,7 @@ class RegionZonesLimitedTimeRetryPolicy : public RegionZonesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `RegionZonesClient`.
  *
- * To create a concrete instance, see `MakeRegionZonesConnection()`.
+ * To create a concrete instance, see `MakeRegionZonesConnectionRest()`.
  *
  * For mocking, see `compute_region_zones_v1_mocks::MockRegionZonesConnection`.
  */
