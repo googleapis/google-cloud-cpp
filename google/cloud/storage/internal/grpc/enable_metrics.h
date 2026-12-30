@@ -20,6 +20,7 @@
 #include "google/cloud/version.h"
 #include <opentelemetry/metrics/meter_provider.h>
 #include <opentelemetry/nostd/shared_ptr.h>
+#include <memory>
 #ifdef GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS
 #include <opentelemetry/sdk/resource/resource.h>
 #include <functional>
@@ -30,6 +31,8 @@ namespace cloud {
 namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
+class DebugRequestMetrics;
+
 /**
  * Configures the process-wide Cloud Monitoring exporter for gRPC metrics when
  * built with `GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS`, enabled, and
@@ -39,11 +42,25 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  * Returns the registered `MeterProvider` for the defaulted `AuthorityOption`,
  * or null when built without `GOOGLE_CLOUD_CPP_STORAGE_WITH_OTEL_METRICS`,
  * when metrics export is disabled, ineligible, or missing a monitoring
- * project, or when `OTelMeterProviderOption` is set and neither
- * `EnableGrpcMetricsOption` nor `EnableOTelDebugMetricsOption` is enabled.
+ * project, or when `OTelMeterProviderOption` is set and
+ * `EnableGrpcMetricsOption` is false.
  */
 opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
 EnableGrpcMetrics(Options const& storage_options);
+
+/**
+ * Constructs `DebugRequestMetrics` for already-defaulted gRPC @p options when
+ * `storage_experimental::EnableOTelDebugMetricsOption` is enabled, or returns
+ * `nullptr` when disabled or when no effective `MeterProvider` is available.
+ *
+ * Prefers `OTelMeterProviderOption` (honoring an explicit null without falling
+ * back to @p registered_provider or the global `MeterProvider`) and otherwise
+ * uses @p registered_provider returned by `EnableGrpcMetrics()`.
+ */
+std::shared_ptr<DebugRequestMetrics> MakeGrpcDebugRequestMetrics(
+    Options const& options,
+    opentelemetry::nostd::shared_ptr<
+        opentelemetry::metrics::MeterProvider> const& registered_provider);
 
 /**
  * Resolves and snapshots `OTelMeterProviderOption` (even when null, so callers

@@ -39,7 +39,8 @@ class StorageStub;
 
 class GrpcStub : public GenericStub {
  public:
-  explicit GrpcStub(Options opts);
+  explicit GrpcStub(Options opts,
+                    std::shared_ptr<DebugRequestMetrics> debug_metrics);
   explicit GrpcStub(
       std::shared_ptr<storage_internal::StorageStub> stub,
       std::shared_ptr<google::cloud::internal::MinimalIamCredentialsStub> iam,

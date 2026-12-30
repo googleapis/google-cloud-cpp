@@ -220,6 +220,15 @@ void EnableGrpcMetricsImpl(
               provider) { register_grpc_plugin(provider, config.authority); });
 }
 
+void RegisterMeterProviderForTesting(
+    std::string const& authority,
+    std::shared_ptr<opentelemetry::metrics::MeterProvider> provider) {
+  ExporterRegistry::Singleton().Register(
+      authority, /*enable_grpc_plugin=*/false,
+      [&] { return std::move(provider); },
+      [](std::shared_ptr<opentelemetry::metrics::MeterProvider> const&) {});
+}
+
 std::shared_ptr<opentelemetry::metrics::MeterProvider> FindMeterProvider(
     std::string const& authority) {
   return ExporterRegistry::Singleton().Find(authority);

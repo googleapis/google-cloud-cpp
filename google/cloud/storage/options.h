@@ -300,7 +300,13 @@ struct EnableOTelMetricsOption {
  * metrics (such as stall durations, server durations, and network timings).
  * This option is independent of `EnableOTelMetricsOption` and
  * `EnableGrpcMetricsOption`, so debug metrics can be enabled on their own or
- * alongside the standard metrics.
+ * alongside the standard metrics. Currently only the synchronous gRPC client
+ * emits debug metrics (stall durations only), using the exporter registered
+ * for the client's authority (skipping metrics export when built without the
+ * Cloud Monitoring metrics exporter, when ineligible, or when no monitoring
+ * project is available, without falling back to the global `MeterProvider`).
+ * The synchronous REST `Client` and `AsyncClient` do not emit debug metrics
+ * yet.
  *
  * The default is `false`. The `GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS`
  * environment variable overrides this option: set it to `"true"` to enable

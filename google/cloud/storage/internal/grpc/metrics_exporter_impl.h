@@ -79,6 +79,12 @@ void EnableGrpcMetricsImpl(
              std::string const&)>
         register_grpc_plugin);
 
+/// Test-only helper that pre-registers @p provider for @p authority if absent,
+/// without creating a `MonitoringExporter` or background export thread.
+void RegisterMeterProviderForTesting(
+    std::string const& authority,
+    std::shared_ptr<opentelemetry::metrics::MeterProvider> provider);
+
 /**
  * Returns the meter provider created for @p authority, or `nullptr`.
  *
