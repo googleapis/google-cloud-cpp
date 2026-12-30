@@ -1943,7 +1943,7 @@ void ObjectDescriptorImpl::OnFinish(
     }
     bool const closing_or_idle_secondary =
         it->stream->lifecycle == StreamLifecycle::kClosing ||
-        (it->stream->lifecycle == StreamLifecycle::kIdle &&
+        (status.ok() && it->stream->lifecycle == StreamLifecycle::kIdle &&
          it->active_ranges.empty() &&
          HasOtherEstablishedLiveStream(*stream_manager_, read_stream));
     if (closing_or_idle_secondary) {
