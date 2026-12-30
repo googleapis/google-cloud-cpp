@@ -22,6 +22,8 @@
 #include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/common_options.h"
 #include "google/cloud/internal/api_client_header.h"
+#include "google/cloud/internal/credentials_impl.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/rest_options.h"
 #include "google/cloud/options.h"
 #include "google/cloud/status_or.h"
@@ -3647,6 +3649,32 @@ TEST(RestStubTest, ResolveRestAndIamEndpoints) {
     EXPECT_EQ(RestStub::ResolveIamEndpoint(opts),
               "http://localhost:9000/iamapi");
   }
+  {
+    testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                                             std::nullopt);
+    testing_util::ScopedEnvironment testbench(
+        "CLOUD_STORAGE_TESTBENCH_ENDPOINT", "http://localhost:9001");
+    Options const opts =
+        Options{}
+            .set<RestEndpointOption>("https://private.googleapis.com")
+            .set<IamEndpointOption>("https://iam.private.example/v1");
+    EXPECT_EQ(RestStub::ResolveRestEndpoint(opts), "http://localhost:9001");
+    EXPECT_EQ(RestStub::ResolveIamEndpoint(opts),
+              "http://localhost:9001/iamapi");
+  }
+  {
+    testing_util::ScopedEnvironment emulator("CLOUD_STORAGE_EMULATOR_ENDPOINT",
+                                             "http://localhost:8080");
+    testing_util::ScopedEnvironment testbench(
+        "CLOUD_STORAGE_TESTBENCH_ENDPOINT", "http://localhost:9001");
+    Options const opts =
+        Options{}
+            .set<RestEndpointOption>("https://private.googleapis.com")
+            .set<IamEndpointOption>("https://iam.private.example/v1");
+    EXPECT_EQ(RestStub::ResolveRestEndpoint(opts), "http://localhost:8080");
+    EXPECT_EQ(RestStub::ResolveIamEndpoint(opts),
+              "http://localhost:8080/iamapi");
+  }
 }
 
 TEST(RestStubTest, ResumableSessionMethodsSetMetricsOption) {
@@ -3747,6 +3775,58 @@ TEST(RestStubTest, ResumableSessionMethodsSetMetricsOption) {
                          std::make_shared<NoOpHashFunction>()));
   (void)off_tested.DeleteResumableUpload(
       context, opts, DeleteResumableUploadRequest("test-url"));
+}
+
+TEST(RestStubTest, UnsetsRefreshCredentialsDecoratorOption) {
+  auto make_decorator = [](int* calls, std::shared_ptr<int> sentinel) {
+    return [calls, s = std::move(sentinel)](
+               std::shared_ptr<oauth2_internal::Credentials> impl) {
+      (void)s;
+      ++(*calls);
+      return impl;
+    };
+  };
+  constexpr char kInvalidTokenUriAuthorizedUser[] =
+      R"({"client_id":"a-client-id.example.com",)"
+      R"("client_secret":"a-123456ABCDEF",)"
+      R"("refresh_token":"1/THETOKEN",)"
+      R"("token_uri":"not-a-valid-url",)"
+      R"("type":"authorized_user"})";
+  testing_util::ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
+                                               std::nullopt);
+
+  for (int const ctor_arity : {1, 3, 4}) {
+    SCOPED_TRACE(std::to_string(ctor_arity) + "-arg ctor");
+    int decorator_calls = 0;
+    std::weak_ptr<int> weak_sentinel;
+    std::unique_ptr<RestStub> stub;
+    {
+      auto sentinel = std::make_shared<int>(13);
+      weak_sentinel = sentinel;
+      Options opts =
+          Options{}
+              .set<UserProjectOption>("keep-proj")
+              .set<UnifiedCredentialsOption>(
+                  google::cloud::internal::MakeUserAccountCredentials(
+                      kInvalidTokenUriAuthorizedUser))
+              .set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+                  make_decorator(&decorator_calls, std::move(sentinel)));
+      auto mock = std::make_shared<MockRestClient>();
+      if (ctor_arity == 1) {
+        stub = std::make_unique<RestStub>(std::move(opts));
+      } else if (ctor_arity == 4) {
+        stub = std::make_unique<RestStub>(std::move(opts), mock, mock, nullptr);
+      } else {
+        stub = std::make_unique<RestStub>(std::move(opts), mock, mock);
+      }
+    }
+    EXPECT_EQ(decorator_calls, 0);
+    EXPECT_FALSE(
+        stub->options()
+            .has<oauth2_internal::RefreshCredentialsDecoratorOption>());
+    EXPECT_EQ(stub->options().get<UserProjectOption>(), "keep-proj");
+    EXPECT_TRUE(weak_sentinel.expired());
+  }
 }
 
 }  // namespace

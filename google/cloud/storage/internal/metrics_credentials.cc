@@ -14,6 +14,7 @@
 
 #include "google/cloud/storage/internal/metrics_credentials.h"
 #include "google/cloud/storage/internal/metrics_error_type.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include <opentelemetry/context/context.h>
 #include <opentelemetry/context/runtime_context.h>
 #include <chrono>
@@ -126,6 +127,24 @@ std::shared_ptr<oauth2_internal::Credentials> MakeMetricsCredentials(
   if (!impl || !metrics) return impl;
   return std::make_shared<MetricsCredentials>(
       std::move(impl), std::move(metrics), std::move(clock));
+}
+
+Options WithAuthRefreshMetrics(Options options,
+                               std::shared_ptr<DebugRequestMetrics> metrics) {
+  return WithAuthRefreshMetrics(std::move(options), std::move(metrics),
+                                nullptr);
+}
+
+Options WithAuthRefreshMetrics(
+    Options options, std::shared_ptr<DebugRequestMetrics> metrics,
+    std::shared_ptr<google::cloud::internal::SteadyClock> clock) {
+  if (!metrics) return options;
+  options.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+      [metrics = std::move(metrics), clock = std::move(clock)](
+          std::shared_ptr<oauth2_internal::Credentials> impl) {
+        return MakeMetricsCredentials(std::move(impl), metrics, clock);
+      });
+  return options;
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

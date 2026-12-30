@@ -27,6 +27,12 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 std::shared_ptr<oauth2_internal::Credentials> Decorate(
     std::shared_ptr<oauth2_internal::Credentials> impl,
     HttpClientFactory client_factory, Options const& opts) {
+  if (!impl) return nullptr;
+  if (RefreshCredentialsDecoratorOption::Type const& decorator =
+          opts.get<RefreshCredentialsDecoratorOption>()) {
+    std::shared_ptr<oauth2_internal::Credentials> decorated = decorator(impl);
+    if (decorated) impl = std::move(decorated);
+  }
   impl = WithLogging(std::move(impl), opts, "refresh");
   impl = WithCaching(std::move(impl));
   impl = WithLogging(std::move(impl), opts, "cached");
@@ -55,6 +61,7 @@ std::shared_ptr<oauth2_internal::Credentials> WithCaching(
 std::shared_ptr<oauth2_internal::Credentials> WithRegionalAccessBoundary(
     std::shared_ptr<oauth2_internal::Credentials> impl,
     HttpClientFactory client_factory, Options options) {
+  options.unset<RefreshCredentialsDecoratorOption>();
   auto background = std::make_unique<
       rest_internal::AutomaticallyCreatedRestPureBackgroundThreads>();
   auto rab = RegionalAccessBoundaryTokenManager::Create(

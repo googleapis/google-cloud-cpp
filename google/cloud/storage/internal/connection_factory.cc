@@ -101,18 +101,22 @@ std::shared_ptr<storage::internal::StorageConnection> MakeStorageConnection(
 std::shared_ptr<storage::internal::StorageConnection> MakeStorageConnection(
     Options const& opts) {
   Options effective = opts;
-  if (!effective.get<storage_experimental::EnableOTelMetricsOption>()) {
+  bool const standard_enabled =
+      effective.get<storage_experimental::EnableOTelMetricsOption>();
+  bool const debug_enabled =
+      effective.get<storage_experimental::EnableOTelDebugMetricsOption>();
+  if (!standard_enabled && !debug_enabled) {
     effective.unset<OTelMeterProviderOption>();
     effective.unset<StandardOperationMetricsOption>();
     return MakeStorageConnection(effective, MakeDefaultStorageStub(effective));
   }
   if (!effective.has<OTelMeterProviderOption>()) {
-    // Snapshot the global provider once (even if null) so operation and attempt
+    // Snapshot the global provider once (even if null) so standard and debug
     // recorders share the same provider under concurrent `SetMeterProvider()`.
     effective.set<OTelMeterProviderOption>(
-        ResolveStandardMeterProvider(effective));
+        opentelemetry::metrics::Provider::GetMeterProvider());
   }
-  if (!effective.get<OTelMeterProviderOption>()) {
+  if (!standard_enabled || !effective.get<OTelMeterProviderOption>()) {
     effective.unset<StandardOperationMetricsOption>();
   } else if (!effective.has<StandardOperationMetricsOption>()) {
     std::string const endpoint =
@@ -122,8 +126,9 @@ std::shared_ptr<storage::internal::StorageConnection> MakeStorageConnection(
   }
   std::unique_ptr<storage_internal::GenericStub> stub =
       MakeDefaultStorageStub(effective);
-  // `OTelMeterProviderOption` is only needed to build the operation and attempt
-  // recorders; drop it so `Client::SpanOptions()` does not copy it per RPC.
+  // `OTelMeterProviderOption` is only needed to build the operation, attempt,
+  // and debug recorders; drop it so `Client::SpanOptions()` does not copy it
+  // per RPC.
   effective.unset<OTelMeterProviderOption>();
   return MakeStorageConnection(effective, std::move(stub));
 }

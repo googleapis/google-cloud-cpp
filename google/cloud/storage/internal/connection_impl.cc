@@ -24,6 +24,7 @@
 #include "google/cloud/storage/internal/tracked_features.h"
 #include "google/cloud/storage/parallel_upload.h"
 #include "google/cloud/internal/filesystem.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/opentelemetry.h"
 #include "google/cloud/internal/rest_retry_loop.h"
 #include "google/cloud/log.h"
@@ -186,6 +187,7 @@ StorageConnectionImpl::StorageConnectionImpl(
     std::unique_ptr<storage_internal::GenericStub> stub, Options options)
     : stub_(std::move(stub)),
       options_(MergeStubOptions(std::move(options), stub_->options())) {
+  options_.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
   if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
     // `DefaultOptions()` normally resolves these, but a connection can be
     // built without it, in which case the option is left at 0 ("automatic").

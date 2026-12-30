@@ -36,6 +36,7 @@
 #include "google/cloud/internal/curl_wrappers.h"
 #include "google/cloud/internal/getenv.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/rest_encode_path.h"
 #include "google/cloud/internal/rest_options.h"
 #include "google/cloud/options.h"
@@ -438,8 +439,17 @@ Status RestStub::ValidateUploadSessionUrl(
       GCP_ERROR_INFO());
 }
 
+namespace {
+
+Options WithoutRefreshDecorator(Options options) {
+  options.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
+  return options;
+}
+
+}  // namespace
+
 RestStub::RestStub(Options options)
-    : options_(std::move(options)),
+    : options_(WithoutRefreshDecorator(std::move(options))),
       storage_rest_client_(rest::MakePooledRestClient(
           RestEndpoint(options_), ResolveStorageAuthority(options_))),
       iam_rest_client_(rest::MakePooledRestClient(
@@ -467,6 +477,7 @@ RestStub::RestStub(
       iam_rest_client_(std::move(iam_rest_client)),
       allowed_upload_origins_(ComputeAllowedUploadOrigins(options_)),
       debug_metrics_(std::move(debug_metrics)) {
+  options_.unset<oauth2_internal::RefreshCredentialsDecoratorOption>();
   rest_internal::CurlInitializeOnce(options_);
 }
 

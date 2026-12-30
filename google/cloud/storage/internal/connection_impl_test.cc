@@ -13,12 +13,15 @@
 // limitations under the License.
 
 #include "google/cloud/storage/internal/connection_impl.h"
+#include "google/cloud/storage/internal/connection_factory.h"
 #include "google/cloud/storage/internal/tracing_connection.h"
 #include "google/cloud/storage/internal/tracked_features.h"
 #include "google/cloud/storage/options.h"
 #include "google/cloud/storage/testing/canonical_errors.h"
+#include "google/cloud/storage/testing/metrics_test_utils.h"
 #include "google/cloud/storage/testing/mock_client.h"
 #include "google/cloud/storage/testing/mock_generic_stub.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/testing_util/chrono_literals.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
@@ -1028,25 +1031,6 @@ TEST(RetryClientTest, ReadObjectPinsGeneration) {
               IsOk());
 }
 
-// Installs a global meter provider for the lifetime of this object, and
-// restores the previous one when it goes out of scope.
-class ScopedMeterProvider {
- public:
-  explicit ScopedMeterProvider(
-      opentelemetry::nostd::shared_ptr<
-          opentelemetry::metrics::MeterProvider> const& provider)
-      : previous_(opentelemetry::metrics::Provider::GetMeterProvider()) {
-    opentelemetry::metrics::Provider::SetMeterProvider(provider);
-  }
-  ~ScopedMeterProvider() {
-    opentelemetry::metrics::Provider::SetMeterProvider(previous_);
-  }
-
- private:
-  opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
-      previous_;
-};
-
 ReadSourceResult MakeReadResult(std::string const& payload, char* buf) {
   std::copy(payload.begin(), payload.end(), buf);
   return ReadSourceResult{payload.size(),
@@ -1196,7 +1180,8 @@ TEST(RetryClientTest, HedgedReadRecordsMetricsOnGlobalMeterProvider) {
   opentelemetry::nostd::shared_ptr<opentelemetry::metrics::MeterProvider>
       global_provider{
           std::shared_ptr<opentelemetry::metrics::MeterProvider>(provider)};
-  ScopedMeterProvider const scoped_provider{global_provider};
+  storage::testing::ScopedGlobalMeterProvider const scoped_provider{
+      global_provider};
 
   // A single read thread, so the first read tells us which thread opens every
   // primary attempt. Any other thread is running a hedge.
@@ -1355,6 +1340,68 @@ TEST(RetryClientTest, UploadChunkRetryForwardsUserProjectToQuery) {
       client->UploadChunk(request);
   ASSERT_STATUS_OK(response);
   EXPECT_EQ(quantum, response->committed_size.value_or(0));
+}
+
+TEST(RetryClientTest, UnsetsRefreshCredentialsDecoratorOption) {
+  auto make_decorator = [](std::shared_ptr<int> sentinel) {
+    return [s = std::move(sentinel)](
+               std::shared_ptr<oauth2_internal::Credentials> impl) {
+      (void)s;
+      return impl;
+    };
+  };
+
+  // Caller-provided RefreshCredentialsDecoratorOption is dropped from
+  // StorageConnectionImpl::options() and released immediately.
+  {
+    std::weak_ptr<int> weak_sentinel;
+    std::shared_ptr<StorageConnectionImpl> client;
+    {
+      auto sentinel = std::make_shared<int>(1);
+      weak_sentinel = sentinel;
+      auto mock = std::make_unique<MockGenericStub>();
+      EXPECT_CALL(*mock, options).WillOnce(Return(Options{}));
+      Options opts =
+          Options{}.set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+              make_decorator(std::move(sentinel)));
+      client = StorageConnectionImpl::Create(std::move(mock), std::move(opts));
+    }
+    EXPECT_FALSE(
+        client->options()
+            .has<oauth2_internal::RefreshCredentialsDecoratorOption>());
+    EXPECT_TRUE(weak_sentinel.expired());
+  }
+
+  // Stub-provided OTelMeterProviderOption and StandardOperationMetricsOption
+  // are dropped by MergeStubOptions(), and RefreshCredentialsDecoratorOption
+  // is dropped by StorageConnectionImpl's constructor.
+  {
+    std::weak_ptr<int> weak_sentinel;
+    std::shared_ptr<StorageConnectionImpl> client;
+    {
+      auto sentinel = std::make_shared<int>(2);
+      weak_sentinel = sentinel;
+      auto mock = std::make_unique<MockGenericStub>();
+      Options stub_opts =
+          Options{}
+              .set<oauth2_internal::RefreshCredentialsDecoratorOption>(
+                  make_decorator(std::move(sentinel)))
+              .set<storage_internal::OTelMeterProviderOption>(
+                  opentelemetry::metrics::Provider::GetMeterProvider())
+              .set<storage_internal::StandardOperationMetricsOption>(
+                  storage_internal::StandardOperationMetrics{});
+      EXPECT_CALL(*mock, options).WillOnce(Return(std::move(stub_opts)));
+      client = StorageConnectionImpl::Create(std::move(mock), Options{});
+    }
+    EXPECT_FALSE(
+        client->options()
+            .has<oauth2_internal::RefreshCredentialsDecoratorOption>());
+    EXPECT_FALSE(
+        client->options().has<storage_internal::OTelMeterProviderOption>());
+    EXPECT_FALSE(client->options()
+                     .has<storage_internal::StandardOperationMetricsOption>());
+    EXPECT_TRUE(weak_sentinel.expired());
+  }
 }
 
 }  // namespace

@@ -17,12 +17,17 @@
 #include "google/cloud/internal/base64_transforms.h"
 #include "google/cloud/internal/credentials_impl.h"
 #include "google/cloud/internal/filesystem.h"
+#include "google/cloud/internal/oauth2_decorate_credentials.h"
 #include "google/cloud/internal/random.h"
+#include "google/cloud/internal/rest_response.h"
+#include "google/cloud/testing_util/mock_rest_client.h"
 #include "google/cloud/testing_util/scoped_environment.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include "google/cloud/universe_domain_options.h"
+#include "absl/types/span.h"
 #include <gmock/gmock.h>
 #include <nlohmann/json.hpp>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <memory>
@@ -580,6 +585,58 @@ TEST(ImpersonateServiceAccountCredentialsTest,
   EXPECT_THAT(under_test.GetToken(std::chrono::system_clock::now()),
               StatusIs(StatusCode::kInvalidArgument,
                        AllOf(HasSubstr("PKCS#12"), HasSubstr("my-ud.net"))));
+}
+
+TEST(ImpersonateServiceAccountCredentialsTest,
+     DropsRefreshCredentialsDecoratorOptionInMakeStub) {
+  ScopedEnvironment const ud_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN", std::nullopt);
+  std::chrono::system_clock::time_point const now =
+      std::chrono::system_clock::now();
+  for (bool const with_base : {true, false}) {
+    SCOPED_TRACE(with_base ? "with base credentials" : "null base credentials");
+    int factory_calls = 0;
+    std::weak_ptr<int> weak_sentinel;
+    std::unique_ptr<ImpersonateServiceAccountCredentials> under_test;
+    {
+      auto sentinel = std::make_shared<int>(42);
+      weak_sentinel = sentinel;
+      Options const opts = Options{}.set<RefreshCredentialsDecoratorOption>(
+          [s = std::move(sentinel)](std::shared_ptr<Credentials> impl) {
+            (void)s;
+            return impl;
+          });
+      std::shared_ptr<google::cloud::Credentials> base_creds =
+          with_base ? MakeAccessTokenCredentials("base-token",
+                                                 now + std::chrono::hours(1))
+                    : nullptr;
+      google::cloud::internal::ImpersonateServiceAccountConfig const config(
+          std::move(base_creds), "target@example.iam.gserviceaccount.com",
+          opts);
+      HttpClientFactory const factory =
+          [&factory_calls](Options const& factory_opts)
+          -> std::unique_ptr<rest_internal::RestClient> {
+        ++factory_calls;
+        EXPECT_FALSE(factory_opts.has<RefreshCredentialsDecoratorOption>());
+        auto mock_client = std::make_unique<testing_util::MockRestClient>();
+        EXPECT_CALL(
+            *mock_client,
+            Post(::testing::_, ::testing::_,
+                 ::testing::A<std::vector<absl::Span<char const>> const&>()))
+            .WillOnce([](auto&, auto const&, auto const&) {
+              return StatusOr<std::unique_ptr<rest_internal::RestResponse>>(
+                  Status(StatusCode::kUnavailable, "mock-iam-error"));
+            });
+        return mock_client;
+      };
+      under_test = std::make_unique<ImpersonateServiceAccountCredentials>(
+          config, factory);
+    }
+    EXPECT_TRUE(weak_sentinel.expired());
+    StatusOr<AccessToken> token = under_test->GetToken(now);
+    EXPECT_THAT(token, StatusIs(with_base ? StatusCode::kUnavailable
+                                          : StatusCode::kInvalidArgument));
+    EXPECT_EQ(factory_calls, with_base ? 1 : 0);
+  }
 }
 
 }  // namespace
