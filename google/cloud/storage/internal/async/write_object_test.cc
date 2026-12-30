@@ -92,10 +92,12 @@ TEST(WriteObjectTest, Basic) {
   next.first.set_value(true);
 
   auto result = pending.get();
-  auto expected_result = [expected_response]() {
-    return AllOf(Field(&WriteObject::WriteResult::stream, NotNull()),
-                 Field(&WriteObject::WriteResult::first_response,
-                       IsProtoEqual(expected_response)));
+  auto expected_result = [expected_response, request]() {
+    return AllOf(
+        Field(&WriteObject::WriteResult::stream, NotNull()),
+        Field(&WriteObject::WriteResult::first_response,
+              IsProtoEqual(expected_response)),
+        Field(&WriteObject::WriteResult::request, IsProtoEqual(request)));
   };
   ASSERT_THAT(result, IsOkAndHolds(expected_result()));
 }
@@ -152,10 +154,12 @@ TEST(WriteObject, BasicWriteHandle) {
   next.first.set_value(true);
 
   auto response = pending.get();
-  auto expected_result = [expected_response]() {
-    return AllOf(Field(&WriteObject::WriteResult::stream, NotNull()),
-                 Field(&WriteObject::WriteResult::first_response,
-                       IsProtoEqual(expected_response)));
+  auto expected_result = [expected_response, request]() {
+    return AllOf(
+        Field(&WriteObject::WriteResult::stream, NotNull()),
+        Field(&WriteObject::WriteResult::first_response,
+              IsProtoEqual(expected_response)),
+        Field(&WriteObject::WriteResult::request, IsProtoEqual(request)));
   };
   ASSERT_THAT(response, IsOkAndHolds(expected_result()));
 }
@@ -464,7 +468,13 @@ TEST(WriteObject, StateLookupSkipsHandleOnlyReplies) {
         })
         .WillOnce([] {
           google::storage::v2::BidiWriteObjectResponse r;
+          r.mutable_write_handle()->clear_handle();
+          return make_ready_future(std::make_optional(std::move(r)));
+        })
+        .WillOnce([] {
+          google::storage::v2::BidiWriteObjectResponse r;
           r.set_persisted_size(768);
+          r.mutable_write_handle()->clear_handle();
           return make_ready_future(std::make_optional(std::move(r)));
         });
 

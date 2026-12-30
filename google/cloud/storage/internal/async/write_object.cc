@@ -98,7 +98,8 @@ void WriteObject::OnRead(
     finish_requested_ = true;
     return MaybeStartFinishLocked(std::move(lk));
   }
-  if (response->has_write_handle()) {
+  if (response->has_write_handle() &&
+      !response->write_handle().handle().empty()) {
     latest_write_handle_ = response->write_handle();
   }
   if (initial_request_.state_lookup() && !response->has_resource() &&
@@ -117,8 +118,9 @@ void WriteObject::OnRead(
   }
   // Preserve a handle from an earlier handle-only reply on persisted_size
   // responses, but never attach a handle to a finalized resource-only reply.
-  if (!response->has_write_handle() && !response->has_resource() &&
-      latest_write_handle_.has_value()) {
+  if ((!response->has_write_handle() ||
+       response->write_handle().handle().empty()) &&
+      !response->has_resource() && latest_write_handle_.has_value()) {
     *response->mutable_write_handle() = *std::move(latest_write_handle_);
   }
   std::unique_ptr<StreamingRpc> rpc = std::move(rpc_);

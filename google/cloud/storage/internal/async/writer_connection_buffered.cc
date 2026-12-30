@@ -384,7 +384,11 @@ class AsyncWriterConnectionBufferedState
     // into a plain write. The explicit low-water mark check preserves the
     // existing behavior for an empty `Write()` when the low-water mark is 0.
     flush_ = flush || NeedsFlush(lk) || buffer_size >= buffer_size_lwm_;
-    if (flush_ && !flush_target_) flush_target_ = buffer_size;
+    if (flush_) {
+      if (!flush_target_) flush_target_ = buffer_size;
+    } else {
+      flush_target_.reset();
+    }
     auto result = make_ready_future(Status{});
     if (buffer_size >= buffer_size_hwm_) {
       auto p = promise<Status>();
