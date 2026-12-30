@@ -108,6 +108,47 @@ TEST(BuiltinMetricsTest, OperationLatencyHelperRecordsEndToEndDuration) {
                 OnDoneParams{clock.Now(), Status{}}, labels);
 }
 
+TEST(BuiltinMetricsTest, OperationLatencyHelperSkipsRecordWithoutPreCall) {
+  auto mock_histogram = std::make_unique<MockHistogram<double>>();
+  EXPECT_CALL(*mock_histogram, Record(_, _, _)).Times(0);
+
+  opentelemetry::nostd::shared_ptr<MockMeter> mock_meter(new MockMeter());
+  EXPECT_CALL(*mock_meter,
+              CreateDoubleHistogram(Eq("operation_latencies"),
+                                    Eq("Total op latency"), Eq("ms")))
+      .WillOnce(Return(ByMove(HistogramPtr(mock_histogram.release()))));
+
+  opentelemetry::nostd::shared_ptr<MockMeterProvider> mock_provider(
+      new MockMeterProvider());
+#if OPENTELEMETRY_ABI_VERSION_NO >= 2
+  EXPECT_CALL(*mock_provider, GetMeter(Eq("ExecuteSql"), Eq("v1"), _, _))
+      .WillOnce(Return(mock_meter));
+#else
+  EXPECT_CALL(*mock_provider, GetMeter(Eq("ExecuteSql"), Eq("v1"), _))
+      .WillOnce(Return(mock_meter));
+#endif
+
+  OperationLatencyHelper helper("ExecuteSql", "v1", "operation_latencies",
+                                "Total op latency", "ms", mock_provider);
+  FakeSteadyClock clock;
+  clock.SetTime(SteadyClock::time_point{} + std::chrono::hours(100));
+  opentelemetry::context::Context const ctx =
+      opentelemetry::context::RuntimeContext::GetCurrent();
+  std::unordered_map<std::string, std::string> const labels = {
+      {"method", "ExecuteSql"}, {"status", "PERMISSION_DENIED"}};
+
+  helper.Record(
+      ctx, OnDoneParams{clock.Now(), Status{StatusCode::kPermissionDenied, ""}},
+      labels);
+
+  // A non-first-attempt OnPreCall does not initialize operation_start_.
+  helper.OnPreCall(PreCallParams{clock.Now(), false});
+  clock.AdvanceTime(std::chrono::milliseconds(5));
+  helper.Record(
+      ctx, OnDoneParams{clock.Now(), Status{StatusCode::kPermissionDenied, ""}},
+      labels);
+}
+
 TEST(BuiltinMetricsTest, AttemptLatencyHelperResetsPerAttempt) {
   auto mock_histogram = std::make_unique<MockHistogram<double>>();
   {

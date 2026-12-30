@@ -175,7 +175,7 @@ class NodeTemplatesLimitedTimeRetryPolicy : public NodeTemplatesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `NodeTemplatesClient`.
  *
- * To create a concrete instance, see `MakeNodeTemplatesConnection()`.
+ * To create a concrete instance, see `MakeNodeTemplatesConnectionRest()`.
  *
  * For mocking, see
  * `compute_node_templates_v1_mocks::MockNodeTemplatesConnection`.

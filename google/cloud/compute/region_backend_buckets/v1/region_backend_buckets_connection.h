@@ -182,7 +182,8 @@ class RegionBackendBucketsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionBackendBucketsClient`.
  *
- * To create a concrete instance, see `MakeRegionBackendBucketsConnection()`.
+ * To create a concrete instance, see
+ * `MakeRegionBackendBucketsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_backend_buckets_v1_mocks::MockRegionBackendBucketsConnection`.

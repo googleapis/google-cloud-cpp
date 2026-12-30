@@ -174,7 +174,7 @@ class AutoscalersLimitedTimeRetryPolicy : public AutoscalersRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `AutoscalersClient`.
  *
- * To create a concrete instance, see `MakeAutoscalersConnection()`.
+ * To create a concrete instance, see `MakeAutoscalersConnectionRest()`.
  *
  * For mocking, see `compute_autoscalers_v1_mocks::MockAutoscalersConnection`.
  */

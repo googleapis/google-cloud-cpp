@@ -178,7 +178,7 @@ class ServiceAttachmentsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `ServiceAttachmentsClient`.
  *
- * To create a concrete instance, see `MakeServiceAttachmentsConnection()`.
+ * To create a concrete instance, see `MakeServiceAttachmentsConnectionRest()`.
  *
  * For mocking, see
  * `compute_service_attachments_v1_mocks::MockServiceAttachmentsConnection`.

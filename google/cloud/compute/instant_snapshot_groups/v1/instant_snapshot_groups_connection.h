@@ -184,7 +184,8 @@ class InstantSnapshotGroupsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `InstantSnapshotGroupsClient`.
  *
- * To create a concrete instance, see `MakeInstantSnapshotGroupsConnection()`.
+ * To create a concrete instance, see
+ * `MakeInstantSnapshotGroupsConnectionRest()`.
  *
  * For mocking, see
  * `compute_instant_snapshot_groups_v1_mocks::MockInstantSnapshotGroupsConnection`.

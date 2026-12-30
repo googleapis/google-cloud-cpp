@@ -172,7 +172,7 @@ class SqlTiersServiceLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `SqlTiersServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlTiersServiceConnection()`.
+ * To create a concrete instance, see `MakeSqlTiersServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlTiersServiceConnection`.
  */

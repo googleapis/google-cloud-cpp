@@ -187,7 +187,7 @@ class SqlFeatureEligibilityServiceLimitedTimeRetryPolicy
  * objects of type `SqlFeatureEligibilityServiceClient`.
  *
  * To create a concrete instance, see
- * `MakeSqlFeatureEligibilityServiceConnection()`.
+ * `MakeSqlFeatureEligibilityServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlFeatureEligibilityServiceConnection`.
  */

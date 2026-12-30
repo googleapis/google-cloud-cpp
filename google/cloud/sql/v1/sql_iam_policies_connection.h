@@ -177,7 +177,8 @@ class SqlIamPoliciesServiceLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `SqlIamPoliciesServiceClient`.
  *
- * To create a concrete instance, see `MakeSqlIamPoliciesServiceConnection()`.
+ * To create a concrete instance, see
+ * `MakeSqlIamPoliciesServiceConnectionRest()`.
  *
  * For mocking, see `sql_v1_mocks::MockSqlIamPoliciesServiceConnection`.
  */

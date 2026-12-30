@@ -176,7 +176,7 @@ class RegionCommitmentsLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionCommitmentsClient`.
  *
- * To create a concrete instance, see `MakeRegionCommitmentsConnection()`.
+ * To create a concrete instance, see `MakeRegionCommitmentsConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_commitments_v1_mocks::MockRegionCommitmentsConnection`.

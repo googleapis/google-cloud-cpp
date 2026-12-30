@@ -174,7 +174,7 @@ class InstancesLimitedTimeRetryPolicy : public InstancesRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `InstancesClient`.
  *
- * To create a concrete instance, see `MakeInstancesConnection()`.
+ * To create a concrete instance, see `MakeInstancesConnectionRest()`.
  *
  * For mocking, see `compute_instances_v1_mocks::MockInstancesConnection`.
  */

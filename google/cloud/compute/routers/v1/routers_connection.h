@@ -172,7 +172,7 @@ class RoutersLimitedTimeRetryPolicy : public RoutersRetryPolicy {
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `RoutersClient`.
  *
- * To create a concrete instance, see `MakeRoutersConnection()`.
+ * To create a concrete instance, see `MakeRoutersConnectionRest()`.
  *
  * For mocking, see `compute_routers_v1_mocks::MockRoutersConnection`.
  */

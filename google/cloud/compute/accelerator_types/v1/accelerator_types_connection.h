@@ -173,7 +173,7 @@ class AcceleratorTypesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `AcceleratorTypesClient`.
  *
- * To create a concrete instance, see `MakeAcceleratorTypesConnection()`.
+ * To create a concrete instance, see `MakeAcceleratorTypesConnectionRest()`.
  *
  * For mocking, see
  * `compute_accelerator_types_v1_mocks::MockAcceleratorTypesConnection`.

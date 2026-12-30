@@ -185,7 +185,8 @@ class RegionTargetHttpProxiesLimitedTimeRetryPolicy
  * behavior (e.g., with a Google Mock object) when writing tests that use
  * objects of type `RegionTargetHttpProxiesClient`.
  *
- * To create a concrete instance, see `MakeRegionTargetHttpProxiesConnection()`.
+ * To create a concrete instance, see
+ * `MakeRegionTargetHttpProxiesConnectionRest()`.
  *
  * For mocking, see
  * `compute_region_target_http_proxies_v1_mocks::MockRegionTargetHttpProxiesConnection`.

@@ -176,7 +176,7 @@ class TargetInstancesLimitedTimeRetryPolicy
  * (e.g., with a Google Mock object) when writing tests that use objects of type
  * `TargetInstancesClient`.
  *
- * To create a concrete instance, see `MakeTargetInstancesConnection()`.
+ * To create a concrete instance, see `MakeTargetInstancesConnectionRest()`.
  *
  * For mocking, see
  * `compute_target_instances_v1_mocks::MockTargetInstancesConnection`.
