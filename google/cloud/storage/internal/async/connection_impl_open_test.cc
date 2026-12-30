@@ -27,6 +27,7 @@
 #include "google/cloud/common_options.h"
 #include "google/cloud/grpc_options.h"
 #include "google/cloud/internal/background_threads_impl.h"
+#include "google/cloud/internal/status_payload_keys.h"
 #include "google/cloud/options.h"
 #include "google/cloud/testing_util/async_sequencer.h"
 #include "google/cloud/testing_util/is_proto_equal.h"
@@ -526,6 +527,187 @@ TEST(AsyncConnectionImplTest, OpenFeatureHeaderWithoutMultiStream) {
       OpenAndCaptureMetadata(
           Options{}.set<storage::EnableMultiStreamOptimizationOption>(false)),
       Not(Contains(Key(kFeaturesHeader))));
+}
+
+TEST(AsyncConnectionImplTest,
+     OpenFeatureHeaderGatedOnEffectiveMaxStreamsAndBudget) {
+  std::string const expected =
+      EncodeFeatureMask(FeatureBit(TrackedFeature::kMultistreamInMrd));
+  // MaxStreamsPerDescriptorOption <= 1 disables multi-stream even when the
+  // boolean flag retains its default `true`.
+  for (std::size_t cap : {std::size_t{0}, std::size_t{1}}) {
+    EXPECT_THAT(
+        OpenAndCaptureMetadata(
+            Options{}
+                .set<storage::EnableMultiStreamOptimizationOption>(true)
+                .set<storage_experimental::MaxStreamsPerDescriptorOption>(cap)),
+        Not(Contains(Key(kFeaturesHeader))));
+  }
+  // Connection-level BidiStreamBudgetOption <= 1 prevents any secondary stream.
+  for (std::size_t budget : {std::size_t{0}, std::size_t{1}}) {
+    EXPECT_THAT(
+        OpenAndCaptureMetadata(
+            Options{}
+                .set<storage::EnableMultiStreamOptimizationOption>(true)
+                .set<storage_experimental::BidiStreamBudgetOption>(budget)),
+        Not(Contains(Key(kFeaturesHeader))));
+  }
+  // Both > 1 with flag enabled advertises kMultistreamInMrd.
+  EXPECT_THAT(
+      OpenAndCaptureMetadata(
+          Options{}
+              .set<storage::EnableMultiStreamOptimizationOption>(true)
+              .set<storage_experimental::MaxStreamsPerDescriptorOption>(2)
+              .set<storage_experimental::BidiStreamBudgetOption>(2)),
+      Contains(Pair(kFeaturesHeader, expected)));
+}
+
+TEST(AsyncConnectionImplTest, OpenSharesBidiStreamBudgetAcrossDescriptors) {
+  std::array<AsyncSequencer<bool>, 3> sequencers;
+  int open_calls = 0;
+  auto mock = std::make_shared<storage::testing::MockStorageStub>();
+  EXPECT_CALL(*mock, AsyncBidiReadObject)
+      .Times(3)
+      .WillRepeatedly([&](CompletionQueue const&,
+                          std::shared_ptr<grpc::ClientContext> const&,
+                          google::cloud::internal::ImmutableOptions const&) {
+        int const idx = open_calls++;
+        return MakeParkedStream(sequencers[static_cast<std::size_t>(idx)]);
+      });
+
+  auto mock_cq = std::make_shared<MockCompletionQueueImpl>();
+  EXPECT_CALL(*mock_cq, MakeRelativeTimer)
+      .WillRepeatedly([](std::chrono::nanoseconds) {
+        return make_ready_future(
+            StatusOr<std::chrono::system_clock::time_point>(
+                std::chrono::system_clock::now()));
+      });
+  // Connection budget = 2: two open descriptors consume both slots. Passing a
+  // larger BidiStreamBudgetOption on Open() must be ignored.
+  auto connection = std::make_shared<AsyncConnectionImpl>(
+      CompletionQueue(mock_cq), std::shared_ptr<GrpcChannelRefresh>(), mock,
+      TestOptions(
+          Options{}
+              .set<storage::EnableMultiStreamOptimizationOption>(true)
+              .set<storage_experimental::MaxStreamsPerDescriptorOption>(4)
+              .set<storage_experimental::BidiStreamBudgetOption>(2)));
+
+  auto make_spec = [] {
+    google::storage::v2::BidiReadObjectSpec spec;
+    spec.set_bucket("test-only-invalid");
+    spec.set_object("test-object");
+    return spec;
+  };
+  Options call_opts = connection->options();
+  call_opts.set<storage_experimental::BidiStreamBudgetOption>(10);
+
+  auto d1 = connection->Open({make_spec(), call_opts}).get();
+  ASSERT_THAT(d1, IsOkAndHolds(NotNull()));
+  auto d2 = connection->Open({make_spec(), call_opts}).get();
+  ASSERT_THAT(d2, IsOkAndHolds(NotNull()));
+  EXPECT_EQ(open_calls, 2);
+
+  // Budget (2) is full with both primaries open: secondary stream on d1 blocks.
+  auto r1 = (*d1)->Read({0, 100});
+  (*d1)->MakeSubsequentStream();
+  EXPECT_EQ(open_calls, 2);
+
+  // Closing d2 and completing ONLY d2's parked read frees its primary slot
+  // without resuming d1, so open_calls stays at 2 until MakeSubsequentStream().
+  d2->reset();
+  auto read2 = sequencers[1].PopFrontWithName();
+  EXPECT_EQ(read2.second, "Read");
+  read2.first.set_value(false);
+  EXPECT_EQ(open_calls, 2);
+
+  (*d1)->MakeSubsequentStream();
+  EXPECT_EQ(open_calls, 3);
+
+  d1->reset();
+  for (std::size_t idx : {std::size_t{0}, std::size_t{2}}) {
+    auto next = sequencers[idx].PopFrontWithName();
+    EXPECT_EQ(next.second, "Read");
+    next.first.set_value(false);
+  }
+}
+
+TEST(AsyncConnectionImplTest, OpenPreservesGrpcStatusPayloadAcrossRetryLoop) {
+  auto make_status_with_payload = [](StatusCode code, std::string payload) {
+    Status s(code, "from server");
+    internal::SetPayload(s, internal::StatusPayloadGrpcProto(),
+                         std::move(payload));
+    return s;
+  };
+  auto run_open = [&](std::vector<Status> attempt_statuses) {
+    AsyncSequencer<void> sequencer;
+    std::size_t idx = 0;
+    auto mock = std::make_shared<storage::testing::MockStorageStub>();
+    EXPECT_CALL(*mock, AsyncBidiReadObject)
+        .Times(static_cast<int>(attempt_statuses.size()))
+        .WillRepeatedly([&]() {
+          Status const s = attempt_statuses[idx++];
+          return MakeErrorStream(sequencer, s);
+        });
+    internal::AutomaticallyCreatedBackgroundThreads pool(1);
+    auto connection = std::make_shared<AsyncConnectionImpl>(
+        pool.cq(), std::shared_ptr<GrpcChannelRefresh>(), mock, TestOptions());
+    google::storage::v2::BidiReadObjectSpec spec;
+    spec.set_bucket("test-only-invalid");
+    spec.set_object("test-object");
+    auto pending = connection->Open({std::move(spec), connection->options()});
+    for (std::size_t i = 0; i != attempt_statuses.size(); ++i) {
+      sequencer.PopFrontWithName().first.set_value();  // Start
+      sequencer.PopFrontWithName().first.set_value();  // Finish
+    }
+    return pending.get();
+  };
+
+  // 1. Permanent error carrying StatusPayloadGrpcProto() keeps its payload.
+  auto perm = run_open(
+      {make_status_with_payload(StatusCode::kOutOfRange, "bidi-range-err")});
+  ASSERT_THAT(perm, StatusIs(StatusCode::kOutOfRange));
+  EXPECT_THAT(
+      internal::GetPayload(perm.status(), internal::StatusPayloadGrpcProto()),
+      Optional(Eq("bidi-range-err")));
+
+  // 2. Transient error with payload followed by permanent error without payload
+  // must NOT attach the stale payload from attempt 1.
+  auto no_leak = run_open(
+      {make_status_with_payload(StatusCode::kUnavailable, "stale-redirect"),
+       Status(StatusCode::kPermissionDenied, "denied")});
+  ASSERT_THAT(no_leak, StatusIs(StatusCode::kPermissionDenied));
+  EXPECT_EQ(internal::GetPayload(no_leak.status(),
+                                 internal::StatusPayloadGrpcProto()),
+            std::nullopt);
+
+  // 3. Exhausted transient retries keep the FINAL attempt's payload (varying
+  // payloads across attempts so returning an earlier attempt fails).
+  std::vector<Status> exhausted_attempts;
+  exhausted_attempts.reserve(kRetryAttempts + 1);
+  for (int i = 0; i <= kRetryAttempts; ++i) {
+    exhausted_attempts.push_back(make_status_with_payload(
+        StatusCode::kUnavailable, "redirect-" + std::to_string(i)));
+  }
+  auto exhausted = run_open(std::move(exhausted_attempts));
+  ASSERT_THAT(exhausted, StatusIs(StatusCode::kUnavailable));
+  EXPECT_THAT(internal::GetPayload(exhausted.status(),
+                                   internal::StatusPayloadGrpcProto()),
+              Optional(Eq("redirect-" + std::to_string(kRetryAttempts))));
+
+  // 4. Exhausted transient retries where earlier attempts carried a payload
+  // and the final same-code attempt has NO payload must return std::nullopt.
+  std::vector<Status> cleared_attempts;
+  cleared_attempts.reserve(kRetryAttempts + 1);
+  for (int i = 0; i < kRetryAttempts; ++i) {
+    cleared_attempts.push_back(make_status_with_payload(
+        StatusCode::kUnavailable, "stale-redirect-" + std::to_string(i)));
+  }
+  cleared_attempts.emplace_back(StatusCode::kUnavailable, "no-payload");
+  auto cleared = run_open(std::move(cleared_attempts));
+  ASSERT_THAT(cleared, StatusIs(StatusCode::kUnavailable));
+  EXPECT_EQ(internal::GetPayload(cleared.status(),
+                                 internal::StatusPayloadGrpcProto()),
+            std::nullopt);
 }
 
 // The header is not something only the first stream carries. With the
@@ -1823,6 +2005,16 @@ TEST_F(OpenHedgingWiringTest, FeatureHeaderSetOnlyOnHedgedOpenAttempts) {
       // Call 2 after `MaxTotalHedgesOption(1)` is exhausted (MSO false).
       .WillOnce(capture_metadata_then([] { return MakeImmediateStream(702); }));
   ExpectHedgeTimers({"HedgeTimer1"}, std::chrono::milliseconds(500));
+  // Opening the standby MSO stream drains it to idle and arms the 1s idle
+  // sweep timer; match it after `ExpectHedgeTimers` so GoogleMock checks it
+  // first without interfering with the 500ms hedge timer expectation.
+  EXPECT_CALL(*mock_cq_, MakeRelativeTimer(std::chrono::nanoseconds(
+                             std::chrono::milliseconds(1000))))
+      .WillRepeatedly([](std::chrono::nanoseconds) {
+        return make_ready_future(
+            StatusOr<std::chrono::system_clock::time_point>(
+                internal::CancelledError("test-only", GCP_ERROR_INFO())));
+      });
 
   std::shared_ptr<AsyncConnectionImpl> conn = MakeConnection(
       Options{}

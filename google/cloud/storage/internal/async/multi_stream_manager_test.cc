@@ -26,7 +26,6 @@ namespace {
 
 using ::testing::Eq;
 using ::testing::IsEmpty;
-using ::testing::Pair;
 using ::testing::UnorderedElementsAre;
 
 struct FakeRange {
@@ -76,64 +75,68 @@ TEST(MultiStreamManagerTest, AddStreamAppendsAndGetFirstReturnsNew) {
   EXPECT_EQ(it_first->stream.get(), s.get());
 }
 
-TEST(MultiStreamManagerTest, GetLeastBusyPrefersFewestActiveRanges) {
+TEST(MultiStreamManagerTest, GetLeastLoadedPrefersFewestRangesOnByteTie) {
   auto mgr = MultiStreamManagerTest::MakeManager();
 
-  // The manager starts with an initial stream (size 0).
-  // We must make it "busy" so it doesn't win the comparison against our test
-  // streams.
   auto it_init = mgr.GetFirstStream();
-  it_init->active_ranges.emplace(999, std::make_shared<FakeRange>());
-  it_init->active_ranges.emplace(998, std::make_shared<FakeRange>());
+  mgr.AddRange(it_init, 999, std::make_shared<FakeRange>(), 0);
+  mgr.AddRange(it_init, 998, std::make_shared<FakeRange>(), 0);
 
-  auto s1 = std::make_shared<FakeStream>();
-  auto s2 = std::make_shared<FakeStream>();
-  auto it1 = mgr.AddStream(s1);
-  auto it2 = mgr.AddStream(s2);
+  auto it1 = mgr.AddStream(std::make_shared<FakeStream>());
+  auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
 
-  // s1 has 2 ranges.
-  it1->active_ranges.emplace(1, std::make_shared<FakeRange>());
-  it1->active_ranges.emplace(2, std::make_shared<FakeRange>());
+  mgr.AddRange(it1, 1, std::make_shared<FakeRange>(), 0);
+  mgr.AddRange(it1, 2, std::make_shared<FakeRange>(), 0);
+  mgr.AddRange(it2, 3, std::make_shared<FakeRange>(), 0);
 
-  // s2 has 1 range.
-  it2->active_ranges.emplace(3, std::make_shared<FakeRange>());
-
-  auto it_least = mgr.GetLeastBusyStream();
-
-  // Expect it2 (1 range) over it1 (2 ranges) and it_init (2 ranges).
+  auto const always = [](Manager::Stream const&) { return true; };
+  auto it_least = mgr.GetLeastLoadedStream(always, 4);
   EXPECT_EQ(it_least, it2);
   EXPECT_EQ(it_least->active_ranges.size(), 1U);
 }
 
-/// @test Verifies that GetLeastBusyStream with a predicate filters candidates
-/// based on the provided predicate, correctly returning End() if no stream
-/// matches or the least busy stream among those that satisfy the predicate.
-TEST(MultiStreamManagerTest, GetLeastBusyStreamWithPredicate) {
+TEST(MultiStreamManagerTest, GetLeastLoadedStreamWithPredicateAndTieBreakers) {
   auto mgr = MultiStreamManagerTest::MakeManager();
   mgr.GetFirstStream()->stream->write_pending = true;
 
   auto s1 = std::make_shared<FakeStream>();
   auto s2 = std::make_shared<FakeStream>();
-  mgr.AddStream(s1);
+  auto s3 = std::make_shared<FakeStream>();
+  auto it1 = mgr.AddStream(s1);
   auto it2 = mgr.AddStream(s2);
+  auto it3 = mgr.AddStream(s3);
 
   // s1 has 0 ranges, but write_pending = true.
   s1->write_pending = true;
-  // s2 has 1 range, write_pending = false.
-  s2->write_pending = false;
-  it2->active_ranges.emplace(1, std::make_shared<FakeRange>());
+  // s2 and s3 both have 2000 unread bytes; s3 has 1 range, s2 has 2 ranges.
+  mgr.AddRange(it2, 1, std::make_shared<FakeRange>(), 1000);
+  mgr.AddRange(it2, 2, std::make_shared<FakeRange>(), 1000);
+  mgr.AddRange(it3, 3, std::make_shared<FakeRange>(), 2000);
 
-  // Predicate filtering out write_pending streams selects s2 even though it has
-  // more ranges than s1.
-  auto it_pred = mgr.GetLeastBusyStream([](Manager::Stream const& s) {
+  auto const not_writing = [](Manager::Stream const& s) {
     return s.stream != nullptr && !s.stream->write_pending;
-  });
-  EXPECT_THAT(it_pred, ::testing::Eq(it2));
+  };
+  // Equal unread bytes (2000): fewer active_ranges wins (it3 over it2).
+  EXPECT_EQ(mgr.GetLeastLoadedStream(not_writing, 4), it3);
+
+  // Exact tie (both 2 ranges, 2000 unread bytes): earlier in list wins.
+  // `AddStream` uses `emplace_front`, so `it3` is earlier than `it2`.
+  mgr.AddRange(it3, 4, std::make_shared<FakeRange>(), 0);
+  EXPECT_EQ(mgr.GetLeastLoadedStream(not_writing, 4), it3);
+
+  // range_saturation_threshold == 0 disables slot-saturation class so unread
+  // bytes alone decide even with many ranges.
+  mgr.AddRange(it2, 5, std::make_shared<FakeRange>(), 0);
+  mgr.AddRange(it2, 6, std::make_shared<FakeRange>(), 0);
+  mgr.AddRange(it2, 7, std::make_shared<FakeRange>(), 0);
+  mgr.RecordBytesReceived(it2, 1, 500);  // it2 now 1500 bytes, 5 ranges
+  EXPECT_EQ(mgr.GetLeastLoadedStream(not_writing, 0), it2);
 
   // If predicate matches no stream, returns End().
   auto it_none =
-      mgr.GetLeastBusyStream([](Manager::Stream const&) { return false; });
+      mgr.GetLeastLoadedStream([](Manager::Stream const&) { return false; }, 4);
   EXPECT_THAT(it_none, ::testing::Eq(mgr.End()));
+  (void)it1;
 }
 
 TEST(MultiStreamManagerTest, CleanupDoneRangesRemovesFinished) {
@@ -145,12 +148,13 @@ TEST(MultiStreamManagerTest, CleanupDoneRangesRemovesFinished) {
   r2->done = true;
   auto r3 = std::make_shared<FakeRange>();
   r3->done = true;
-  it->active_ranges.emplace(1, r1);
-  it->active_ranges.emplace(2, r2);
-  it->active_ranges.emplace(3, r3);
+  mgr.AddRange(it, 1, r1, 100);
+  mgr.AddRange(it, 2, r2, 200);
+  mgr.AddRange(it, 3, r3, 300);
   mgr.CleanupDoneRanges(it);
   EXPECT_EQ(it->active_ranges.size(), 1U);
   EXPECT_TRUE(it->active_ranges.count(1));
+  EXPECT_EQ(it->total_unread_bytes, 100);
 }
 
 TEST(MultiStreamManagerTest, RemoveStreamAndExtractRangesReturnsActiveRanges) {
@@ -158,14 +162,17 @@ TEST(MultiStreamManagerTest, RemoveStreamAndExtractRangesReturnsActiveRanges) {
   auto it = mgr.GetFirstStream();
   auto r1 = std::make_shared<FakeRange>();
   auto r2 = std::make_shared<FakeRange>();
-  it->active_ranges.emplace(11, r1);
-  it->active_ranges.emplace(22, r2);
+  mgr.AddRange(it, 11, r1, 500);
+  mgr.AddRange(it, 22, r2, 700);
 
-  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> extracted =
-      mgr.RemoveStreamAndExtractRanges(it);
+  auto extracted = mgr.RemoveStreamAndExtractRanges(it);
   EXPECT_TRUE(mgr.Empty());
   EXPECT_EQ(mgr.Size(), 0U);
-  EXPECT_THAT(extracted, UnorderedElementsAre(Pair(11, r1), Pair(22, r2)));
+  ASSERT_EQ(extracted.size(), 2U);
+  EXPECT_EQ(extracted[11].range, r1);
+  EXPECT_EQ(extracted[11].unread_bytes, 500);
+  EXPECT_EQ(extracted[22].range, r2);
+  EXPECT_EQ(extracted[22].unread_bytes, 700);
 }
 
 /// @test Verify `GetStreams()` returns every managed stream and leaves them in
@@ -213,10 +220,10 @@ TEST(MultiStreamManagerTest, TakeActiveRangesReturnsRangesOfAllStreams) {
   auto r1 = std::make_shared<FakeRange>();
   auto r2 = std::make_shared<FakeRange>();
   auto r3 = std::make_shared<FakeRange>();
-  mgr.GetFirstStream()->active_ranges.emplace(11, r1);
+  mgr.AddRange(mgr.GetFirstStream(), 11, r1, 0);
   auto second = mgr.AddStream(std::make_shared<FakeStream>());
-  second->active_ranges.emplace(22, r2);
-  second->active_ranges.emplace(33, r3);
+  mgr.AddRange(second, 22, r2, 0);
+  mgr.AddRange(second, 33, r3, 0);
 
   std::vector<std::shared_ptr<FakeRange>> const ranges = mgr.TakeActiveRanges();
 
@@ -230,15 +237,17 @@ TEST(MultiStreamManagerTest, TakeActiveRangesDetachesRangesAndKeepsStreams) {
   auto r1 = std::make_shared<FakeRange>();
   auto r2 = std::make_shared<FakeRange>();
   auto first = mgr.GetFirstStream();
-  first->active_ranges.emplace(11, r1);
+  mgr.AddRange(first, 11, r1, 100);
   auto second = mgr.AddStream(std::make_shared<FakeStream>());
-  second->active_ranges.emplace(22, r2);
+  mgr.AddRange(second, 22, r2, 200);
 
   (void)mgr.TakeActiveRanges();
 
   EXPECT_EQ(mgr.Size(), 2U);
   EXPECT_THAT(first->active_ranges, ::testing::IsEmpty());
   EXPECT_THAT(second->active_ranges, ::testing::IsEmpty());
+  EXPECT_EQ(first->total_unread_bytes, 0);
+  EXPECT_EQ(second->total_unread_bytes, 0);
   EXPECT_THAT(mgr.TakeActiveRanges(), ::testing::IsEmpty());
 }
 
@@ -314,8 +323,8 @@ TEST(MultiStreamManagerTest, MoveActiveRangesTransfersAllEntries) {
   auto s2 = std::make_shared<FakeStream>();
   auto it1 = mgr.AddStream(s1);
   auto it2 = mgr.AddStream(s2);
-  it1->active_ranges.emplace(101, std::make_shared<FakeRange>());
-  it1->active_ranges.emplace(202, std::make_shared<FakeRange>());
+  mgr.AddRange(it1, 101, std::make_shared<FakeRange>(), 0);
+  mgr.AddRange(it1, 202, std::make_shared<FakeRange>(), 0);
   ASSERT_EQ(it1->active_ranges.size(), 2U);
   ASSERT_TRUE(it2->active_ranges.empty());
   mgr.MoveActiveRanges(it1, it2);
@@ -371,11 +380,11 @@ TEST(MultiStreamManagerTest, FindTracksStreamMembership) {
 TEST(MultiStreamManagerTest, FindByRangeIdTracksActiveRangesAcrossStreams) {
   auto mgr = MultiStreamManagerTest::MakeManager();
   auto it1 = mgr.GetFirstStream();
-  it1->active_ranges.emplace(1, std::make_shared<FakeRange>());
-  it1->active_ranges.emplace(2, std::make_shared<FakeRange>());
+  mgr.AddRange(it1, 1, std::make_shared<FakeRange>(), 0);
+  mgr.AddRange(it1, 2, std::make_shared<FakeRange>(), 0);
 
   auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
-  it2->active_ranges.emplace(3, std::make_shared<FakeRange>());
+  mgr.AddRange(it2, 3, std::make_shared<FakeRange>(), 0);
 
   EXPECT_EQ(mgr.FindByRangeId(1), it1);
   EXPECT_EQ(mgr.FindByRangeId(2), it1);
@@ -393,21 +402,20 @@ TEST(MultiStreamManagerTest, RemoveStreamsAndExtractRangesIfNoMatch) {
   auto mgr = MultiStreamManagerTest::MakeManager();
   auto it = mgr.GetFirstStream();
   auto r1 = std::make_shared<FakeRange>();
-  it->active_ranges.emplace(1, r1);
+  mgr.AddRange(it, 1, r1, 10);
 
-  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> extracted =
-      mgr.RemoveStreamsAndExtractRangesIf(
-          [](Manager::Stream const&) { return false; });
+  auto extracted = mgr.RemoveStreamsAndExtractRangesIf(
+      [](Manager::Stream const&) { return false; });
   EXPECT_THAT(extracted, IsEmpty());
   EXPECT_THAT(mgr.Size(), Eq(std::size_t{1}));
-  EXPECT_THAT(it->active_ranges, UnorderedElementsAre(Pair(1, r1)));
+  ASSERT_EQ(it->active_ranges.size(), 1U);
+  EXPECT_EQ(it->active_ranges[1].range, r1);
 
   // Also verify empty manager returns an empty map cleanly.
   mgr.RemoveStreamAndExtractRanges(it);
   EXPECT_TRUE(mgr.Empty());
-  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> from_empty =
-      mgr.RemoveStreamsAndExtractRangesIf(
-          [](Manager::Stream const&) { return true; });
+  auto from_empty = mgr.RemoveStreamsAndExtractRangesIf(
+      [](Manager::Stream const&) { return true; });
   EXPECT_THAT(from_empty, IsEmpty());
   EXPECT_TRUE(mgr.Empty());
 }
@@ -419,15 +427,15 @@ TEST(MultiStreamManagerTest, RemoveStreamsAndExtractRangesIfPartialAndAll) {
   auto mgr = MultiStreamManagerTest::MakeManager();
   auto it0 = mgr.GetFirstStream();
   auto r0 = std::make_shared<FakeRange>();
-  it0->active_ranges.emplace(10, r0);
+  mgr.AddRange(it0, 10, r0, 100);
 
   auto s1 = std::make_shared<FakeStream>();
   s1->write_pending = true;
   auto it1 = mgr.AddStream(s1);
   auto r1 = std::make_shared<FakeRange>();
   auto r2 = std::make_shared<FakeRange>();
-  it1->active_ranges.emplace(20, r1);
-  it1->active_ranges.emplace(30, r2);
+  mgr.AddRange(it1, 20, r1, 200);
+  mgr.AddRange(it1, 30, r2, 300);
 
   // Matching stream with zero active ranges is also removed cleanly.
   auto s2 = std::make_shared<FakeStream>();
@@ -440,25 +448,28 @@ TEST(MultiStreamManagerTest, RemoveStreamsAndExtractRangesIfPartialAndAll) {
   s3->write_pending = true;
   auto it3 = mgr.AddStream(s3);
   auto r3 = std::make_shared<FakeRange>();
-  it3->active_ranges.emplace(40, r3);
+  mgr.AddRange(it3, 40, r3, 400);
 
-  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> extracted =
+  auto extracted =
       mgr.RemoveStreamsAndExtractRangesIf([](Manager::Stream const& s) {
         return s.stream != nullptr && s.stream->write_pending;
       });
-  EXPECT_THAT(extracted,
-              UnorderedElementsAre(Pair(20, r1), Pair(30, r2), Pair(40, r3)));
+  ASSERT_EQ(extracted.size(), 3U);
+  EXPECT_EQ(extracted[20].range, r1);
+  EXPECT_EQ(extracted[30].range, r2);
+  EXPECT_EQ(extracted[40].range, r3);
   EXPECT_THAT(mgr.Size(), Eq(std::size_t{1}));
   EXPECT_EQ(mgr.Find(s1), mgr.End());
   EXPECT_EQ(mgr.Find(s2), mgr.End());
   EXPECT_EQ(mgr.Find(s3), mgr.End());
-  EXPECT_THAT(it0->active_ranges, UnorderedElementsAre(Pair(10, r0)));
+  ASSERT_EQ(it0->active_ranges.size(), 1U);
+  EXPECT_EQ(it0->active_ranges[10].range, r0);
 
   // Removing all remaining streams leaves the manager empty.
-  std::unordered_map<std::int64_t, std::shared_ptr<FakeRange>> remaining =
-      mgr.RemoveStreamsAndExtractRangesIf(
-          [](Manager::Stream const&) { return true; });
-  EXPECT_THAT(remaining, UnorderedElementsAre(Pair(10, r0)));
+  auto remaining = mgr.RemoveStreamsAndExtractRangesIf(
+      [](Manager::Stream const&) { return true; });
+  ASSERT_EQ(remaining.size(), 1U);
+  EXPECT_EQ(remaining[10].range, r0);
   EXPECT_TRUE(mgr.Empty());
   EXPECT_THAT(mgr.Size(), Eq(std::size_t{0}));
 }
@@ -487,6 +498,150 @@ TEST(MultiStreamManagerTest, CountIf) {
       [](Manager::Stream const&) { return true; });
   EXPECT_THAT(mgr.CountIf([](Manager::Stream const&) { return true; }),
               Eq(std::size_t{0}));
+}
+
+TEST(MultiStreamManagerTest, UnreadByteAccountingAndSaturatingSubtraction) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto it = mgr.GetFirstStream();
+  auto r1 = std::make_shared<FakeRange>();
+  auto r2 = std::make_shared<FakeRange>();
+
+  mgr.AddRange(it, 1, r1, 1024);
+  mgr.AddRange(it, 2, r2, 4096);
+  EXPECT_EQ(it->total_unread_bytes, 5120);
+  EXPECT_EQ(it->active_ranges[1].unread_bytes, 1024);
+  EXPECT_EQ(it->active_ranges[2].unread_bytes, 4096);
+
+  // Saturating subtraction: receiving more bytes than tracked clamps to 0.
+  mgr.RecordBytesReceived(it, 1, 2000);
+  EXPECT_EQ(it->active_ranges[1].unread_bytes, 0);
+  EXPECT_EQ(it->total_unread_bytes, 4096);
+
+  mgr.RecordBytesReceived(it, 2, 1096);
+  EXPECT_EQ(it->active_ranges[2].unread_bytes, 3000);
+  EXPECT_EQ(it->total_unread_bytes, 3000);
+
+  // Marking only r2 done while r1 remains active exercises per-range deduction
+  // in CleanupDoneRanges() rather than the empty-map reset.
+  r2->done = true;
+  mgr.CleanupDoneRanges(it);
+  EXPECT_EQ(it->active_ranges.size(), 1U);
+  EXPECT_EQ(it->total_unread_bytes, 0);
+
+  r1->done = true;
+  mgr.CleanupDoneRanges(it);
+  EXPECT_TRUE(it->active_ranges.empty());
+  EXPECT_EQ(it->total_unread_bytes, 0);
+}
+
+TEST(MultiStreamManagerTest, GetLeastLoadedStreamIsSlotFirstThenUnreadBytes) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto it0 = mgr.GetFirstStream();
+  auto it1 = mgr.AddStream(std::make_shared<FakeStream>());
+  auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
+
+  // it0: 1 x 128 MiB (unsaturated slot, high byte load)
+  mgr.AddRange(it0, 1, std::make_shared<FakeRange>(), 128 * 1024 * 1024L);
+  // it1: 3 x 1 MiB (unsaturated slot, low byte load)
+  mgr.AddRange(it1, 2, std::make_shared<FakeRange>(), 1 * 1024 * 1024L);
+  mgr.AddRange(it1, 3, std::make_shared<FakeRange>(), 1 * 1024 * 1024L);
+  mgr.AddRange(it1, 4, std::make_shared<FakeRange>(), 1 * 1024 * 1024L);
+  // it2: 4 x 1 KiB (slot-saturated at M=4 despite tiny bytes)
+  mgr.AddRange(it2, 5, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it2, 6, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it2, 7, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it2, 8, std::make_shared<FakeRange>(), 1024);
+
+  auto const always = [](Manager::Stream const&) { return true; };
+  // Prefers unsaturated it1 (3 MiB) over unsaturated it0 (128 MiB) and
+  // slot-saturated it2 (4 KiB, 4 ranges >= 4).
+  EXPECT_EQ(mgr.GetLeastLoadedStream(always, 4), it1);
+
+  // Once it1 also reaches 4 ranges, it0 (only unsaturated stream) wins over
+  // slot-saturated streams.
+  mgr.AddRange(it1, 9, std::make_shared<FakeRange>(), 1 * 1024 * 1024L);
+  EXPECT_EQ(mgr.GetLeastLoadedStream(always, 4), it0);
+
+  // When all streams are slot-saturated, lowest unread bytes wins (it2).
+  mgr.AddRange(it0, 10, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it0, 11, std::make_shared<FakeRange>(), 1024);
+  mgr.AddRange(it0, 12, std::make_shared<FakeRange>(), 1024);
+  EXPECT_EQ(mgr.GetLeastLoadedStream(always, 4), it2);
+}
+
+TEST(MultiStreamManagerTest, EraseRangeAndMoveActiveRangesMaintainUnreadBytes) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto it1 = mgr.GetFirstStream();
+  auto it2 = mgr.AddStream(std::make_shared<FakeStream>());
+
+  mgr.AddRange(it1, 10, std::make_shared<FakeRange>(), 5000);
+  mgr.AddRange(it1, 20, std::make_shared<FakeRange>(), 3000);
+  Manager::EraseRange(it1, 10);
+  EXPECT_EQ(it1->total_unread_bytes, 3000);
+
+  mgr.MoveActiveRanges(it1, it2);
+  EXPECT_EQ(it1->total_unread_bytes, 0);
+  EXPECT_EQ(it2->total_unread_bytes, 3000);
+  EXPECT_EQ(it2->active_ranges[20].unread_bytes, 3000);
+
+  // Moving onto the same stream is a no-op.
+  mgr.MoveActiveRanges(it2, it2);
+  EXPECT_EQ(it2->total_unread_bytes, 3000);
+  EXPECT_EQ(it2->active_ranges[20].unread_bytes, 3000);
+}
+
+TEST(MultiStreamManagerTest, UnreadByteEdgeCasesAndClampedRecomputation) {
+  Manager mgr = MultiStreamManagerTest::MakeManager();
+  auto it = mgr.GetFirstStream();
+
+  // Negative unread_bytes clamps to 0.
+  mgr.AddRange(it, 1, std::make_shared<FakeRange>(), -100);
+  EXPECT_EQ(it->total_unread_bytes, 0);
+  EXPECT_EQ(it->active_ranges[1].unread_bytes, 0);
+
+  // Replacing an existing range ID updates total_unread_bytes cleanly.
+  mgr.AddRange(it, 1, std::make_shared<FakeRange>(), 4096);
+  EXPECT_EQ(it->total_unread_bytes, 4096);
+  mgr.AddRange(it, 1, std::make_shared<FakeRange>(), 1024);
+  EXPECT_EQ(it->total_unread_bytes, 1024);
+
+  // Non-positive or unknown-range RecordBytesReceived calls are no-ops.
+  mgr.RecordBytesReceived(it, 1, 0);
+  mgr.RecordBytesReceived(it, 1, -50);
+  mgr.RecordBytesReceived(it, 999, 512);
+  EXPECT_EQ(it->total_unread_bytes, 1024);
+
+  // Saturating addition clamps at kMax, and erasing or shrinking a huge range
+  // recomputes the exact remaining total from active_ranges instead of
+  // subtracting from the clamped kMax value.
+  auto constexpr kMax = (std::numeric_limits<std::int64_t>::max)();
+  auto r2 = std::make_shared<FakeRange>();
+  mgr.AddRange(it, 2, r2, kMax - 500);
+  EXPECT_EQ(it->total_unread_bytes, kMax);
+
+  // Erasing range 2 leaves exactly range 1's 1024 bytes (not 500).
+  Manager::EraseRange(it, 2);
+  EXPECT_EQ(it->total_unread_bytes, 1024);
+
+  // Re-saturate and verify UpdateRangeUnreadBytes(), RecordBytesReceived(), and
+  // CleanupDoneRanges() all recompute accurately from kMax.
+  mgr.AddRange(it, 2, r2, kMax - 500);
+  EXPECT_EQ(it->total_unread_bytes, kMax);
+  // Shrinking range 2 while total_unread_bytes == kMax exercises
+  // AdjustUnreadBytes()'s kMax recompute branch (1024 + 500 = 1524).
+  mgr.UpdateRangeUnreadBytes(it, 2, 500);
+  EXPECT_EQ(it->total_unread_bytes, 1524);
+
+  mgr.UpdateRangeUnreadBytes(it, 2, kMax - 500);
+  EXPECT_EQ(it->total_unread_bytes, kMax);
+  mgr.RecordBytesReceived(it, 2, 1000);
+  EXPECT_EQ(it->total_unread_bytes, kMax - 476);
+
+  mgr.UpdateRangeUnreadBytes(it, 2, kMax - 500);
+  EXPECT_EQ(it->total_unread_bytes, kMax);
+  r2->done = true;
+  mgr.CleanupDoneRanges(it);
+  EXPECT_EQ(it->total_unread_bytes, 1024);
 }
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END

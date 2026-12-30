@@ -20,6 +20,7 @@
 #include "google/cloud/storage/async/reader.h"
 #include "google/cloud/storage/async/resume_policy.h"
 #include "google/cloud/storage/async/retry_policy.h"
+#include "google/cloud/storage/internal/async/bidi_stream_budget.h"
 #include "google/cloud/storage/internal/async/checksum_helpers.h"
 #include "google/cloud/storage/internal/async/connection_metrics.h"
 #include "google/cloud/storage/internal/async/default_options.h"
@@ -67,11 +68,14 @@
 #include "google/cloud/internal/async_streaming_read_rpc_timeout.h"
 #include "google/cloud/internal/async_streaming_write_rpc_timeout.h"
 #include "google/cloud/internal/make_status.h"
+#include "google/cloud/internal/status_payload_keys.h"
 #include <grpcpp/grpcpp.h>
 #include <opentelemetry/metrics/provider.h>
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <ratio>
 #include <set>
 #include <string>
@@ -236,7 +240,21 @@ future<StatusOr<OpenStreamResult>> RunOpenStreamAttempt(
           ? RetryLogResource(request.read_object_spec().bucket(),
                              request.read_object_spec().object())
           : std::string{};
-  auto call = [stub, request = std::move(request), features](
+  // Per-invocation stash so `StatusPayloadGrpcProto()` survives
+  // `AsyncRetryLoop`'s `RetryLoopPermanentError()` /
+  // `RetryLoopPolicyExhaustedError()` wrappers (which rebuild `Status`
+  // without copying payloads). Overwritten on every attempt so an
+  // earlier attempt's payload can never leak onto a later attempt.
+  // Preserve the last attempt's gRPC status payload locally until
+  // `google/cloud/internal/retry_loop_helpers.cc` propagates it.
+  struct LastAttemptPayload {
+    std::mutex mu;
+    StatusCode code = StatusCode::kOk;
+    std::optional<std::string> grpc_proto;
+  };
+  auto last_attempt = std::make_shared<LastAttemptPayload>();
+
+  auto call = [stub, request = std::move(request), features, last_attempt](
                   CompletionQueue& cq,
                   std::shared_ptr<grpc::ClientContext> context,
                   google::cloud::internal::ImmutableOptions options,
@@ -251,10 +269,21 @@ future<StatusOr<OpenStreamResult>> RunOpenStreamAttempt(
     auto open = std::make_shared<OpenObject>(*stub, cq, std::move(context),
                                              std::move(options), request);
     // Extend the lifetime of the coroutine until it finishes.
-    return open->Call().then([open, &request](auto f) mutable {
+    return open->Call().then([open, &request, last_attempt](auto f) mutable {
       open.reset();
       auto response = f.get();
-      if (response) return response;
+      if (response) {
+        std::scoped_lock<std::mutex> lk(last_attempt->mu);
+        last_attempt->code = StatusCode::kOk;
+        last_attempt->grpc_proto.reset();
+        return response;
+      }
+      {
+        std::scoped_lock<std::mutex> lk(last_attempt->mu);
+        last_attempt->code = response.status().code();
+        last_attempt->grpc_proto = internal::GetPayload(
+            response.status(), internal::StatusPayloadGrpcProto());
+      }
       ApplyRedirectErrors(*request.mutable_read_object_spec(),
                           ExtractGrpcStatus(response.status()));
       return response;
@@ -278,17 +307,28 @@ future<StatusOr<OpenStreamResult>> RunOpenStreamAttempt(
   }
   google::cloud::internal::ImmutableOptions loop_options =
       WithAttemptIdempotencyToken(current, otel_metrics_enabled, token);
-  future<StatusOr<OpenStreamResult>> pending =
-      google::cloud::internal::AsyncRetryLoop(
-          std::move(policy), backoff->clone(), Idempotency::kIdempotent, cq,
-          std::move(call), std::move(loop_options), DummyRequest{},
-          function_name);
-  if (token.empty()) return pending;
-  return pending.then(
-      [token = std::move(token)](future<StatusOr<OpenStreamResult>> f) mutable {
+  return google::cloud::internal::AsyncRetryLoop(
+             std::move(policy), backoff->clone(), Idempotency::kIdempotent, cq,
+             std::move(call), std::move(loop_options), DummyRequest{},
+             function_name)
+      .then([last_attempt, token = std::move(token)](
+                future<StatusOr<OpenStreamResult>> f) mutable {
         StatusOr<OpenStreamResult> result = f.get();
-        if (result) result->retry_token = std::move(token);
-        return result;
+        if (result) {
+          if (!token.empty()) result->retry_token = std::move(token);
+          return result;
+        }
+        Status status = std::move(result).status();
+        if (!internal::GetPayload(status, internal::StatusPayloadGrpcProto())
+                 .has_value()) {
+          std::scoped_lock<std::mutex> lk(last_attempt->mu);
+          if (last_attempt->grpc_proto.has_value() &&
+              last_attempt->code == status.code()) {
+            internal::SetPayload(status, internal::StatusPayloadGrpcProto(),
+                                 *last_attempt->grpc_proto);
+          }
+        }
+        return StatusOr<OpenStreamResult>(std::move(status));
       });
 }
 
@@ -423,7 +463,11 @@ AsyncConnectionImpl::AsyncConnectionImpl(
       options_(std::move(options)),
       otel_metrics_enabled_(otel_metrics_enabled),
       invocation_id_generator_(
-          std::make_shared<google::cloud::internal::InvocationIdGenerator>()) {
+          std::make_shared<google::cloud::internal::InvocationIdGenerator>()),
+      bidi_stream_budget_(BidiStreamBudget::Create(
+          options_.has<storage_experimental::BidiStreamBudgetOption>()
+              ? options_.get<storage_experimental::BidiStreamBudgetOption>()
+              : kDefaultBidiStreamBudget)) {
   if (options_.get<storage_experimental::EnableReadHedgingOption>()) {
     double const rate_limit =
         options_.get<storage_experimental::ReadHedgeRateLimitOption>();
@@ -537,10 +581,11 @@ AsyncConnectionImpl::Open(OpenParams p) {
   std::shared_ptr<storage::AsyncRetryPolicy> retry = retry_policy(*current);
   std::shared_ptr<storage::BackoffPolicy> backoff = backoff_policy(*current);
   char const* function_name = __func__;
+  bool const multistream_enabled =
+      EffectiveMaxStreamsPerDescriptor(*current) > 1 &&
+      (!bidi_stream_budget_ || bidi_stream_budget_->max_streams() > 1);
   std::uint32_t const base_features =
-      current->get<storage::EnableMultiStreamOptimizationOption>()
-          ? FeatureBit(TrackedFeature::kMultistreamInMrd)
-          : 0;
+      multistream_enabled ? FeatureBit(TrackedFeature::kMultistreamInMrd) : 0;
   auto make_factory = [&](OpenLogging logging, std::uint32_t features) {
     return MakeOpenStreamFactory(
         stub_, cq_, retry, backoff, current, otel_metrics_enabled_,
@@ -595,35 +640,38 @@ AsyncConnectionImpl::Open(OpenParams p) {
     };
   }
   using ReturnType = std::shared_ptr<storage::ObjectDescriptorConnection>;
-  return pending.then([cq = cq_, rp = std::move(resume_policy),
-                       factories = std::move(factories),
-                       rs = std::move(p.read_spec),
-                       options = std::move(p.options), refresh = refresh_](
-                          auto f) mutable -> StatusOr<ReturnType> {
-    auto result = f.get();
-    if (!result) return std::move(result).status();
+  return pending.then(
+      [cq = cq_, rp = std::move(resume_policy),
+       factories = std::move(factories), rs = std::move(p.read_spec),
+       options = std::move(p.options), refresh = refresh_,
+       budget = bidi_stream_budget_](auto f) mutable -> StatusOr<ReturnType> {
+        auto result = f.get();
+        if (!result) return std::move(result).status();
 
-    // The descriptor remains open if at least one gRPC channel is in a
-    // functional state. We consider READY, IDLE, and CONNECTING to be
-    // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
-    // they indicate a definitive loss of connectivity or terminal closure.
-    auto transport_ok = [refresh] {
-      if (!refresh) return true;
-      auto const& channels = refresh->channels();
-      return std::any_of(
-          channels.begin(), channels.end(), [](auto const& channel) {
-            auto state = channel->GetState(false);
-            return state == GRPC_CHANNEL_READY || state == GRPC_CHANNEL_IDLE ||
-                   state == GRPC_CHANNEL_CONNECTING;
-          });
-    };
-    auto impl = std::make_shared<ObjectDescriptorImpl>(
-        std::move(cq), std::move(rp), std::move(factories), std::move(rs),
-        std::move(result->stream), std::move(options), std::move(transport_ok),
-        std::move(result->retry_token));
-    impl->Start(std::move(result->first_response));
-    return ReturnType(impl);
-  });
+        // The descriptor remains open if at least one gRPC channel is in a
+        // functional state. We consider READY, IDLE, and CONNECTING to be
+        // functional. TRANSIENT_FAILURE and SHUTDOWN are not included because
+        // they indicate a definitive loss of connectivity or terminal closure.
+        auto transport_ok = [refresh] {
+          if (!refresh) return true;
+          auto const& channels = refresh->channels();
+          return std::any_of(channels.begin(), channels.end(),
+                             [](auto const& channel) {
+                               auto state = channel->GetState(false);
+                               return state == GRPC_CHANNEL_READY ||
+                                      state == GRPC_CHANNEL_IDLE ||
+                                      state == GRPC_CHANNEL_CONNECTING;
+                             });
+        };
+        auto impl = std::make_shared<ObjectDescriptorImpl>(
+            std::move(cq), std::move(rp), std::move(factories), std::move(rs),
+            std::move(result->stream), std::move(options),
+            std::move(transport_ok), std::move(budget),
+            std::make_shared<internal::SteadyClock>(),
+            std::move(result->retry_token));
+        impl->Start(std::move(result->first_response));
+        return ReturnType(impl);
+      });
 }
 
 future<StatusOr<std::unique_ptr<storage::AsyncReaderConnection>>>
