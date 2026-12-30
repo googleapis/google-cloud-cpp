@@ -66,11 +66,13 @@ using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::StatusIs;
 using ::testing::AnyOf;
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::Pointee;
 using ::testing::UnorderedElementsAre;
+using ::testing::UnorderedElementsAreArray;
 
 using ReadResponse = AsyncReaderConnection::ReadResponse;
 using OpenResult = StatusOr<std::unique_ptr<AsyncReaderConnection>>;
@@ -80,7 +82,7 @@ std::string_view constexpr kObjectName = "test-object";
 std::string_view constexpr kConnectionIdHeader = "x-fake-connection-id";
 std::string_view constexpr kGenerationTrailer = "x-fake-object-generation";
 std::int64_t constexpr kObjectGeneration = 12345;
-int constexpr kCompletionThreads = 2;
+std::size_t constexpr kCompletionThreads = 2;
 int constexpr kChunkCount = 16;
 // Prime chunk lengths keep boundaries uneven across reconnects (sum = 1030).
 std::array<std::size_t, kChunkCount> constexpr kChunkSizes = {
@@ -246,26 +248,33 @@ google::storage::v2::Object MakeObjectMetadata() {
   return metadata;
 }
 
-bool WaitUntilTrue(std::atomic<bool> const& flag,
-                   std::chrono::milliseconds timeout) {
+// Spins until `done()` returns true. Returns false if `stopped()` returns true
+// first or `timeout` expires. The loop takes no lock, so waiting adds no mutex
+// happens-before edge between the threads under test.
+template <typename Done, typename Stopped>
+bool WaitUntil(Done const& done, Stopped const& stopped,
+               std::chrono::milliseconds timeout) {
   auto const deadline = std::chrono::steady_clock::now() + timeout;
-  while (!flag.load(std::memory_order_acquire)) {
+  while (!done()) {
+    if (stopped()) return false;
     if (std::chrono::steady_clock::now() >= deadline) return false;
     std::this_thread::yield();
   }
   return true;
 }
 
+bool WaitUntilTrue(std::atomic<bool> const& flag,
+                   std::chrono::milliseconds timeout) {
+  return WaitUntil([&flag] { return flag.load(std::memory_order_acquire); },
+                   [] { return false; }, timeout);
+}
+
 bool WaitUntilTrueOrStop(std::atomic<bool> const& flag,
                          std::atomic<bool> const& stop,
                          std::chrono::milliseconds timeout) {
-  auto const deadline = std::chrono::steady_clock::now() + timeout;
-  while (!flag.load(std::memory_order_acquire)) {
-    if (stop.load(std::memory_order_acquire)) return false;
-    if (std::chrono::steady_clock::now() >= deadline) return false;
-    std::this_thread::yield();
-  }
-  return true;
+  return WaitUntil([&flag] { return flag.load(std::memory_order_acquire); },
+                   [&stop] { return stop.load(std::memory_order_acquire); },
+                   timeout);
 }
 
 // Lock-free two-thread rendezvous so racing threads enter their target calls
@@ -276,13 +285,9 @@ struct Rendezvous {
   bool Arrive(std::atomic<bool> const& stop,
               std::chrono::milliseconds timeout) {
     arrived.fetch_add(1, std::memory_order_acq_rel);
-    auto const deadline = std::chrono::steady_clock::now() + timeout;
-    while (arrived.load(std::memory_order_acquire) < 2) {
-      if (stop.load(std::memory_order_acquire)) return false;
-      if (std::chrono::steady_clock::now() >= deadline) return false;
-      std::this_thread::yield();
-    }
-    return true;
+    return WaitUntil(
+        [this] { return arrived.load(std::memory_order_acquire) >= 2; },
+        [&stop] { return stop.load(std::memory_order_acquire); }, timeout);
   }
 };
 
@@ -314,12 +319,16 @@ struct FaultPlan {
   // is returned to `Reconnect()`, so tests can race `Cancel()` ahead of
   // `TrackPendingOpen()`.
   std::function<void(int open_id)> on_open_invoked;
+  // Optional hook invoked synchronously at the start of
+  // `FakeConnection::Cancel()`, so tests can call back into the connection
+  // under test while it is cancelling the underlying connection.
+  std::function<void()> on_connection_cancel;
   // Optional `{1-based connection id, 0-based chunk index}` to hold pending
   // until cancelled or released.
   std::optional<std::pair<int, int>> hold_read;
   // When true, `FakeConnection::Cancel()` does not complete a held read so
   // `ReleaseHeldRead()` can still deliver a planned `TransientError()` after
-  // `Cancel()` has run, exercising `OnRead(error)` observing `IsCancelled()`.
+  // `Cancel()` has run, exercising `OnRead(error)` observing `cancelled_`.
   bool hold_read_ignores_cancel = false;
 };
 
@@ -349,13 +358,21 @@ int ChunkIndexForOffset(std::int64_t offset) {
 class FakeReadObjectService
     : public std::enable_shared_from_this<FakeReadObjectService> {
  public:
+  // `cq` must be set in `CompletionMode::kCompletionQueue` and empty in
+  // `kInline`, where nothing is scheduled.
   FakeReadObjectService(
-      CompletionQueue cq, CompletionMode mode, FaultPlan plan,
+      std::optional<CompletionQueue> cq, CompletionMode mode, FaultPlan plan,
       std::shared_ptr<storage::internal::HashFunction> hash_function)
       : cq_(std::move(cq)),
         mode_(mode),
         plan_(std::move(plan)),
-        hash_function_(std::move(hash_function)) {}
+        hash_function_(std::move(hash_function)) {
+    // Without a queue `Schedule()` runs inline, which would silently turn a
+    // `kCompletionQueue` test into an inline one.
+    if (cq_.has_value() != (mode_ == CompletionMode::kCompletionQueue)) {
+      violations_.emplace_back("completion queue does not match the mode");
+    }
+  }
 
   void ReleaseCompletionQueue() {
     std::optional<CompletionQueue> cq;
@@ -398,12 +415,11 @@ class FakeReadObjectService
   }
 
   bool WaitForNoInFlightCallbacks(std::chrono::milliseconds timeout) const {
-    auto const deadline = std::chrono::steady_clock::now() + timeout;
-    while (in_flight_callbacks_.load(std::memory_order_acquire) != 0) {
-      if (std::chrono::steady_clock::now() >= deadline) return false;
-      std::this_thread::yield();
-    }
-    return true;
+    return WaitUntil(
+        [this] {
+          return in_flight_callbacks_.load(std::memory_order_acquire) == 0;
+        },
+        [] { return false; }, timeout);
   }
 
   int OpenCount() const {
@@ -419,6 +435,12 @@ class FakeReadObjectService
   std::vector<int> ConnectionsDrainedAfterCancel() const {
     std::scoped_lock<std::mutex> lk(mu_);
     return drained_after_cancel_;
+  }
+
+  // Connection ids in the order `FakeConnection::Cancel()` was called.
+  std::vector<int> ConnectionsCancelled() const {
+    std::scoped_lock<std::mutex> lk(mu_);
+    return cancelled_connections_;
   }
 
   std::vector<std::string> ContractViolations() const {
@@ -478,6 +500,7 @@ class FakeReadObjectService
   int open_count_ = 0;
   int open_cancel_count_ = 0;
   std::vector<int> drained_after_cancel_;
+  std::vector<int> cancelled_connections_;
   std::int64_t current_offset_ = 0;
   std::shared_ptr<OpenState> held_open_;
   std::shared_ptr<ConnectionState> held_read_;
@@ -498,7 +521,6 @@ struct FakeReadObjectService::OpenState {
 
 struct FakeReadObjectService::ConnectionState {
   int const id;
-  int const start_chunk;
   std::optional<int> const chunks_before_error;
   std::mutex mu;
   int next_chunk;
@@ -511,7 +533,6 @@ struct FakeReadObjectService::ConnectionState {
 
   ConnectionState(int conn_id, int initial_chunk, std::optional<int> fail_after)
       : id(conn_id),
-        start_chunk(initial_chunk),
         chunks_before_error(fail_after),
         next_chunk(initial_chunk) {}
 };
@@ -523,6 +544,13 @@ class FakeReadObjectService::FakeConnection : public AsyncReaderConnection {
       : service_(std::move(service)), state_(std::move(state)) {}
 
   void Cancel() override {
+    {
+      std::scoped_lock<std::mutex> lk(service_->mu_);
+      service_->cancelled_connections_.push_back(state_->id);
+    }
+    if (service_->plan_.on_connection_cancel) {
+      service_->plan_.on_connection_cancel();
+    }
     bool skip_delivery = false;
     {
       std::scoped_lock<std::mutex> lk(state_->mu);
@@ -930,17 +958,16 @@ class MetadataObserverGuard {
 
   bool WaitForConnectionId(int expected_id, std::atomic<bool> const& stop,
                            std::chrono::milliseconds timeout) const {
-    auto const deadline = std::chrono::steady_clock::now() + timeout;
-    while (max_observed_connection_id_.load(std::memory_order_acquire) <
-           expected_id) {
-      if (stop.load(std::memory_order_acquire) ||
-          stop_.load(std::memory_order_acquire)) {
-        return false;
-      }
-      if (std::chrono::steady_clock::now() >= deadline) return false;
-      std::this_thread::yield();
-    }
-    return true;
+    return WaitUntil(
+        [this, expected_id] {
+          return max_observed_connection_id_.load(std::memory_order_acquire) >=
+                 expected_id;
+        },
+        [this, &stop] {
+          return stop.load(std::memory_order_acquire) ||
+                 stop_.load(std::memory_order_acquire);
+        },
+        timeout);
   }
 
   MetadataObservation const& StopAndJoin() {
@@ -1040,6 +1067,10 @@ void DrainChainedStep(std::shared_ptr<ChainedDrainState> state) {
     }
     ReadResponse response = f.get();
     if (auto* status = std::get_if<Status>(&response)) {
+      // The payload branch re-enters through the next `Read()`. Re-enter here
+      // too, so a regression that delivers a terminal status while holding
+      // `mu_` deadlocks here.
+      connection->GetRequestMetadata();
       state->outcome.status = std::move(*status);
       state->done.set_value();
       return;
@@ -1084,12 +1115,45 @@ DrainOutcome Drain(
   return DrainOutcome{};
 }
 
+// Background threads for `CompletionMode::kCompletionQueue`. In `kInline` the
+// fake never schedules work, so no queue and no thread is created.
+class CompletionThreads {
+ public:
+  explicit CompletionThreads(CompletionMode mode) {
+    if (mode == CompletionMode::kCompletionQueue) {
+      threads_.emplace(kCompletionThreads);
+    }
+  }
+
+  std::optional<CompletionQueue> cq() const {
+    if (!threads_.has_value()) return std::nullopt;
+    return threads_->cq();
+  }
+
+  void Shutdown() {
+    if (threads_.has_value()) threads_->Shutdown();
+  }
+
+ private:
+  std::optional<internal::AutomaticallyCreatedBackgroundThreads> threads_;
+};
+
 struct ResumeHarness {
   std::shared_ptr<FakeReadObjectService> service;
   std::shared_ptr<AsyncReaderConnectionResume> connection;
 
-  ResumeHarness(CompletionQueue cq, CompletionMode mode, FaultPlan plan,
-                std::unique_ptr<storage::ResumePolicy> resume_policy) {
+  // Reads the whole object.
+  ResumeHarness(std::optional<CompletionQueue> cq, CompletionMode mode,
+                FaultPlan plan,
+                std::unique_ptr<storage::ResumePolicy> resume_policy)
+      : ResumeHarness(std::move(cq), mode, std::move(plan),
+                      std::move(resume_policy),
+                      /*requested_length=*/std::nullopt) {}
+
+  ResumeHarness(std::optional<CompletionQueue> cq, CompletionMode mode,
+                FaultPlan plan,
+                std::unique_ptr<storage::ResumePolicy> resume_policy,
+                std::optional<std::int64_t> requested_length) {
     auto hash_function =
         std::make_shared<storage::internal::Crc32cHashFunction>();
     auto hash_validator =
@@ -1104,9 +1168,8 @@ struct ResumeHarness {
         };
     connection = std::make_shared<AsyncReaderConnectionResume>(
         std::move(resume_policy), std::move(hash_function),
-        std::move(hash_validator), std::move(factory),
-        /*requested_length=*/std::nullopt, std::string(kBucketName),
-        std::string(kObjectName));
+        std::move(hash_validator), std::move(factory), requested_length,
+        std::string(kBucketName), std::string(kObjectName));
   }
 
   ~ResumeHarness() {
@@ -1131,7 +1194,7 @@ TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
        DownloadCompletesWithExactDataAndMetadata) {
   auto const [completion_mode, consumer_mode] = GetParam();
   ObjectFixture const& fixture = GetObjectFixture();
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
   bool saw_off_caller_callback = false;
 
   for (int iter = 0; iter != kSteadyIterations; ++iter) {
@@ -1201,7 +1264,7 @@ TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
        ReconnectsAcrossTransientErrorsAndDeliversExactData) {
   auto const [completion_mode, consumer_mode] = GetParam();
   ObjectFixture const& fixture = GetObjectFixture();
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
 
   for (int iter = 0; iter != kSteadyIterations; ++iter) {
     FaultPlan plan;
@@ -1258,7 +1321,7 @@ TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
   plan.hold_open = 2;
   plan.hold_read = std::make_pair(2, 4);
 
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
   ResumeHarness harness(bg.cq(), completion_mode, std::move(plan),
                         storage::LimitedErrorCountResumePolicy(3)());
   MetadataObserverGuard observer(*harness.connection,
@@ -1311,7 +1374,7 @@ TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
   plan.crc32c_override = storage::ComputeCrc32cChecksum("different object");
   ASSERT_NE(*plan.crc32c_override, fixture.crc32c);
 
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
   ResumeHarness harness(bg.cq(), completion_mode, std::move(plan),
                         storage::LimitedErrorCountResumePolicy(1)());
   MetadataObserverGuard observer(*harness.connection,
@@ -1328,7 +1391,44 @@ TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
   EXPECT_EQ(obs.max_connection_id, 2);
   EXPECT_THAT(obs.violation, IsEmpty());
   EXPECT_EQ(outcome.contents, fixture.contents);
-  EXPECT_THAT(outcome.status, Optional(StatusIs(StatusCode::kInvalidArgument)));
+  EXPECT_THAT(outcome.status,
+              Optional(StatusIs(StatusCode::kInvalidArgument,
+                                HasSubstr("mismatched checksums"))));
+}
+
+/// @test Verify a bounded read that reconnects counts the bytes delivered by
+/// every connection: once the requested length has arrived, a transient error
+/// ends the download with OK instead of opening another connection.
+TEST_P(AsyncReaderConnectionResumeMultiThreadedTest,
+       BoundedReadCompletesAcrossReconnectWithoutExtraOpen) {
+  auto const [completion_mode, consumer_mode] = GetParam();
+  int constexpr kRequestedChunks = 6;
+  std::string const expected = ExpectedPrefix(kRequestedChunks);
+  FaultPlan plan;
+  // Each connection delivers 3 chunks and then fails, so neither connection
+  // alone reaches the requested length.
+  plan.read_failures = {{1, 3}, {2, 3}};
+
+  CompletionThreads bg(completion_mode);
+  ResumeHarness harness(bg.cq(), completion_mode, std::move(plan),
+                        storage::LimitedErrorCountResumePolicy(3)(),
+                        static_cast<std::int64_t>(expected.size()));
+  MetadataObserverGuard observer(*harness.connection,
+                                 /*max_expected_connections=*/2);
+  ASSERT_TRUE(observer.WaitUntilStarted(kWatchdog));
+
+  DrainOutcome outcome = Drain(consumer_mode, harness.connection, {});
+  MetadataObservation const& obs = observer.StopAndJoin();
+  if (!outcome.status.has_value()) harness.connection->Cancel();
+  harness.FinishAndVerifyClean();
+  bg.Shutdown();
+
+  ASSERT_THAT(outcome.status, Optional(IsOk()));
+  EXPECT_EQ(outcome.payloads, kRequestedChunks);
+  EXPECT_EQ(outcome.contents, expected);
+  EXPECT_EQ(harness.service->OpenCount(), 2);
+  EXPECT_EQ(obs.max_connection_id, 2);
+  EXPECT_THAT(obs.violation, IsEmpty());
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -1346,7 +1446,7 @@ class AsyncReaderConnectionResumeCancelTest
     : public ::testing::TestWithParam<
           std::tuple<CompletionMode, ConsumerMode, CancelPhase>> {};
 
-void RunBeforeFirstReadCancel(CompletionQueue const& cq,
+void RunBeforeFirstReadCancel(std::optional<CompletionQueue> const& cq,
                               CompletionMode completion_mode,
                               ConsumerMode consumer_mode, int iter) {
   ObjectFixture const& fixture = GetObjectFixture();
@@ -1432,6 +1532,15 @@ void VerifyHeldOpenCancelOutcome(DrainOutcome const& outcome,
     } else {
       EXPECT_THAT(service.ConnectionsDrainedAfterCancel(), IsEmpty());
     }
+    // Shows the re-entrant cancel hook ran at each expected call site:
+    // `State::Cancel()` cancels the failed connection 1 of a reconnect, and
+    // `OnResume()` cancels a connection returned by the cancelled open, in
+    // either order.
+    std::vector<int> expected_cancelled;
+    if (target_open == 2) expected_cancelled.push_back(1);
+    if (cancel_returns_connection) expected_cancelled.push_back(target_open);
+    EXPECT_THAT(service.ConnectionsCancelled(),
+                UnorderedElementsAreArray(expected_cancelled));
   } else {
     EXPECT_EQ(fixture.contents.substr(0, outcome.contents.size()),
               outcome.contents);
@@ -1440,7 +1549,20 @@ void VerifyHeldOpenCancelOutcome(DrainOutcome const& outcome,
   EXPECT_THAT(obs.violation, IsEmpty());
 }
 
-void RunHeldOpenCancel(CompletionQueue const& cq,
+// Returns a `FaultPlan::on_connection_cancel` hook that calls back into the
+// connection under test. `GetRequestMetadata()` acquires `mu_`, so the hook
+// deadlocks if the caller of `impl->Cancel()` still holds that mutex.
+std::function<void()> ReenterOnConnectionCancel(
+    std::shared_ptr<std::weak_ptr<AsyncReaderConnectionResume>> connection) {
+  return [connection = std::move(connection)] {
+    if (std::shared_ptr<AsyncReaderConnectionResume> conn =
+            connection->lock()) {
+      conn->GetRequestMetadata();
+    }
+  };
+}
+
+void RunHeldOpenCancel(std::optional<CompletionQueue> const& cq,
                        CompletionMode completion_mode,
                        ConsumerMode consumer_mode, bool reconnect_open,
                        int iter) {
@@ -1459,9 +1581,17 @@ void RunHeldOpenCancel(CompletionQueue const& cq,
   if (cancel_returns_connection) {
     plan.hold_open_cancel = HeldOpenCancelBehavior::kReturnConnection;
   }
+  // The connection under test cancels an underlying connection in two places:
+  // `State::Cancel()` (the failed connection of a reconnect) and `OnResume()`
+  // (a connection returned by the cancelled open). Both must release `mu_`
+  // first.
+  auto weak_connection =
+      std::make_shared<std::weak_ptr<AsyncReaderConnectionResume>>();
+  plan.on_connection_cancel = ReenterOnConnectionCancel(weak_connection);
 
   ResumeHarness harness(cq, completion_mode, std::move(plan),
                         storage::LimitedErrorCountResumePolicy(3)());
+  *weak_connection = harness.connection;
 
   MetadataObserverGuard observer(*harness.connection, target_open);
   ASSERT_TRUE(observer.WaitUntilStarted(kWatchdog));
@@ -1514,7 +1644,7 @@ void RunHeldOpenCancel(CompletionQueue const& cq,
                               race_release, cancel_returns_connection);
 }
 
-void RunActiveReadCancel(CompletionQueue const& cq,
+void RunActiveReadCancel(std::optional<CompletionQueue> const& cq,
                          CompletionMode completion_mode,
                          ConsumerMode consumer_mode, int iter) {
   ObjectFixture const& fixture = GetObjectFixture();
@@ -1591,7 +1721,7 @@ void VerifyTransientErrorCancelOutcome(DrainOutcome const& outcome,
   ASSERT_TRUE(outcome.status.has_value()) << "iteration " << iter;
   if (deterministic_post_cancel_error) {
     // `Cancel()` completed before `TransientError()` arrived, so `OnRead()`
-    // must observe `IsCancelled()` and stop without opening connection 2.
+    // must observe `cancelled_` and stop without opening connection 2.
     EXPECT_THAT(*outcome.status, StatusIs(TransientError().code()))
         << "iteration " << iter;
     EXPECT_EQ(outcome.payloads, 4) << "iteration " << iter;
@@ -1615,7 +1745,7 @@ void VerifyTransientErrorCancelOutcome(DrainOutcome const& outcome,
   EXPECT_THAT(obs.violation, IsEmpty());
 }
 
-void RunTransientErrorCancel(CompletionQueue const& cq,
+void RunTransientErrorCancel(std::optional<CompletionQueue> const& cq,
                              CompletionMode completion_mode,
                              ConsumerMode consumer_mode, int iter) {
   bool const deterministic_post_cancel_error = (iter % 2 == 0);
@@ -1669,7 +1799,7 @@ void RunTransientErrorCancel(CompletionQueue const& cq,
                                     deterministic_post_cancel_error, iter);
 }
 
-void RunAfterCompletionCancel(CompletionQueue const& cq,
+void RunAfterCompletionCancel(std::optional<CompletionQueue> const& cq,
                               CompletionMode completion_mode,
                               ConsumerMode consumer_mode, int iter) {
   ObjectFixture const& fixture = GetObjectFixture();
@@ -1700,7 +1830,7 @@ void RunAfterCompletionCancel(CompletionQueue const& cq,
 /// corrupting returned data.
 TEST_P(AsyncReaderConnectionResumeCancelTest, CancelAtPhaseTerminatesCleanly) {
   auto const [completion_mode, consumer_mode, phase] = GetParam();
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
   for (int iter = 0; iter != kCancelIterations; ++iter) {
     switch (phase) {
       case CancelPhase::kBeforeFirstRead:
@@ -1756,7 +1886,7 @@ class AsyncReaderConnectionResumeFailureTest
 TEST_P(AsyncReaderConnectionResumeFailureTest,
        StopsOnPermanentFailureAndExhaustedResumePolicy) {
   auto const [completion_mode, consumer_mode, failure_mode] = GetParam();
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
 
   for (int iter = 0; iter != kSteadyIterations; ++iter) {
     FaultPlan plan;
@@ -1847,7 +1977,7 @@ TEST_P(AsyncReaderConnectionResumeOpenCancelTest,
        CancelReadFutureStopsPendingOpen) {
   auto const [completion_mode, cancel_behavior] = GetParam();
   ObjectFixture const& fixture = GetObjectFixture();
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
 
   FaultPlan plan;
   plan.hold_open = 1;
@@ -1887,10 +2017,8 @@ TEST_P(AsyncReaderConnectionResumeOpenCancelTest,
   EXPECT_EQ(harness.service->OpenCancelCount(), 1);
   EXPECT_GT(obs.polls, 0);
   EXPECT_THAT(obs.violation, IsEmpty());
-  harness.service->ReleaseAllHeld();
+  harness.FinishAndVerifyClean();
   bg.Shutdown();
-  harness.service->ReleaseCompletionQueue();
-  EXPECT_THAT(harness.service->ContractViolations(), IsEmpty());
 }
 
 /// @test Verify `Cancel()` racing inside `reader_factory_()` before
@@ -1899,7 +2027,7 @@ TEST_P(AsyncReaderConnectionResumeOpenCancelTest,
 TEST_P(AsyncReaderConnectionResumeOpenCancelTest,
        CancelDuringFactoryInvocationStopsOpenInTrackPendingOpen) {
   auto const [completion_mode, cancel_behavior] = GetParam();
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
 
   auto weak_connection =
       std::make_shared<std::weak_ptr<AsyncReaderConnectionResume>>();
@@ -1918,10 +2046,8 @@ TEST_P(AsyncReaderConnectionResumeOpenCancelTest,
   *weak_connection = harness.connection;
 
   DrainOutcome outcome = Drain(ConsumerMode::kBlocking, harness.connection, {});
-  harness.service->ReleaseAllHeld();
+  harness.FinishAndVerifyClean();
   bg.Shutdown();
-  harness.service->ReleaseCompletionQueue();
-  EXPECT_THAT(harness.service->ContractViolations(), IsEmpty());
 
   ASSERT_THAT(outcome.status, Optional(StatusIs(StatusCode::kCancelled)));
   EXPECT_EQ(harness.service->OpenCancelCount(), 1);
@@ -1952,7 +2078,7 @@ class AsyncReaderConnectionResumeCompletionModeTest
 TEST_P(AsyncReaderConnectionResumeCompletionModeTest,
        CancelFromReadPayloadContinuation) {
   CompletionMode const completion_mode = GetParam();
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
 
   for (int iter = 0; iter != kCancelIterations; ++iter) {
     ResumeHarness harness(bg.cq(), completion_mode, FaultPlan{},
@@ -1988,7 +2114,7 @@ TEST_P(AsyncReaderConnectionResumeCompletionModeTest,
 TEST_P(AsyncReaderConnectionResumeCompletionModeTest,
        CancelReadFutureRacesWithConnectionCancel) {
   CompletionMode const completion_mode = GetParam();
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
+  CompletionThreads bg(completion_mode);
 
   for (int iter = 0; iter != kCancelIterations; ++iter) {
     FaultPlan plan;
@@ -2026,10 +2152,14 @@ TEST_P(AsyncReaderConnectionResumeCompletionModeTest,
     if (auto* status = std::get_if<Status>(&first)) {
       terminal = std::move(*status);
     } else {
-      // If `pending.cancel()` won before `Cancel()` set `cancelled_` on an odd
-      // iteration, `OnResume()` started reading before `Cancel()` cancelled
-      // the connection; draining must immediately hit `kCancelled` with no
-      // further payloads.
+      // Only an odd iteration returns a connection from the cancelled open. If
+      // `pending.cancel()` won before `Cancel()` set `cancelled_`, `OnResume()`
+      // read the first chunk before `Cancel()` cancelled the connection;
+      // draining must immediately hit `kCancelled` with no further payloads.
+      EXPECT_EQ(iter % 2, 1) << "iteration " << iter;
+      std::string first_contents;
+      AppendPayload(std::get<ReadPayload>(first), first_contents);
+      EXPECT_EQ(first_contents, ExpectedPrefix(1)) << "iteration " << iter;
       DrainOutcome rest =
           Drain(ConsumerMode::kBlocking, harness.connection, {});
       EXPECT_EQ(rest.payloads, 0) << "iteration " << iter;
@@ -2060,13 +2190,13 @@ INSTANTIATE_TEST_SUITE_P(AllCompletionModes,
 /// `Reconnect()` does not overwrite `pending_open_` in `TrackPendingOpen()`.
 TEST(AsyncReaderConnectionResumeInlineReconnectTest,
      CancelDuringConsecutiveInlineReconnectStopsLatestOpen) {
-  internal::AutomaticallyCreatedBackgroundThreads bg(kCompletionThreads);
   FaultPlan plan;
   // Open 1 completes inline with a connection whose first `Read()` fails
   // inline, triggering open 2 (held) before open 1's `TrackPendingOpen()` runs.
   plan.read_failures = {{1, 0}};
   plan.hold_open = 2;
-  ResumeHarness harness(bg.cq(), CompletionMode::kInline, std::move(plan),
+  ResumeHarness harness(/*cq=*/std::nullopt, CompletionMode::kInline,
+                        std::move(plan),
                         storage::LimitedErrorCountResumePolicy(3)());
 
   future<ReadResponse> pending = harness.connection->Read();
@@ -2085,10 +2215,7 @@ TEST(AsyncReaderConnectionResumeInlineReconnectTest,
   EXPECT_THAT(std::get_if<Status>(&response),
               Pointee(StatusIs(StatusCode::kCancelled)));
   EXPECT_EQ(harness.service->OpenCount(), 2);
-  harness.service->ReleaseAllHeld();
-  bg.Shutdown();
-  harness.service->ReleaseCompletionQueue();
-  EXPECT_THAT(harness.service->ContractViolations(), IsEmpty());
+  harness.FinishAndVerifyClean();
 }
 
 }  // namespace
