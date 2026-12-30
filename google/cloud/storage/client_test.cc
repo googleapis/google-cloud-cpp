@@ -38,7 +38,6 @@
 #include "google/cloud/internal/rest_response.h"
 #include "google/cloud/opentelemetry_options.h"
 #include "google/cloud/testing_util/credentials.h"
-#include "google/cloud/testing_util/loopback_http_server.h"
 #include "google/cloud/testing_util/mock_backoff_policy.h"
 #include "google/cloud/testing_util/mock_opentelemetry_metrics.h"
 #include "google/cloud/testing_util/opentelemetry_matchers.h"
@@ -71,6 +70,16 @@
 #include <string>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <atomic>
+#include <cerrno>
+#include <string_view>
+#include <thread>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif  // _WIN32
 
 namespace google {
 namespace cloud {
@@ -2655,12 +2664,122 @@ TEST_F(ClientTest, OTelDebugMetricsFactoryDirectStubWiring) {
 }
 
 #ifndef _WIN32
+int AcceptOnce(int listen_fd) {
+  for (;;) {
+    int const fd = ::accept(listen_fd, nullptr, nullptr);
+    if (fd < 0 && errno == EINTR) continue;
+    return fd;
+  }
+}
+
+void ReadHttpRequestHeaders(int fd) {
+  std::string req;
+  char buf[1024];
+  while (req.find("\r\n\r\n") == std::string::npos) {
+    ssize_t const n = ::recv(fd, buf, sizeof(buf), 0);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    req.append(buf, static_cast<std::size_t>(n));
+  }
+}
+
+void WriteAll(int fd, std::string_view data) {
+#ifdef SO_NOSIGPIPE
+  int const no_sigpipe = 1;
+  (void)::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
+                     sizeof(no_sigpipe));
+#endif
+#ifdef MSG_NOSIGNAL
+  int const flags = MSG_NOSIGNAL;
+#else
+  int const flags = 0;
+#endif
+  std::size_t written = 0;
+  while (written < data.size()) {
+    ssize_t const n =
+        ::send(fd, data.data() + written, data.size() - written, flags);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    written += static_cast<std::size_t>(n);
+  }
+}
+
+class OneShotLoopbackHttpServer {
+ public:
+  explicit OneShotLoopbackHttpServer(std::string_view response)
+      : response_(response) {
+    listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd_ < 0) return;
+    int const opt = 1;
+    (void)::setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    socklen_t len = sizeof(addr);
+    if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) !=
+            0 ||
+        ::listen(listen_fd_, 4) != 0 ||
+        ::getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&addr), &len) !=
+            0) {
+      ::close(listen_fd_);
+      listen_fd_ = -1;
+      return;
+    }
+    port_ = ntohs(addr.sin_port);
+    server_thread_ = std::thread([this] { Serve(); });
+  }
+
+  ~OneShotLoopbackHttpServer() {
+    stop_.store(true);
+    if (port_ != 0) {
+      int const wake_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+      if (wake_fd >= 0) {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port_);
+        (void)::connect(wake_fd, reinterpret_cast<sockaddr*>(&addr),
+                        sizeof(addr));
+        ::close(wake_fd);
+      }
+    }
+    if (server_thread_.joinable()) server_thread_.join();
+    if (listen_fd_ >= 0) ::close(listen_fd_);
+  }
+
+  OneShotLoopbackHttpServer(OneShotLoopbackHttpServer const&) = delete;
+  OneShotLoopbackHttpServer& operator=(OneShotLoopbackHttpServer const&) =
+      delete;
+
+  bool is_valid() const { return listen_fd_ >= 0 && port_ != 0; }
+  std::string endpoint() const {
+    return "http://127.0.0.1:" + std::to_string(port_);
+  }
+
+ private:
+  void Serve() {
+    int const client_fd = AcceptOnce(listen_fd_);
+    if (client_fd < 0) return;
+    if (!stop_.load()) {
+      ReadHttpRequestHeaders(client_fd);
+      WriteAll(client_fd, response_);
+    }
+    ::close(client_fd);
+  }
+
+  std::string response_;
+  int listen_fd_ = -1;
+  std::uint16_t port_ = 0;
+  std::atomic<bool> stop_{false};
+  std::thread server_thread_;
+};
+
 TEST_F(ClientTest, OTelDebugMetricsFactoryLoopbackNormalizesServerAddress) {
   using ::google::cloud::storage_internal::OTelMeterProviderOption;
-  using ::google::cloud::testing_util::LoopbackHttpServer;
   using ::google::cloud::testing_util::MockMeterProvider;
 
-  LoopbackHttpServer server(
+  OneShotLoopbackHttpServer server(
       "HTTP/1.1 200 OK\r\n"
       "Content-Type: application/json\r\n"
       "Content-Length: 2\r\n"
