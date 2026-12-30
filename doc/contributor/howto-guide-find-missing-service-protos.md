@@ -25,7 +25,7 @@ bazel build //:grpc_utils
 Next find out where bazel downloaded the code:
 
 ```shell
-googleapis="$(bazel info output_base)/external/googleapis~/"
+googleapis="$(bazel info output_base)/external/googleapis+/"
 ```
 
 At this point we can run a "one liner" to find the mismatched repos:
@@ -33,7 +33,7 @@ At this point we can run a "one liner" to find the mismatched repos:
 ```shell
 time comm -23 \
     <(git ls-files -- 'external/googleapis/protolists/*.list' | \
-        xargs sed -e 's;@com_google_googleapis//;;' -e 's;:;/;' | \
+        xargs sed -e 's;@googleapis//;;' -e 's;:;/;' | \
         xargs env -C ${googleapis} grep -l '^service ' | sort) \
     <(sed -n  '/service_proto_path:/ {s/.*_path: "//; s/"//p}' generator/generator_config.textproto | sort)
 ```
@@ -69,14 +69,14 @@ path of each `*.proto` file:
 
 ```shell
 git ls-files -- 'external/googleapis/protolists/*.list' | \
-        xargs sed -e 's;@com_google_googleapis//;;' -e 's;:;/;'
+        xargs sed -e 's;@googleapis//;;' -e 's;:;/;'
 ```
 
 Now we can search for any files that have a gRPC service definition:
 
 ```shell
 git ls-files -- 'external/googleapis/protolists/*.list' | \
-        xargs sed -e 's;@com_google_googleapis//;;' -e 's;:;/;' | \
+        xargs sed -e 's;@googleapis//;;' -e 's;:;/;' | \
         xargs env -C ${googleapis} grep -l '^service '
 ```
 
@@ -84,7 +84,7 @@ And we sort this list to make the comparison with a different list easy:
 
 ```shell
 git ls-files -- 'external/googleapis/protolists/*.list' | \
-        xargs sed -e 's;@com_google_googleapis//;;' -e 's;:;/;' | \
+        xargs sed -e 's;@googleapis//;;' -e 's;:;/;' | \
         xargs env -C ${googleapis} grep -l '^service ' | sort
 ```
 
@@ -100,7 +100,7 @@ Then just use `comm -23` to find the differences between these two lists.
 ```shell
 time comm -23 \
     <(git ls-files -- 'external/googleapis/protolists/*.list' | \
-        xargs sed -e 's;@com_google_googleapis//;;' -e 's;:;/;' | \
+        xargs sed -e 's;@googleapis//;;' -e 's;:;/;' | \
         xargs env -C ${googleapis} grep -l '^service ' | sort) \
     <(sed -n  '/service_proto_path:/ {s/.*_path: "//; s/"//p}' generator/generator_config.textproto | sort)
 ```
