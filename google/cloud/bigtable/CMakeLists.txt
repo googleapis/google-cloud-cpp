@@ -229,6 +229,8 @@ add_library(
     internal/rpc_policy_parameters.h
     internal/rpc_policy_parameters.inc
     internal/sessions/logging_helper.h
+    internal/sessions/middleware/cancellable_vrpc.cc
+    internal/sessions/middleware/cancellable_vrpc.h
     internal/sessions/pool/session_creation_budget.cc
     internal/sessions/pool/session_creation_budget.h
     internal/sessions/session/session_state.h
@@ -512,6 +514,7 @@ if (BUILD_TESTING)
         internal/query_plan_test.cc
         internal/rate_limiter_test.cc
         internal/retry_traits_test.cc
+        internal/sessions/middleware/cancellable_vrpc_test.cc
         internal/sessions/pool/session_creation_budget_test.cc
         internal/sessions/session/write_status_test.cc
         internal/sessions/sessions_options_test.cc

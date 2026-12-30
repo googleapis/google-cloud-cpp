@@ -70,6 +70,7 @@ bigtable_client_unit_tests = [
     "internal/query_plan_test.cc",
     "internal/rate_limiter_test.cc",
     "internal/retry_traits_test.cc",
+    "internal/sessions/middleware/cancellable_vrpc_test.cc",
     "internal/sessions/pool/session_creation_budget_test.cc",
     "internal/sessions/session/write_status_test.cc",
     "internal/sessions/sessions_options_test.cc",
