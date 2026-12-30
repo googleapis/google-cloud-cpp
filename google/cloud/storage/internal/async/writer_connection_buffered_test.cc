@@ -5065,7 +5065,7 @@ TEST(WriterConnectionBuffered, OnQueryAdvanceAllowsEmptyCloseFinalized) {
   });
 
   MockFactory mock_factory;
-  EXPECT_CALL(mock_factory, Call).WillOnce([](std::string const&) {
+  EXPECT_CALL(mock_factory, Call).WillOnce([] {
     google::storage::v2::Object obj;
     obj.set_size(2048);
     auto finalized = std::make_unique<MockAsyncWriterConnection>();
@@ -5079,7 +5079,7 @@ TEST(WriterConnectionBuffered, OnQueryAdvanceAllowsEmptyCloseFinalized) {
 
   std::unique_ptr<storage::AsyncWriterConnection> connection =
       MakeWriterConnectionBuffered(mock_factory.AsStdFunction(),
-                                   std::move(mock), WatermarkOptions());
+                                   std::move(mock), TestOptions());
 
   future<Status> flush = connection->Flush(TestPayload(1024));
   future<Status> queued = connection->Write(TestPayload(1024));
