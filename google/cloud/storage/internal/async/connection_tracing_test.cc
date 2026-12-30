@@ -906,12 +906,6 @@ TEST(ConnectionTracing, AppendableObjectUploadFinalizedAndNull) {
                   : "storage::AsyncConnection::StartAppendableObjectUpload";
     if (!tc.expect_wrapped) {
       EXPECT_EQ(result->get(), raw_ptr);
-      EXPECT_THAT(
-          span_catcher->GetSpans(),
-          ElementsAre(AllOf(
-              SpanNamed(expected_span),
-              SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
-              SpanHasInstrumentationScope(), SpanKindIsClient())));
     } else {
       EXPECT_NE(result->get(), raw_ptr);
       EXPECT_THAT(span_catcher->GetSpans(), IsEmpty());
@@ -919,13 +913,12 @@ TEST(ConnectionTracing, AppendableObjectUploadFinalizedAndNull) {
           (*result)->Finalize(storage::WritePayload{});
       ASSERT_TRUE(finalized_future.is_ready());
       EXPECT_STATUS_OK(finalized_future.get());
-      EXPECT_THAT(
-          span_catcher->GetSpans(),
-          ElementsAre(AllOf(
-              SpanNamed(expected_span),
-              SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
-              SpanHasInstrumentationScope(), SpanKindIsClient())));
     }
+    EXPECT_THAT(span_catcher->GetSpans(),
+                ElementsAre(AllOf(
+                    SpanNamed(expected_span),
+                    SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
+                    SpanHasInstrumentationScope(), SpanKindIsClient())));
   }
 }
 
