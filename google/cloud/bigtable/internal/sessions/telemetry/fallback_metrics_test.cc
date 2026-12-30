@@ -207,7 +207,8 @@ TEST(FallbackMetricsTest, EmitsShortNameCounterWithAllAttributes) {
                 Pair("reason", "FALLBACK_DISABLE")));
       });
 
-  auto meter = opentelemetry::nostd::shared_ptr<MockMeter>(new MockMeter());
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
   EXPECT_CALL(*meter, CreateUInt64Counter)
       .WillOnce([&counter](opentelemetry::nostd::string_view name,
                            opentelemetry::nostd::string_view description,
@@ -218,8 +219,8 @@ TEST(FallbackMetricsTest, EmitsShortNameCounterWithAllAttributes) {
         return CounterPtr(counter.release());
       });
 
-  auto provider = opentelemetry::nostd::shared_ptr<MockMeterProvider>(
-      new MockMeterProvider());
+  opentelemetry::nostd::shared_ptr<MockMeterProvider> provider =
+      std::make_shared<MockMeterProvider>();
   ExpectGetMeter(*provider, meter);
 
   std::shared_ptr<PoolFallbackListener> listener =
@@ -251,7 +252,8 @@ TEST(FallbackMetricsTest, EmitsFullNameAndOmitsEmptyOptionalAttributes) {
                 Pair("reason", "ERROR_RATE")));
       });
 
-  auto meter = opentelemetry::nostd::shared_ptr<MockMeter>(new MockMeter());
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
   EXPECT_CALL(*meter, CreateUInt64Counter)
       .WillOnce([&counter](opentelemetry::nostd::string_view name,
                            opentelemetry::nostd::string_view,
@@ -262,8 +264,8 @@ TEST(FallbackMetricsTest, EmitsFullNameAndOmitsEmptyOptionalAttributes) {
         return CounterPtr(counter.release());
       });
 
-  auto provider = opentelemetry::nostd::shared_ptr<MockMeterProvider>(
-      new MockMeterProvider());
+  opentelemetry::nostd::shared_ptr<MockMeterProvider> provider =
+      std::make_shared<MockMeterProvider>();
   ExpectGetMeter(*provider, meter);
 
   ChannelFallbackMetricConfig cfg;
@@ -283,9 +285,8 @@ TEST(FallbackMetricsTest, EmitsFullNameAndOmitsEmptyOptionalAttributes) {
 TEST(FallbackMetricsTest, ReturnsNoOpWhenMeterOrCounterIsNull) {
   EXPECT_EQ(GetMeterProvider(nullptr), nullptr);
 
-  auto null_meter_provider =
-      opentelemetry::nostd::shared_ptr<MockMeterProvider>(
-          new MockMeterProvider());
+  opentelemetry::nostd::shared_ptr<MockMeterProvider> null_meter_provider =
+      std::make_shared<MockMeterProvider>();
   ExpectGetMeter(*null_meter_provider, nullptr);
   ChannelFallbackMetricConfig cfg;
   cfg.meter_provider = MakeMeterProviderHolder(null_meter_provider);
@@ -294,14 +295,14 @@ TEST(FallbackMetricsTest, ReturnsNoOpWhenMeterOrCounterIsNull) {
   ASSERT_NE(l1, nullptr);
   l1->OnFallback("a", "b", ChannelFallbackReason::kErrorRate);
 
-  auto meter = opentelemetry::nostd::shared_ptr<MockMeter>(new MockMeter());
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
   EXPECT_CALL(*meter, CreateUInt64Counter)
       .WillOnce([](opentelemetry::nostd::string_view,
                    opentelemetry::nostd::string_view,
                    opentelemetry::nostd::string_view) { return CounterPtr(); });
-  auto null_counter_provider =
-      opentelemetry::nostd::shared_ptr<MockMeterProvider>(
-          new MockMeterProvider());
+  opentelemetry::nostd::shared_ptr<MockMeterProvider> null_counter_provider =
+      std::make_shared<MockMeterProvider>();
   ExpectGetMeter(*null_counter_provider, meter);
   cfg.meter_provider = MakeMeterProviderHolder(null_counter_provider);
   std::shared_ptr<PoolFallbackListener> l2 =
@@ -314,7 +315,8 @@ TEST(FallbackMetricsTest, DestroysCounterBeforeMeterProvider) {
   auto mu = std::make_shared<std::mutex>();
   auto events = std::make_shared<std::vector<std::string>>();
   auto counter = std::make_unique<TrackingCounter>("counter", mu, events);
-  auto meter = opentelemetry::nostd::shared_ptr<MockMeter>(new MockMeter());
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
   EXPECT_CALL(*meter, CreateUInt64Counter)
       .WillOnce([&counter](opentelemetry::nostd::string_view,
                            opentelemetry::nostd::string_view,
@@ -324,8 +326,8 @@ TEST(FallbackMetricsTest, DestroysCounterBeforeMeterProvider) {
 
   std::shared_ptr<PoolFallbackListener> listener;
   {
-    auto provider = opentelemetry::nostd::shared_ptr<TrackingMeterProvider>(
-        new TrackingMeterProvider("provider", mu, events));
+    opentelemetry::nostd::shared_ptr<TrackingMeterProvider> provider =
+        std::make_shared<TrackingMeterProvider>("provider", mu, events);
     ExpectGetMeter(*provider, meter);
     ChannelFallbackMetricConfig cfg;
     cfg.meter_provider = MakeMeterProviderHolder(provider);
@@ -348,15 +350,16 @@ TEST(FallbackMetricsTest, ConcurrentOnFallbackIsThreadSafe) {
         total.fetch_add(value, std::memory_order_relaxed);
       });
 
-  auto meter = opentelemetry::nostd::shared_ptr<MockMeter>(new MockMeter());
+  opentelemetry::nostd::shared_ptr<MockMeter> meter =
+      std::make_shared<MockMeter>();
   EXPECT_CALL(*meter, CreateUInt64Counter)
       .WillOnce([&counter](opentelemetry::nostd::string_view,
                            opentelemetry::nostd::string_view,
                            opentelemetry::nostd::string_view) {
         return CounterPtr(counter.release());
       });
-  auto provider = opentelemetry::nostd::shared_ptr<MockMeterProvider>(
-      new MockMeterProvider());
+  opentelemetry::nostd::shared_ptr<MockMeterProvider> provider =
+      std::make_shared<MockMeterProvider>();
   ExpectGetMeter(*provider, meter);
 
   std::shared_ptr<PoolFallbackListener> listener =
