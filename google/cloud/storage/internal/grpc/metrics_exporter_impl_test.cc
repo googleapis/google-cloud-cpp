@@ -101,10 +101,10 @@ auto TestOptions(Options opts = {}) {
   // In CI builds these environment variables may be set and affect the behavior
   // in ways we do not need to (re)test here.
   auto env = ScopedEnvironment("GOOGLE_CLOUD_PROJECT", std::nullopt);
-  auto otel_env =
-      ScopedEnvironment("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS", std::nullopt);
+  auto otel_env = ScopedEnvironment("GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS",
+                                    std::nullopt);
   auto debug_env = ScopedEnvironment(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt);
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", std::nullopt);
   ScopedEnvironment const emulator_env(
       "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", std::nullopt);
   ScopedEnvironment const universe_env("GOOGLE_CLOUD_UNIVERSE_DOMAIN",
@@ -565,10 +565,10 @@ class GrpcMetricsExporterConfigTest : public ::testing::Test {
 
  private:
   ScopedEnvironment project_{"GOOGLE_CLOUD_PROJECT", std::nullopt};
-  ScopedEnvironment otel_metrics_{"GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
+  ScopedEnvironment otel_metrics_{"GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS",
                                   std::nullopt};
   ScopedEnvironment otel_debug_metrics_{
-      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", std::nullopt};
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", std::nullopt};
   ScopedEnvironment universe_domain_{"GOOGLE_CLOUD_UNIVERSE_DOMAIN",
                                      std::nullopt};
   ScopedEnvironment emulator_{
@@ -1552,16 +1552,16 @@ INSTANTIATE_TEST_SUITE_P(
     });
 
 /// @test Verify the emulator endpoint disables export and skips resource
-/// detection even when `GCP_STORAGE_CPP_ENABLE_OTEL_METRICS` and
-/// `GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS` are enabled.
+/// detection even when `GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS` and
+/// `GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS` are enabled.
 TEST_F(GrpcMetricsExporterConfigTest,
        SkipsExportForEmulatorWithOTelMetricsEnv) {
   ScopedEnvironment const emulator(
       "CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT", "localhost:1234");
-  ScopedEnvironment const otel_metrics("GCP_STORAGE_CPP_ENABLE_OTEL_METRICS",
-                                       "true");
+  ScopedEnvironment const otel_metrics(
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_METRICS", "true");
   ScopedEnvironment const otel_debug_metrics(
-      "GCP_STORAGE_CPP_ENABLE_OTEL_DEBUG_METRICS", "true");
+      "GOOGLE_CLOUD_CPP_STORAGE_ENABLE_DEBUG_METRICS", "true");
   Options const client_options =
       Options{}.set<storage::ProjectIdOption>("project-id-option");
 
@@ -1572,8 +1572,12 @@ TEST_F(GrpcMetricsExporterConfigTest,
   });
   EXPECT_EQ(detections, 0);
 
-  std::optional<ExporterConfig> const config = MakeMeterProviderConfig(
-      HostResource(), DefaultOptionsGrpc(client_options));
+  Options const resolved = DefaultOptionsGrpc(client_options);
+  ASSERT_TRUE(resolved.get<storage_experimental::EnableOTelMetricsOption>());
+  ASSERT_TRUE(
+      resolved.get<storage_experimental::EnableOTelDebugMetricsOption>());
+  std::optional<ExporterConfig> const config =
+      MakeMeterProviderConfig(HostResource(), resolved);
   EXPECT_FALSE(config.has_value());
 }
 
