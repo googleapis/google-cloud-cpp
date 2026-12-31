@@ -27,9 +27,12 @@
 #include "google/storage/v2/storage.pb.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace google {
@@ -39,6 +42,23 @@ namespace storage_internal {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 namespace {
+
+bool IsFinalizedAppendableWriter(storage::AsyncWriterConnection const& writer) {
+  std::variant<std::int64_t, google::storage::v2::Object> const persisted =
+      writer.PersistedState();
+  google::storage::v2::Object const* object =
+      std::get_if<google::storage::v2::Object>(&persisted);
+  return object != nullptr && object->has_finalize_time();
+}
+
+StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> WrapAppendableWriter(
+    opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span,
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> w) {
+  if (!w || !*w || IsFinalizedAppendableWriter(**w)) {
+    return internal::EndSpan(*span, std::move(w));
+  }
+  return MakeTracingWriterConnection(std::move(span), *std::move(w));
+}
 
 class AsyncConnectionTracing : public storage::AsyncConnection {
  public:
@@ -121,10 +141,9 @@ class AsyncConnectionTracing : public storage::AsyncConnection {
         .then([oc = opentelemetry::context::RuntimeContext::GetCurrent(),
                span = std::move(span)](auto f)
                   -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-          auto w = f.get();
+          StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> w = f.get();
           internal::DetachOTelContext(oc);
-          if (!w) return internal::EndSpan(*span, std::move(w).status());
-          return MakeTracingWriterConnection(span, *std::move(w));
+          return WrapAppendableWriter(std::move(span), std::move(w));
         });
   }
 
@@ -138,10 +157,9 @@ class AsyncConnectionTracing : public storage::AsyncConnection {
         .then([oc = opentelemetry::context::RuntimeContext::GetCurrent(),
                span = std::move(span)](auto f)
                   -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-          auto w = f.get();
+          StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> w = f.get();
           internal::DetachOTelContext(oc);
-          if (!w) return internal::EndSpan(*span, std::move(w).status());
-          return MakeTracingWriterConnection(span, *std::move(w));
+          return WrapAppendableWriter(std::move(span), std::move(w));
         });
   }
 

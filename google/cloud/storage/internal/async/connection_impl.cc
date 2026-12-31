@@ -88,6 +88,20 @@ inline std::unique_ptr<storage::AsyncRetryPolicy> retry_policy(
   return options.get<storage::AsyncRetryPolicyOption>()->clone();
 }
 
+future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+CloseAppendableStream(
+    std::unique_ptr<AsyncWriterConnectionImpl::StreamingRpc> stream,
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> result) {
+  stream->Cancel();
+  future<Status> finish = stream->Finish();
+  return finish.then([stream = std::move(stream),
+                      result = std::move(result)](future<Status>) mutable {
+    // Extend the lifetime until Finish() completes, but not any longer.
+    stream.reset();
+    return std::move(result);
+  });
+}
+
 inline std::unique_ptr<BackoffPolicy> backoff_policy(Options const& options) {
   return options.get<storage::BackoffPolicyOption>()->clone();
 }
@@ -775,15 +789,35 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
             std::move(call), current, RequestPlaceholder{}, function_name);
       });
 
+  using WriterStatus =
+      StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>;
   auto pending = factory(std::move(request));
   return pending.then(
       [current, request = std::move(p.request), hash = std::move(hash_function),
-       fa = std::move(factory)](auto f) mutable
-      -> StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> {
-        auto rpc = f.get();
-        if (!rpc) return std::move(rpc).status();
+       fa = std::move(factory)](auto f) mutable -> future<WriterStatus> {
+        StatusOr<WriteObject::WriteResult> rpc = f.get();
+        if (!rpc) {
+          return make_ready_future(WriterStatus(std::move(rpc).status()));
+        }
         std::unique_ptr<AsyncWriterConnectionImpl> impl;
         if (rpc->first_response.has_resource()) {
+          std::int64_t const size = rpc->first_response.resource().size();
+          if (size < 0) {
+            return CloseAppendableStream(
+                std::move(rpc->stream),
+                internal::InternalError("server returned negative object size",
+                                        GCP_ERROR_INFO().WithMetadata(
+                                            "gcloud-cpp.storage.persisted_size",
+                                            std::to_string(size))));
+          }
+          if (rpc->first_response.resource().has_finalize_time()) {
+            return CloseAppendableStream(
+                std::move(rpc->stream),
+                std::unique_ptr<storage::AsyncWriterConnection>(
+                    std::make_unique<AsyncWriterConnectionFinalized>(
+                        std::move(*request.mutable_upload_id()),
+                        std::move(*rpc->first_response.mutable_resource()))));
+          }
           impl = std::make_unique<AsyncWriterConnectionImpl>(
               current, request, std::move(rpc->stream), hash,
               rpc->first_response.resource(), false);
@@ -792,9 +826,9 @@ AsyncConnectionImpl::AppendableObjectUploadImpl(AppendableUploadParams p) {
               current, request, std::move(rpc->stream), hash,
               rpc->first_response.persisted_size(), false);
         }
-        return MakeWriterConnectionResumed(std::move(fa), std::move(impl),
-                                           std::move(request), std::move(hash),
-                                           rpc->first_response, *current);
+        return make_ready_future(WriterStatus(MakeWriterConnectionResumed(
+            std::move(fa), std::move(impl), std::move(request), std::move(hash),
+            rpc->first_response, *current)));
       });
 }
 

@@ -36,6 +36,7 @@
 #include <iterator>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -133,6 +134,14 @@ class AsyncClientIntegrationTest
   std::string bucket_name_;
 };
 
+std::int64_t PersistedOffset(
+    std::variant<std::int64_t, google::storage::v2::Object> const& state) {
+  if (std::holds_alternative<google::storage::v2::Object>(state)) {
+    return std::get<google::storage::v2::Object>(state).size();
+  }
+  return std::get<std::int64_t>(state);
+}
+
 auto TestOptions() {
   // Disable metrics in the test, they just make the logs harder to grok.
   return Options{}
@@ -141,6 +150,65 @@ auto TestOptions() {
       .set<GrpcTracingOptionsOption>(TracingOptions().SetOptions(
           "truncate_string_field_longer_than=2048"));
 }
+
+class AsyncClientAppendableIntegrationTest : public AsyncClientIntegrationTest {
+ protected:
+  void SetUp() override {
+    if (!UsingEmulator()) {
+      appendable_bucket_name_ =
+          GetEnv("GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME")
+              .value_or("");
+      if (appendable_bucket_name_.empty()) {
+        GTEST_SKIP()
+            << "GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME is not set";
+      }
+      return;
+    }
+    AsyncClientIntegrationTest::SetUp();
+    if (HasFatalFailure()) return;
+    storage::Client client = MakeIntegrationTestClient(true, TestOptions());
+    StatusOr<storage::BucketMetadata> create =
+        client.CreateBucket(bucket_name(), storage::BucketMetadata{}
+                                               .set_location("us-west4")
+                                               .set_storage_class("RAPID"));
+    if (!create && create.status().code() != StatusCode::kAlreadyExists) {
+      ASSERT_STATUS_OK(create);
+    }
+    appendable_bucket_name_ = bucket_name();
+  }
+
+  std::optional<std::int64_t> ScheduleAppendableForDelete(
+      AsyncWriter const& writer, std::string const& object_name) {
+    std::variant<std::int64_t, google::storage::v2::Object> const persisted =
+        writer.PersistedState();
+    if (std::holds_alternative<google::storage::v2::Object>(persisted) &&
+        std::get<google::storage::v2::Object>(persisted).generation() != 0) {
+      std::int64_t const generation =
+          std::get<google::storage::v2::Object>(persisted).generation();
+      ScheduleForDelete(storage::ObjectMetadata{}
+                            .set_bucket(appendable_bucket_name_)
+                            .set_name(object_name)
+                            .set_generation(generation));
+      return generation;
+    }
+    storage::Client client = MakeIntegrationTestClient(true, TestOptions());
+    StatusOr<storage::ObjectMetadata> obj =
+        client.GetObjectMetadata(appendable_bucket_name_, object_name);
+    if (!obj) return std::nullopt;
+    ScheduleForDelete(*obj);
+    return obj->generation();
+  }
+
+  std::string const& appendable_bucket_name() const {
+    return appendable_bucket_name_;
+  }
+  BucketName appendable_bucket() const {
+    return BucketName(appendable_bucket_name_);
+  }
+
+ private:
+  std::string appendable_bucket_name_;
+};
 
 auto AlwaysRetry() {
   return TestOptions().set<AsyncIdempotencyPolicyOption>(
@@ -1022,60 +1090,45 @@ TEST_F(AsyncClientIntegrationTest, ResumeRewriteFailure) {
   ASSERT_THAT(iteration, Not(IsOk()));
 }
 
-TEST_F(AsyncClientIntegrationTest, StartAppendableObjectUploadEmpty) {
-  if (!UsingEmulator()) GTEST_SKIP();
+TEST_F(AsyncClientAppendableIntegrationTest, StartAppendableObjectUploadEmpty) {
   auto async = AsyncClient(TestOptions());
-  auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  std::string const object_name = MakeRandomObjectName();
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
-          .get();
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), 0);
 }
 
-TEST_F(AsyncClientIntegrationTest, StartAppendableObjectUploadMultiple) {
-  if (!UsingEmulator()) GTEST_SKIP();
+TEST_F(AsyncClientAppendableIntegrationTest,
+       StartAppendableObjectUploadMultiple) {
   auto async = AsyncClient(TestOptions());
-  auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  std::string const object_name = MakeRandomObjectName();
   // Create a small block to send over and over.
   auto constexpr kBlockSize = 256 * 1024;
   auto constexpr kBlockCount = 16;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
-          .get();
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
   for (int i = 0; i != kBlockCount; ++i) {
     auto p = writer.Write(std::move(token), WritePayload(block)).get();
     ASSERT_STATUS_OK(p);
@@ -1084,19 +1137,21 @@ TEST_F(AsyncClientIntegrationTest, StartAppendableObjectUploadMultiple) {
 
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kBlockCount * kBlockSize);
 }
 
-TEST_F(AsyncClientIntegrationTest, ResumeAppendableObjectUpload) {
-  // Skipping the test till we get the takeover feature on testbench.
-  GTEST_SKIP();
+TEST_F(AsyncClientAppendableIntegrationTest, ResumeAppendableObjectUpload) {
+  if (UsingEmulator()) {
+    GTEST_SKIP() << "Takeover requires live Rapid bucket or testbench takeover "
+                    "support";
+  }
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  std::string const object_name = MakeRandomObjectName();
   // Create a small block to send over and over.
   auto constexpr kBlockSize = 256 * 1024;
   auto constexpr kInitialBlockCount = 4;
@@ -1104,20 +1159,14 @@ TEST_F(AsyncClientIntegrationTest, ResumeAppendableObjectUpload) {
   auto constexpr kDesiredSize = kBlockSize * kTotalBlockCount;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
-          .get();
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  std::optional<std::int64_t> scheduled_generation =
+      ScheduleAppendableForDelete(writer, object_name);
 
   for (int i = 0; i != kInitialBlockCount - 1; ++i) {
     auto p = writer.Write(std::move(token), WritePayload(block)).get();
@@ -1130,119 +1179,104 @@ TEST_F(AsyncClientIntegrationTest, ResumeAppendableObjectUpload) {
   // Reset the existing writer and resume the upload.
   writer = AsyncWriter();
 
-  auto object_metadata = client.GetObjectMetadata(bucket_name(), object_name);
-  ASSERT_STATUS_OK(object_metadata);
-  auto m = *object_metadata;
-  auto generation = m.generation();
+  std::int64_t generation = 0;
+  if (scheduled_generation.has_value()) {
+    generation = *scheduled_generation;
+  } else {
+    auto object_metadata =
+        client.GetObjectMetadata(appendable_bucket_name(), object_name);
+    ASSERT_STATUS_OK(object_metadata);
+    ScheduleForDelete(*object_metadata);
+    generation = object_metadata->generation();
+  }
 
   w = async
-          .ResumeAppendableObjectUpload(BucketName(bucket_name()), object_name,
+          .ResumeAppendableObjectUpload(appendable_bucket(), object_name,
                                         generation)
           .get();
   ASSERT_STATUS_OK(w);
   std::tie(writer, token) = *std::move(w);
-  auto const persisted = writer.PersistedState();
-  ASSERT_THAT(persisted, VariantWith<std::int64_t>(Le(kDesiredSize)));
-  // Cast to `int` because otherwise we need to write multiple casts below.
-  auto offset = static_cast<int>(std::get<std::int64_t>(persisted));
-  if (offset % kBlockSize != 0) {
-    auto s = block.substr(offset % kBlockSize);
-    auto const size = s.size();
-    auto p = writer.Write(std::move(token), WritePayload(std::move(s))).get();
+  std::int64_t const persisted_offset =
+      PersistedOffset(writer.PersistedState());
+  ASSERT_EQ(persisted_offset,
+            std::int64_t{kInitialBlockCount - 1} * kBlockSize);
+  for (int i = kInitialBlockCount - 1; i != kTotalBlockCount; ++i) {
+    StatusOr<AsyncToken> p =
+        writer.Write(std::move(token), WritePayload(block)).get();
     ASSERT_STATUS_OK(p);
-    offset += static_cast<int>(size);
-    token = *std::move(p);
-  }
-  while (offset < kDesiredSize) {
-    auto const n = std::min(kBlockSize, kDesiredSize - offset);
-    auto p =
-        writer.Write(std::move(token), WritePayload(block.substr(0, n))).get();
-    ASSERT_STATUS_OK(p);
-    offset += n;
     token = *std::move(p);
   }
 
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
+  EXPECT_EQ(metadata->generation(), generation);
+  EXPECT_TRUE(metadata->has_finalize_time());
   EXPECT_EQ(metadata->size(), kDesiredSize);
 }
 
-TEST_F(AsyncClientIntegrationTest, ResumeFinalizedAppendableObjectUpload) {
-  // Skipping the test till we get the takeover feature on testbench.
-  GTEST_SKIP();
+TEST_F(AsyncClientAppendableIntegrationTest,
+       ResumeFinalizedAppendableObjectUpload) {
+  if (UsingEmulator()) {
+    GTEST_SKIP() << "Takeover requires live Rapid bucket or testbench takeover "
+                    "support";
+  }
   auto async = AsyncClient(TestOptions());
   auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  std::string const object_name = MakeRandomObjectName();
   // Create a small block to send over and over.
   auto constexpr kBlockSize = static_cast<std::int64_t>(256 * 1024);
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
-          .get();
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   auto metadata = writer.Finalize(std::move(token), WritePayload(block)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
+  EXPECT_TRUE(metadata->has_finalize_time());
   EXPECT_EQ(metadata->size(), kBlockSize);
 
-  auto object_metadata = client.GetObjectMetadata(bucket_name(), object_name);
+  auto object_metadata =
+      client.GetObjectMetadata(appendable_bucket_name(), object_name);
   ASSERT_STATUS_OK(object_metadata);
   auto m = *object_metadata;
   auto generation = m.generation();
 
   w = async
-          .ResumeAppendableObjectUpload(BucketName(bucket_name()), object_name,
+          .ResumeAppendableObjectUpload(appendable_bucket(), object_name,
                                         generation)
           .get();
-  ASSERT_STATUS_OK(w);
-  std::tie(writer, token) = *std::move(w);
-  EXPECT_FALSE(token.valid());
-  EXPECT_THAT(writer.PersistedState(), VariantWith<google::storage::v2::Object>(
-                                           IsProtoEqual(*metadata)));
+  EXPECT_THAT(w, StatusIs(StatusCode::kFailedPrecondition));
 }
 
-TEST_F(AsyncClientIntegrationTest, ExplicitFlushAppendableObjectUpload) {
-  if (!UsingEmulator()) GTEST_SKIP();
+TEST_F(AsyncClientAppendableIntegrationTest,
+       ExplicitFlushAppendableObjectUpload) {
   auto async = AsyncClient(TestOptions());
-  auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  std::string const object_name = MakeRandomObjectName();
   // Create a small block to send over and over.
   auto constexpr kBlockSize = static_cast<std::int64_t>(256 * 1024);
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
-          .get();
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   auto p = writer.Write(std::move(token), WritePayload(block)).get();
   ASSERT_STATUS_OK(p);
@@ -1254,9 +1288,9 @@ TEST_F(AsyncClientIntegrationTest, ExplicitFlushAppendableObjectUpload) {
 
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), kBlockSize);
 }
@@ -1264,30 +1298,22 @@ TEST_F(AsyncClientIntegrationTest, ExplicitFlushAppendableObjectUpload) {
 // Tests sequential write-then-flush cycles against an appendable object upload.
 // Verifies that multiple distinct Flush() calls properly track incremental
 // byte watermarks.
-TEST_F(AsyncClientIntegrationTest,
+TEST_F(AsyncClientAppendableIntegrationTest,
        SequentialWriteAndFlushAppendableObjectUpload) {
-  if (!UsingEmulator()) GTEST_SKIP();
   auto async = AsyncClient(TestOptions());
-  auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  std::string const object_name = MakeRandomObjectName();
   auto constexpr kBlockSize = static_cast<std::int64_t>(64 * 1024);
   auto constexpr kIterations = 10;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
-          .get();
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   // Sequentially write blocks and issue an explicit Flush() after each write.
   std::int64_t total_written = 0;
@@ -1302,45 +1328,36 @@ TEST_F(AsyncClientIntegrationTest,
     auto flush_status = writer.Flush().get();
     EXPECT_STATUS_OK(flush_status);
 
-    auto const persisted = writer.PersistedState();
-    EXPECT_THAT(persisted, VariantWith<std::int64_t>(total_written));
+    EXPECT_EQ(PersistedOffset(writer.PersistedState()), total_written);
   }
 
   // Finalize the object upload and verify the total object size.
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
-  EXPECT_EQ(metadata->bucket(), BucketName(bucket_name()).FullName());
+  EXPECT_EQ(metadata->bucket(), appendable_bucket().FullName());
   EXPECT_EQ(metadata->name(), object_name);
   EXPECT_EQ(metadata->size(), total_written);
 }
 
 // Tests burst writes followed by a single Flush() against an appendable object.
-TEST_F(AsyncClientIntegrationTest,
+TEST_F(AsyncClientAppendableIntegrationTest,
        BurstWritesWithSingleFlushAppendableObjectUpload) {
-  if (!UsingEmulator()) GTEST_SKIP();
   auto async = AsyncClient(TestOptions());
-  auto client = MakeIntegrationTestClient(true, TestOptions());
-  auto object_name = MakeRandomObjectName();
+  std::string const object_name = MakeRandomObjectName();
   auto constexpr kBlockSize = static_cast<std::int64_t>(32 * 1024);
   auto constexpr kBurstCount = 5;
   auto const block = MakeRandomData(kBlockSize);
 
-  auto create =
-      client.CreateBucket(bucket_name(), storage::BucketMetadata{}
-                                             .set_location("us-west4")
-                                             .set_storage_class("RAPID"));
-  if (!create && create.status().code() != StatusCode::kAlreadyExists) {
-    GTEST_FAIL() << "cannot create bucket: " << create.status();
-  }
   auto w =
-      async.StartAppendableObjectUpload(BucketName(bucket_name()), object_name)
-          .get();
+      async.StartAppendableObjectUpload(appendable_bucket(), object_name).get();
   ASSERT_STATUS_OK(w);
   AsyncWriter writer;
   AsyncToken token;
   std::tie(writer, token) = *std::move(w);
+  bool const cleanup_registered =
+      ScheduleAppendableForDelete(writer, object_name).has_value();
 
   // Queue a burst of multiple writes without flushing between them.
   std::int64_t total_written = 0;
@@ -1356,15 +1373,103 @@ TEST_F(AsyncClientIntegrationTest,
   auto flush_status = writer.Flush().get();
   EXPECT_STATUS_OK(flush_status);
 
-  auto const persisted = writer.PersistedState();
-  EXPECT_THAT(persisted, VariantWith<std::int64_t>(total_written));
+  EXPECT_EQ(PersistedOffset(writer.PersistedState()), total_written);
 
   // Finalize the object upload and verify the total object size.
   auto metadata = writer.Finalize(std::move(token)).get();
   ASSERT_STATUS_OK(metadata);
-  ScheduleForDelete(*metadata);
+  if (!cleanup_registered) ScheduleForDelete(*metadata);
 
   EXPECT_EQ(metadata->size(), total_written);
+}
+
+TEST_F(AsyncClientAppendableIntegrationTest,
+       AppendableObjectLifecycleEndToEnd) {
+  if (UsingEmulator()) {
+    GTEST_SKIP() << "Takeover requires live Rapid bucket or testbench takeover "
+                    "support";
+  }
+  AsyncClient async(TestOptions());
+  BucketName const bucket(appendable_bucket_name());
+  std::string const object_name = MakeRandomObjectName();
+  std::int64_t constexpr kInitialSize = 64 * 1024;
+  std::int64_t constexpr kTailSize = 8 * 1024;
+  std::int64_t constexpr kAppendSize = 32 * 1024;
+  std::string const initial_data = MakeRandomData(kInitialSize);
+  std::string const append_data = MakeRandomData(kAppendSize);
+
+  // Create and append initial bytes, then flush so they are readable.
+  StatusOr<std::pair<AsyncWriter, AsyncToken>> start =
+      async.StartAppendableObjectUpload(bucket, object_name).get();
+  ASSERT_STATUS_OK(start);
+  AsyncWriter writer;
+  AsyncToken token;
+  std::tie(writer, token) = *std::move(start);
+  std::optional<std::int64_t> scheduled_generation =
+      ScheduleAppendableForDelete(writer, object_name);
+
+  StatusOr<AsyncToken> write_token =
+      writer.Write(std::move(token), WritePayload(initial_data)).get();
+  ASSERT_STATUS_OK(write_token);
+  token = *std::move(write_token);
+
+  ASSERT_STATUS_OK(writer.Flush().get());
+  EXPECT_EQ(PersistedOffset(writer.PersistedState()), kInitialSize);
+
+  if (!scheduled_generation.has_value()) {
+    scheduled_generation = ScheduleAppendableForDelete(writer, object_name);
+  }
+  ASSERT_TRUE(scheduled_generation.has_value());
+  std::int64_t const generation = *scheduled_generation;
+
+  // Read the flushed tail of the unfinalized object via ObjectDescriptor.
+  StatusOr<ObjectDescriptor> descriptor = async.Open(bucket, object_name).get();
+  ASSERT_STATUS_OK(descriptor);
+  AsyncReader tail_reader;
+  AsyncToken tail_token;
+  std::tie(tail_reader, tail_token) = descriptor->ReadLast(kTailSize);
+  StatusOr<ReadPayload> tail_payload =
+      ReadAll(std::move(tail_reader), std::move(tail_token)).get();
+  ASSERT_STATUS_OK(tail_payload);
+  EXPECT_THAT(tail_payload->cord_contents(),
+              Eq(initial_data.substr(kInitialSize - kTailSize)));
+
+  // Take over from a second writer while the first writer is still open.
+  StatusOr<std::pair<AsyncWriter, AsyncToken>> resumed =
+      async.ResumeAppendableObjectUpload(bucket, object_name, generation).get();
+  ASSERT_STATUS_OK(resumed);
+  AsyncWriter writer2;
+  AsyncToken token2;
+  std::tie(writer2, token2) = *std::move(resumed);
+  EXPECT_EQ(PersistedOffset(writer2.PersistedState()), kInitialSize);
+
+  // The displaced writer must fail on subsequent finalization.
+  EXPECT_THAT(
+      writer.Finalize(std::move(token)).get(),
+      StatusIs(AnyOf(StatusCode::kFailedPrecondition, StatusCode::kAborted)));
+  writer = AsyncWriter();
+
+  write_token =
+      writer2.Write(std::move(token2), WritePayload(append_data)).get();
+  ASSERT_STATUS_OK(write_token);
+  token2 = *std::move(write_token);
+
+  StatusOr<google::storage::v2::Object> metadata =
+      writer2.Finalize(std::move(token2)).get();
+  ASSERT_STATUS_OK(metadata);
+
+  EXPECT_EQ(metadata->bucket(), bucket.FullName());
+  EXPECT_EQ(metadata->name(), object_name);
+  EXPECT_EQ(metadata->generation(), generation);
+  EXPECT_TRUE(metadata->has_finalize_time());
+  EXPECT_EQ(metadata->size(), kInitialSize + kAppendSize);
+
+  // Verify the finalized object contains both the initial and appended bytes.
+  StatusOr<ReadPayload> full_payload =
+      ReadAll(async.ReadObject(bucket, object_name)).get();
+  ASSERT_STATUS_OK(full_payload);
+  EXPECT_THAT(full_payload->cord_contents(),
+              Eq(absl::StrCat(initial_data, append_data)));
 }
 
 TEST_F(AsyncClientIntegrationTest, Open) {

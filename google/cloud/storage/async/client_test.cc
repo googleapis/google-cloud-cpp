@@ -28,11 +28,14 @@
 #include <google/protobuf/text_format.h>
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
+#include <variant>
+#include <vector>
 
 namespace google {
 namespace cloud {
@@ -48,6 +51,7 @@ using ::google::cloud::storage_mocks::MockAsyncWriterConnection;
 using ::google::cloud::testing_util::IsOk;
 using ::google::cloud::testing_util::IsOkAndHolds;
 using ::google::cloud::testing_util::IsProtoEqual;
+using ::google::cloud::testing_util::StatusIs;
 using ::google::protobuf::TextFormat;
 using ::testing::ElementsAre;
 using ::testing::Optional;
@@ -514,7 +518,7 @@ TEST(AsyncClient, StartAppendableObjectUpload1) {
         EXPECT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &expected));
         EXPECT_THAT(p.request, IsProtoEqual(expected));
         auto writer = std::make_unique<MockAsyncWriterConnection>();
-        EXPECT_CALL(*writer, PersistedState).Times(0);
+        EXPECT_CALL(*writer, PersistedState).WillOnce(Return(0));
         EXPECT_CALL(*writer, Finalize).WillRepeatedly([] {
           return make_ready_future(make_status_or(TestProtoObject()));
         });
@@ -560,7 +564,7 @@ TEST(AsyncClient, StartAppendableObjectUpload2) {
         EXPECT_TRUE(TextFormat::ParseFromString(kExpectedRequest, &expected));
         EXPECT_THAT(p.request, IsProtoEqual(expected));
         auto writer = std::make_unique<MockAsyncWriterConnection>();
-        EXPECT_CALL(*writer, PersistedState).Times(0);
+        EXPECT_CALL(*writer, PersistedState).WillOnce(Return(0));
         EXPECT_CALL(*writer, Finalize).WillRepeatedly([] {
           return make_ready_future(make_status_or(TestProtoObject()));
         });
@@ -610,6 +614,9 @@ TEST(AsyncClient, ResumeAppendableObjectUpload1) {
         auto writer = std::make_unique<MockAsyncWriterConnection>();
         EXPECT_CALL(*writer, PersistedState)
             .WillRepeatedly(Return(TestProtoObject()));
+        EXPECT_CALL(*writer, Finalize).WillOnce([] {
+          return make_ready_future(make_status_or(TestProtoObject()));
+        });
 
         return make_ready_future(make_status_or(
             std::unique_ptr<AsyncWriterConnection>(std::move(writer))));
@@ -630,6 +637,82 @@ TEST(AsyncClient, ResumeAppendableObjectUpload1) {
   EXPECT_TRUE(t.valid());
   EXPECT_THAT(w.PersistedState(), VariantWith<google::storage::v2::Object>(
                                       IsProtoEqual(TestProtoObject())));
+  EXPECT_THAT(w.Finalize(std::move(t)).get(),
+              IsOkAndHolds(IsProtoEqual(TestProtoObject())));
+}
+
+TEST(AsyncClient, ResumeAppendableObjectUploadFinalized) {
+  google::storage::v2::Object unfinalized = TestProtoObject();
+  unfinalized.set_size(128);
+  google::storage::v2::Object finalized = TestProtoObject();
+  finalized.mutable_finalize_time()->set_seconds(0);
+  finalized.mutable_finalize_time()->set_nanos(0);
+
+  struct Case {
+    char const* name;
+    std::optional<std::variant<std::int64_t, google::storage::v2::Object>>
+        state;
+    bool expected_valid;
+  };
+  std::vector<Case> const cases = {
+      {"null-writer", std::nullopt, false},
+      {"offset", std::int64_t{42}, true},
+      {"unfinalized-object", unfinalized, true},
+      {"finalized-object", finalized, false},
+  };
+  for (Case const& tc : cases) {
+    SCOPED_TRACE(tc.name);
+    auto make_writer = [&](AsyncConnection::AppendableUploadParams const&) {
+      if (!tc.state.has_value()) {
+        return make_ready_future(
+            make_status_or(std::unique_ptr<AsyncWriterConnection>{}));
+      }
+      auto writer = std::make_unique<MockAsyncWriterConnection>();
+      EXPECT_CALL(*writer, PersistedState).WillRepeatedly(Return(*tc.state));
+      return make_ready_future(make_status_or(
+          std::unique_ptr<AsyncWriterConnection>(std::move(writer))));
+    };
+    auto mock = std::make_shared<MockAsyncConnection>();
+    EXPECT_CALL(*mock, options).WillRepeatedly(Return(Options{}));
+    EXPECT_CALL(*mock, ResumeAppendableObjectUpload).WillOnce(make_writer);
+    EXPECT_CALL(*mock, StartAppendableObjectUpload).WillOnce(make_writer);
+    AsyncClient client(mock);
+
+    StatusOr<std::pair<AsyncWriter, AsyncToken>> resumed =
+        client
+            .ResumeAppendableObjectUpload(BucketName("test-bucket"),
+                                          "test-object", 42)
+            .get();
+    ASSERT_STATUS_OK(resumed);
+    EXPECT_EQ(resumed->second.valid(), tc.expected_valid);
+
+    google::storage::v2::BidiWriteObjectRequest request;
+    request.mutable_append_object_spec()->set_bucket(
+        "projects/_/buckets/test-bucket");
+    request.mutable_append_object_spec()->set_object("test-object");
+    request.mutable_append_object_spec()->set_generation(42);
+    StatusOr<std::pair<AsyncWriter, AsyncToken>> started =
+        client.StartAppendableObjectUpload(std::move(request)).get();
+    ASSERT_STATUS_OK(started);
+    EXPECT_EQ(started->second.valid(), tc.expected_valid);
+  }
+}
+
+TEST(AsyncClient, ResumeAppendableObjectUploadError) {
+  auto mock = std::make_shared<MockAsyncConnection>();
+  EXPECT_CALL(*mock, options).WillRepeatedly(Return(Options{}));
+  EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
+      .WillOnce([](AsyncConnection::AppendableUploadParams const&) {
+        return make_ready_future(
+            StatusOr<std::unique_ptr<AsyncWriterConnection>>(
+                Status(StatusCode::kNotFound, "missing")));
+      });
+  AsyncClient client(mock);
+  EXPECT_THAT(client
+                  .ResumeAppendableObjectUpload(BucketName("test-bucket"),
+                                                "test-object", 42)
+                  .get(),
+              StatusIs(StatusCode::kNotFound));
 }
 
 TEST(AsyncClient, StartBufferedUpload1) {

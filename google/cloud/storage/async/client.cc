@@ -19,6 +19,7 @@
 #include "google/cloud/storage/internal/async/options.h"
 #include "google/cloud/storage/internal/grpc/stub.h"
 #include "google/cloud/grpc_options.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -31,6 +32,20 @@ namespace storage {
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
 
 using ::google::cloud::internal::MakeBackgroundThreadsFactory;
+
+namespace {
+
+AsyncToken MakeAppendableUploadToken(AsyncWriterConnection* w) {
+  if (!w) return AsyncToken{};
+  std::variant<std::int64_t, google::storage::v2::Object> const persisted =
+      w->PersistedState();
+  bool const finalized =
+      std::holds_alternative<google::storage::v2::Object>(persisted) &&
+      std::get<google::storage::v2::Object>(persisted).has_finalize_time();
+  return finalized ? AsyncToken{} : storage_internal::MakeAsyncToken(w);
+}
+
+}  // namespace
 
 AsyncClient::AsyncClient(Options options) {
   options = storage_internal::DefaultOptionsAsync(std::move(options));
@@ -172,9 +187,9 @@ AsyncClient::StartAppendableObjectUpload(
           {std::move(request), google::cloud::internal::MergeOptions(
                                    std::move(opts), connection_->options())})
       .then([](auto f) -> StatusOr<std::pair<AsyncWriter, AsyncToken>> {
-        auto w = f.get();
+        StatusOr<std::unique_ptr<AsyncWriterConnection>> w = f.get();
         if (!w) return std::move(w).status();
-        auto t = storage_internal::MakeAsyncToken(w->get());
+        AsyncToken t = MakeAppendableUploadToken(w->get());
         return std::make_pair(AsyncWriter(*std::move(w)), std::move(t));
       });
 }
@@ -196,9 +211,9 @@ AsyncClient::ResumeAppendableObjectUpload(BucketName const& bucket_name,
           {std::move(request), google::cloud::internal::MergeOptions(
                                    std::move(opts), connection_->options())})
       .then([](auto f) -> StatusOr<std::pair<AsyncWriter, AsyncToken>> {
-        auto w = f.get();
+        StatusOr<std::unique_ptr<AsyncWriterConnection>> w = f.get();
         if (!w) return std::move(w).status();
-        auto t = storage_internal::MakeAsyncToken(w->get());
+        AsyncToken t = MakeAppendableUploadToken(w->get());
         return std::make_pair(AsyncWriter(*std::move(w)), std::move(t));
       });
 }

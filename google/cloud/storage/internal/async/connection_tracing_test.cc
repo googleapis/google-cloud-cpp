@@ -38,9 +38,11 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace google {
@@ -717,6 +719,7 @@ TEST(ConnectionTracing, StartAppendableObjectUploadSuccess) {
                .then(expect_no_context);
 
   auto mock_header = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock_header, PersistedState).WillOnce(Return(0));
   EXPECT_CALL(*mock_header, Finalize)
       .WillOnce(Return(ByMove(
           make_ready_future(make_status_or(google::storage::v2::Object{})))));
@@ -784,6 +787,7 @@ TEST(ConnectionTracing, ResumeAppendableObjectUploadSuccess) {
                .then(expect_no_context);
 
   auto mock_writer = std::make_unique<MockAsyncWriterConnection>();
+  EXPECT_CALL(*mock_writer, PersistedState).WillOnce(Return(0));
   EXPECT_CALL(*mock_writer, Finalize)
       .WillOnce(Return(ByMove(
           make_ready_future(make_status_or(google::storage::v2::Object{})))));
@@ -831,6 +835,94 @@ TEST(ConnectionTracing, ResumeAppendableObjectUploadError) {
           SpanNamed("storage::AsyncConnection::ResumeAppendableObjectUpload"),
           SpanWithStatus(opentelemetry::trace::StatusCode::kError),
           SpanHasInstrumentationScope(), SpanKindIsClient())));
+}
+
+TEST(ConnectionTracing, AppendableObjectUploadFinalizedAndNull) {
+  google::storage::v2::Object unfinalized;
+  unfinalized.set_name("test-object");
+  google::storage::v2::Object finalized = unfinalized;
+  finalized.mutable_finalize_time()->set_seconds(0);
+
+  struct Case {
+    char const* name;
+    bool resume;
+    std::optional<std::variant<std::int64_t, google::storage::v2::Object>>
+        state;
+    bool expect_wrapped;
+  };
+  std::vector<Case> const cases = {
+      {"start-finalized", false, finalized, false},
+      {"resume-finalized", true, finalized, false},
+      {"start-unfinalized", false, unfinalized, true},
+      {"resume-unfinalized", true, unfinalized, true},
+      {"start-offset", false, std::int64_t{42}, true},
+      {"resume-offset", true, std::int64_t{42}, true},
+      {"start-null", false, std::nullopt, false},
+      {"resume-null", true, std::nullopt, false},
+  };
+  for (Case const& tc : cases) {
+    SCOPED_TRACE(tc.name);
+    auto span_catcher = InstallSpanCatcher();
+    PromiseWithOTelContext<
+        StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>>
+        p;
+    auto mock = std::make_unique<MockAsyncConnection>();
+    EXPECT_CALL(*mock, options).WillOnce(Return(TracingEnabled()));
+    if (tc.resume) {
+      EXPECT_CALL(*mock, ResumeAppendableObjectUpload)
+          .WillOnce(expect_context(p));
+    } else {
+      EXPECT_CALL(*mock, StartAppendableObjectUpload)
+          .WillOnce(expect_context(p));
+    }
+    std::shared_ptr<AsyncConnection> actual =
+        MakeTracingAsyncConnection(std::move(mock));
+    future<StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>> f =
+        (tc.resume ? actual->ResumeAppendableObjectUpload(
+                         AsyncConnection::AppendableUploadParams{})
+                   : actual->StartAppendableObjectUpload(
+                         AsyncConnection::AppendableUploadParams{}))
+            .then(expect_no_context);
+
+    storage::AsyncWriterConnection* raw_ptr = nullptr;
+    if (tc.state.has_value()) {
+      auto mock_writer = std::make_unique<MockAsyncWriterConnection>();
+      raw_ptr = mock_writer.get();
+      EXPECT_CALL(*mock_writer, PersistedState).WillOnce(Return(*tc.state));
+      if (tc.expect_wrapped) {
+        EXPECT_CALL(*mock_writer, Finalize)
+            .WillOnce(Return(ByMove(make_ready_future(
+                make_status_or(google::storage::v2::Object{})))));
+      }
+      p.set_value(StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+          std::move(mock_writer)));
+    } else {
+      p.set_value(StatusOr<std::unique_ptr<storage::AsyncWriterConnection>>(
+          std::unique_ptr<storage::AsyncWriterConnection>{}));
+    }
+
+    ASSERT_TRUE(f.is_ready());
+    StatusOr<std::unique_ptr<storage::AsyncWriterConnection>> result = f.get();
+    ASSERT_STATUS_OK(result);
+    std::string const expected_span =
+        tc.resume ? "storage::AsyncConnection::ResumeAppendableObjectUpload"
+                  : "storage::AsyncConnection::StartAppendableObjectUpload";
+    if (!tc.expect_wrapped) {
+      EXPECT_EQ(result->get(), raw_ptr);
+    } else {
+      EXPECT_NE(result->get(), raw_ptr);
+      EXPECT_THAT(span_catcher->GetSpans(), IsEmpty());
+      future<StatusOr<google::storage::v2::Object>> finalized_future =
+          (*result)->Finalize(storage::WritePayload{});
+      ASSERT_TRUE(finalized_future.is_ready());
+      EXPECT_STATUS_OK(finalized_future.get());
+    }
+    EXPECT_THAT(
+        span_catcher->GetSpans(),
+        ElementsAre(AllOf(SpanNamed(expected_span),
+                          SpanWithStatus(opentelemetry::trace::StatusCode::kOk),
+                          SpanHasInstrumentationScope(), SpanKindIsClient())));
+  }
 }
 
 TEST(ConnectionTracing, GetBucket) {

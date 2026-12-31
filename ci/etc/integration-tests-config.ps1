@@ -73,6 +73,11 @@ $env:GOOGLE_CLOUD_CPP_STORAGE_TEST_GZIP_FILENAME="${env:PROJECT_ROOT}/ci/data/fo
 # Another preexisting bucket, created with folders enabled, for tests that do
 # not modify the bucket:
 $env:GOOGLE_CLOUD_CPP_STORAGE_TEST_FOLDER_BUCKET_NAME="cloud-cpp-testing-folder-bucket"
+# A preexisting zonal (Rapid) bucket with hierarchical namespace and uniform
+# bucket-level access enabled, for live appendable-object integration tests.
+if (-not $env:GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME) {
+  $env:GOOGLE_CLOUD_CPP_STORAGE_TEST_ZONAL_BUCKET_NAME = ""
+}
 $env:GOOGLE_CLOUD_CPP_STORAGE_TEST_HMAC_SERVICE_ACCOUNT="fake-service-account-hmac@example.com"
 $env:GOOGLE_CLOUD_CPP_STORAGE_TEST_SIGNING_CONFORMANCE_FILENAME="${env:PROJECT_ROOT}/google/cloud/storage/tests/v4_signatures.json"
 
