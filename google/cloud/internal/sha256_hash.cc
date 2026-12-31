@@ -28,7 +28,10 @@ namespace internal {
 
 namespace {
 Sha256Type Sha256Hash(void const* data, std::size_t count) {
-  Sha256Type hash;
+  Sha256Type hash{};
+  unsigned char empty_byte = 0;
+  std::size_t const data_size = (data == nullptr) ? 0 : count;
+  void const* data_ptr = (data_size == 0) ? &empty_byte : data;
 #ifdef _WIN32
 // Workaround missing macros in MinGW-w64:
 //     https://github.com/mingw-w64/mingw-w64/issues/49
@@ -36,15 +39,15 @@ Sha256Type Sha256Hash(void const* data, std::size_t count) {
 #define BCRYPT_SHA256_ALG_HANDLE ((BCRYPT_ALG_HANDLE)0x00000041)
 #endif
   BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0,
-             static_cast<PUCHAR>(const_cast<void*>(data)),
-             static_cast<ULONG>(count), hash.data(),
+             static_cast<PUCHAR>(const_cast<void*>(data_ptr)),
+             static_cast<ULONG>(data_size), hash.data(),
              static_cast<ULONG>(hash.size()));
 #else
-  std::array<unsigned char, EVP_MAX_MD_SIZE> digest;
+  std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
   static_assert(EVP_MAX_MD_SIZE >= hash.size(), "EVP_MAX_MD_SIZE is too small");
 
   unsigned int size = 0;
-  EVP_Digest(data, count, digest.data(), &size, EVP_sha256(), nullptr);
+  EVP_Digest(data_ptr, data_size, digest.data(), &size, EVP_sha256(), nullptr);
   std::copy_n(digest.begin(), std::min<std::size_t>(size, hash.size()),
               hash.begin());
 #endif  // _WIN32
@@ -60,6 +63,10 @@ Sha256Type Sha256Hash(std::vector<std::uint8_t> const& bytes) {
   return Sha256Hash(bytes.data(), bytes.size());
 }
 
+Sha256Type Sha256Hash(absl::Span<std::byte const> bytes) {
+  return Sha256Hash(bytes.data(), bytes.size());
+}
+
 std::string HexEncode(absl::Span<std::uint8_t const> bytes) {
   std::string result;
   std::array<char, sizeof("ff")> buf{};
@@ -68,6 +75,12 @@ std::string HexEncode(absl::Span<std::uint8_t const> bytes) {
     result += buf.data();
   }
   return result;
+}
+
+std::string HexEncode(absl::Span<std::byte const> bytes) {
+  if (bytes.empty()) return {};
+  return HexEncode(absl::MakeConstSpan(
+      reinterpret_cast<std::uint8_t const*>(bytes.data()), bytes.size()));
 }
 
 std::vector<std::uint8_t> HexDecode(std::string const& str) {

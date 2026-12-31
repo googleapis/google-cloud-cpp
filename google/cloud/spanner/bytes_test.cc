@@ -15,9 +15,12 @@
 #include "google/cloud/spanner/bytes.h"
 #include "google/cloud/testing_util/status_matchers.h"
 #include <gmock/gmock.h>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <list>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -161,6 +164,67 @@ TEST(Bytes, OutputStreamEscapingCannotFail) {
     ss << Bytes(std::array<ByteType, 1>{b});
     EXPECT_NE(ss.str(), R"(B"\?")") << "i=" << i;
   }
+}
+
+struct CustomContainerWithoutValueType {
+  template <typename InputIt>
+  CustomContainerWithoutValueType(InputIt first, InputIt last)
+      : data(first, last) {}
+  std::string data;
+};
+
+TEST(Bytes, StdByteConversions) {
+  std::string const s_coded = "Zm9vYmFy";
+  std::string const s_plain = "foobar";
+  std::vector<std::byte> const v_bytes = {
+      std::byte{'f'}, std::byte{'o'}, std::byte{'o'},
+      std::byte{'b'}, std::byte{'a'}, std::byte{'r'},
+  };
+  std::deque<std::byte> const d_bytes(v_bytes.begin(), v_bytes.end());
+  std::list<std::byte> const l_bytes(v_bytes.begin(), v_bytes.end());
+  std::array<std::byte, 6> const a_bytes = {
+      std::byte{'f'}, std::byte{'o'}, std::byte{'o'},
+      std::byte{'b'}, std::byte{'a'}, std::byte{'r'},
+  };
+  std::byte const c_bytes[] = {
+      std::byte{'f'}, std::byte{'o'}, std::byte{'o'},
+      std::byte{'b'}, std::byte{'a'}, std::byte{'r'},
+  };
+
+  auto check = [&](Bytes const& b) {
+    EXPECT_EQ(s_coded, spanner_internal::BytesToBase64(b));
+    EXPECT_EQ(s_plain, b.get<std::string>());
+    EXPECT_EQ(v_bytes, b.get<std::vector<std::byte>>());
+    EXPECT_EQ(d_bytes, b.get<std::deque<std::byte>>());
+    EXPECT_EQ(l_bytes, b.get<std::list<std::byte>>());
+    EXPECT_EQ(b, Bytes(s_plain));
+  };
+
+  check(Bytes(v_bytes));
+  check(Bytes(d_bytes));
+  check(Bytes(l_bytes));
+  check(Bytes(a_bytes));
+  check(Bytes(c_bytes));
+  check(Bytes(v_bytes.data(), v_bytes.data() + v_bytes.size()));
+
+  // Empty std::byte vector round-trip.
+  std::vector<std::byte> const empty;
+  Bytes const empty_bytes(empty);
+  EXPECT_EQ("", spanner_internal::BytesToBase64(empty_bytes));
+  EXPECT_TRUE(empty_bytes.get<std::vector<std::byte>>().empty());
+
+  // All 256 byte values round-trip.
+  std::vector<std::byte> all_bytes;
+  all_bytes.reserve(256);
+  for (int i = 0; i < 256; ++i) {
+    all_bytes.push_back(static_cast<std::byte>(i));
+  }
+  Bytes const round_trip(all_bytes);
+  EXPECT_EQ(all_bytes, round_trip.get<std::vector<std::byte>>());
+
+  // Custom container without a nested `value_type` still works via fallback.
+  EXPECT_EQ(s_plain,
+            Bytes(v_bytes).get<CustomContainerWithoutValueType>().data);
 }
 
 }  // namespace

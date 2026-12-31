@@ -18,6 +18,7 @@
 #include "google/cloud/internal/sha256_type.h"
 #include "google/cloud/version.h"
 #include "absl/types/span.h"
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -33,8 +34,14 @@ Sha256Type Sha256Hash(std::string const& str);
 /// Return the SHA256 hash (as raw bytes) of @p bytes.
 Sha256Type Sha256Hash(std::vector<std::uint8_t> const& bytes);
 
+/// Return the SHA256 hash (as raw bytes) of @p bytes.
+Sha256Type Sha256Hash(absl::Span<std::byte const> bytes);
+
 /// Return @p bytes encoded as a lowercase hexadecimal string.
 std::string HexEncode(absl::Span<std::uint8_t const> bytes);
+
+/// Return @p bytes encoded as a lowercase hexadecimal string.
+std::string HexEncode(absl::Span<std::byte const> bytes);
 
 /// Parse @p str as a hex-encoded string.
 std::vector<std::uint8_t> HexDecode(std::string const& str);

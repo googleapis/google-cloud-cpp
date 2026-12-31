@@ -16,6 +16,8 @@
 #define GOOGLE_CLOUD_CPP_GOOGLE_CLOUD_INTERNAL_BINARY_DATA_AS_DEBUG_STRING_H
 
 #include "google/cloud/version.h"
+#include "absl/types/span.h"
+#include <cstddef>
 #include <string>
 
 namespace google {
@@ -31,6 +33,15 @@ GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_BEGIN
  */
 std::string BinaryDataAsDebugString(char const* data, std::size_t size,
                                     std::size_t max_output_bytes = 0);
+
+/// @copydoc BinaryDataAsDebugString(char const*, std::size_t, std::size_t)
+std::string BinaryDataAsDebugString(absl::Span<std::byte const> data,
+                                    std::size_t max_output_bytes);
+
+/// @copydoc BinaryDataAsDebugString(char const*, std::size_t, std::size_t)
+inline std::string BinaryDataAsDebugString(absl::Span<std::byte const> data) {
+  return BinaryDataAsDebugString(data, 0);
+}
 
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal

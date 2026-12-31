@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace google {
@@ -37,6 +38,7 @@ class Base64Encoder {
     buf_[len_++] = c;
     if (len_ == buf_.size()) Flush();
   }
+  void PushBack(std::byte c) { PushBack(std::to_integer<unsigned char>(c)); }
   std::string FlushAndPad() &&;
 
  private:
@@ -64,6 +66,7 @@ struct Base64Decoder {
     void Fill();
 
     reference operator*() { return buf_[len_]; }
+    value_type const& operator*() const { return buf_[len_]; }
     pointer operator->() { return &buf_[len_]; }
 
     Iterator& operator++() {
@@ -90,9 +93,44 @@ struct Base64Decoder {
     std::array<value_type, 1 + 3> buf_;
   };
 
+  class ByteIterator {
+   public:
+    using iterator_category = std::input_iterator_tag;
+    using value_type = std::byte;
+    using difference_type = std::ptrdiff_t;
+    using pointer = void;
+    using reference = value_type;
+
+    explicit ByteIterator(Iterator it) : it_(std::move(it)) {}
+
+    reference operator*() const { return static_cast<std::byte>(*it_); }
+
+    ByteIterator& operator++() {
+      ++it_;
+      return *this;
+    }
+    ByteIterator operator++(int) {
+      auto const old = *this;
+      ++it_;
+      return old;
+    }
+
+    friend bool operator==(ByteIterator const& a, ByteIterator const& b) {
+      return a.it_ == b.it_;
+    }
+    friend bool operator!=(ByteIterator const& a, ByteIterator const& b) {
+      return !(a == b);
+    }
+
+   private:
+    Iterator it_;
+  };
+
   explicit Base64Decoder(std::string const& rep) : rep_(rep) {}
   Iterator begin() { return Iterator(rep_.begin(), rep_.end()); }
   Iterator end() { return Iterator(rep_.end(), rep_.end()); }
+  ByteIterator byte_begin() { return ByteIterator(begin()); }
+  ByteIterator byte_end() { return ByteIterator(end()); }
 
   std::string const& rep_;  // encoded
 };

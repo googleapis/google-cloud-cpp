@@ -31,6 +31,13 @@ std::string BinaryDataAsDebugString(char const* data, std::size_t size,
   return dump + "...<truncated>...";
 }
 
+std::string BinaryDataAsDebugString(absl::Span<std::byte const> data,
+                                    std::size_t max_output_bytes) {
+  if (data.empty()) return {};
+  return BinaryDataAsDebugString(reinterpret_cast<char const*>(data.data()),
+                                 data.size(), max_output_bytes);
+}
+
 GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_END
 }  // namespace rest_internal
 }  // namespace cloud
