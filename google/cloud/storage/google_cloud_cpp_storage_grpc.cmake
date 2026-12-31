@@ -477,6 +477,7 @@ set(storage_client_grpc_unit_tests
     internal/async/writer_connection_buffered_test.cc
     internal/async/writer_connection_finalized_test.cc
     internal/async/writer_connection_impl_test.cc
+    internal/async/writer_connection_multi_threaded_test.cc
     internal/async/writer_connection_resumed_test.cc
     internal/async/writer_connection_tracing_test.cc
     internal/grpc/bucket_access_control_parser_test.cc
@@ -542,6 +543,10 @@ foreach (fname ${storage_client_grpc_unit_tests})
     endif ()
     add_test(NAME ${target} COMMAND ${target})
 endforeach ()
+
+set_tests_properties(
+    storage_internal_async_writer_connection_multi_threaded_test
+    PROPERTIES TIMEOUT 300)
 
 # Export the list of unit tests so the Bazel BUILD file can pick it up.
 export_list_to_bazel("storage_client_grpc_unit_tests.bzl"
