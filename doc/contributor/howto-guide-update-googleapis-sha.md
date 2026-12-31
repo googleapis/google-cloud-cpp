@@ -53,8 +53,10 @@ git checkout -b chore-update-googleapis-sha-circa-$(date +%Y-%m-%d)
 
 ## Run the "renovate.sh" script
 
-The script updates the googleapis BCR module to the version you just published.
-The version is typically in the format `0.0.0-<date>-<short SHA>`.
+The script updates `MODULE.bazel`, `bazel/workspace0.bzl`, and
+`cmake/GoogleapisConfig.cmake` to the `googleapis` BCR module version you just
+published, regenerates the libraries, and commits the changes. The version is
+typically in the format `0.0.0-<date>-<short SHA>`.
 
 ```shell
 external/googleapis/renovate.sh 0.0.0-20260812-f76fc6dc
@@ -82,10 +84,10 @@ bugs or PRs to add any new `*.proto` files to existing libraries.
 
 ```shell
 bazel build //:grpc_utils
-googleapis="$(bazel info output_base)/external/googleapis~/"
+googleapis="$(bazel info output_base)/external/googleapis+/"
 time comm -23 \
     <(git ls-files -- 'external/googleapis/protolists/*.list' | \
-        xargs sed -e 's;@com_google_googleapis//;;' -e 's;:;/;' | \
+        xargs sed -e 's;@googleapis//;;' -e 's;:;/;' | \
         xargs env -C ${googleapis} grep -l '^service ' | sort) \
     <(sed -n  '/service_proto_path:/ {s/.*_path: "//; s/"//p}' generator/generator_config.textproto | sort)
 ```
