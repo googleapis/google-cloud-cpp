@@ -34,6 +34,8 @@ include(GoogleCloudCppCommon)
 include(GoogleCloudCppLibrary)
 google_cloud_cpp_add_library_protos(spanner)
 
+find_package(opentelemetry-cpp CONFIG REQUIRED)
+
 add_library(
     google_cloud_cpp_spanner # cmake-format: sort
     admin/database_admin_client.cc
@@ -156,6 +158,8 @@ add_library(
     internal/spanner_operation_context_factory.h
     internal/spanner_request_id.cc
     internal/spanner_request_id.h
+    internal/spanner_schema_metrics.cc
+    internal/spanner_schema_metrics.h
     internal/spanner_stub.cc
     internal/spanner_stub.h
     internal/spanner_stub_factory.cc
@@ -223,13 +227,16 @@ target_include_directories(
            $<INSTALL_INTERFACE:include>)
 target_link_libraries(
     google_cloud_cpp_spanner
-    PUBLIC absl::fixed_array
+    PUBLIC absl::base
+           absl::fixed_array
            absl::memory
            absl::numeric
+           absl::str_format
            absl::strings
            absl::time
            google-cloud-cpp::grpc_utils
            google-cloud-cpp::common
+           google-cloud-cpp::opentelemetry
            google-cloud-cpp::spanner_protos)
 set_target_properties(
     google_cloud_cpp_spanner
@@ -326,7 +333,9 @@ google_cloud_cpp_add_pkgconfig(
     "Provides C++ APIs to access Google Cloud Spanner."
     "google_cloud_cpp_grpc_utils"
     "google_cloud_cpp_common"
+    "google_cloud_cpp_opentelemetry"
     "google_cloud_cpp_spanner_protos"
+    "opentelemetry_metrics"
     "absl_numeric"
     "absl_strings"
     "absl_time")
@@ -335,6 +344,8 @@ google_cloud_cpp_add_pkgconfig(
 include(CMakePackageConfigHelpers)
 set(GOOGLE_CLOUD_CPP_CONFIG_LIBRARY "spanner")
 set(GOOGLE_CLOUD_CPP_TRANSPORT "grpc_utils")
+set(GOOGLE_CLOUD_CPP_ADDITIONAL_FIND_DEPENDENCIES
+    "find_dependency(google_cloud_cpp_opentelemetry)")
 configure_file("${PROJECT_SOURCE_DIR}/cmake/templates/config.cmake.in"
                "google_cloud_cpp_spanner-config.cmake" @ONLY)
 write_basic_package_version_file(
@@ -471,6 +482,7 @@ function (spanner_client_define_tests)
         internal/session_pool_test.cc
         internal/spanner_operation_context_factory_test.cc
         internal/spanner_request_id_test.cc
+        internal/spanner_schema_metrics_test.cc
         internal/spanner_stub_factory_test.cc
         internal/status_utils_test.cc
         internal/transaction_impl_test.cc
@@ -515,6 +527,7 @@ function (spanner_client_define_tests)
         target_link_libraries(
             ${target}
             PRIVATE spanner_client_testing
+                    google_cloud_cpp_monitoring_mocks
                     google_cloud_cpp_testing
                     google_cloud_cpp_testing_grpc
                     google-cloud-cpp::spanner
